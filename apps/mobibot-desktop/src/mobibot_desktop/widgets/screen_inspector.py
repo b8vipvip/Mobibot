@@ -291,6 +291,7 @@ class ScreenInspectorPanel(QGroupBox):
         super().__init__("抓抓工具", parent)
         self._device: DeviceInfo | None = None
         self._thread: _ScreenshotThread | None = None
+        self._capture_invalidated = False
         self._last_selection = ""
         self._last_region = ""
         self._region_bounds = None
@@ -469,8 +470,15 @@ class ScreenInspectorPanel(QGroupBox):
         return channels
 
     def set_device(self, device: DeviceInfo | None) -> None:
+        previous_serial = (
+            self._device.serial if self._device is not None and self._device.is_ready else None
+        )
+        ready_serial = device.serial if device is not None and device.is_ready else None
+        if self._thread is not None and ready_serial != previous_serial:
+            # 设备切换或离线后，即使又选回原设备，也不能接收旧截图。
+            self._capture_invalidated = True
         self._device = device
-        self.capture_button.setEnabled(device is not None and device.is_ready)
+        self.capture_button.setEnabled(ready_serial is not None and self._thread is None)
         if device is None:
             self.status_changed.emit("抓抓工具：请先选择已连接并授权的手机。")
 
@@ -478,7 +486,7 @@ class ScreenInspectorPanel(QGroupBox):
         if self._device is None or not self._device.is_ready:
             self.status_changed.emit("请先选择已连接并授权的手机。")
             return
-        if self._thread is not None and self._thread.isRunning():
+        if self._thread is not None:
             self.status_changed.emit("正在获取截图，请稍候。")
             return
         self.capture_button.setEnabled(False)
@@ -487,6 +495,7 @@ class ScreenInspectorPanel(QGroupBox):
         )
         thread = _ScreenshotThread(self._device.serial, self)
         self._thread = thread
+        self._capture_invalidated = False
         thread.completed.connect(self._apply_capture)
         thread.finished.connect(self._capture_finished)
         thread.start()
@@ -498,6 +507,8 @@ class ScreenInspectorPanel(QGroupBox):
         )
 
     def _apply_capture(self, payload: bytes, error: str) -> None:
+        if self._capture_invalidated:
+            return
         if error:
             self.status_changed.emit(f"截图失败：{error}")
             return
