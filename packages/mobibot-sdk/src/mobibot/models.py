@@ -64,5 +64,5 @@ class ScreenFrame:
             raise ValueError("屏幕帧序号必须大于 0")
         if self.width <= 0 or self.height <= 0:
             raise ValueError("屏幕帧尺寸必须大于 0")
-        if not self.png.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+        if not self.png.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValueError("屏幕帧必须包含 PNG 图片数据")
