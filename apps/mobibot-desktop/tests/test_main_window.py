@@ -16,6 +16,7 @@ def test_scrcpy_embedding_failure_stops_process_and_detaches_window() -> None:
 
     class ScrcpyStub:
         stopped = False
+        is_running = False
 
         def stop(self) -> None:
             self.stopped = True
