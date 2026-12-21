@@ -47,6 +47,7 @@ def test_resize_uses_native_client_rect_pixels_not_qt_logical_size(
     class FakeUser32:
         def __init__(self):
             self.position = None
+            self.IsWindow = FakeFunction(lambda hwnd: 1)
             self.GetClientRect = FakeFunction(self.get_client_rect)
             self.SetWindowPos = FakeFunction(self.set_window_pos)
 
