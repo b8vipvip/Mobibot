@@ -176,7 +176,11 @@ class MainWindow(QMainWindow):
         selected_serial = device.serial if device is not None else None
         if (
             self._mirroring_serial is not None
-            and selected_serial != self._mirroring_serial
+            and (
+                selected_serial != self._mirroring_serial
+                or device is None
+                or not device.is_ready
+            )
         ):
             previous_serial = self._mirroring_serial
             self._mirroring_serial = None
@@ -199,7 +203,9 @@ class MainWindow(QMainWindow):
         self.touch_controls.set_device(device)
         self.screen_inspector.set_device(device)
         self.script_panel.set_device(device)
-        self.touch_overlay.set_device_size(device.screen_size if device else None)
+        self.touch_overlay.set_device_size(
+            device.screen_size if device is not None and device.is_ready else None
+        )
 
     def _on_scrcpy_failed(self, message: str) -> None:
         self._mirroring_serial = None
