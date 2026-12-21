@@ -1,0 +1,35 @@
+name: Windows 桌面端
+
+on:
+  pull_request:
+    paths:
+      - "apps/mobibot-desktop/**"
+      - "packages/mobibot-sdk/**"
+      - ".github/workflows/desktop-app.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/mobibot-desktop/**"
+      - "packages/mobibot-sdk/**"
+      - ".github/workflows/desktop-app.yml"
+
+jobs:
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安装桌面端与 SDK
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest
+          python -m pip install -e ./packages/mobibot-sdk
+          python -m pip install -e ./apps/mobibot-desktop
+      - name: 检查桌面端 Python 语法
+        run: python -m compileall -q apps/mobibot-desktop/src
+      - name: 桌面端单元测试
+        run: pytest apps/mobibot-desktop/tests -q
