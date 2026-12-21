@@ -296,6 +296,11 @@ class ScriptControlPanel(QGroupBox):
     def has_recording_session(self) -> bool:
         return self._operation_recorder.state in {"recording", "paused"}
 
+    @property
+    def has_pending_run(self) -> bool:
+        """脚本运行或结束回调尚未由界面处理。"""
+        return self._run_thread is not None
+
     def set_action_pending(self, pending: bool) -> None:
         self._action_pending = pending
         self._update_controls()

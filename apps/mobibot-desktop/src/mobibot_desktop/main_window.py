@@ -253,6 +253,12 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"scrcpy 已退出，退出码：{exit_code}")
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self.script_panel.has_pending_run:
+            # 保留 Qt 对象，直到脚本线程完成且界面处理了结束回调。
+            self.script_panel.stop_script()
+            self.statusBar().showMessage("正在停止脚本。脚本结束后请再次关闭窗口。", 10000)
+            event.ignore()
+            return
         if self.script_panel.has_recording_session:
             self.script_panel.stop_recording()
         self.refresh_timer.stop()
