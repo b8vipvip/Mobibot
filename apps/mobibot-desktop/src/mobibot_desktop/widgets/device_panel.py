@@ -121,6 +121,8 @@ class DevicePanel(QWidget):
         self._scan_thread = thread
         thread.completed.connect(self._apply_scan_result)
         thread.finished.connect(self._scan_finished)
+        # 每两秒轮询一次，结束后释放父面板持有的 Qt 线程对象。
+        thread.finished.connect(thread.deleteLater)
         self.refresh_button.setEnabled(False)
         self.status_changed.emit("正在扫描 Android 设备……")
         thread.start()

@@ -144,7 +144,7 @@ def test_device_refresh_preserves_selected_serial_when_order_changes() -> None:
 
 
 def test_refresh_waits_for_previous_scan_finished_callback(monkeypatch) -> None:
-    from PySide6.QtCore import QObject, Signal
+    from PySide6.QtCore import QCoreApplication, QEvent, QObject, Signal
 
     from mobibot_desktop.widgets import device_panel
 
@@ -181,10 +181,14 @@ def test_refresh_waits_for_previous_scan_finished_callback(monkeypatch) -> None:
 
         first.finished.emit()
         assert panel.refresh_button.isEnabled()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert panel.findChildren(ScanStub) == []
         panel.refresh_devices()
         assert len(scans) == 2
         assert panel._scan_thread is scans[1]
         scans[1].finished.emit()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert panel.findChildren(ScanStub) == []
     finally:
         panel.close()
         app.processEvents()
