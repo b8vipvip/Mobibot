@@ -142,6 +142,12 @@ class DevicePanel(QWidget):
             return
 
         devices = payload if isinstance(payload, list) else []
+        previous_row = self.device_table.currentRow()
+        previous_serial = (
+            self.devices[previous_row].serial
+            if 0 <= previous_row < len(self.devices)
+            else None
+        )
         self.devices = devices
         self.device_table.setRowCount(len(devices))
         for row, device in enumerate(devices):
@@ -152,9 +158,16 @@ class DevicePanel(QWidget):
 
         self.status_changed.emit(f"已发现 {len(devices)} 台设备")
         if devices:
-            self.device_table.selectRow(0)
-            # 每轮扫描都显式发布最新设备详情；屏幕旋转/分辨率变化不能依赖
-            # Qt 的 selectionChanged（同一行仍被选中时不会再次触发）。
+            selected_row = next(
+                (
+                    index
+                    for index, device in enumerate(devices)
+                    if device.serial == previous_serial
+                ),
+                0,
+            )
+            self.device_table.selectRow(selected_row)
+            # 即使选中行未变化，也要检查最新设备信息；信号层负责去重。
             self._show_selected_device()
         else:
             self._clear_details()
