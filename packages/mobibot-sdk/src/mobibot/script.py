@@ -426,14 +426,18 @@ class ScriptRunner:
 
         while pc < len(script.steps):
             step = script.steps[pc]
+            breakpoint_callback: Callable[[int], None] | None = None
+            if on_breakpoint is not None:
+                def notify_breakpoint(
+                    index: int, current_step: ScriptStep = step
+                ) -> None:
+                    on_breakpoint(index, current_step)
+
+                breakpoint_callback = notify_breakpoint
             if execution_control is not None and not execution_control.wait_for_permission(
                 should_cancel,
                 step_index=pc,
-                on_breakpoint=(
-                    (lambda index, current_step=step: on_breakpoint(index, current_step))
-                    if on_breakpoint is not None
-                    else None
-                ),
+                on_breakpoint=breakpoint_callback,
             ):
                 raise ScriptCancelledError("脚本已取消")
             if should_cancel is not None and should_cancel():
