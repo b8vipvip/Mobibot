@@ -7,7 +7,12 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 
-from .errors import AdbCommandError, AdbNotFoundError, DeviceInfoError, DeviceNotFoundError
+from .errors import (
+    AdbCommandError,
+    AdbNotFoundError,
+    DeviceInfoError,
+    DeviceNotFoundError,
+)
 from .models import DeviceInfo, DeviceState, ScreenSize
 
 
