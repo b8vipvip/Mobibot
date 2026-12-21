@@ -1,22 +1,35 @@
-"""投屏触控覆盖层坐标映射测试。"""
+"""投屏触控覆盖层坐标映射、黑边与手势测试。"""
 
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from mobibot import ScreenSize
 from mobibot_desktop.widgets.screen_touch_overlay import ScreenTouchOverlay
 
 
+def _create_overlay(parent: QWidget):
+    taps: list[tuple[int, int]] = []
+    long_presses: list[tuple[int, int]] = []
+    swipes: list[tuple[int, int, int, int]] = []
+    rejected: list[str] = []
+    overlay = ScreenTouchOverlay(
+        parent,
+        lambda x, y: taps.append((x, y)),
+        lambda x, y: long_presses.append((x, y)),
+        lambda *values: swipes.append(values),
+        rejected.append,
+    )
+    overlay.setGeometry(parent.rect())
+    overlay.set_device_size(ScreenSize(width=1080, height=2400))
+    return overlay, taps, long_presses, swipes, rejected
+
+
 def test_overlay_maps_viewport_center_to_device_center() -> None:
     app = QApplication.instance() or QApplication([])
     parent = QWidget()
     parent.resize(400, 800)
-    taps: list[tuple[int, int]] = []
-    swipes: list[tuple[int, int, int, int]] = []
-    rejected: list[str] = []
-    overlay = ScreenTouchOverlay(parent, lambda x, y: taps.append((x, y)), lambda *v: swipes.append(v), rejected.append)
-    overlay.setGeometry(parent.rect())
-    overlay.set_device_size(ScreenSize(width=1080, height=2400))
+    overlay, _, _, _, _ = _create_overlay(parent)
     assert overlay._map(QPoint(200, 400)) == (540, 1200)
     parent.close()
     app.quit()
@@ -26,14 +39,46 @@ def test_overlay_rejects_letterbox_black_bars() -> None:
     app = QApplication.instance() or QApplication([])
     parent = QWidget()
     parent.resize(400, 800)
-    overlay = ScreenTouchOverlay(parent, lambda *_: None, lambda *_: None, lambda *_: None)
-    overlay.setGeometry(parent.rect())
-    overlay.set_device_size(ScreenSize(width=1080, height=2400))
+    overlay, _, _, _, _ = _create_overlay(parent)
     try:
         overlay._map(QPoint(10, 400))
     except ValueError as exc:
         assert "手机画面之外" in str(exc)
     else:
         raise AssertionError("黑边位置必须拒绝映射")
+    parent.close()
+    app.quit()
+
+
+def test_overlay_click_and_drag_dispatch_device_coordinates() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, long_presses, swipes, _ = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+    QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+    assert taps == [(540, 1200)]
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(100, 200))
+    QTest.mouseMove(overlay, QPoint(140, 240), 30)
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(140, 240))
+    assert swipes == [(270, 600, 378, 720)]
+    assert not long_presses
+    parent.close()
+    app.quit()
+
+
+def test_overlay_recognizes_long_press_without_extra_tap() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, long_presses, _, _ = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+    QTest.qWait(ScreenTouchOverlay.LONG_PRESS_MS + 80)
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+    assert long_presses == [(540, 1200)]
+    assert not taps
     parent.close()
     app.quit()
