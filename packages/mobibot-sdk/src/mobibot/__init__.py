@@ -11,6 +11,7 @@ from .errors import (
     MobibotError,
     ScreenCaptureError,
 )
+from .geometry import ViewportTransform
 from .models import DeviceInfo, DeviceState, ScreenFrame, ScreenSize
 
 __all__ = [
@@ -20,6 +21,7 @@ __all__ = [
     "DeviceState",
     "ScreenSize",
     "ScreenFrame",
+    "ViewportTransform",
     "MobibotError",
     "AdbNotFoundError",
     "AdbCommandError",
