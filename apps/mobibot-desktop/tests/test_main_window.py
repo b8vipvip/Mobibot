@@ -434,3 +434,79 @@ def test_close_defers_teardown_until_script_finished() -> None:
     window.deleteLater()
     app.processEvents()
     app.quit()
+
+
+def test_manual_input_waits_until_script_finished_signal(monkeypatch) -> None:
+    from PySide6.QtCore import QObject, Signal
+
+    from mobibot import DeviceInfo, DeviceState, ScreenSize
+    from mobibot.script import AutomationScript, ScriptStep
+    from mobibot_desktop.widgets import script_control_panel, touch_controls
+    from mobibot_desktop.widgets.device_panel import DevicePanel
+
+    class ScriptThreadStub(QObject):
+        started = Signal()
+        step_started = Signal(int, str)
+        breakpoint_hit = Signal(int, str)
+        variables_changed = Signal(dict)
+        step_result = Signal(int, str, bool, str)
+        completed = Signal(str, bool)
+        finished = Signal()
+
+        def __init__(self, *args):
+            super().__init__(args[-1])
+
+        def isRunning(self):
+            return False
+
+        def start(self):
+            pass
+
+    def unexpected_manual_dispatch(*args):
+        raise AssertionError("脚本结束回调之前不能派发手动操作")
+
+    monkeypatch.setattr(DevicePanel, "refresh_devices", lambda self: None)
+    monkeypatch.setattr(script_control_panel, "_ScriptRunThread", ScriptThreadStub)
+    monkeypatch.setattr(touch_controls, "_ActionThread", unexpected_manual_dispatch)
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.refresh_timer.stop()
+    device = DeviceInfo(
+        serial="phone-fake",
+        state=DeviceState.DEVICE,
+        model="测试手机",
+        screen_size=ScreenSize(1080, 2400),
+    )
+    controls = window.touch_controls
+    panel = window.script_panel
+    try:
+        window._on_device_selected(device)
+        assert controls.tap_button.isEnabled()
+        panel._script = AutomationScript(
+            name="测试脚本", steps=[ScriptStep(action="wait", params={"seconds": 0.1})]
+        )
+        panel.run_script()
+        thread = panel._run_thread
+        assert thread is not None
+        assert not controls.tap_button.isEnabled()
+        controls.tap_at(10, 20)  # 投屏直调入口，不能仅依赖按钮禁用
+        assert "等待脚本结束" in window.statusBar().currentMessage()
+
+        thread.completed.emit("完成", True)
+        window._on_device_selected(None)
+        window._on_device_selected(device)
+        assert not controls.tap_button.isEnabled()
+        controls.key("KEYCODE_HOME")
+        assert controls._thread is None
+
+        window._on_device_selected(None)
+        thread.finished.emit()
+        assert not controls.tap_button.isEnabled()
+        window._on_device_selected(device)
+        assert controls.tap_button.isEnabled()
+    finally:
+        if panel.has_pending_run:
+            panel._run_thread.finished.emit()
+        window.close()
+        window.deleteLater()
+        app.processEvents()
