@@ -1,10 +1,9 @@
-import pytest
 from unittest.mock import patch
 
+import pytest
 from mobibot.adb import AdbClient
 from mobibot.errors import AdbCommandError
 from mobibot.models import DeviceState
-
 
 def client() -> AdbClient:
     return AdbClient(executable="/usr/bin/adb")
