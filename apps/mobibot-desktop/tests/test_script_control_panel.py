@@ -531,3 +531,40 @@ def test_paused_recording_cannot_run_or_save_script(monkeypatch) -> None:
     assert panel._run_thread is None
     panel.close()
     app.quit()
+
+
+
+def test_recorded_code_preview_reflects_deleted_steps_and_merged_waits(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+
+    class FakeClock:
+        now = 0
+
+        def __call__(self) -> int:
+            return self.now
+
+    clock = FakeClock()
+    panel = ScriptControlPanel()
+    panel._operation_recorder = OperationRecorder(clock_ns=clock)
+    panel.set_device(_ready_phone())
+    panel.start_recording()
+    clock.now = 100_000_000
+    panel.record_action("tap", {"x": 10, "y": 20})
+    clock.now = 600_000_000
+    panel.record_action("tap", {"x": 30, "y": 40})
+    panel.stop_recording()
+
+    panel.step_list.setCurrentRow(1)
+    panel.delete_step()
+    emitted: list[str] = []
+    panel.generated_code.connect(emitted.append)
+    monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    panel.preview_recorded_code()
+
+    assert len(emitted) == 1
+    assert "phone.tap(10, 20)" not in emitted[0]
+    assert "phone.tap(30, 40)" in emitted[0]
+    assert "time.sleep(0.6)" in emitted[0]
+    assert "\\n" not in emitted[0]
+    panel.close()
+    app.quit()
