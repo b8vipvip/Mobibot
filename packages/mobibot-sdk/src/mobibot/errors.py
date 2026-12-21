@@ -31,3 +31,7 @@ class DeviceInfoError(MobibotError):
 
 class AppNotFoundError(MobibotError):
     """设备上不存在指定 Android 应用包。"""
+
+
+class ScreenCaptureError(MobibotError):
+    """设备屏幕截图不是有效的 PNG 图像或无法解析图像尺寸。"""
