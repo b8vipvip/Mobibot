@@ -1,6 +1,6 @@
 """抓抓工具的截图坐标与区域映射测试。"""
 
-from mobibot_desktop.widgets.screen_inspector import ScreenImageView
+from mobibot_desktop.widgets.screen_inspector import ScreenImageView, ScreenInspectorPanel
 from PySide6.QtCore import QPointF, QRectF
 
 
@@ -36,3 +36,20 @@ def test_map_region_rejects_selection_crossing_outside_image() -> None:
     assert ScreenImageView.map_region_to_image(
         800, 600, rect, QPointF(100, 100), QPointF(500, 350)
     ) is None
+
+
+def test_parse_target_rgb_accepts_hex_short_and_long_forms() -> None:
+    assert ScreenInspectorPanel.parse_target_rgb("#F80") == (255, 136, 0)
+    assert ScreenInspectorPanel.parse_target_rgb("#FF8800") == (255, 136, 0)
+
+
+def test_parse_target_rgb_accepts_comma_separated_channels() -> None:
+    assert ScreenInspectorPanel.parse_target_rgb("255, 136, 0") == (255, 136, 0)
+
+
+def test_parse_target_rgb_rejects_invalid_values() -> None:
+    import pytest
+
+    for value in ("", "#GG0000", "#12", "256,0,0", "1,2", "1,a,3"):
+        with pytest.raises(ValueError):
+            ScreenInspectorPanel.parse_target_rgb(value)
