@@ -5,7 +5,6 @@ from __future__ import annotations
 from mobibot import AdbClient, DeviceInfo, Phone
 from mobibot.errors import MobibotError
 from mobibot.vision import ColorMatch, ImageMatch, find_color, find_image
-from mobibot.vision import ColorMatch, find_color
 from PySide6.QtCore import QPointF, QRectF, QThread, Signal, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
@@ -561,12 +560,15 @@ class ScreenInspectorPanel(QGroupBox):
         if selected:
             self._last_selection = result
             self._selected_pixel = (x, y)
+            self._selected_image_match = None
+            self.copy_image_result_button.setEnabled(False)
             self.copy_button.setEnabled(True)
             self.copy_python_button.setEnabled(True)
             self.status_changed.emit(f"已拾取：{result}")
 
     def _select_region(self, x: int, y: int, width: int, height: int) -> None:
         self._region_bounds = (x, y, width, height)
+        self._selected_pixel = None
         self._last_region = f"({x}, {y}, {width}, {height})"
         self.region_value.setText(self._last_region)
         self.copy_region_button.setEnabled(True)
@@ -763,6 +765,7 @@ class ScreenInspectorPanel(QGroupBox):
             )
             return
         self._selected_image_match = self._image_matches[row]
+        self._selected_pixel = None
         self.copy_image_result_button.setEnabled(True)
         self.copy_python_button.setEnabled(True)
         match = self._selected_image_match
