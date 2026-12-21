@@ -308,6 +308,7 @@ class ScriptExecutionControl:
         self._paused = False
         self._step_permits = 0
         self._breakpoints: set[int] = set()
+        self._conditional_breakpoints: dict[int, tuple[Any, str, Any]] = {}
         self._paused_at_breakpoint: int | None = None
         self._skip_breakpoint_once: int | None = None
 
@@ -319,18 +320,40 @@ class ScriptExecutionControl:
     def add_breakpoint(self, step_index: int) -> None:
         self._validate_breakpoint_index(step_index)
         with self._condition:
+            self._conditional_breakpoints.pop(step_index, None)
             self._breakpoints.add(step_index)
+
+    def add_conditional_breakpoint(
+        self, step_index: int, *, left: Any, operator: str, right: Any = None
+    ) -> None:
+        """当步骤执行前条件表达式为真时暂停；表达式支持 $var 变量引用。"""
+        self._validate_breakpoint_index(step_index)
+        operators = {
+            "eq", "ne", "gt", "gte", "lt", "lte",
+            "contains", "not_contains", "truthy",
+        }
+        if operator not in operators:
+            raise ValueError("条件断点运算符不受支持")
+        try:
+            json.dumps([left, right], allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("条件断点参数必须是有效 JSON 数据") from exc
+        with self._condition:
+            self._breakpoints.discard(step_index)
+            self._conditional_breakpoints[step_index] = (deepcopy(left), operator, deepcopy(right))
 
     def remove_breakpoint(self, step_index: int) -> None:
         self._validate_breakpoint_index(step_index)
         with self._condition:
             self._breakpoints.discard(step_index)
+            self._conditional_breakpoints.pop(step_index, None)
 
     def toggle_breakpoint(self, step_index: int) -> bool:
         self._validate_breakpoint_index(step_index)
         with self._condition:
-            if step_index in self._breakpoints:
-                self._breakpoints.remove(step_index)
+            if step_index in self._breakpoints or step_index in self._conditional_breakpoints:
+                self._breakpoints.discard(step_index)
+                self._conditional_breakpoints.pop(step_index, None)
                 return False
             self._breakpoints.add(step_index)
             return True
@@ -339,6 +362,22 @@ class ScriptExecutionControl:
     def _validate_breakpoint_index(step_index: int) -> None:
         if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
             raise ValueError("断点步骤索引必须是非负整数")
+
+    @staticmethod
+    def _variables_available(value: Any, variables: Mapping[str, Any]) -> bool:
+        if _is_variable_ref(value):
+            return value["$var"] in variables
+        if isinstance(value, dict):
+            return all(
+                ScriptExecutionControl._variables_available(item, variables)
+                for item in value.values()
+            )
+        if isinstance(value, list):
+            return all(
+                ScriptExecutionControl._variables_available(item, variables)
+                for item in value
+            )
+        return True
 
     @property
     def is_paused(self) -> bool:
@@ -372,13 +411,25 @@ class ScriptExecutionControl:
         should_cancel: Callable[[], bool] | None = None,
         *,
         step_index: int | None = None,
+        variables: Mapping[str, Any] | None = None,
         on_breakpoint: Callable[[int], None] | None = None,
     ) -> bool:
         """等待运行许可；命中断点时暂停；返回 False 表示执行已取消。"""
         with self._condition:
+            should_break = step_index is not None and step_index in self._breakpoints
+            if step_index is not None and step_index in self._conditional_breakpoints:
+                left, operator, right = self._conditional_breakpoints[step_index]
+                current_variables = variables or {}
+                if self._variables_available(left, current_variables) and self._variables_available(
+                    right, current_variables
+                ):
+                    resolved_left = ScriptRunner._resolve(left, current_variables)
+                    resolved_right = ScriptRunner._resolve(right, current_variables)
+                    should_break = ScriptRunner._compare(
+                        resolved_left, operator, resolved_right
+                    )
             if (
-                step_index is not None
-                and step_index in self._breakpoints
+                should_break
                 and self._skip_breakpoint_once != step_index
                 and self._paused_at_breakpoint != step_index
             ):
@@ -441,6 +492,7 @@ class ScriptRunner:
             if execution_control is not None and not execution_control.wait_for_permission(
                 should_cancel,
                 step_index=pc,
+                variables=variables,
                 on_breakpoint=breakpoint_callback,
             ):
                 raise ScriptCancelledError("脚本已取消")
