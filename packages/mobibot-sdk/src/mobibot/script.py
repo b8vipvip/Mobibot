@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 import math
 import re
 import threading
@@ -456,7 +457,7 @@ class ScriptRunner:
                 if action == "set_variable":
                     variables[params["name"]] = self._resolve(params["value"], variables)
                     if on_variables is not None:
-                        on_variables(dict(variables))
+                        on_variables(deepcopy(variables))
                     result = None
                 elif action == "repeat":
                     count = params["count"]
