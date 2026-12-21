@@ -82,3 +82,54 @@ def test_python_editor_has_line_number_area_and_highlighter() -> None:
     assert highlighter.document() is editor.document()
     editor.close()
     app.processEvents()
+
+
+def test_editor_failed_save_preserves_existing_script(tmp_path: Path, monkeypatch) -> None:
+    from PySide6.QtCore import QSaveFile
+
+    from mobibot_desktop.widgets import python_editor
+
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "existing.py"
+    original = "print('原版本')\n"
+    draft = "print('新草稿')\n"
+    # 显式写入 Windows 换行，断言逐字节保留原文件。
+    original_bytes = original.replace("\n", "\r\n").encode("utf-8")
+    target.write_bytes(original_bytes)
+    assert panel.load_file(target)
+    panel.set_code(draft)
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+
+    class FailedCommit:
+        def __init__(self, filename):
+            self.file = QSaveFile(filename)
+
+        def __getattr__(self, name):
+            return getattr(self.file, name)
+
+        def commit(self):
+            self.file.cancelWriting()
+            return self.file.commit()
+
+        def errorString(self):
+            return "模拟提交失败"
+
+    def interrupted_direct_write(path, text, **kwargs):
+        # 若回退到原地写入，模拟开始写入后磁盘异常。
+        path.write_bytes(text[:5].encode("utf-8"))
+        raise OSError("模拟直接写入中断")
+
+    monkeypatch.setattr(python_editor, "QSaveFile", FailedCommit, raising=False)
+    monkeypatch.setattr(Path, "write_text", interrupted_direct_write)
+    try:
+        assert panel.save_file() is False
+        assert target.read_bytes() == original_bytes
+        assert panel.code() == draft
+        assert panel.file_path == target
+        assert "保存脚本失败" in statuses[-1]
+        assert list(tmp_path.iterdir()) == [target]
+    finally:
+        panel.close()
+        app.processEvents()
