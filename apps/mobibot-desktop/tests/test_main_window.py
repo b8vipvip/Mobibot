@@ -31,7 +31,9 @@ def test_scrcpy_embedding_failure_stops_process_and_detaches_window() -> None:
     QMainWindow.__init__(window)
     window.touch_overlay = OverlayStub()
     window.scrcpy = ScrcpyStub()
+    window.device_panel = type("DevicePanelStub", (), {"selected_device": None})()
     window._window_host = WindowHostStub()
+    window._mirroring_serial = None
     window.start_mirroring_button = QPushButton()
     window.stop_mirroring_button = QPushButton()
     window.start_mirroring_button.setEnabled(False)
@@ -42,7 +44,7 @@ def test_scrcpy_embedding_failure_stops_process_and_detaches_window() -> None:
     assert window.touch_overlay.hidden
     assert window.scrcpy.stopped
     assert window._window_host.detached
-    assert window.start_mirroring_button.isEnabled()
+    assert not window.start_mirroring_button.isEnabled()
     assert not window.stop_mirroring_button.isEnabled()
 
     window.deleteLater()
