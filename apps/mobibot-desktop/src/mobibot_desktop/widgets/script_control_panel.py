@@ -404,9 +404,51 @@ class ScriptControlPanel(QGroupBox):
         if self._operation_recorder.state != "stopped":
             self.status_changed.emit("请先停止录制，再预览生成代码。")
             return
+        if self._script is None:
+            self.status_changed.emit("当前没有可预览的录制脚本。")
+            return
         try:
-            source = self._operation_recorder.to_python()
-        except (RuntimeError, ValueError) as exc:
+            snapshot = self._operation_recorder.snapshot()
+            lines = [
+                "# 由 Mobibot 桌面录制器生成；请检查后再运行。",
+                f"# 设备：{snapshot.device_serial}",
+                (
+                    f"# 录制屏幕：{snapshot.screen_width}x{snapshot.screen_height}，"
+                    f"方向：{snapshot.orientation}"
+                ),
+                "import time",
+                "",
+                "from mobibot import AdbClient, Phone",
+                "",
+                f"phone = Phone(AdbClient(), {snapshot.device_serial!r})",
+            ]
+            for step in self._script.steps:
+                params = step.params
+                if step.action == "wait":
+                    lines.append(f"time.sleep({float(params['seconds'])!r})")
+                elif step.action == "tap":
+                    lines.append(f"phone.tap({params['x']}, {params['y']})")
+                elif step.action == "long_press":
+                    lines.append(
+                        f"phone.long_press({params['x']}, {params['y']}, "
+                        f"duration={params.get('duration', 1.0)!r})"
+                    )
+                elif step.action == "swipe":
+                    lines.append(
+                        "phone.swipe("
+                        f"{params['x1']}, {params['y1']}, {params['x2']}, {params['y2']}, "
+                        f"duration={params.get('duration', 0.3)!r})"
+                    )
+                elif step.action == "press":
+                    lines.append(f"phone.press({params['keycode']!r})")
+                elif step.action == "text":
+                    lines.append(f"phone.text({params['value']!r})")
+                else:
+                    raise ValueError(
+                        f"步骤动作 {step.action} 暂不支持直接生成 Python API 代码"
+                    )
+            source = "\\n".join(lines) + "\\n"
+        except (RuntimeError, ValueError, KeyError, TypeError) as exc:
             self.status_changed.emit(f"生成代码失败：{exc}")
             return
         dialog = QDialog(self)
@@ -856,6 +898,9 @@ class ScriptControlPanel(QGroupBox):
         self._breakpoints.clear()
         self.variable_table.setRowCount(0)
         self._recorder = None
+        self._operation_recorder.clear()
+        self._recording_paused = False
+        self.record_status_label.setText("录制状态：已载入脚本（非录制会话）")
         self._script_directory = source.parent
         self.script_name_input.setText(script.name)
         self.step_list.clear()
@@ -990,7 +1035,9 @@ class ScriptControlPanel(QGroupBox):
         self.resume_record_button.setEnabled(session_active and self._recording_paused)
         self.stop_record_button.setEnabled(session_active)
         self.clear_record_button.setEnabled(session_active or self._script is not None)
-        self.preview_code_button.setEnabled(self._operation_recorder.state == "stopped")
+        self.preview_code_button.setEnabled(
+            self._operation_recorder.state == "stopped" and self._script is not None
+        )
         self.save_button.setEnabled(self._script is not None and not session_active)
         self.load_button.setEnabled(not running and not session_active)
         self.run_button.setEnabled(
