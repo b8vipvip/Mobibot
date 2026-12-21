@@ -42,7 +42,7 @@ def test_shell_uses_argument_list_and_device_serial(run):
 
     command = run.call_args.args[0]
     assert command == ["/usr/bin/adb", "-s", "serial-1", "shell", "input", "tap", "10", "20"]
-    assert run.call_args.kwargs["shell"] is not True
+    assert "shell" not in run.call_args.kwargs
 
 
 @patch("mobibot.adb.subprocess.run")
