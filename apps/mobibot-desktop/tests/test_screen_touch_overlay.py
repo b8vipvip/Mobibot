@@ -185,3 +185,29 @@ def test_clearing_device_size_disables_overlay_and_cancels_gesture() -> None:
 
     parent.close()
     app.quit()
+
+
+def test_hiding_overlay_cancels_long_press_and_ignores_old_release() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, long_presses, swipes, rejected = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+    center = QPoint(200, 400)
+
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=center)
+    assert overlay._long_press_timer.isActive()
+    overlay.hide()
+
+    assert not overlay._long_press_timer.isActive()
+    # 即使退出前已排队的计时回调随后执行，也不能发出长按。
+    overlay._trigger_long_press()
+    overlay.show()
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=center)
+    assert not (taps or long_presses or swipes or rejected)
+
+    QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=center)
+    assert taps == [(540, 1200)]
+    parent.close()
+    app.quit()
