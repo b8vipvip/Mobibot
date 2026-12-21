@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, QProcess
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -98,6 +99,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("scrcpy 已启动；画面显示在独立窗口中。")
 
     def _on_scrcpy_failed(self, message: str) -> None:
+        self.start_mirroring_button.setEnabled(True)
+        self.stop_mirroring_button.setEnabled(False)
         self.statusBar().showMessage(message, 10000)
 
     def _on_scrcpy_output(self, output: str) -> None:
@@ -113,7 +116,7 @@ class MainWindow(QMainWindow):
         else:
             self.statusBar().showMessage(f"scrcpy 已退出，退出码：{exit_code}")
 
-    def closeEvent(self, event: object) -> None:
+    def closeEvent(self, event: QCloseEvent) -> None:
         self.refresh_timer.stop()
         self.scrcpy.stop(0)
         super().closeEvent(event)
