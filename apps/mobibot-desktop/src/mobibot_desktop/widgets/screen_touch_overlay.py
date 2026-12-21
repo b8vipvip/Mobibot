@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QWidget
 
@@ -12,27 +12,31 @@ from mobibot import ScreenSize, ViewportTransform
 
 
 class ScreenTouchOverlay(QWidget):
-    """覆盖在 scrcpy 画面上的透明输入层。
+    """覆盖 scrcpy 画面的透明输入层，支持点击、长按和拖动。"""
 
-    单击转换为 SDK tap；按下后移动再释放转换为 SDK swipe。
-    黑边区域拒绝操作。视口使用 Qt 逻辑像素，设备尺寸使用 Android
-    逻辑屏幕像素，由 ViewportTransform 负责等比缩放与居中偏移。
-    """
+    LONG_PRESS_MS = 650
+    MOVE_THRESHOLD = 8
 
     def __init__(
         self,
         parent: QWidget,
         on_tap: Callable[[int, int], None],
+        on_long_press: Callable[[int, int], None],
         on_swipe: Callable[[int, int, int, int], None],
         on_rejected: Callable[[str], None],
     ) -> None:
         super().__init__(parent)
         self._on_tap = on_tap
+        self._on_long_press = on_long_press
         self._on_swipe = on_swipe
         self._on_rejected = on_rejected
         self._device_size: ScreenSize | None = None
         self._press_position: QPoint | None = None
-        self._last_position: QPoint | None = None
+        self._long_press_triggered = False
+        self._long_press_timer = QTimer(self)
+        self._long_press_timer.setSingleShot(True)
+        self._long_press_timer.setInterval(self.LONG_PRESS_MS)
+        self._long_press_timer.timeout.connect(self._trigger_long_press)
         self.setMouseTracking(True)
         self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -42,15 +46,8 @@ class ScreenTouchOverlay(QWidget):
 
     def set_device_size(self, size: ScreenSize | None) -> None:
         self._device_size = size
-        self._press_position = None
-        self._last_position = None
+        self._cancel_gesture()
         self.setEnabled(size is not None)
-
-    def resize_to_parent(self) -> None:
-        if self.parentWidget() is not None:
-            self.setGeometry(self.parentWidget().rect())
-            self.raise_()
-
 
     def eventFilter(self, watched: object, event: QEvent) -> bool:
         if watched is self.parentWidget() and event.type() == QEvent.Type.Resize:
@@ -63,27 +60,42 @@ class ScreenTouchOverlay(QWidget):
             raise ValueError("尚未获取手机屏幕分辨率")
         if self.width() <= 0 or self.height() <= 0:
             raise ValueError("投屏视口尺寸无效")
-        transform = ViewportTransform(
-            self._device_size,
-            self.width(),
-            self.height(),
-        )
+        transform = ViewportTransform(self._device_size, self.width(), self.height())
         return transform.to_device(point.x(), point.y())
+
+    def _cancel_gesture(self) -> None:
+        self._long_press_timer.stop()
+        self._press_position = None
+        self._long_press_triggered = False
+
+    def _trigger_long_press(self) -> None:
+        if self._press_position is None or self._long_press_triggered:
+            return
+        try:
+            x, y = self._map(self._press_position)
+        except ValueError as exc:
+            self._on_rejected(str(exc))
+            return
+        self._long_press_triggered = True
+        self._on_long_press(x, y)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
             event.ignore()
             return
         self._press_position = event.position().toPoint()
-        self._last_position = self._press_position
+        self._long_press_triggered = False
+        self._long_press_timer.start()
         event.accept()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if self._press_position is not None:
-            self._last_position = event.position().toPoint()
-            event.accept()
+        if self._press_position is None:
+            event.ignore()
             return
-        event.ignore()
+        current = event.position().toPoint()
+        if (current - self._press_position).manhattanLength() > self.MOVE_THRESHOLD:
+            self._long_press_timer.stop()
+        event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton or self._press_position is None:
@@ -91,8 +103,11 @@ class ScreenTouchOverlay(QWidget):
             return
         start = self._press_position
         end = event.position().toPoint()
-        self._press_position = None
-        self._last_position = None
+        was_long_press = self._long_press_triggered
+        self._cancel_gesture()
+        if was_long_press:
+            event.accept()
+            return
         try:
             x1, y1 = self._map(start)
             x2, y2 = self._map(end)
@@ -101,7 +116,7 @@ class ScreenTouchOverlay(QWidget):
             event.accept()
             return
 
-        if (end - start).manhattanLength() <= 8:
+        if (end - start).manhattanLength() <= self.MOVE_THRESHOLD:
             self._on_tap(x2, y2)
         else:
             self._on_swipe(x1, y1, x2, y2)
