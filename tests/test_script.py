@@ -559,3 +559,99 @@ def test_runner_variable_snapshots_do_not_mutate_runner_state() -> None:
         on_variables=observe,  # type: ignore[arg-type]
     )
     assert snapshots[-1]["copy"] == ["internal"]
+
+
+
+def test_runner_pauses_when_conditional_breakpoint_expression_is_true() -> None:
+    import threading
+
+    hit = threading.Event()
+    finished = threading.Event()
+    phone = FakePhone()
+    control = ScriptExecutionControl()
+    control.add_conditional_breakpoint(
+        1, left={"$var": "count"}, operator="gt", right=1
+    )
+    assert control.breakpoints == (1,)
+    script = AutomationScript(
+        "条件断点命中",
+        [
+            ScriptStep("set_variable", {"name": "count", "value": 2}),
+            ScriptStep("tap", {"x": 10, "y": 20}),
+        ],
+    )
+
+    def run() -> None:
+        ScriptRunner(phone).run(  # type: ignore[arg-type]
+            script,
+            execution_control=control,
+            on_breakpoint=lambda index, step: hit.set(),
+        )
+        finished.set()
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert hit.wait(1)
+    assert phone.calls == []
+    assert control.is_paused
+    control.resume()
+    worker.join(timeout=1)
+    assert finished.is_set()
+    assert phone.calls == [("tap", 10, 20)]
+
+
+def test_runner_does_not_pause_when_conditional_breakpoint_is_false() -> None:
+    import threading
+
+    hit = threading.Event()
+    phone = FakePhone()
+    control = ScriptExecutionControl()
+    control.add_conditional_breakpoint(
+        1, left={"$var": "count"}, operator="gte", right=5
+    )
+    script = AutomationScript(
+        "条件断点不命中",
+        [
+            ScriptStep("set_variable", {"name": "count", "value": 2}),
+            ScriptStep("tap", {"x": 10, "y": 20}),
+        ],
+    )
+    ScriptRunner(phone).run(  # type: ignore[arg-type]
+        script,
+        execution_control=control,
+        on_breakpoint=lambda index, step: hit.set(),
+    )
+    assert not hit.is_set()
+    assert not control.is_paused
+    assert phone.calls == [("tap", 10, 20)]
+
+
+def test_conditional_breakpoint_waits_until_referenced_variables_exist() -> None:
+    control = ScriptExecutionControl()
+    control.add_conditional_breakpoint(
+        0, left={"$var": "not_ready"}, operator="eq", right=True
+    )
+    assert control.breakpoints == (0,)
+    assert control.remove_breakpoint(0) is None
+    assert control.breakpoints == ()
+
+
+@pytest.mark.parametrize(
+    "operator",
+    ["unknown", "", None],
+)
+def test_conditional_breakpoint_rejects_unsupported_operators(operator) -> None:
+    control = ScriptExecutionControl()
+    with pytest.raises(ValueError, match="运算符"):
+        control.add_conditional_breakpoint(
+            0, left=1, operator=operator, right=1
+        )
+
+
+def test_regular_breakpoint_replaces_conditional_breakpoint_at_same_step() -> None:
+    control = ScriptExecutionControl()
+    control.add_conditional_breakpoint(3, left=1, operator="eq", right=1)
+    control.add_breakpoint(3)
+    assert control.breakpoints == (3,)
+    assert control.toggle_breakpoint(3) is False
+    assert control.breakpoints == ()
