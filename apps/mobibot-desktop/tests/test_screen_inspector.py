@@ -267,3 +267,39 @@ def test_template_reload_drops_only_results_for_a_replaced_template(
     assert bool(statuses) != replace_template
     panel.close()
     app.processEvents()
+
+
+@pytest.mark.parametrize("region_changed", [False, True])
+def test_region_change_drops_visual_search_results_and_preserves_region_copy(
+    region_changed: bool,
+) -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    panel._select_region(0, 0, 30, 40)
+    # 模拟两项搜索都在原区域启动并得到一个可选结果。
+    panel._color_search_revision = panel._screenshot_revision
+    panel._image_search_revision = panel._screenshot_revision
+    panel._apply_color_results([SimpleNamespace(x=1, y=2, rgb=(11, 22, 33))], "")
+    panel._apply_image_results(
+        [SimpleNamespace(x=1, y=2, width=3, height=4, score=0.99)], ""
+    )
+    assert panel.copy_image_result_button.isEnabled()
+
+    panel._select_region(10 if region_changed else 0, 0, 30, 40)
+
+    assert panel.copy_region_button.isEnabled()
+    assert panel.copy_python_button.isEnabled()
+    assert panel.copy_image_result_button.isEnabled() != region_changed
+    assert panel.color_results.count() == (0 if region_changed else 1)
+    assert panel.image_results.count() == (0 if region_changed else 1)
+    statuses: list[str] = []
+    panel.status_changed.connect(statuses.append)
+    panel._apply_color_results([], "旧区域结果")
+    panel._apply_image_results([], "旧区域结果")
+    assert bool(statuses) != region_changed
+    panel.close()
+    app.processEvents()
