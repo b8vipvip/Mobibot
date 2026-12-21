@@ -1,9 +1,9 @@
 """桌面脚本录制面板测试。"""
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFileDialog
 
 from mobibot import DeviceInfo, DeviceState, ScreenSize
-from mobibot.script import ScriptExecutionControl, ScriptStep
+from mobibot.script import AutomationScript, ScriptExecutionControl, ScriptStep
 from mobibot_desktop.widgets.script_control_panel import ScriptControlPanel
 
 
@@ -158,5 +158,87 @@ def test_script_panel_wires_pause_resume_and_step_to_execution_control() -> None
     assert not panel._execution_control.is_paused
     panel._run_thread = None
     panel._execution_control = None
+    panel.close()
+    app.quit()
+
+
+
+def test_script_panel_toggles_and_displays_step_breakpoints() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = [
+        ScriptStep("press", {"keycode": "KEYCODE_BACK"}),
+        ScriptStep("wait", {"seconds": 1}),
+    ]
+    assert panel._commit_step_changes(steps, 0)
+    assert panel.toggle_breakpoint_button.isEnabled()
+    panel.toggle_breakpoint()
+    assert panel._breakpoints == {0}
+    assert panel.step_list.item(0).text().startswith("● ")
+    assert panel.toggle_breakpoint_button.text() == "移除断点"
+
+    panel.toggle_breakpoint()
+    assert panel._breakpoints == set()
+    assert panel.step_list.item(0).text().startswith("○ ")
+    panel.close()
+    app.quit()
+
+
+def test_script_panel_clears_index_breakpoints_after_script_structure_changes() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = [
+        ScriptStep("press", {"keycode": "KEYCODE_BACK"}),
+        ScriptStep("wait", {"seconds": 1}),
+    ]
+    assert panel._commit_step_changes(steps, 0)
+    panel.toggle_breakpoint()
+    assert panel._breakpoints == {0}
+
+    changed = [ScriptStep("wait", {"seconds": 2}), *steps]
+    assert panel._commit_step_changes(changed, 1)
+    assert panel._breakpoints == set()
+    assert all(not panel.step_list.item(i).text().startswith("● ") for i in range(3))
+    panel.close()
+    app.quit()
+
+
+def test_script_panel_shows_runtime_variables_and_breakpoint_hit() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel._on_variables_changed({"count": 3, "name": "测试"})
+    assert panel.variable_table.rowCount() == 2
+    rows = {
+        panel.variable_table.item(row, 0).text(): panel.variable_table.item(row, 1).text()
+        for row in range(panel.variable_table.rowCount())
+    }
+    assert rows == {"count": "3", "name": '"测试"'}
+
+    panel._commit_step_changes(
+        [ScriptStep("wait", {"seconds": 1})], 0
+    )
+    panel._on_breakpoint_hit(0, "wait")
+    assert panel.step_list.currentRow() == 0
+    panel.close()
+    app.quit()
+
+
+def test_script_panel_clears_variable_watch_when_loading_new_script(tmp_path, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel._on_variables_changed({"old_value": 1})
+    assert panel.variable_table.rowCount() == 1
+    script_path = tmp_path / "new-script.json"
+    script_path.write_text(
+        AutomationScript(
+            "新脚本", [ScriptStep("wait", {"seconds": 1})]
+        ).to_json(),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", lambda *args: (str(script_path), "")
+    )
+    panel.load_script()
+    assert panel.variable_table.rowCount() == 0
     panel.close()
     app.quit()

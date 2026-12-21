@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -59,6 +61,8 @@ class _ReorderableStepList(QListWidget):
 class _ScriptRunThread(QThread):
     completed = Signal(str, bool)
     step_started = Signal(int, str)
+    breakpoint_hit = Signal(int, str)
+    variables_changed = Signal(dict)
 
     def __init__(
         self,
@@ -98,6 +102,10 @@ class _ScriptRunThread(QThread):
                 should_cancel=self._cancel_event.is_set,
                 on_step=lambda index, step: self.step_started.emit(index, step.action),
                 execution_control=self._execution_control,
+                on_breakpoint=lambda index, step: self.breakpoint_hit.emit(
+                    index, step.action
+                ),
+                on_variables=lambda values: self.variables_changed.emit(dict(values)),
             )
         except ScriptCancelledError as exc:
             self.completed.emit(str(exc), False)
@@ -123,6 +131,7 @@ class ScriptControlPanel(QGroupBox):
         self._cancel_event = threading.Event()
         self._execution_control: ScriptExecutionControl | None = None
         self._last_step_index = -1
+        self._breakpoints: set[int] = set()
 
         layout = QVBoxLayout(self)
         self.device_label = QLabel("请先选择已连接并授权的手机")
@@ -177,6 +186,7 @@ class ScriptControlPanel(QGroupBox):
         self.move_step_up_button = QPushButton("上移")
         self.move_step_down_button = QPushButton("下移")
         self.copy_step_button = QPushButton("复制步骤")
+        self.toggle_breakpoint_button = QPushButton("切换断点")
         self.add_step_button.clicked.connect(self.add_step)
         self.add_flow_button.clicked.connect(self.add_flow_block)
         self.edit_step_button.clicked.connect(self.edit_step)
@@ -184,18 +194,31 @@ class ScriptControlPanel(QGroupBox):
         self.move_step_up_button.clicked.connect(lambda: self.move_step(-1))
         self.move_step_down_button.clicked.connect(lambda: self.move_step(1))
         self.copy_step_button.clicked.connect(self.copy_step)
+        self.toggle_breakpoint_button.clicked.connect(self.toggle_breakpoint)
         for button in (
             self.add_step_button, self.add_flow_button, self.edit_step_button,
             self.delete_step_button, self.move_step_up_button, self.move_step_down_button,
-            self.copy_step_button,
+            self.copy_step_button, self.toggle_breakpoint_button,
         ):
             edit_row.addWidget(button)
         layout.addLayout(edit_row)
 
+        step_workspace = QHBoxLayout()
         self.step_list = _ReorderableStepList()
         self.step_list.currentRowChanged.connect(lambda _row: self._update_controls())
         self.step_list.order_changed.connect(self._on_steps_reordered)
-        layout.addWidget(self.step_list, 1)
+        step_workspace.addWidget(self.step_list, 3)
+
+        variable_group = QGroupBox("运行时变量")
+        variable_layout = QVBoxLayout(variable_group)
+        self.variable_table = QTableWidget(0, 2)
+        self.variable_table.setHorizontalHeaderLabels(["变量名", "当前值"])
+        self.variable_table.horizontalHeader().setStretchLastSection(True)
+        self.variable_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.variable_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        variable_layout.addWidget(self.variable_table)
+        step_workspace.addWidget(variable_group, 2)
+        layout.addLayout(step_workspace, 1)
         self._update_controls()
 
     @property
@@ -228,6 +251,8 @@ class ScriptControlPanel(QGroupBox):
         self._recorder.start()
         self._script = None
         self._steps = []
+        self._breakpoints.clear()
+        self.variable_table.setRowCount(0)
         self.step_list.clear()
         self.status_changed.emit("开始录制：请在投屏画面或手机操作面板中执行操作。")
         self._update_controls()
@@ -257,7 +282,8 @@ class ScriptControlPanel(QGroupBox):
         self._update_controls()
 
     def _append_step(self, index: int, step: ScriptStep) -> None:
-        item = QListWidgetItem(f"{index + 1}. {step.action}    {step.params}")
+        marker = "● " if index in self._breakpoints else "○ "
+        item = QListWidgetItem(f"{marker}{index + 1}. {step.action}    {step.params}")
         item.setData(Qt.ItemDataRole.UserRole, index)
         self.step_list.addItem(item)
         self.step_list.scrollToBottom()
@@ -316,8 +342,11 @@ class ScriptControlPanel(QGroupBox):
         self._steps = list(steps)
         self._script = script
         self._recorder = None
+        had_breakpoints = bool(self._breakpoints)
+        self._breakpoints.clear()
         self._refresh_step_list(selected)
-        self.status_changed.emit(f"脚本已更新，共 {len(self._steps)} 个步骤。")
+        suffix = "；脚本结构已变化，旧断点已清除" if had_breakpoints else ""
+        self.status_changed.emit(f"脚本已更新，共 {len(self._steps)} 个步骤{suffix}。")
         return True
 
     def _selected_step_index(self) -> int | None:
@@ -453,6 +482,35 @@ class ScriptControlPanel(QGroupBox):
         steps[index], steps[target] = steps[target], steps[index]
         self._commit_step_changes(steps, target)
 
+    def toggle_breakpoint(self) -> None:
+        index = self._selected_step_index()
+        if index is None:
+            self.status_changed.emit("请先选择一个步骤，再设置断点。")
+            return
+        if index in self._breakpoints:
+            self._breakpoints.remove(index)
+            message = f"已移除第 {index + 1} 步断点。"
+        else:
+            self._breakpoints.add(index)
+            message = f"已在第 {index + 1} 步设置断点。"
+        self._refresh_step_list(index)
+        self.status_changed.emit(message)
+
+    def _on_breakpoint_hit(self, index: int, action: str) -> None:
+        self._last_step_index = index
+        self.step_list.setCurrentRow(index)
+        self.status_changed.emit(f"命中断点：第 {index + 1} 步（{action}），脚本已暂停。")
+        self._update_controls()
+
+    def _on_variables_changed(self, values: dict) -> None:
+        self.variable_table.setRowCount(len(values))
+        for row, (name, value) in enumerate(sorted(values.items())):
+            self.variable_table.setItem(row, 0, QTableWidgetItem(str(name)))
+            self.variable_table.setItem(
+                row, 1,
+                QTableWidgetItem(json.dumps(value, ensure_ascii=False, sort_keys=True)),
+            )
+
     def save_script(self) -> None:
         if self.is_recording:
             self.status_changed.emit("请先停止录制，再保存脚本。")
@@ -493,6 +551,8 @@ class ScriptControlPanel(QGroupBox):
             return
         self._script = script
         self._steps = list(script.steps)
+        self._breakpoints.clear()
+        self.variable_table.setRowCount(0)
         self._recorder = None
         self._script_directory = source.parent
         self.script_name_input.setText(script.name)
@@ -518,7 +578,10 @@ class ScriptControlPanel(QGroupBox):
 
         self._cancel_event = threading.Event()
         self._execution_control = ScriptExecutionControl()
+        for index in self._breakpoints:
+            self._execution_control.add_breakpoint(index)
         self._last_step_index = -1
+        self.variable_table.setRowCount(0)
         thread = _ScriptRunThread(
             self._device.serial,
             self._script,
@@ -529,6 +592,8 @@ class ScriptControlPanel(QGroupBox):
         )
         self._run_thread = thread
         thread.step_started.connect(self._on_step_started)
+        thread.breakpoint_hit.connect(self._on_breakpoint_hit)
+        thread.variables_changed.connect(self._on_variables_changed)
         thread.completed.connect(self._on_run_completed)
         thread.finished.connect(self._on_run_finished)
         self.status_changed.emit(f"正在运行脚本：{self._script.name}")
@@ -591,6 +656,13 @@ class ScriptControlPanel(QGroupBox):
         self.edit_step_button.setEnabled(editable and has_selection)
         self.delete_step_button.setEnabled(editable and has_selection)
         self.copy_step_button.setEnabled(editable and has_selection)
+        self.toggle_breakpoint_button.setEnabled(editable and has_selection)
+        if has_selection:
+            self.toggle_breakpoint_button.setText(
+                "移除断点" if self.step_list.currentRow() in self._breakpoints else "设置断点"
+            )
+        else:
+            self.toggle_breakpoint_button.setText("设置断点")
         self.move_step_up_button.setEnabled(editable and has_selection and self.step_list.currentRow() > 0)
         self.move_step_down_button.setEnabled(
             editable and has_selection and self.step_list.currentRow() < len(self._steps) - 1
