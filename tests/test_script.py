@@ -729,3 +729,51 @@ def test_runner_emits_events_for_control_flow_steps_that_jump() -> None:
         (3, "tap", None),
         (4, "end_if", None),
     ]
+
+
+
+def test_runner_emits_only_executed_true_if_branch_steps() -> None:
+    events: list[tuple[int, str]] = []
+    phone = FakePhone()
+    script = AutomationScript(
+        "真分支执行记录",
+        [
+            ScriptStep("if", {"left": 2, "operator": "eq", "right": 2}),
+            ScriptStep("tap", {"x": 1, "y": 1}),
+            ScriptStep("else", {}),
+            ScriptStep("tap", {"x": 2, "y": 2}),
+            ScriptStep("end_if", {}),
+        ],
+    )
+    ScriptRunner(phone).run(  # type: ignore[arg-type]
+        script,
+        on_step_result=lambda index, step, result, duration, error: events.append(
+            (index, step.action)
+        ),
+    )
+    assert events == [(0, "if"), (1, "tap"), (4, "end_if")]
+    assert phone.calls == [("tap", 1, 1)]
+
+
+def test_runner_emits_each_repeat_iteration_step_event() -> None:
+    events: list[tuple[int, str]] = []
+    phone = FakePhone()
+    script = AutomationScript(
+        "循环执行记录",
+        [
+            ScriptStep("repeat", {"count": 2}),
+            ScriptStep("tap", {"x": 5, "y": 6}),
+            ScriptStep("end_repeat", {}),
+        ],
+    )
+    ScriptRunner(phone).run(  # type: ignore[arg-type]
+        script,
+        on_step_result=lambda index, step, result, duration, error: events.append(
+            (index, step.action)
+        ),
+    )
+    assert events == [
+        (0, "repeat"), (1, "tap"), (2, "end_repeat"),
+        (1, "tap"), (2, "end_repeat"),
+    ]
+    assert phone.calls == [("tap", 5, 6), ("tap", 5, 6)]
