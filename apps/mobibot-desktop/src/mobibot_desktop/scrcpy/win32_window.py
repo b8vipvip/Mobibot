@@ -44,19 +44,28 @@ class Win32WindowHost(QObject):
 
     @property
     def is_embedded(self) -> bool:
-        return self._hwnd is not None
+        if self._hwnd is None:
+            return False
+        if not self._is_window_valid(self._hwnd):
+            self._hwnd = None
+            return False
+        return True
 
     def start(self) -> None:
         if not self.window_title.strip():
             raise ValueError("启动窗口托管前必须设置 scrcpy 窗口标题")
-        if self._hwnd is not None:
+        if self._hwnd is not None and self._is_window_valid(self._hwnd):
             return
+        self._hwnd = None
         self._elapsed_ms = 0
         self._timer.start()
 
     def detach(self) -> None:
         self._timer.stop()
         if self._hwnd is None:
+            return
+        if not self._is_window_valid(self._hwnd):
+            self._hwnd = None
             return
         try:
             user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -127,8 +136,19 @@ class Win32WindowHost(QObject):
         user32.ShowWindow(handle, 5)
         return True
 
+    @staticmethod
+    def _is_window_valid(hwnd: int) -> bool:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.IsWindow.argtypes = [wintypes.HWND]
+        user32.IsWindow.restype = wintypes.BOOL
+        return bool(user32.IsWindow(wintypes.HWND(hwnd)))
+
     def _resize_child(self) -> None:
         if self._hwnd is None:
+            return
+        if not self._is_window_valid(self._hwnd):
+            self._hwnd = None
+            self.failed.emit("scrcpy 投屏窗口已意外关闭，正在清理投屏进程。")
             return
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         rect = wintypes.RECT()
