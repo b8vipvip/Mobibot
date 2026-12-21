@@ -1,25 +1,72 @@
-# Mobibot Engineering Workflow
+# Mobibot 工程开发规范
 
-## Branching
-Use main as protected integration branch. Each independent change starts from latest main. Naming: feat/area-short-name, fix/area-short-name, docs/short-name, test/short-name. Keep PRs focused. Never commit binaries, credentials, device dumps or personal screenshots.
+## 一、分支管理
 
-## Pull request requirements
-Every PR states problem/scope, user-visible behavior/API changes, architecture impact, tests and exact results, real-device evidence for device behavior, screenshots/recording for UI changes, permission/security impact, known limitations and documentation updates.
+- 使用 `main` 作为受保护的集成分支。
+- 每项新功能或修复必须从最新 `main` 创建分支。
+- 分支命名规范：
+  - `feat/<模块>-<简短名称>`：新功能。
+  - `fix/<模块>-<简短名称>`：问题修复。
+  - `docs/<简短名称>`：文档改动。
+  - `test/<简短名称>`：测试改动。
+- 每个 PR 聚焦一项可独立审查的改造。
+- 不得提交构建产物、凭据、本地设备转储或包含个人信息的截图。
 
-## Quality gates
-Lint/type checks and unit/contract tests pass; relevant integration tests pass; Android changes build and pass instrumented tests; device-dependent changes include physical-device evidence; no secrets, unreviewed licenses or high-risk dependencies; public SDK changes include docs and compatibility tests.
+## 二、PR 必须包含的内容
 
-## Definition of done
-1. Implementation exists in repository.
-2. Tests cover success, failure and boundaries.
-3. Required CI passes.
-4. Acceptance evidence is recorded.
-5. Documentation is updated.
-6. Errors and diagnostics are actionable.
-7. Security/privacy impact is reviewed.
-8. PR is merged under repository protection rules.
+每个 PR 必须说明：
 
-An issue update, mockup or untested code is not completion.
+- 问题背景和改造范围。
+- 用户可见行为及 API 变化。
+- 架构影响和兼容性说明。
+- 新增或更新的测试，以及准确的执行命令和结果。
+- Android/ADB 相关改造的真实设备证据。
+- 界面改动的截图或录屏。
+- 权限和安全影响。
+- 已知限制及后续任务。
+- 对应中文文档和路线图更新。
 
-## Commit and release
-Use descriptive conventional commits. Version SDK, desktop, Android runtime and bridge protocol independently. Release artifacts are reproducible and signed. Record commit SHA, CI run, test matrix, artifact hashes and rollback path.
+## 三、质量门槛
+
+- 代码格式、静态检查和类型检查通过。
+- 单元测试和契约测试通过。
+- 相关集成测试通过。
+- Android 改动完成构建和仪器测试。
+- 设备相关改动必须提供真实设备验收证据。
+- 不得引入密钥、未经审查的许可证或高风险依赖。
+- 公共 SDK 变化必须同步更新中文 API 文档和兼容性测试。
+
+## 四、完成定义（Definition of Done）
+
+一项任务只有同时满足以下条件才算完成：
+
+1. 仓库中存在真实实现代码。
+2. 测试覆盖成功、失败和边界情况。
+3. 必需 CI 全部通过。
+4. 验收证据已记录。
+5. 中文文档已更新。
+6. 错误处理和诊断信息可理解、可操作。
+7. 安全和隐私影响已审查。
+8. PR 按仓库保护规则合并。
+
+仅更新 Issue、提供设计图或提交未经测试的代码，都不算完成。
+
+## 五、提交与发布
+
+- 使用清晰、可检索的提交说明。
+- Python SDK、桌面应用、Android 运行端和桥接协议分别管理版本。
+- 发布产物必须可复现并完成签名。
+- 发布记录包含提交 SHA、CI 记录、设备测试矩阵、产物哈希和回滚路径。
+- 面向用户的发布说明、升级步骤和故障提示必须使用简体中文。
+
+## 六、界面与文档中文化验收
+
+以下内容全部以简体中文为默认交付标准：
+
+- Windows 桌面端所有窗口、菜单、按钮、工具栏、设置项和状态。
+- Android 运行端所有页面、权限引导、通知和操作提示。
+- Web 管理端所有页面、表格、筛选项、表单和错误提示。
+- 安装器、升级器、首次启动向导和卸载提示。
+- 用户手册、开发文档、API 使用说明、示例注释和发布说明。
+
+技术标识符、代码、协议字段和第三方库名称可以保留英文，但必须在面向用户的说明中提供中文解释。新增或修改界面必须在 PR 中附中文界面截图，并检查是否存在遗漏的英文文案。
