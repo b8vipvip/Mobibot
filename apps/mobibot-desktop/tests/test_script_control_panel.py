@@ -726,3 +726,58 @@ def test_recording_boundaries_are_locked_while_phone_action_is_pending() -> None
     panel.stop_recording()
     panel.close()
     app.quit()
+
+
+def test_running_script_is_cancelled_when_selected_device_changes() -> None:
+    import threading
+
+    app = QApplication.instance() or QApplication([])
+
+    class RunningStub:
+        def isRunning(self) -> bool:
+            return True
+
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone("phone-old"))
+    cancel = threading.Event()
+    panel._cancel_event = cancel
+    panel._run_thread = RunningStub()  # type: ignore[assignment]
+
+    panel.set_device(_ready_phone("phone-new"))
+
+    assert cancel.is_set()
+    assert panel._device is not None
+    assert panel._device.serial == "phone-new"
+    panel._run_thread = None
+    panel.close()
+    app.quit()
+
+
+def test_running_script_is_cancelled_when_device_screen_size_changes() -> None:
+    import threading
+
+    app = QApplication.instance() or QApplication([])
+
+    class RunningStub:
+        def isRunning(self) -> bool:
+            return True
+
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone("phone-rotate"))
+    cancel = threading.Event()
+    panel._cancel_event = cancel
+    panel._run_thread = RunningStub()  # type: ignore[assignment]
+
+    rotated = DeviceInfo(
+        serial="phone-rotate",
+        state=DeviceState.DEVICE,
+        model="录制测试手机",
+        screen_size=ScreenSize(2400, 1080),
+    )
+    panel.set_device(rotated)
+
+    assert cancel.is_set()
+    assert panel._device is rotated
+    panel._run_thread = None
+    panel.close()
+    app.quit()
