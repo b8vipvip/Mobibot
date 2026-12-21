@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from .scrcpy import ScrcpyConfig, ScrcpyController, ScrcpyError
 from .scrcpy.win32_window import Win32WindowHost
 from .widgets.device_panel import DevicePanel
+from .widgets.touch_controls import TouchControlPanel
 
 
 class MainWindow(QMainWindow):
@@ -77,6 +78,10 @@ class MainWindow(QMainWindow):
         workspace_layout.addWidget(title)
         workspace_layout.addLayout(controls)
         workspace_layout.addWidget(self.screen_placeholder, 1)
+        self.touch_controls = TouchControlPanel()
+        self.device_panel.selected_device_changed.connect(self.touch_controls.set_device)
+        self.touch_controls.status_changed.connect(self.statusBar().showMessage)
+        workspace_layout.addWidget(self.touch_controls)
         splitter.addWidget(workspace)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
