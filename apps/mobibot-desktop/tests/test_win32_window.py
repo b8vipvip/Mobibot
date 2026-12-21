@@ -78,3 +78,53 @@ def test_resize_uses_native_client_rect_pixels_not_qt_logical_size(
     host._hwnd = None
     container.close()
     app.quit()
+
+
+def test_resize_reports_set_window_pos_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    class FakeFunction:
+        def __init__(self, callback):
+            self.callback = callback
+
+        def __call__(self, *args):
+            return self.callback(*args)
+
+    class FakeUser32:
+        def __init__(self):
+            self.IsWindow = FakeFunction(lambda hwnd: 1)
+            self.GetClientRect = FakeFunction(self.get_client_rect)
+            self.SetWindowPos = FakeFunction(lambda *args: 0)
+
+        @staticmethod
+        def get_client_rect(hwnd, rect_pointer):
+            rect = ctypes.cast(
+                rect_pointer, ctypes.POINTER(wintypes.RECT)
+            ).contents
+            rect.left = 0
+            rect.top = 0
+            rect.right = 800
+            rect.bottom = 600
+            return 1
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: FakeUser32(), raising=False)
+    monkeypatch.setattr(ctypes, "set_last_error", lambda value: None, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 1400, raising=False)
+    app = QApplication.instance() or QApplication([])
+    container = QWidget()
+    host = Win32WindowHost(container, "Mobibot")
+    failures: list[str] = []
+    host.failed.connect(failures.append)
+    host._hwnd = 123
+
+    host._resize_child()
+
+    assert failures == ["调整 scrcpy 投屏窗口尺寸失败，Win32 错误码：1400"]
+    assert host._hwnd == 123
+    host._hwnd = None
+    container.close()
+    app.quit()
