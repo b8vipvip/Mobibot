@@ -115,3 +115,21 @@ def test_viewport_resize_cancels_in_flight_gesture_and_updates_mapping() -> None
     assert overlay._map(QPoint(400, 200)) == (540, 1200)
     parent.close()
     app.quit()
+
+
+def test_drag_that_returns_to_start_is_not_misclassified_as_tap() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, _, swipes, _ = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+    start = QPoint(200, 400)
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(overlay, QPoint(240, 440), 20)
+    QTest.mouseMove(overlay, start, 20)
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=start)
+    assert not taps
+    assert swipes == [(540, 1200, 540, 1200)]
+    parent.close()
+    app.quit()
