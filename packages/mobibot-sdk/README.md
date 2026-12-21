@@ -7,6 +7,7 @@ Mobibot Python SDK 是按键精灵手机助手复刻项目的核心自动化接�
 - 单设备会话
 - 点击、滑动、按键和文本输入
 - PNG 截图字节流获取
+- 按指定帧率连续采集屏幕帧，附带序号、时间戳和图像尺寸
 - 读取 Android 当前逻辑屏幕尺寸（优先采用系统覆盖尺寸）
 - 屏幕方向判断
 - 应用安装检查、启动和停止（不清除应用数据）
@@ -49,6 +50,11 @@ phone.swipe(
 
 phone.stop_app("com.example.demo")
 
+# 连续采集 5 FPS 屏幕帧；关闭生成器即可停止。
+for frame in phone.iter_screenshots(fps=5, max_frames=10):
+    print(frame.sequence, frame.width, frame.height, frame.captured_at)
+    # frame.png 可交给桌面投屏/抓抓界面进行显示。
+
 image_bytes = phone.screenshot()
 with open("手机截图.png", "wb") as image_file:
     image_file.write(image_bytes)
@@ -58,4 +64,4 @@ with open("手机截图.png", "wb") as image_file:
 
 应用启动前会先检查包是否安装；停止应用使用 Android `am force-stop`，不会清除用户数据。包名在进入 ADB 命令前进行严格校验。
 
-此阶段不包含抓抓 UI、录制器或 Android 本地运行端。
+连续采集当前使用 ADB screencap 轮询，不是 H.264 视频流；实际帧率受设备、连接方式和主机性能影响。此阶段尚未包含桌面投屏 UI、触控反向映射、录制器或 Android 本地运行端。

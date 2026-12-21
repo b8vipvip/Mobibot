@@ -1,11 +1,20 @@
 """面向脚本作者的手机自动化高层接口。"""
 
+import math
 import re
+import struct
+import time
+from collections.abc import Iterator
 from urllib.parse import quote
 
 from .adb import AdbClient
-from .errors import AppNotFoundError, DeviceInfoError, DeviceNotFoundError
-from .models import DeviceState, ScreenSize
+from .errors import (
+    AppNotFoundError,
+    DeviceInfoError,
+    DeviceNotFoundError,
+    ScreenCaptureError,
+)
+from .models import DeviceState, ScreenFrame, ScreenSize
 
 
 class Phone:
@@ -58,6 +67,50 @@ class Phone:
 
     def screenshot(self) -> bytes:
         return self.adb.screenshot(self.serial)
+
+    def iter_screenshots(
+        self, *, fps: float = 5.0, max_frames: int | None = None
+    ) -> Iterator[ScreenFrame]:
+        """按指定帧率持续采集屏幕，关闭迭代器即可停止。
+
+        ADB screencap 属于轮询式采集，不是视频编码流；帧率受设备、
+        USB/网络 ADB 和主机性能影响。fps 上限为 30，避免无意中压垮设备。
+        """
+        if isinstance(fps, bool) or not isinstance(fps, (int, float)):
+            raise TypeError("采集帧率必须是数字")
+        if not math.isfinite(fps) or fps <= 0 or fps > 30:
+            raise ValueError("采集帧率必须大于 0 且不超过 30 FPS")
+        if max_frames is not None and (
+            not isinstance(max_frames, int)
+            or isinstance(max_frames, bool)
+            or max_frames < 1
+        ):
+            raise ValueError("最大帧数必须是大于 0 的整数")
+
+        interval = 1.0 / fps
+        next_capture = time.monotonic()
+        sequence = 0
+        while max_frames is None or sequence < max_frames:
+            delay = next_capture - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+
+            png = self.screenshot()
+            if len(png) < 24 or png[12:16] != b"IHDR":
+                raise ScreenCaptureError("设备返回的 PNG 缺少有效 IHDR 图像头")
+            width, height = struct.unpack(">II", png[16:24])
+            if width <= 0 or height <= 0:
+                raise ScreenCaptureError("设备返回的 PNG 图像尺寸无效")
+
+            sequence += 1
+            yield ScreenFrame(
+                sequence=sequence,
+                captured_at=time.time(),
+                width=width,
+                height=height,
+                png=png,
+            )
+            next_capture = max(next_capture + interval, time.monotonic())
 
     def screen_size(self) -> ScreenSize:
         """读取 Android 当前逻辑显示尺寸，优先采用系统覆盖尺寸。"""

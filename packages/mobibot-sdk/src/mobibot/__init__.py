@@ -9,8 +9,9 @@ from .errors import (
     DeviceInfoError,
     DeviceNotFoundError,
     MobibotError,
+    ScreenCaptureError,
 )
-from .models import DeviceInfo, DeviceState, ScreenSize
+from .models import DeviceInfo, DeviceState, ScreenFrame, ScreenSize
 
 __all__ = [
     "AdbClient",
@@ -18,12 +19,14 @@ __all__ = [
     "DeviceInfo",
     "DeviceState",
     "ScreenSize",
+    "ScreenFrame",
     "MobibotError",
     "AdbNotFoundError",
     "AdbCommandError",
     "AppNotFoundError",
     "DeviceInfoError",
     "DeviceNotFoundError",
+    "ScreenCaptureError",
 ]
 
 __version__ = "0.1.0"

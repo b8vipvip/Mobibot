@@ -2,7 +2,12 @@ from unittest.mock import Mock
 
 import pytest
 from mobibot.device import Phone
-from mobibot.errors import AppNotFoundError, DeviceInfoError, DeviceNotFoundError
+from mobibot.errors import (
+    AppNotFoundError,
+    DeviceInfoError,
+    DeviceNotFoundError,
+    ScreenCaptureError,
+)
 from mobibot.models import DeviceInfo, DeviceState
 
 
@@ -137,3 +142,55 @@ def test_app_lifecycle_rejects_invalid_package_name(package_name):
     phone = Phone(ready_adb(), "phone-1")
     with pytest.raises(ValueError, match="包名"):
         phone.is_app_installed(package_name)
+
+
+
+def png_header(width: int, height: int) -> bytes:
+    import struct
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + struct.pack(">I", 13)
+        + b"IHDR"
+        + struct.pack(">II", width, height)
+    )
+
+
+def test_iter_screenshots_yields_frames_with_dimensions_and_sequence():
+    adb = ready_adb()
+    adb.screenshot.return_value = png_header(720, 1600)
+    phone = Phone(adb, "phone-1")
+
+    frames = list(phone.iter_screenshots(fps=30, max_frames=2))
+
+    assert [frame.sequence for frame in frames] == [1, 2]
+    assert [(frame.width, frame.height) for frame in frames] == [
+        (720, 1600),
+        (720, 1600),
+    ]
+    assert all(frame.png == png_header(720, 1600) for frame in frames)
+    assert all(frame.captured_at > 0 for frame in frames)
+    assert adb.screenshot.call_count == 2
+
+
+def test_iter_screenshots_rejects_invalid_png_header():
+    adb = ready_adb()
+    adb.screenshot.return_value = b"\x89PNG\r\n\x1a\nnot-an-ihdr"
+    phone = Phone(adb, "phone-1")
+
+    with pytest.raises(ScreenCaptureError, match="IHDR"):
+        next(phone.iter_screenshots(max_frames=1))
+
+
+@pytest.mark.parametrize("fps", [0, -1, 31, float("inf"), float("nan")])
+def test_iter_screenshots_rejects_invalid_frame_rate(fps):
+    phone = Phone(ready_adb(), "phone-1")
+    with pytest.raises(ValueError, match="帧率"):
+        next(phone.iter_screenshots(fps=fps, max_frames=1))
+
+
+@pytest.mark.parametrize("max_frames", [0, -1, True, 1.5])
+def test_iter_screenshots_rejects_invalid_frame_limit(max_frames):
+    phone = Phone(ready_adb(), "phone-1")
+    with pytest.raises(ValueError, match="最大帧数"):
+        next(phone.iter_screenshots(max_frames=max_frames))
