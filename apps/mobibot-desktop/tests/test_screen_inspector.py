@@ -158,3 +158,78 @@ def test_capture_result_only_applies_to_original_device_selection(
     assert panel.capture_button.isEnabled() == (selection != "offline")
     panel.close()
     app.processEvents()
+
+
+@pytest.mark.parametrize("kind", ["color", "image"])
+def test_visual_search_drops_result_from_replaced_screenshot(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    from PySide6.QtCore import QBuffer, QIODevice, QObject, Signal
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    from mobibot_desktop.widgets import screen_inspector
+
+    class FakeSearch(QObject):
+        completed = Signal(object, str)
+        finished = Signal()
+
+        def __init__(self, *args):
+            super().__init__(args[-1])
+
+        def start(self):
+            pass
+
+        def isRunning(self):
+            return False  # 结果可能已产生，但 GUI 尚未收到回调。
+
+    def png(fill: int) -> bytes:
+        image = QImage(2, 2, QImage.Format.Format_RGB32)
+        image.fill(fill)
+        buf = QBuffer()
+        assert buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        assert image.save(buf, "PNG")
+        return bytes(buf.data())
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    statuses: list[str] = []
+    panel.status_changed.connect(statuses.append)
+    first = png(0xFF112233)
+    second = png(0xFF445566)
+    panel._template_payload = first
+    panel.target_color_input.setText("#112233")
+    panel._apply_capture(first, "")
+
+    if kind == "color":
+        monkeypatch.setattr(screen_inspector, "_ColorSearchThread", FakeSearch)
+        start = panel._start_color_search
+        get_thread = lambda: panel._color_thread
+        button = panel.find_color_button
+    else:
+        monkeypatch.setattr(screen_inspector, "_ImageSearchThread", FakeSearch)
+        start = panel._start_image_search
+        get_thread = lambda: panel._image_thread
+        button = panel.find_image_button
+
+    start()
+    old_thread = get_thread()
+    assert old_thread is not None
+    panel._apply_capture(second, "")
+    statuses.clear()
+    old_thread.completed.emit([], "旧任务不应提示")
+    assert not statuses
+    assert not button.isEnabled()
+    start()
+    assert get_thread() is old_thread
+    old_thread.finished.emit()
+    assert button.isEnabled()
+
+    start()
+    new_thread = get_thread()
+    assert new_thread is not None and new_thread is not old_thread
+    new_thread.completed.emit([], "")
+    assert "完成" in statuses[-1]
+    new_thread.finished.emit()
+    panel.close()
+    app.processEvents()

@@ -296,6 +296,9 @@ class ScreenInspectorPanel(QGroupBox):
         self._last_region = ""
         self._region_bounds = None
         self._png_payload = None
+        self._screenshot_revision = 0
+        self._color_search_revision = 0
+        self._image_search_revision = 0
         self._color_thread = None
         self._template_payload: bytes | None = None
         self._template_path = ""
@@ -517,9 +520,12 @@ class ScreenInspectorPanel(QGroupBox):
             self.status_changed.emit("截图失败：设备返回的 PNG 无法解码。")
             return
         self._png_payload = payload
+        self._screenshot_revision += 1
         self._selected_pixel = None
-        self.find_color_button.setEnabled(True)
-        self.find_image_button.setEnabled(self._template_payload is not None)
+        self.find_color_button.setEnabled(self._color_thread is None)
+        self.find_image_button.setEnabled(
+            self._template_payload is not None and self._image_thread is None
+        )
         self.image_view.set_image(image)
         self.image_size_label.setText(f"{image.width()} × {image.height()}")
         self.region_value.setText("未框选")
@@ -618,7 +624,7 @@ class ScreenInspectorPanel(QGroupBox):
         if not self._png_payload:
             self.status_changed.emit("请先获取手机截图，再执行找色。")
             return
-        if self._color_thread is not None and self._color_thread.isRunning():
+        if self._color_thread is not None:
             self.status_changed.emit("正在执行找色，请稍候。")
             return
         try:
@@ -638,6 +644,7 @@ class ScreenInspectorPanel(QGroupBox):
             self,
         )
         self._color_thread = thread
+        self._color_search_revision = self._screenshot_revision
         thread.completed.connect(self._apply_color_results)
         thread.finished.connect(self._color_search_finished)
         thread.start()
@@ -647,6 +654,8 @@ class ScreenInspectorPanel(QGroupBox):
         self.find_color_button.setEnabled(self._png_payload is not None)
 
     def _apply_color_results(self, matches: list[ColorMatch], error: str) -> None:
+        if self._color_search_revision != self._screenshot_revision:
+            return
         if error:
             self.status_changed.emit(f"找色失败：{error}")
             return
@@ -683,7 +692,9 @@ class ScreenInspectorPanel(QGroupBox):
         self._template_payload = payload
         self._template_path = path
         self.template_path_label.setText(path)
-        self.find_image_button.setEnabled(self._png_payload is not None)
+        self.find_image_button.setEnabled(
+            self._png_payload is not None and self._image_thread is None
+        )
         self.status_changed.emit("模板图片已载入，可以执行找图。")
 
     def _save_region_as_template(self) -> None:
@@ -713,7 +724,9 @@ class ScreenInspectorPanel(QGroupBox):
             return
         self._template_path = path
         self.template_path_label.setText(path)
-        self.find_image_button.setEnabled(self._png_payload is not None)
+        self.find_image_button.setEnabled(
+            self._png_payload is not None and self._image_thread is None
+        )
         self.status_changed.emit("已将框选区域保存为找图模板。")
 
     def _start_image_search(self) -> None:
@@ -723,7 +736,7 @@ class ScreenInspectorPanel(QGroupBox):
         if not self._template_payload:
             self.status_changed.emit("请先选择模板图片或将框选区域保存为模板。")
             return
-        if self._image_thread is not None and self._image_thread.isRunning():
+        if self._image_thread is not None:
             self.status_changed.emit("正在执行找图，请稍候。")
             return
         self.find_image_button.setEnabled(False)
@@ -742,6 +755,7 @@ class ScreenInspectorPanel(QGroupBox):
             self,
         )
         self._image_thread = thread
+        self._image_search_revision = self._screenshot_revision
         thread.completed.connect(self._apply_image_results)
         thread.finished.connect(self._image_search_finished)
         thread.start()
@@ -753,6 +767,8 @@ class ScreenInspectorPanel(QGroupBox):
         )
 
     def _apply_image_results(self, matches: list[ImageMatch], error: str) -> None:
+        if self._image_search_revision != self._screenshot_revision:
+            return
         if error:
             self.status_changed.emit(f"找图失败：{error}")
             return
