@@ -29,3 +29,52 @@ def test_empty_title_can_be_initialized_but_cannot_start(
         host.start()
     container.close()
     app.quit()
+
+
+def test_resize_uses_native_client_rect_pixels_not_qt_logical_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    class FakeFunction:
+        def __init__(self, callback):
+            self.callback = callback
+
+        def __call__(self, *args):
+            return self.callback(*args)
+
+    class FakeUser32:
+        def __init__(self):
+            self.position = None
+            self.GetClientRect = FakeFunction(self.get_client_rect)
+            self.SetWindowPos = FakeFunction(self.set_window_pos)
+
+        @staticmethod
+        def get_client_rect(hwnd, rect_pointer):
+            rect = ctypes.cast(
+                rect_pointer, ctypes.POINTER(wintypes.RECT)
+            ).contents
+            rect.left = 0
+            rect.top = 0
+            rect.right = 1600
+            rect.bottom = 1200
+            return 1
+
+        def set_window_pos(self, hwnd, after, x, y, width, height, flags):
+            self.position = (x, y, width, height)
+            return 1
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    fake = FakeUser32()
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: fake, raising=False)
+    app = QApplication.instance() or QApplication([])
+    container = QWidget()
+    container.resize(800, 600)  # Qt logical pixels at 200% DPI.
+    host = Win32WindowHost(container, "Mobibot")
+    host._hwnd = 123
+    host._resize_child()
+    assert fake.position == (0, 0, 1600, 1200)
+    host._hwnd = None
+    container.close()
+    app.quit()
