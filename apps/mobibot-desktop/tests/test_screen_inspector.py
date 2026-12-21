@@ -53,3 +53,33 @@ def test_parse_target_rgb_rejects_invalid_values() -> None:
     for value in ("", "#GG0000", "#12", "256,0,0", "1,2", "1,a,3"):
         with pytest.raises(ValueError):
             ScreenInspectorPanel.parse_target_rgb(value)
+
+
+
+def test_build_python_snippet_for_picked_coordinate() -> None:
+    snippet = ScreenInspectorPanel.build_python_snippet(pixel=(123, 456))
+    assert "phone.tap(123, 456)" in snippet
+    compile(snippet, "<grab-coordinate>", "exec")
+
+
+def test_build_python_snippet_for_selected_region() -> None:
+    snippet = ScreenInspectorPanel.build_python_snippet(region=(10, 20, 300, 400))
+    assert "region = (10, 20, 300, 400)" in snippet
+    compile(snippet, "<grab-region>", "exec")
+
+
+def test_build_python_snippet_for_image_template_uses_safe_path_literal() -> None:
+    path = r"C:\Mobibot 项目\模板图片.png"
+    snippet = ScreenInspectorPanel.build_python_snippet(
+        region=(1, 2, 30, 40),
+        image_template_path=path,
+        image_threshold=0.87,
+    )
+    assert repr(path) in snippet
+    assert "threshold=0.87" in snippet
+    assert "region=(1, 2, 30, 40)" in snippet
+    compile(snippet, "<grab-image>", "exec")
+
+
+def test_build_python_snippet_without_selection_is_empty() -> None:
+    assert ScreenInspectorPanel.build_python_snippet() == ""
