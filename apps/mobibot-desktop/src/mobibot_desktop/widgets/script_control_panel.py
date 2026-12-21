@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QInputDialog,
     QListWidget,
     QPushButton,
     QVBoxLayout,
@@ -123,6 +125,26 @@ class ScriptControlPanel(QGroupBox):
         run_row.addWidget(self.stop_run_button)
         layout.addLayout(run_row)
 
+        edit_row = QHBoxLayout()
+        self.add_step_button = QPushButton("新增步骤")
+        self.add_flow_button = QPushButton("新增流程块")
+        self.edit_step_button = QPushButton("编辑步骤")
+        self.delete_step_button = QPushButton("删除步骤")
+        self.move_step_up_button = QPushButton("上移")
+        self.move_step_down_button = QPushButton("下移")
+        self.add_step_button.clicked.connect(self.add_step)
+        self.add_flow_button.clicked.connect(self.add_flow_block)
+        self.edit_step_button.clicked.connect(self.edit_step)
+        self.delete_step_button.clicked.connect(self.delete_step)
+        self.move_step_up_button.clicked.connect(lambda: self.move_step(-1))
+        self.move_step_down_button.clicked.connect(lambda: self.move_step(1))
+        for button in (
+            self.add_step_button, self.add_flow_button, self.edit_step_button,
+            self.delete_step_button, self.move_step_up_button, self.move_step_down_button,
+        ):
+            edit_row.addWidget(button)
+        layout.addLayout(edit_row)
+
         self.step_list = QListWidget()
         layout.addWidget(self.step_list, 1)
         self._update_controls()
@@ -185,10 +207,163 @@ class ScriptControlPanel(QGroupBox):
         self._update_controls()
 
     def _append_step(self, index: int, step: ScriptStep) -> None:
-        self.step_list.addItem(
-            f"{index + 1}. {step.action}    {step.params}"
-        )
+        self.step_list.addItem(f"{index + 1}. {step.action}    {step.params}")
         self.step_list.scrollToBottom()
+
+    def _refresh_step_list(self, selected: int | None = None) -> None:
+        self.step_list.clear()
+        for index, step in enumerate(self._steps):
+            self._append_step(index, step)
+        if selected is not None and 0 <= selected < len(self._steps):
+            self.step_list.setCurrentRow(selected)
+        self._update_controls()
+
+    def _commit_step_changes(self, steps: list[ScriptStep], selected: int | None) -> bool:
+        name = self.script_name_input.text().strip() or "未命名脚本"
+        try:
+            script = AutomationScript(name=name, steps=steps)
+        except ValueError as exc:
+            self.status_changed.emit(f"步骤修改未保存：{exc}")
+            return False
+        self._steps = list(steps)
+        self._script = script
+        self._recorder = None
+        self._refresh_step_list(selected)
+        self.status_changed.emit(f"脚本已更新，共 {len(self._steps)} 个步骤。")
+        return True
+
+    def _selected_step_index(self) -> int | None:
+        index = self.step_list.currentRow()
+        return index if 0 <= index < len(self._steps) else None
+
+    def add_step(self) -> None:
+        if self.is_recording or (self._run_thread is not None and self._run_thread.isRunning()):
+            self.status_changed.emit("录制或运行期间不能编辑步骤。")
+            return
+        actions = [
+            "tap", "long_press", "swipe", "text", "press", "wait",
+            "tap_image", "wait_image", "tap_color", "wait_color", "set_variable",
+        ]
+        action, accepted = QInputDialog.getItem(
+            self, "新增脚本步骤", "选择动作类型：", actions, 0, False
+        )
+        if not accepted:
+            return
+        examples = {
+            "tap": {"x": 100, "y": 200},
+            "long_press": {"x": 100, "y": 200, "duration": 1.0},
+            "swipe": {"x1": 100, "y1": 200, "x2": 300, "y2": 600, "duration": 0.3},
+            "text": {"value": "请输入文本"},
+            "press": {"keycode": "KEYCODE_BACK"},
+            "wait": {"seconds": 1.0},
+            "tap_image": {"template": "images/button.png", "threshold": 0.9},
+            "wait_image": {"template": "images/button.png", "threshold": 0.9, "timeout": 10},
+            "tap_color": {"rgb": [255, 0, 0], "tolerance": 10},
+            "wait_color": {"rgb": [255, 0, 0], "tolerance": 10, "timeout": 10},
+            "set_variable": {"name": "username", "value": "小明"},
+        }
+        raw, accepted = QInputDialog.getMultiLineText(
+            self, "编辑步骤参数", "JSON 参数：",
+            json.dumps(examples[action], ensure_ascii=False, indent=2),
+        )
+        if not accepted:
+            return
+        try:
+            params = json.loads(raw)
+            step = ScriptStep(action, params)
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            self.status_changed.emit(f"步骤参数无效：{exc}")
+            return
+        index = self._selected_step_index()
+        insert_at = len(self._steps) if index is None else index + 1
+        steps = list(self._steps)
+        steps.insert(insert_at, step)
+        self._commit_step_changes(steps, insert_at)
+
+    def add_flow_block(self) -> None:
+        if self.is_recording or (self._run_thread is not None and self._run_thread.isRunning()):
+            self.status_changed.emit("录制或运行期间不能编辑流程块。")
+            return
+        choices = ["重复执行块", "条件分支块"]
+        choice, accepted = QInputDialog.getItem(
+            self, "新增流程块", "选择流程结构：", choices, 0, False
+        )
+        if not accepted:
+            return
+        if choice == "重复执行块":
+            count, accepted = QInputDialog.getInt(
+                self, "重复执行块", "循环次数：", 3, 0, 10000
+            )
+            if not accepted:
+                return
+            block = [
+                ScriptStep("repeat", {"count": count}),
+                ScriptStep("end_repeat", {}),
+            ]
+        else:
+            block = [
+                ScriptStep("if", {"left": 1, "operator": "eq", "right": 1}),
+                ScriptStep("else", {}),
+                ScriptStep("end_if", {}),
+            ]
+        index = self._selected_step_index()
+        insert_at = len(self._steps) if index is None else index + 1
+        steps = list(self._steps)
+        steps[insert_at:insert_at] = block
+        if self._commit_step_changes(steps, insert_at):
+            self.status_changed.emit("流程块已添加；选择 if 或 repeat 步骤可编辑条件或次数。")
+
+    def edit_step(self) -> None:
+        index = self._selected_step_index()
+        if index is None:
+            self.status_changed.emit("请先选择一个步骤。")
+            return
+        if self.is_recording or (self._run_thread is not None and self._run_thread.isRunning()):
+            self.status_changed.emit("录制或运行期间不能编辑步骤。")
+            return
+        step = self._steps[index]
+        raw, accepted = QInputDialog.getMultiLineText(
+            self, f"编辑第 {index + 1} 步", "JSON 参数：",
+            json.dumps(step.params, ensure_ascii=False, indent=2),
+        )
+        if not accepted:
+            return
+        try:
+            params = json.loads(raw)
+            updated = ScriptStep(step.action, params)
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            self.status_changed.emit(f"步骤参数无效：{exc}")
+            return
+        steps = list(self._steps)
+        steps[index] = updated
+        self._commit_step_changes(steps, index)
+
+    def delete_step(self) -> None:
+        index = self._selected_step_index()
+        if index is None:
+            self.status_changed.emit("请先选择一个步骤。")
+            return
+        if self.is_recording or (self._run_thread is not None and self._run_thread.isRunning()):
+            self.status_changed.emit("录制或运行期间不能删除步骤。")
+            return
+        steps = list(self._steps)
+        del steps[index]
+        self._commit_step_changes(steps, min(index, len(steps) - 1))
+
+    def move_step(self, offset: int) -> None:
+        index = self._selected_step_index()
+        if index is None:
+            self.status_changed.emit("请先选择一个步骤。")
+            return
+        target = index + offset
+        if not 0 <= target < len(self._steps):
+            return
+        if self.is_recording or (self._run_thread is not None and self._run_thread.isRunning()):
+            self.status_changed.emit("录制或运行期间不能调整步骤顺序。")
+            return
+        steps = list(self._steps)
+        steps[index], steps[target] = steps[target], steps[index]
+        self._commit_step_changes(steps, target)
 
     def save_script(self) -> None:
         if self.is_recording:
@@ -291,6 +466,16 @@ class ScriptControlPanel(QGroupBox):
         ready = self._device is not None and self._device.is_ready
         running = self._run_thread is not None and self._run_thread.isRunning()
         recording = self.is_recording
+        editable = not running and not recording
+        has_selection = self._selected_step_index() is not None
+        self.add_step_button.setEnabled(editable)
+        self.add_flow_button.setEnabled(editable)
+        self.edit_step_button.setEnabled(editable and has_selection)
+        self.delete_step_button.setEnabled(editable and has_selection)
+        self.move_step_up_button.setEnabled(editable and has_selection and self.step_list.currentRow() > 0)
+        self.move_step_down_button.setEnabled(
+            editable and has_selection and self.step_list.currentRow() < len(self._steps) - 1
+        )
         self.record_button.setEnabled(ready and not running and not recording)
         self.stop_record_button.setEnabled(recording)
         self.save_button.setEnabled(self._script is not None and not recording)
