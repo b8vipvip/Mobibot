@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 import time
+from collections.abc import Callable
 
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
