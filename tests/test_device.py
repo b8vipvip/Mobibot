@@ -46,7 +46,7 @@ def test_phone_rejects_negative_coordinates():
 
 def test_screen_size_uses_override_dimensions():
     adb = ready_adb()
-    adb.shell.return_value = "Physical size: 1080x2400\\nOverride size: 720x1600"
+    adb.shell.return_value = "Physical size: 1080x2400\nOverride size: 720x1600"
     phone = Phone(adb, "phone-1")
 
     size = phone.screen_size()
