@@ -1,5 +1,7 @@
 """设备数据模型。"""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from enum import Enum
 
@@ -9,19 +11,6 @@ class DeviceState(str, Enum):
     OFFLINE = "offline"
     UNAUTHORIZED = "unauthorized"
     UNKNOWN = "unknown"
-
-
-@dataclass(frozen=True, slots=True)
-class DeviceInfo:
-    serial: str
-    state: DeviceState
-    model: str | None = None
-    product: str | None = None
-    device: str | None = None
-
-    @property
-    def is_ready(self) -> bool:
-        return self.state is DeviceState.DEVICE
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,3 +31,19 @@ class ScreenSize:
     @property
     def is_portrait(self) -> bool:
         return self.height > self.width
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceInfo:
+    serial: str
+    state: DeviceState
+    model: str | None = None
+    product: str | None = None
+    device: str | None = None
+    android_version: str | None = None
+    android_api_level: int | None = None
+    screen_size: ScreenSize | None = None
+
+    @property
+    def is_ready(self) -> bool:
+        return self.state is DeviceState.DEVICE
