@@ -43,7 +43,8 @@ class TouchControlPanel(QGroupBox):
     """显式坐标触控与 Android 导航按键；所有 ADB 操作在后台线程执行。"""
 
     status_changed = Signal(str)
-    action_recorded = Signal(str, object, str, int, int, int)
+    # monotonic_ns 是 Python 整数；Qt 的 int 参数只有 32 位。
+    action_recorded = Signal(str, object, str, int, int, object)
     action_pending_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
