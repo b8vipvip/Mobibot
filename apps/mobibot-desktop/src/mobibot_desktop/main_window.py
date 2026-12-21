@@ -13,14 +13,17 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from .scrcpy import ScrcpyConfig, ScrcpyController, ScrcpyError
 from .scrcpy.win32_window import Win32WindowHost
-from .widgets.device_panel import DevicePanel
 from mobibot import DeviceInfo
+
+from .widgets.device_panel import DevicePanel
+from .widgets.screen_inspector import ScreenInspectorPanel
 from .widgets.screen_touch_overlay import ScreenTouchOverlay
 from .widgets.touch_controls import TouchControlPanel
 
@@ -71,6 +74,10 @@ class MainWindow(QMainWindow):
         )
         self.screen_placeholder.setLayout(QVBoxLayout())
         self.touch_controls = TouchControlPanel()
+        self.screen_inspector = ScreenInspectorPanel()
+        self.tool_tabs = QTabWidget()
+        self.tool_tabs.addTab(self.touch_controls, "手机操作")
+        self.tool_tabs.addTab(self.screen_inspector, "抓抓工具")
         self.touch_overlay = ScreenTouchOverlay(
             self.screen_placeholder,
             self.touch_controls.tap_at,
@@ -90,7 +97,8 @@ class MainWindow(QMainWindow):
         workspace_layout.addWidget(self.screen_placeholder, 1)
         self.device_panel.selected_device_changed.connect(self._on_device_selected)
         self.touch_controls.status_changed.connect(self.statusBar().showMessage)
-        workspace_layout.addWidget(self.touch_controls)
+        self.screen_inspector.status_changed.connect(self.statusBar().showMessage)
+        workspace_layout.addWidget(self.tool_tabs)
         splitter.addWidget(workspace)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
@@ -144,6 +152,7 @@ class MainWindow(QMainWindow):
 
     def _on_device_selected(self, device: DeviceInfo | None) -> None:
         self.touch_controls.set_device(device)
+        self.screen_inspector.set_device(device)
         self.touch_overlay.set_device_size(device.screen_size if device else None)
 
     def _on_scrcpy_failed(self, message: str) -> None:
