@@ -568,3 +568,22 @@ def test_recorded_code_preview_reflects_deleted_steps_and_merged_waits(monkeypat
     assert "\\n" not in emitted[0]
     panel.close()
     app.quit()
+
+
+
+def test_clear_recording_clears_script_after_step_edits() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    assert panel._commit_step_changes(
+        [ScriptStep("tap", {"x": 10, "y": 20})], 0
+    )
+    assert panel.current_script is not None
+    assert panel.clear_record_button.isEnabled()
+
+    panel.clear_recording()
+
+    assert panel.current_script is None
+    assert panel.step_list.count() == 0
+    assert not panel.clear_record_button.isEnabled()
+    panel.close()
+    app.quit()
