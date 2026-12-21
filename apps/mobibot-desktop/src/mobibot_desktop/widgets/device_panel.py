@@ -151,6 +151,9 @@ class DevicePanel(QWidget):
         self.status_changed.emit(f"已发现 {len(devices)} 台设备")
         if devices:
             self.device_table.selectRow(0)
+            # 每轮扫描都显式发布最新设备详情；屏幕旋转/分辨率变化不能依赖
+            # Qt 的 selectionChanged（同一行仍被选中时不会再次触发）。
+            self._show_selected_device()
         else:
             self._clear_details()
 
