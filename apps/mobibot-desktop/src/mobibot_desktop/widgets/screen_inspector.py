@@ -285,6 +285,7 @@ class ScreenInspectorPanel(QGroupBox):
     """从已连接设备获取截图，拾取像素坐标与颜色并框选区域。"""
 
     status_changed = Signal(str)
+    code_generated = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("抓抓工具", parent)
@@ -345,7 +346,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.copy_region_button.clicked.connect(self._copy_region)
         self.copy_region_button.setEnabled(False)
         side.addWidget(self.copy_region_button)
-        self.copy_python_button = QPushButton("复制 Python 代码")
+        self.copy_python_button = QPushButton("生成并插入 Python 代码")
         self.copy_python_button.clicked.connect(self._copy_python_snippet)
         self.copy_python_button.setEnabled(False)
         side.addWidget(self.copy_python_button)
@@ -590,7 +591,8 @@ class ScreenInspectorPanel(QGroupBox):
         from PySide6.QtWidgets import QApplication
 
         QApplication.clipboard().setText(snippet)
-        self.status_changed.emit("已复制 Python 代码片段，可粘贴到脚本中。")
+        self.code_generated.emit(snippet)
+        self.status_changed.emit("已将 Python 代码插入编辑器，并复制到剪贴板。")
 
     def _copy_selection(self) -> None:
         if not self._last_selection:
