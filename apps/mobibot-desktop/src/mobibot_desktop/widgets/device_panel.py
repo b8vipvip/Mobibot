@@ -114,19 +114,20 @@ class DevicePanel(QWidget):
         return device if device.is_ready else None
 
     def refresh_devices(self) -> None:
-        if self._scan_thread is not None and self._scan_thread.isRunning():
+        # 扫描线程退出后，旧结果/结束信号仍可能在界面队列中。
+        if self._scan_thread is not None:
             return
-        self.refresh_button.setEnabled(False)
-        self.status_changed.emit("正在扫描 Android 设备……")
         thread = DeviceScanThread(self)
         self._scan_thread = thread
         thread.completed.connect(self._apply_scan_result)
         thread.finished.connect(self._scan_finished)
+        self.refresh_button.setEnabled(False)
+        self.status_changed.emit("正在扫描 Android 设备……")
         thread.start()
 
     def _scan_finished(self) -> None:
-        self.refresh_button.setEnabled(True)
         self._scan_thread = None
+        self.refresh_button.setEnabled(True)
 
     def _apply_scan_result(self, payload: object, error: str) -> None:
         if error:
