@@ -151,10 +151,11 @@ def test_get_device_info_does_not_shell_into_unauthorized_device(run):
 @patch.object(AdbClient, "_run")
 def test_get_device_info_returns_none_for_unavailable_optional_properties(run):
     run.side_effect = [
-        "List of devices attached\nserial-1 device model:Pixel_8\n",
-        "\n",
-        "not-a-number\n",
-        "Physical size: unavailable\n",
+        "List of devices attached\\nserial-1 device model:Pixel_8\\n",
+        "\\n",
+        "not-a-number\\n",
+        "display service output without a viewport",
+        "Physical size: unavailable\\n",
     ]
 
     info = client().get_device_info("serial-1")
