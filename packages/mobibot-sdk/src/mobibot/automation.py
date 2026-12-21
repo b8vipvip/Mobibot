@@ -1,0 +1,173 @@
+"""将视觉定位结果安全映射为手机触控动作。"""
+
+from __future__ import annotations
+
+import math
+import struct
+import time
+
+from .device import Phone
+from .models import ScreenSize
+from .vision import ColorMatch, ImageMatch, find_color, find_image
+
+
+class AutomationSession:
+    """基于 Phone 的视觉自动化会话。
+
+    找图/找色返回的坐标属于截图原始像素。执行 tap 前会校验截图尺寸
+    与 Android 逻辑屏幕尺寸一致，避免分辨率/旋转变化时误触。
+    """
+
+    def __init__(self, phone: Phone) -> None:
+        self.phone = phone
+
+    def find_image(
+        self,
+        template: bytes,
+        *,
+        threshold: float = 0.90,
+        region: tuple[int, int, int, int] | None = None,
+        max_results: int = 20,
+    ) -> list[ImageMatch]:
+        return find_image(
+            self.phone.screenshot(),
+            template,
+            threshold=threshold,
+            region=region,
+            max_results=max_results,
+        )
+
+    def find_color(
+        self,
+        target_rgb: tuple[int, int, int],
+        *,
+        tolerance: int = 0,
+        region: tuple[int, int, int, int] | None = None,
+        max_results: int = 100,
+    ) -> list[ColorMatch]:
+        return find_color(
+            self.phone.screenshot(),
+            target_rgb,
+            tolerance=tolerance,
+            region=region,
+            max_results=max_results,
+        )
+
+    def wait_for_image(
+        self,
+        template: bytes,
+        *,
+        timeout: float = 10.0,
+        interval: float = 0.5,
+        threshold: float = 0.90,
+        region: tuple[int, int, int, int] | None = None,
+    ) -> ImageMatch | None:
+        """轮询截图直到模板出现或超时；超时返回 None。"""
+        self._validate_polling(timeout, interval)
+        deadline = time.monotonic() + timeout
+        while True:
+            matches = self.find_image(
+                template, threshold=threshold, region=region, max_results=1
+            )
+            if matches:
+                return matches[0]
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            time.sleep(min(interval, remaining))
+
+    def wait_for_color(
+        self,
+        target_rgb: tuple[int, int, int],
+        *,
+        timeout: float = 10.0,
+        interval: float = 0.5,
+        tolerance: int = 0,
+        region: tuple[int, int, int, int] | None = None,
+    ) -> ColorMatch | None:
+        """轮询截图直到目标颜色出现或超时；超时返回 None。"""
+        self._validate_polling(timeout, interval)
+        deadline = time.monotonic() + timeout
+        while True:
+            matches = self.find_color(
+                target_rgb,
+                tolerance=tolerance,
+                region=region,
+                max_results=1,
+            )
+            if matches:
+                return matches[0]
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            time.sleep(min(interval, remaining))
+
+    def tap_image(
+        self,
+        template: bytes,
+        *,
+        threshold: float = 0.90,
+        region: tuple[int, int, int, int] | None = None,
+    ) -> ImageMatch | None:
+        """找到模板后点击匹配框中心；未找到返回 None。"""
+        payload = self.phone.screenshot()
+        matches = find_image(
+            payload, template, threshold=threshold, region=region, max_results=1
+        )
+        if not matches:
+            return None
+        match = matches[0]
+        self._tap_screenshot_point(
+            match.x + match.width // 2,
+            match.y + match.height // 2,
+            payload,
+        )
+        return match
+
+    def tap_color(
+        self,
+        target_rgb: tuple[int, int, int],
+        *,
+        tolerance: int = 0,
+        region: tuple[int, int, int, int] | None = None,
+    ) -> ColorMatch | None:
+        """找到第一个匹配像素后点击；未找到返回 None。"""
+        payload = self.phone.screenshot()
+        matches = find_color(
+            payload,
+            target_rgb,
+            tolerance=tolerance,
+            region=region,
+            max_results=1,
+        )
+        if not matches:
+            return None
+        match = matches[0]
+        self._tap_screenshot_point(match.x, match.y, payload)
+        return match
+
+    def _tap_screenshot_point(self, x: int, y: int, payload: bytes) -> None:
+        if len(payload) < 24 or payload[12:16] != b"IHDR":
+            raise ValueError("截图缺少有效 PNG 图像尺寸信息")
+        width, height = struct.unpack(">II", payload[16:24])
+        screen_size: ScreenSize = self.phone.screen_size()
+        if (width, height) != (screen_size.width, screen_size.height):
+            raise ValueError(
+                "截图尺寸与设备逻辑屏幕尺寸不一致，已阻止点击："
+                f"截图 {width}×{height}，设备 {screen_size.width}×{screen_size.height}"
+            )
+        if not (0 <= x < width and 0 <= y < height):
+            raise ValueError("视觉匹配坐标超出设备屏幕范围，已阻止点击")
+        self.phone.tap(x, y)
+
+    @staticmethod
+    def _validate_polling(timeout: float, interval: float) -> None:
+        for value, label in ((timeout, "超时时间"), (interval, "轮询间隔")):
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+            ):
+                raise TypeError(f"{label}必须是有限数字")
+            if value <= 0:
+                raise ValueError(f"{label}必须大于 0")

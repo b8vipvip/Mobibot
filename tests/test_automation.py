@@ -1,0 +1,84 @@
+"""视觉自动化动作的坐标安全校验测试。"""
+
+from io import BytesIO
+
+import pytest
+from PIL import Image, ImageDraw
+
+from mobibot.automation import AutomationSession
+from mobibot.models import ScreenSize
+
+
+class FakePhone:
+    def __init__(self, payload: bytes, size: ScreenSize | None = None) -> None:
+        self.payload = payload
+        self.size = size or ScreenSize(40, 30)
+        self.taps: list[tuple[int, int]] = []
+
+    def screenshot(self) -> bytes:
+        return self.payload
+
+    def screen_size(self) -> ScreenSize:
+        return self.size
+
+    def tap(self, x: int, y: int) -> None:
+        self.taps.append((x, y))
+
+
+def _png(image: Image.Image) -> bytes:
+    stream = BytesIO()
+    image.save(stream, format="PNG")
+    return stream.getvalue()
+
+
+def _sample() -> tuple[bytes, bytes]:
+    source = Image.new("RGB", (40, 30), (20, 20, 20))
+    template = Image.new("RGB", (6, 6), (0, 0, 0))
+    draw = ImageDraw.Draw(template)
+    draw.rectangle((0, 0, 2, 5), fill=(255, 0, 0))
+    draw.rectangle((3, 0, 5, 2), fill=(0, 255, 0))
+    source.paste(template, (12, 9))
+    source.putpixel((3, 4), (255, 0, 0))
+    return _png(source), _png(template)
+
+
+def test_tap_image_clicks_match_center_after_size_validation() -> None:
+    screenshot, template = _sample()
+    phone = FakePhone(screenshot)
+    match = AutomationSession(phone).tap_image(template, threshold=0.99)
+    assert match is not None
+    assert phone.taps == [(15, 12)]
+
+
+def test_tap_color_clicks_first_matching_pixel() -> None:
+    screenshot, _ = _sample()
+    phone = FakePhone(screenshot)
+    match = AutomationSession(phone).tap_color((255, 0, 0))
+    assert match is not None
+    assert phone.taps == [(3, 4)]
+
+
+def test_visual_tap_is_blocked_when_screenshot_and_screen_size_differ() -> None:
+    screenshot, template = _sample()
+    phone = FakePhone(screenshot, ScreenSize(1080, 1920))
+    with pytest.raises(ValueError, match="尺寸与设备逻辑屏幕尺寸不一致"):
+        AutomationSession(phone).tap_image(template, threshold=0.99)
+    assert phone.taps == []
+
+
+def test_visual_tap_does_nothing_when_target_is_not_found() -> None:
+    screenshot, _ = _sample()
+    phone = FakePhone(screenshot)
+    assert AutomationSession(phone).tap_color((1, 2, 3)) is None
+    assert phone.taps == []
+
+
+@pytest.mark.parametrize(
+    "timeout, interval",
+    [(0, 0.1), (1, 0), (-1, 0.1), (1, float("inf"))],
+)
+def test_wait_methods_reject_invalid_polling_options(timeout, interval) -> None:
+    screenshot, template = _sample()
+    session = AutomationSession(FakePhone(screenshot))
+    with pytest.raises((TypeError, ValueError)):
+        session.wait_for_image(template, timeout=timeout, interval=interval)
