@@ -3,10 +3,9 @@
 from io import BytesIO
 
 import pytest
-from PIL import Image, ImageDraw
-
 from mobibot.automation import AutomationSession
 from mobibot.models import ScreenSize
+from PIL import Image, ImageDraw
 
 
 class FakePhone:
