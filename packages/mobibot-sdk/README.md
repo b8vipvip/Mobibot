@@ -6,7 +6,9 @@ Mobibot Python SDK 是按键精灵手机助手复刻项目的核心自动化接�
 - ADB 设备发现与连接状态读取
 - 单设备会话
 - 点击、滑动、按键和文本输入
-- 截图字节流获取
+- PNG 截图字节流获取
+- 读取 Android 当前逻辑屏幕尺寸（优先采用系统覆盖尺寸）
+- 屏幕方向判断
 - 显式超时、设备序列号和结构化异常
 
 ## 安装开发版
@@ -28,12 +30,21 @@ if not phones:
     raise RuntimeError("没有发现已授权的 Android 手机")
 
 phone = Phone(adb, serial=phones[0].serial)
-phone.tap(540, 960)
-phone.swipe(540, 1500, 540, 500, duration=0.4)
-phone.press("KEYCODE_BACK")
+size = phone.screen_size()
+print(f"屏幕尺寸：{size.width} × {size.height}")
+
+phone.tap(size.width // 2, size.height // 2)
+phone.swipe(
+    size.width // 2, size.height * 3 // 4,
+    size.width // 2, size.height // 4,
+    duration=0.4,
+)
+
 image_bytes = phone.screenshot()
 with open("手机截图.png", "wb") as image_file:
     image_file.write(image_bytes)
 ```
 
-更多接口约束见仓库中文文档。此阶段不包含抓抓 UI、录制器或 Android 本地运行端。
+屏幕尺寸来自设备 `wm size`，表示当前逻辑显示区域，不保证等同于物理面板分辨率；系统存在 Override size 时优先采用覆盖尺寸。截图仍以原始 PNG 字节返回，后续由桌面抓抓模块负责图像解码、缩放和坐标映射。
+
+此阶段不包含抓抓 UI、录制器或 Android 本地运行端。

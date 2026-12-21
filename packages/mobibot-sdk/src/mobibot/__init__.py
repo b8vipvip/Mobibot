@@ -2,17 +2,25 @@
 
 from .adb import AdbClient
 from .device import Phone
-from .errors import AdbCommandError, AdbNotFoundError, DeviceNotFoundError, MobibotError
-from .models import DeviceInfo, DeviceState
+from .errors import (
+    AdbCommandError,
+    AdbNotFoundError,
+    DeviceInfoError,
+    DeviceNotFoundError,
+    MobibotError,
+)
+from .models import DeviceInfo, DeviceState, ScreenSize
 
 __all__ = [
     "AdbClient",
     "Phone",
     "DeviceInfo",
     "DeviceState",
+    "ScreenSize",
     "MobibotError",
     "AdbNotFoundError",
     "AdbCommandError",
+    "DeviceInfoError",
     "DeviceNotFoundError",
 ]
 
