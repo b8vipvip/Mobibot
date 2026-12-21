@@ -108,7 +108,7 @@ class Phone:
             raise ValueError("Android 应用包名格式不正确")
 
     @staticmethod
-    def _validate_point(x: int, y: int) -> None
+    def _validate_point(x: int, y: int) -> None:
         if (
             not isinstance(x, int)
             or isinstance(x, bool)
