@@ -1,5 +1,7 @@
 """抓抓工具的截图坐标与区域映射测试。"""
 
+import pytest
+
 from mobibot_desktop.widgets.screen_inspector import ScreenImageView, ScreenInspectorPanel
 from PySide6.QtCore import QPointF, QRectF
 
@@ -99,5 +101,60 @@ def test_copy_python_snippet_emits_code_for_editor_insertion() -> None:
     assert len(emitted) == 1
     assert "phone.tap(123, 456)" in emitted[0]
     assert "phone.tap(123, 456)" in app.clipboard().text()
+    panel.close()
+    app.processEvents()
+
+
+@pytest.mark.parametrize("selection", ["same", "different", "away-and-back", "offline"])
+def test_capture_result_only_applies_to_original_device_selection(
+    monkeypatch: pytest.MonkeyPatch, selection: str
+) -> None:
+    from PySide6.QtCore import QObject, Signal
+    from PySide6.QtWidgets import QApplication
+
+    from mobibot import DeviceInfo, DeviceState
+    from mobibot_desktop.widgets import screen_inspector
+
+    class FakeScreenshot(QObject):
+        completed = Signal(bytes, str)
+        finished = Signal()
+
+        def __init__(self, serial, parent):
+            super().__init__(parent)
+
+        def start(self):
+            pass
+
+        def isRunning(self):
+            return False  # 工作已结束，但信号仍可能在 GUI 线程队列里。
+
+    monkeypatch.setattr(screen_inspector, "_ScreenshotThread", FakeScreenshot)
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    statuses: list[str] = []
+    panel.status_changed.connect(statuses.append)
+    phone_a = DeviceInfo(serial="A", state=DeviceState.DEVICE)
+    phone_b = DeviceInfo(serial="B", state=DeviceState.DEVICE)
+    panel.set_device(phone_a)
+    panel.capture()
+    thread = panel._thread
+    assert thread is not None
+
+    if selection == "same":
+        panel.set_device(DeviceInfo(serial="A", state=DeviceState.DEVICE, model="型号更新"))
+    elif selection == "offline":
+        panel.set_device(DeviceInfo(serial="A", state=DeviceState.OFFLINE))
+    else:
+        panel.set_device(phone_b)
+        if selection == "away-and-back":
+            panel.set_device(phone_a)
+
+    thread.completed.emit(b"", "测试截图状态")
+    assert ("截图失败：测试截图状态" in statuses) == (selection == "same")
+    assert not panel.capture_button.isEnabled()
+    panel.capture()
+    assert panel._thread is thread
+    thread.finished.emit()
+    assert panel.capture_button.isEnabled() == (selection != "offline")
     panel.close()
     app.processEvents()
