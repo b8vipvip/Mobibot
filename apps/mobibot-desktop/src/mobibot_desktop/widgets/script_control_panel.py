@@ -132,6 +132,7 @@ class ScriptControlPanel(QGroupBox):
         self._execution_control: ScriptExecutionControl | None = None
         self._last_step_index = -1
         self._breakpoints: set[int] = set()
+        self._conditional_breakpoints: dict[int, tuple[object, str, object]] = {}
 
         layout = QVBoxLayout(self)
         self.device_label = QLabel("请先选择已连接并授权的手机")
@@ -187,6 +188,7 @@ class ScriptControlPanel(QGroupBox):
         self.move_step_down_button = QPushButton("下移")
         self.copy_step_button = QPushButton("复制步骤")
         self.toggle_breakpoint_button = QPushButton("切换断点")
+        self.conditional_breakpoint_button = QPushButton("条件断点")
         self.add_step_button.clicked.connect(self.add_step)
         self.add_flow_button.clicked.connect(self.add_flow_block)
         self.edit_step_button.clicked.connect(self.edit_step)
@@ -195,10 +197,12 @@ class ScriptControlPanel(QGroupBox):
         self.move_step_down_button.clicked.connect(lambda: self.move_step(1))
         self.copy_step_button.clicked.connect(self.copy_step)
         self.toggle_breakpoint_button.clicked.connect(self.toggle_breakpoint)
+        self.conditional_breakpoint_button.clicked.connect(self.toggle_conditional_breakpoint)
         for button in (
             self.add_step_button, self.add_flow_button, self.edit_step_button,
             self.delete_step_button, self.move_step_up_button, self.move_step_down_button,
             self.copy_step_button, self.toggle_breakpoint_button,
+            self.conditional_breakpoint_button,
         ):
             edit_row.addWidget(button)
         layout.addLayout(edit_row)
@@ -252,6 +256,7 @@ class ScriptControlPanel(QGroupBox):
         self._script = None
         self._steps = []
         self._breakpoints.clear()
+        self._conditional_breakpoints.clear()
         self.variable_table.setRowCount(0)
         self.step_list.clear()
         self.status_changed.emit("开始录制：请在投屏画面或手机操作面板中执行操作。")
@@ -282,7 +287,11 @@ class ScriptControlPanel(QGroupBox):
         self._update_controls()
 
     def _append_step(self, index: int, step: ScriptStep) -> None:
-        marker = "● " if index in self._breakpoints else "○ "
+        marker = (
+            "◆ " if index in self._conditional_breakpoints
+            else "● " if index in self._breakpoints
+            else "○ "
+        )
         item = QListWidgetItem(f"{marker}{index + 1}. {step.action}    {step.params}")
         item.setData(Qt.ItemDataRole.UserRole, index)
         self.step_list.addItem(item)
@@ -342,8 +351,9 @@ class ScriptControlPanel(QGroupBox):
         self._steps = list(steps)
         self._script = script
         self._recorder = None
-        had_breakpoints = bool(self._breakpoints)
+        had_breakpoints = bool(self._breakpoints or self._conditional_breakpoints)
         self._breakpoints.clear()
+        self._conditional_breakpoints.clear()
         self._refresh_step_list(selected)
         suffix = "；脚本结构已变化，旧断点已清除" if had_breakpoints else ""
         self.status_changed.emit(f"脚本已更新，共 {len(self._steps)} 个步骤{suffix}。")
@@ -487,14 +497,65 @@ class ScriptControlPanel(QGroupBox):
         if index is None:
             self.status_changed.emit("请先选择一个步骤，再设置断点。")
             return
-        if index in self._breakpoints:
-            self._breakpoints.remove(index)
+        if index in self._breakpoints or index in self._conditional_breakpoints:
+            self._breakpoints.discard(index)
+            self._conditional_breakpoints.pop(index, None)
             message = f"已移除第 {index + 1} 步断点。"
         else:
             self._breakpoints.add(index)
             message = f"已在第 {index + 1} 步设置断点。"
         self._refresh_step_list(index)
         self.status_changed.emit(message)
+
+    def toggle_conditional_breakpoint(self) -> None:
+        index = self._selected_step_index()
+        if index is None:
+            self.status_changed.emit("请先选择一个步骤，再设置条件断点。")
+            return
+        current = self._conditional_breakpoints.get(index)
+        default = (
+            json.dumps(
+                {"left": current[0], "operator": current[1], "right": current[2]},
+                ensure_ascii=False,
+            )
+            if current is not None
+            else json.dumps(
+                {"left": {"$var": "count"}, "operator": "gt", "right": 0},
+                ensure_ascii=False,
+            )
+        )
+        payload, accepted = QInputDialog.getText(
+            self,
+            "设置条件断点",
+            "输入 JSON 条件（left/operator/right），支持 {\"$var\":\"变量名\"}：",
+            text=default,
+        )
+        if not accepted:
+            return
+        try:
+            expression = json.loads(payload)
+            if not isinstance(expression, dict) or set(expression) != {
+                "left", "operator", "right"
+            }:
+                raise ValueError("条件必须且只能包含 left、operator、right")
+            if not isinstance(expression["operator"], str):
+                raise ValueError("operator 必须是字符串")
+            validator = ScriptExecutionControl()
+            validator.add_conditional_breakpoint(
+                index,
+                left=expression["left"],
+                operator=expression["operator"],
+                right=expression["right"],
+            )
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            self.status_changed.emit(f"条件断点设置失败：{exc}")
+            return
+        self._breakpoints.discard(index)
+        self._conditional_breakpoints[index] = (
+            expression["left"], expression["operator"], expression["right"]
+        )
+        self._refresh_step_list(index)
+        self.status_changed.emit(f"已设置第 {index + 1} 步条件断点。")
 
     def _on_breakpoint_hit(self, index: int, action: str) -> None:
         self._last_step_index = index
@@ -580,6 +641,10 @@ class ScriptControlPanel(QGroupBox):
         self._execution_control = ScriptExecutionControl()
         for index in self._breakpoints:
             self._execution_control.add_breakpoint(index)
+        for index, (left, operator, right) in self._conditional_breakpoints.items():
+            self._execution_control.add_conditional_breakpoint(
+                index, left=left, operator=operator, right=right
+            )
         self._last_step_index = -1
         self.variable_table.setRowCount(0)
         thread = _ScriptRunThread(
@@ -657,6 +722,11 @@ class ScriptControlPanel(QGroupBox):
         self.delete_step_button.setEnabled(editable and has_selection)
         self.copy_step_button.setEnabled(editable and has_selection)
         self.toggle_breakpoint_button.setEnabled(editable and has_selection)
+        self.conditional_breakpoint_button.setEnabled(editable and has_selection)
+        if has_selection and self.step_list.currentRow() in self._conditional_breakpoints:
+            self.conditional_breakpoint_button.setText("编辑条件断点")
+        else:
+            self.conditional_breakpoint_button.setText("条件断点")
         if has_selection:
             self.toggle_breakpoint_button.setText(
                 "移除断点" if self.step_list.currentRow() in self._breakpoints else "设置断点"
