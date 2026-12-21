@@ -186,6 +186,8 @@ def test_parse_current_display_size_uses_active_default_logical_frame():
     mViewports=[
       DisplayViewport{type=EXTERNAL, valid=true, isActive=false, displayId=2,
         logicalFrame=Rect(0, 0 - 1920, 1080), deviceWidth=1920, deviceHeight=1080},
+      DisplayViewport{type=INTERNAL, valid=false, isActive=true, displayId=0,
+        logicalFrame=Rect(0, 0 - 1080, 2400)},
       DisplayViewport{type=INTERNAL, valid=true, isActive=true, displayId=0,
         orientation=1, logicalFrame=Rect(0, 0 - 2400, 1080),
         physicalFrame=Rect(0, 0 - 2400, 1080), deviceWidth=2400, deviceHeight=1080}
@@ -225,6 +227,30 @@ def test_parse_current_display_size_ignores_inactive_viewports():
     )
 
     assert parse_current_display_size(output) is None
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        "valid=false, isActive=true, displayId=0",
+        "valid=true, isActive=true, displayId=-1",
+        "valid=true, isActive=true",
+    ],
+)
+def test_get_screen_size_falls_back_for_invalid_or_unknown_default_viewport(fields):
+    with patch.object(AdbClient, "_run") as run:
+        run.side_effect = [
+            f"mViewports=[DisplayViewport{{type=INTERNAL, {fields}, "
+            "logicalFrame=Rect(0, 0 - 2400, 1080)}]",
+            "Physical size: 1080x2400",
+        ]
+        size = client().get_screen_size("serial-1")
+
+    assert (size.width, size.height) == (1080, 2400)
+    assert [call.args[0] for call in run.call_args_list] == [
+        ["shell", "dumpsys", "display"],
+        ["shell", "wm", "size"],
+    ]
 
 
 @patch.object(AdbClient, "_run")
