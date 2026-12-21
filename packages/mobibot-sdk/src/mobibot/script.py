@@ -307,8 +307,8 @@ class ScriptRunner:
                         region=params.get("region"),
                         max_results=1,
                     )
-                    if matches:
-                        return matches[0]
+                    if color_matches:
+                        return color_matches[0]
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise TimeoutError("等待模板图片超时或未找到模板")
@@ -322,17 +322,20 @@ class ScriptRunner:
         if action in {"tap_color", "wait_color"}:
             rgb = tuple(params["rgb"])
             if action == "tap_color":
-                match = self.automation.tap_color(
+                color_match = self.automation.tap_color(
                     rgb,
                     tolerance=params.get("tolerance", 0),
                     region=params.get("region"),
                 )
+                if color_match is None:
+                    raise TimeoutError("未找到目标颜色")
+                return color_match
             else:
                 deadline = time.monotonic() + params.get("timeout", 10)
                 while True:
                     if should_cancel is not None and should_cancel():
                         raise ScriptCancelledError("等待目标颜色期间被取消")
-                    matches = self.automation.find_color(
+                    color_matches = self.automation.find_color(
                         rgb,
                         tolerance=params.get("tolerance", 0),
                         region=params.get("region"),
@@ -346,10 +349,6 @@ class ScriptRunner:
                     self._wait(
                         min(params.get("interval", 0.5), remaining), should_cancel
                     )
-            if match is None:
-                raise TimeoutError("未找到目标颜色")
-            return match
-
         raise ValueError(f"不支持的脚本动作：{action}")
 
     @staticmethod
