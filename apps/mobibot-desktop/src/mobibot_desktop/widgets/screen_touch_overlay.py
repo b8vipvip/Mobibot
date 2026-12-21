@@ -34,6 +34,7 @@ class ScreenTouchOverlay(QWidget):
         self._press_position: QPoint | None = None
         self._last_position: QPoint | None = None
         self.setMouseTracking(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setStyleSheet("background: transparent;")
         parent.installEventFilter(self)
