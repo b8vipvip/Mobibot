@@ -12,12 +12,15 @@ from .models import DeviceInfo, DeviceState
 
 class AdbClient:
     def __init__(self, executable: str = "adb", timeout: float = 15.0) -> None:
-        self.executable = shutil.which(executable) or (
+        resolved = shutil.which(executable) or (
             executable if executable != "adb" else None
         )
-        self.timeout = timeout
-        if self.executable is None:
+        if resolved is None:
             raise AdbNotFoundError("未找到 adb，请安装 Android Platform Tools 并配置 PATH。")
+        self.executable: str = resolved
+        if timeout <= 0:
+            raise ValueError("ADB 命令超时时间必须大于 0 秒")
+        self.timeout = timeout
 
     def _run(
         self,
