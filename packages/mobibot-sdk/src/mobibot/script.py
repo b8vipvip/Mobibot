@@ -94,8 +94,8 @@ def _validate_step(action: str, params: Mapping[str, Any]) -> None:
     elif action == "wait":
         _positive_number(params["seconds"], "seconds", allow_zero=True)
     elif action == "text":
-        if not isinstance(params["value"], str):
-            raise ValueError("text.value 必须是字符串")
+        if not isinstance(params["value"], str) and not _is_variable_ref(params["value"]):
+            raise ValueError("text.value 必须是字符串或变量引用")
     elif action == "press":
         if not isinstance(params["keycode"], str) or not params["keycode"]:
             raise ValueError("press.keycode 必须是非空字符串")
