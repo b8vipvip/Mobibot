@@ -74,6 +74,7 @@ class MainWindow(QMainWindow):
         self.touch_overlay = ScreenTouchOverlay(
             self.screen_placeholder,
             self.touch_controls.tap_at,
+            self.touch_controls.long_press_at,
             self.touch_controls.swipe_between,
             lambda message: self.statusBar().showMessage(message, 5000),
         )
