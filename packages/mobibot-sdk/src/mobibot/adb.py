@@ -133,7 +133,11 @@ class AdbClient:
         api_output = self.shell(serial, "getprop", "ro.build.version.sdk").strip()
         android_api_level = int(api_output) if api_output.isdigit() else None
 
-        screen_size = self.get_screen_size(serial)
+        try:
+            screen_size = self.get_screen_size(serial)
+        except DeviceInfoError:
+            # 屏幕尺寸属于可选详情；尺寸解析失败不能丢失其他设备信息。
+            screen_size = None
 
         return DeviceInfo(
             serial=device.serial,
