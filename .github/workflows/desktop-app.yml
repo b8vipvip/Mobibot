@@ -20,6 +20,7 @@ jobs:
     runs-on: windows-latest
     env:
       PYTHONPATH: packages/mobibot-sdk/src
+      QT_QPA_PLATFORM: offscreen
     steps:
       - name: 检出代码
         uses: actions/checkout@v4

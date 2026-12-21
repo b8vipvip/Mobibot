@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import Qt, QTimer, QProcess
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
-    QLabel,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -16,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .scrcpy import ScrcpyConfig, ScrcpyController, ScrcpyError
+from .scrcpy.win32_window import Win32WindowHost
 from .widgets.device_panel import DevicePanel
 
 
@@ -31,6 +34,8 @@ class MainWindow(QMainWindow):
         self.scrcpy.failed.connect(self._on_scrcpy_failed)
         self.scrcpy.finished.connect(self._on_scrcpy_finished)
         self.scrcpy.output_received.connect(self._on_scrcpy_output)
+        self._scrcpy_window_title = ""
+        self._window_host: Win32WindowHost | None = None
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.device_panel = DevicePanel()
@@ -39,6 +44,8 @@ class MainWindow(QMainWindow):
         workspace = QWidget()
         workspace_layout = QVBoxLayout(workspace)
         workspace_layout.setContentsMargins(16, 16, 16, 16)
+        from PySide6.QtWidgets import QLabel
+
         title = QLabel("手机工作区")
         title.setObjectName("workspaceTitle")
         title.setStyleSheet("font-size: 20px; font-weight: 600;")
@@ -53,15 +60,20 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.stop_mirroring_button)
         controls.addStretch(1)
 
-        self.screen_placeholder = QLabel(
-            "投屏将由官方 scrcpy 客户端启动独立窗口。\n"
-            "当前阶段已接入进程管理；Qt 内嵌画面、触控映射仍在开发。"
-        )
-        self.screen_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.screen_placeholder = QFrame()
+        self.screen_placeholder.setObjectName("screenHost")
         self.screen_placeholder.setMinimumSize(480, 360)
         self.screen_placeholder.setStyleSheet(
-            "background: #17191d; color: #c7cbd1; border: 1px solid #343941;"
+            "background: #17191d; border: 1px solid #343941;"
         )
+        self.screen_placeholder.setLayout(QVBoxLayout())
+        if sys.platform == "win32":
+            self._window_host = Win32WindowHost(
+                self.screen_placeholder, "", parent=self
+            )
+            self._window_host.embedded.connect(self._on_scrcpy_embedded)
+            self._window_host.failed.connect(self._on_scrcpy_failed)
+
         workspace_layout.addWidget(title)
         workspace_layout.addLayout(controls)
         workspace_layout.addWidget(self.screen_placeholder, 1)
@@ -86,7 +98,15 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "无法启动投屏", "请先选择一台已连接并完成授权的手机。")
             return
         try:
-            self.scrcpy.start(ScrcpyConfig(serial=device.serial))
+            self._scrcpy_window_title = f"Mobibot 投屏 - {device.serial}"
+            if self._window_host is not None:
+                self._window_host.window_title = self._scrcpy_window_title
+            self.scrcpy.start(
+                ScrcpyConfig(
+                    serial=device.serial,
+                    window_title=self._scrcpy_window_title,
+                )
+            )
         except (ScrcpyError, ValueError) as exc:
             self.statusBar().showMessage(str(exc), 10000)
             QMessageBox.warning(self, "启动投屏失败", str(exc))
@@ -96,7 +116,14 @@ class MainWindow(QMainWindow):
 
     def _on_scrcpy_started(self) -> None:
         self.stop_mirroring_button.setEnabled(True)
-        self.statusBar().showMessage("scrcpy 已启动；画面显示在独立窗口中。")
+        if self._window_host is not None:
+            self._window_host.start()
+            self.statusBar().showMessage("scrcpy 已启动，正在嵌入手机工作区……")
+        else:
+            self.statusBar().showMessage("scrcpy 已启动；当前平台暂不支持窗口内嵌。")
+
+    def _on_scrcpy_embedded(self) -> None:
+        self.statusBar().showMessage("手机投屏已嵌入工作区。")
 
     def _on_scrcpy_failed(self, message: str) -> None:
         self.start_mirroring_button.setEnabled(True)
@@ -109,6 +136,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(line[-1][:240], 5000)
 
     def _on_scrcpy_finished(self, exit_code: int, status: QProcess.ExitStatus) -> None:
+        if self._window_host is not None:
+            self._window_host.detach()
         self.start_mirroring_button.setEnabled(True)
         self.stop_mirroring_button.setEnabled(False)
         if status == QProcess.ExitStatus.NormalExit and exit_code == 0:
@@ -118,5 +147,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.refresh_timer.stop()
+        if self._window_host is not None:
+            self._window_host.detach()
         self.scrcpy.stop(0)
         super().closeEvent(event)
