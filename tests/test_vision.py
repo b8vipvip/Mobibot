@@ -1,0 +1,70 @@
+"""截图找色算法测试。"""
+
+from io import BytesIO
+
+import pytest
+from mobibot.models import ScreenFrame
+from mobibot.vision import ColorMatch, find_color
+
+
+def _png() -> bytes:
+    from PIL import Image
+
+    image = Image.new("RGB", (4, 3), (0, 0, 0))
+    image.putpixel((1, 0), (255, 0, 0))
+    image.putpixel((2, 1), (250, 4, 3))
+    image.putpixel((3, 2), (0, 255, 0))
+    stream = BytesIO()
+    image.save(stream, format="PNG")
+    return stream.getvalue()
+
+
+def test_find_color_exact_match_returns_row_major_coordinates() -> None:
+    matches = find_color(_png(), (255, 0, 0))
+    assert matches == [ColorMatch(1, 0, (255, 0, 0))]
+
+
+def test_find_color_applies_per_channel_tolerance() -> None:
+    matches = find_color(_png(), (255, 0, 0), tolerance=5)
+    assert matches == [
+        ColorMatch(1, 0, (255, 0, 0)),
+        ColorMatch(2, 1, (250, 4, 3)),
+    ]
+
+
+def test_find_color_respects_search_region_and_result_limit() -> None:
+    matches = find_color(
+        _png(), (0, 0, 0), region=(0, 0, 2, 2), max_results=2
+    )
+    assert matches == [
+        ColorMatch(0, 0, (0, 0, 0)),
+        ColorMatch(0, 1, (0, 0, 0)),
+    ]
+
+
+def test_find_color_accepts_screen_frame() -> None:
+    payload = _png()
+    frame = ScreenFrame(1, 1.0, 4, 3, payload)
+    assert find_color(frame, (0, 255, 0)) == [ColorMatch(3, 2, (0, 255, 0))]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"tolerance": -1},
+        {"tolerance": 256},
+        {"max_results": 0},
+        {"region": (-1, 0, 2, 2)},
+        {"region": (0, 0, 10, 2)},
+    ],
+)
+def test_find_color_rejects_invalid_search_options(kwargs) -> None:
+    with pytest.raises(ValueError):
+        find_color(_png(), (255, 0, 0), **kwargs)
+
+
+def test_find_color_rejects_invalid_rgb_and_png() -> None:
+    with pytest.raises(ValueError):
+        find_color(_png(), (256, 0, 0))
+    with pytest.raises(ValueError):
+        find_color(b"not png", (255, 0, 0))
