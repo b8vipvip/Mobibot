@@ -10,6 +10,7 @@ from .errors import (
     DeviceNotFoundError,
     MobibotError,
 )
+from .geometry import ViewportTransform
 from .models import DeviceInfo, DeviceState, ScreenSize
 
 __all__ = [
@@ -18,6 +19,7 @@ __all__ = [
     "DeviceInfo",
     "DeviceState",
     "ScreenSize",
+    "ViewportTransform",
     "MobibotError",
     "AdbNotFoundError",
     "AdbCommandError",
