@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Qt, Signal
@@ -146,6 +147,7 @@ class ScriptControlPanel(QGroupBox):
         self._recorder: ScriptRecorder | None = None
         self._operation_recorder = OperationRecorder()
         self._recording_paused = False
+        self._recording_started_ns = 0
         self._script: AutomationScript | None = None
         self._steps: list[ScriptStep] = []
         self._script_directory = Path.cwd()
@@ -344,6 +346,7 @@ class ScriptControlPanel(QGroupBox):
         self._recorder = ScriptRecorder(name)
         self._recorder.start()
         self._recording_paused = False
+        self._recording_started_ns = time.monotonic_ns()
         self._script = None
         self._steps = []
         self._breakpoints.clear()
@@ -423,23 +426,39 @@ class ScriptControlPanel(QGroupBox):
             self.generated_code.emit(source)
             self.status_changed.emit("录制代码已插入 Python 编辑器；未自动执行。")
 
-    def record_action(self, action: str, params: object) -> None:
+    def record_action(
+        self,
+        action: str,
+        params: object,
+        device_serial: str | None = None,
+        screen_width: int | None = None,
+        screen_height: int | None = None,
+        dispatched_at_ns: int | None = None,
+    ) -> None:
         if not self.is_recording:
             return
         if not isinstance(params, dict):
             self.status_changed.emit("录制失败：动作参数格式不正确。")
             return
+        if device_serial is not None and device_serial != self._device.serial:
+            self.status_changed.emit("已忽略设备切换前发起的操作，防止跨设备混录。")
+            return
+        if dispatched_at_ns is not None and dispatched_at_ns < self._recording_started_ns:
+            self.status_changed.emit("已忽略录制开始前发起的操作。")
+            return
         if self._device is None or self._device.screen_size is None:
             self.status_changed.emit("录制动作失败：当前设备屏幕信息不可用。")
             return
         size = self._device.screen_size
-        orientation = "landscape" if size.is_landscape else "portrait"
+        width = screen_width if screen_width is not None else size.width
+        height = screen_height if screen_height is not None else size.height
+        orientation = "landscape" if width > height else "portrait"
         try:
             event = self._operation_recorder.record(
                 action, params,
                 device_serial=self._device.serial,
-                screen_width=size.width,
-                screen_height=size.height,
+                screen_width=width,
+                screen_height=height,
                 orientation=orientation,
             )
             self._recorder.record(action, **params)
