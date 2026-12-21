@@ -662,3 +662,39 @@ def test_loaded_script_preview_uses_selected_device_serial(
     assert "DEVICE_SERIAL" not in emitted[0]
     panel.close()
     app.quit()
+
+
+
+def test_desktop_recorder_uses_action_dispatch_timestamp(monkeypatch) -> None:
+    import time
+
+    import mobibot_desktop.widgets.script_control_panel as panel_module
+
+    app = QApplication.instance() or QApplication([])
+
+    class FakeClock:
+        def __init__(self) -> None:
+            self.now = time.monotonic_ns()
+
+        def __call__(self) -> int:
+            return self.now
+
+    clock = FakeClock()
+    monkeypatch.setattr(panel_module.time, "monotonic_ns", clock)
+    panel = ScriptControlPanel()
+    panel._operation_recorder = OperationRecorder(clock_ns=clock)
+    panel.set_device(_ready_phone())
+    panel.start_recording()
+
+    dispatch_at = clock.now + 200_000_000
+    clock.now += 500_000_000
+    panel.record_action(
+        "tap", {"x": 10, "y": 20}, "phone-recorder", 1080, 2400, dispatch_at
+    )
+
+    snapshot = panel._operation_recorder.snapshot()
+    assert len(snapshot.events) == 1
+    assert snapshot.events[0].timestamp_ns == dispatch_at
+    assert snapshot.events[0].elapsed_ms == 200
+    panel.close()
+    app.quit()

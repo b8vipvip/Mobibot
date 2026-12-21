@@ -151,3 +151,49 @@ def test_generated_code_requires_stopped_recording() -> None:
     recorder, _ = make_recorder()
     with pytest.raises(RuntimeError):
         recorder.to_python()
+
+
+
+def test_uses_action_dispatch_timestamp_instead_of_completion_time() -> None:
+    recorder, clock = make_recorder()
+    dispatch_at = clock.now + 200_000_000
+    clock.advance(500)
+    event = recorder.record(
+        "tap",
+        {"x": 20, "y": 30},
+        device_serial="device-1",
+        screen_width=1080,
+        screen_height=2400,
+        orientation="portrait",
+        timestamp_ns=dispatch_at,
+    )
+
+    assert event.timestamp_ns == dispatch_at
+    assert event.elapsed_ms == 200
+
+
+def test_rejects_action_timestamps_outside_monotonic_timeline() -> None:
+    recorder, clock = make_recorder()
+    with pytest.raises(ValueError, match="时间戳"):
+        recorder.record(
+            "tap",
+            {"x": 20, "y": 30},
+            device_serial="device-1",
+            screen_width=1080,
+            screen_height=2400,
+            orientation="portrait",
+            timestamp_ns=clock.now + 1,
+        )
+
+    clock.advance(100)
+    record_tap(recorder)
+    with pytest.raises(ValueError, match="时间戳"):
+        recorder.record(
+            "tap",
+            {"x": 30, "y": 40},
+            device_serial="device-1",
+            screen_width=1080,
+            screen_height=2400,
+            orientation="portrait",
+            timestamp_ns=clock.now - 200_000_000,
+        )

@@ -126,6 +126,7 @@ class OperationRecorder:
         screen_width: int,
         screen_height: int,
         orientation: str = "unknown",
+        timestamp_ns: int | None = None,
     ) -> RecordingEvent:
         self._require_state("recording")
         if device_serial != self._device_serial:
@@ -152,20 +153,29 @@ class OperationRecorder:
             if x_value >= screen_width or y_value >= screen_height:
                 raise ValueError("操作坐标超出当前手机屏幕范围")
         now = self._clock()
-        previous = self._last_timestamp_ns if self._last_timestamp_ns is not None else now
-        elapsed_ms = max(0, (now - previous - self._paused_total_ns) // 1_000_000)
+        event_time = now if timestamp_ns is None else timestamp_ns
+        if (
+            isinstance(event_time, bool)
+            or not isinstance(event_time, int)
+            or event_time < 0
+        ):
+            raise ValueError("操作时间戳必须是非负单调时钟整数")
+        previous = self._last_timestamp_ns if self._last_timestamp_ns is not None else event_time
+        if event_time < previous or event_time > now:
+            raise ValueError("操作时间戳超出当前录制时间线")
+        elapsed_ms = max(0, (event_time - previous - self._paused_total_ns) // 1_000_000)
         event = RecordingEvent(
             action=kind,
             params=dict(params),
             elapsed_ms=int(elapsed_ms),
-            timestamp_ns=now,
+            timestamp_ns=event_time,
             device_serial=device_serial,
             screen_width=screen_width,
             screen_height=screen_height,
             orientation=orientation,
         )
         self._events.append(event)
-        self._last_timestamp_ns = now
+        self._last_timestamp_ns = event_time
         self._paused_total_ns = 0
         return event
 
