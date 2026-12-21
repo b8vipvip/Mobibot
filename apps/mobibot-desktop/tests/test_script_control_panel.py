@@ -474,3 +474,60 @@ def test_recording_inserts_wait_steps_for_elapsed_action_intervals() -> None:
     assert "time.sleep(0.500)" in generated
     panel.close()
     app.quit()
+
+
+
+def test_deleting_recorded_action_preserves_its_wait_before_next_action() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = [
+        ScriptStep("wait", {"seconds": 0.1}),
+        ScriptStep("tap", {"x": 10, "y": 20}),
+        ScriptStep("wait", {"seconds": 0.5}),
+        ScriptStep("tap", {"x": 30, "y": 40}),
+    ]
+    assert panel._commit_step_changes(steps, 1)
+    panel.step_list.setCurrentRow(1)
+
+    panel.delete_step()
+
+    assert panel.current_script is not None
+    assert [step.action for step in panel.current_script.steps] == ["wait", "tap"]
+    assert panel.current_script.steps[0].params == {"seconds": 0.6}
+    panel.close()
+    app.quit()
+
+
+def test_deleting_last_recorded_action_discards_only_its_unneeded_wait() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = [
+        ScriptStep("tap", {"x": 10, "y": 20}),
+        ScriptStep("wait", {"seconds": 0.5}),
+        ScriptStep("tap", {"x": 30, "y": 40}),
+    ]
+    assert panel._commit_step_changes(steps, 2)
+    panel.step_list.setCurrentRow(2)
+
+    panel.delete_step()
+
+    assert panel.current_script is not None
+    assert [step.action for step in panel.current_script.steps] == ["tap"]
+    panel.close()
+    app.quit()
+
+
+def test_paused_recording_cannot_run_or_save_script(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone())
+    panel.start_recording()
+    panel.pause_recording()
+
+    panel.run_script()
+    panel.save_script()
+
+    assert panel.has_recording_session
+    assert panel._run_thread is None
+    panel.close()
+    app.quit()
