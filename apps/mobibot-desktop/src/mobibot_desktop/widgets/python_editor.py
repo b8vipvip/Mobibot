@@ -11,6 +11,7 @@ from PySide6.QtGui import (
     QFont,
     QPainter,
     QTextCharFormat,
+    QTextFormat,
     QSyntaxHighlighter,
 )
 from PySide6.QtWidgets import (
@@ -95,6 +96,7 @@ class PythonCodeEditor(QPlainTextEdit):
         self.line_number_area = _LineNumberArea(self)
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.setFont(QFont("Consolas", 10))
+        self.setTabStopDistance(4 * self.fontMetrics().horizontalAdvance(" "))
         self.setStyleSheet(
             "QPlainTextEdit { background: #1e1e1e; color: #d4d4d4; "
             "selection-background-color: #264f78; border: 1px solid #3c3c3c; }"
@@ -158,7 +160,7 @@ class PythonCodeEditor(QPlainTextEdit):
             selection = QTextEdit.ExtraSelection()
             selection.format.setBackground(QColor("#2a2d2e"))
             selection.format.setProperty(
-                QTextCharFormat.Property.FullWidthSelection, True
+                QTextFormat.Property.FullWidthSelection, True
             )
             selection.cursor = self.textCursor()
             selection.cursor.clearSelection()
