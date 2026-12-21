@@ -2,7 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 from mobibot.device import Phone
-from mobibot.errors import DeviceNotFoundError
+from mobibot.errors import AppNotFoundError, DeviceNotFoundError
 from mobibot.models import DeviceInfo, DeviceState
 
 
@@ -14,13 +14,11 @@ def ready_adb():
     return adb
 
 
-
 def test_phone_tap_calls_adb():
     adb = ready_adb()
     phone = Phone(adb, "phone-1")
     phone.tap(120, 340)
     adb.shell.assert_called_with("phone-1", "input", "tap", "120", "340")
-
 
 
 def test_phone_swipe_converts_seconds_to_milliseconds():
@@ -32,7 +30,6 @@ def test_phone_swipe_converts_seconds_to_milliseconds():
     )
 
 
-
 def test_phone_rejects_unavailable_device():
     adb = Mock()
     adb.list_devices.return_value = []
@@ -40,8 +37,71 @@ def test_phone_rejects_unavailable_device():
         Phone(adb, "missing")
 
 
-
 def test_phone_rejects_negative_coordinates():
     phone = Phone(ready_adb(), "phone-1")
     with pytest.raises(ValueError):
         phone.tap(-1, 2)
+
+
+def test_is_app_installed_returns_true_for_package_path():
+    adb = ready_adb()
+    adb.shell.return_value = "package:/data/app/example/base.apk"
+    phone = Phone(adb, "phone-1")
+
+    assert phone.is_app_installed("com.example.demo")
+    adb.shell.assert_called_with("phone-1", "pm", "path", "com.example.demo")
+
+
+def test_is_app_installed_returns_false_for_missing_package():
+    adb = ready_adb()
+    adb.shell.return_value = ""
+    phone = Phone(adb, "phone-1")
+
+    assert not phone.is_app_installed("com.example.missing")
+
+
+def test_launch_app_checks_installation_before_launching():
+    adb = ready_adb()
+    adb.shell.side_effect = ["package:/data/app/example/base.apk", "Events injected: 1"]
+    phone = Phone(adb, "phone-1")
+
+    result = phone.launch_app("com.example.demo")
+
+    assert result == "Events injected: 1"
+    assert adb.shell.call_args_list[1].args == (
+        "phone-1",
+        "monkey",
+        "-p",
+        "com.example.demo",
+        "-c",
+        "android.intent.category.LAUNCHER",
+        "1",
+    )
+
+
+def test_stop_app_uses_force_stop_without_clearing_data():
+    adb = ready_adb()
+    adb.shell.return_value = "package:/data/app/example/base.apk"
+    phone = Phone(adb, "phone-1")
+
+    phone.stop_app("com.example.demo")
+
+    assert adb.shell.call_args_list[1].args == (
+        "phone-1", "am", "force-stop", "com.example.demo"
+    )
+
+
+def test_app_lifecycle_rejects_missing_package():
+    adb = ready_adb()
+    adb.shell.return_value = ""
+    phone = Phone(adb, "phone-1")
+
+    with pytest.raises(AppNotFoundError):
+        phone.launch_app("com.example.missing")
+
+
+@pytest.mark.parametrize("package_name", ["", "com..demo", "com.demo;id", "com.demo && id"])
+def test_app_lifecycle_rejects_invalid_package_name(package_name):
+    phone = Phone(ready_adb(), "phone-1")
+    with pytest.raises(ValueError, match="包名"):
+        phone.is_app_installed(package_name)
