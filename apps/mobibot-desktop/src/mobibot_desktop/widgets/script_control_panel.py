@@ -140,6 +140,7 @@ class ScriptControlPanel(QGroupBox):
 
     status_changed = Signal(str)
     generated_code = Signal(str)
+    run_pending_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("脚本录制与运行", parent)
@@ -1019,6 +1020,7 @@ class ScriptControlPanel(QGroupBox):
         thread.step_result.connect(self._on_step_result)
         thread.completed.connect(self._on_run_completed)
         thread.finished.connect(self._on_run_finished)
+        self.run_pending_changed.emit(True)
         self.status_changed.emit(f"正在运行脚本：{self._script.name}")
         self._update_controls()
         thread.start()
@@ -1067,6 +1069,7 @@ class ScriptControlPanel(QGroupBox):
         self._run_thread = None
         self._execution_control = None
         self._update_controls()
+        self.run_pending_changed.emit(False)
 
     def _update_controls(self) -> None:
         ready = self._device is not None and self._device.is_ready
