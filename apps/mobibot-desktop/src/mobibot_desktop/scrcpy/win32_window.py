@@ -32,8 +32,7 @@ class Win32WindowHost(QObject):
         super().__init__(parent)
         if sys.platform != "win32":
             raise WindowEmbedError("scrcpy 原生窗口嵌入目前仅支持 Windows。")
-        if not window_title.strip():
-            raise ValueError("scrcpy 窗口标题不能为空")
+        # 主窗口可先创建托管器，再在用户选择设备时设置唯一窗口标题。
         self.container = container
         self.window_title = window_title
         self._hwnd: int | None = None
@@ -48,6 +47,8 @@ class Win32WindowHost(QObject):
         return self._hwnd is not None
 
     def start(self) -> None:
+        if not self.window_title.strip():
+            raise ValueError("启动窗口托管前必须设置 scrcpy 窗口标题")
         if self._hwnd is not None:
             return
         self._elapsed_ms = 0
