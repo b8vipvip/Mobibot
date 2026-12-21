@@ -538,7 +538,9 @@ def test_runner_variable_snapshots_do_not_mutate_runner_state() -> None:
     snapshots: list[dict[str, object]] = []
 
     def observe(values: object) -> None:
-        snapshots.append(dict(values))  # type: ignore[arg-type]
+        from copy import deepcopy
+
+        snapshots.append(deepcopy(dict(values)))  # type: ignore[arg-type]
         if "items" in values:  # type: ignore[operator]
             values["items"].append("external")  # type: ignore[index]
 
