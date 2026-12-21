@@ -211,3 +211,34 @@ def test_hiding_overlay_cancels_long_press_and_ignores_old_release() -> None:
     assert taps == [(540, 1200)]
     parent.close()
     app.quit()
+
+
+def test_script_run_discards_gestures_that_cross_its_boundary() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, long_presses, swipes, rejected = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+    center = QPoint(200, 400)
+    try:
+        QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=center)
+        assert overlay._long_press_timer.isActive()
+        overlay.set_script_run_pending(True)
+        assert not overlay._long_press_timer.isActive()
+        overlay._trigger_long_press()
+        overlay.set_script_run_pending(False)
+        QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=center)
+
+        overlay.set_script_run_pending(True)
+        QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=center)
+        assert not overlay._long_press_timer.isActive()
+        overlay.set_script_run_pending(False)
+        QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=center)
+        assert not (taps or long_presses or swipes or rejected)
+
+        QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=center)
+        assert taps == [(540, 1200)]
+    finally:
+        parent.close()
+        app.processEvents()
