@@ -41,3 +41,103 @@ def test_device_refresh_republishes_screen_size_for_selected_device() -> None:
     assert panel.resolution_value.text() == "2400 × 1080"
     panel.close()
     app.quit()
+
+
+
+def test_unchanged_device_refresh_does_not_reemit_selection() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = DevicePanel()
+    emitted: list[DeviceInfo | None] = []
+    panel.selected_device_changed.connect(emitted.append)
+    device = DeviceInfo(
+        serial="phone-1",
+        state=DeviceState.DEVICE,
+        model="测试手机",
+        android_version="15",
+        screen_size=ScreenSize(1080, 2400),
+    )
+
+    panel._apply_scan_result([device], "")
+    panel._apply_scan_result([device], "")
+
+    assert emitted == [device]
+    panel.close()
+    app.quit()
+
+
+def test_device_rotation_emits_updated_screen_size_once() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = DevicePanel()
+    emitted: list[DeviceInfo | None] = []
+    panel.selected_device_changed.connect(emitted.append)
+    portrait = DeviceInfo(
+        serial="phone-1",
+        state=DeviceState.DEVICE,
+        screen_size=ScreenSize(1080, 2400),
+    )
+    landscape = DeviceInfo(
+        serial="phone-1",
+        state=DeviceState.DEVICE,
+        screen_size=ScreenSize(2400, 1080),
+    )
+
+    panel._apply_scan_result([portrait], "")
+    panel._apply_scan_result([landscape], "")
+    panel._apply_scan_result([landscape], "")
+
+    assert emitted == [portrait, landscape]
+    panel.close()
+    app.quit()
+
+
+def test_device_disconnect_emits_none_only_when_selection_changes() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = DevicePanel()
+    emitted: list[DeviceInfo | None] = []
+    panel.selected_device_changed.connect(emitted.append)
+    ready = DeviceInfo(serial="phone-1", state=DeviceState.DEVICE)
+    offline = DeviceInfo(serial="phone-1", state=DeviceState.OFFLINE)
+
+    panel._apply_scan_result([ready], "")
+    panel._apply_scan_result([offline], "")
+    panel._apply_scan_result([offline], "")
+
+    assert emitted == [ready, None]
+    panel.close()
+    app.quit()
+
+
+
+def test_device_refresh_preserves_selected_serial_when_order_changes() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = DevicePanel()
+    emitted: list[DeviceInfo | None] = []
+    panel.selected_device_changed.connect(emitted.append)
+    first = DeviceInfo(
+        serial="phone-a",
+        state=DeviceState.DEVICE,
+        screen_size=ScreenSize(1080, 2400),
+    )
+    second = DeviceInfo(
+        serial="phone-b",
+        state=DeviceState.DEVICE,
+        screen_size=ScreenSize(1440, 3200),
+    )
+
+    panel._apply_scan_result([first, second], "")
+    panel.device_table.selectRow(1)
+    assert panel.selected_device is not None
+    assert panel.selected_device.serial == "phone-b"
+
+    panel._apply_scan_result([second, first], "")
+    assert panel.selected_device is not None
+    assert panel.selected_device.serial == "phone-b"
+
+    panel._apply_scan_result([first, second], "")
+    assert panel.selected_device is not None
+    assert panel.selected_device.serial == "phone-b"
+    assert [device.serial if device else None for device in emitted] == [
+        "phone-a", "phone-b"
+    ]
+    panel.close()
+    app.quit()

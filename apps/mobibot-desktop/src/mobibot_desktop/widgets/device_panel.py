@@ -61,6 +61,8 @@ class DevicePanel(QWidget):
         super().__init__()
         self.devices: list[DeviceInfo] = []
         self._scan_thread: DeviceScanThread | None = None
+        self._last_emitted_device: DeviceInfo | None = None
+        self._has_emitted_device_selection = False
         self.setMinimumWidth(300)
         layout = QVBoxLayout(self)
 
@@ -140,6 +142,12 @@ class DevicePanel(QWidget):
             return
 
         devices = payload if isinstance(payload, list) else []
+        previous_row = self.device_table.currentRow()
+        previous_serial = (
+            self.devices[previous_row].serial
+            if 0 <= previous_row < len(self.devices)
+            else None
+        )
         self.devices = devices
         self.device_table.setRowCount(len(devices))
         for row, device in enumerate(devices):
@@ -150,9 +158,16 @@ class DevicePanel(QWidget):
 
         self.status_changed.emit(f"已发现 {len(devices)} 台设备")
         if devices:
-            self.device_table.selectRow(0)
-            # 每轮扫描都显式发布最新设备详情；屏幕旋转/分辨率变化不能依赖
-            # Qt 的 selectionChanged（同一行仍被选中时不会再次触发）。
+            selected_row = next(
+                (
+                    index
+                    for index, device in enumerate(devices)
+                    if device.serial == previous_serial
+                ),
+                0,
+            )
+            self.device_table.selectRow(selected_row)
+            # 即使选中行未变化，也要检查最新设备信息；信号层负责去重。
             self._show_selected_device()
         else:
             self._clear_details()
@@ -162,7 +177,7 @@ class DevicePanel(QWidget):
         if row < 0 or row >= len(self.devices):
             return
         device = self.devices[row]
-        self.selected_device_changed.emit(device if device.is_ready else None)
+        self._emit_selection_if_changed(device if device.is_ready else None)
         self.serial_value.setText(device.serial)
         self.state_value.setText(device_state_label(device.state.value))
         self.android_value.setText(device.android_version or "未知")
@@ -171,8 +186,20 @@ class DevicePanel(QWidget):
             f"{size.width} × {size.height}" if size else "未知"
         )
 
+    def _emit_selection_if_changed(self, device: DeviceInfo | None) -> None:
+        # 设备扫描每 2 秒刷新一次；同一设备上下文不变时不重复通知工作区，
+        # 否则触控覆盖层会不断取消正在进行的长按/滑动手势。
+        if (
+            self._has_emitted_device_selection
+            and device == self._last_emitted_device
+        ):
+            return
+        self._has_emitted_device_selection = True
+        self._last_emitted_device = device
+        self.selected_device_changed.emit(device)
+
     def _clear_details(self) -> None:
-        self.selected_device_changed.emit(None)
+        self._emit_selection_if_changed(None)
         self.serial_value.setText("—")
         self.android_value.setText("—")
         self.resolution_value.setText("—")
