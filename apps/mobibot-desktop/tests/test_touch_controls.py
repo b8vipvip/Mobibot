@@ -91,6 +91,8 @@ def test_touch_controls_disable_actions_when_device_goes_offline() -> None:
 
 
 def test_manual_input_waits_for_original_finished_callback(monkeypatch) -> None:
+    from types import SimpleNamespace
+
     from PySide6.QtCore import QObject, Signal
 
     from mobibot_desktop.widgets import touch_controls
@@ -110,6 +112,9 @@ def test_manual_input_waits_for_original_finished_callback(monkeypatch) -> None:
             return False
 
     monkeypatch.setattr(touch_controls, "_ActionThread", ActionThreadStub)
+    first_ns, second_ns = 713_937_000_000, 713_937_123_456
+    timestamps = iter((first_ns, second_ns))
+    monkeypatch.setattr(touch_controls, "time", SimpleNamespace(monotonic_ns=lambda: next(timestamps)))
     app = QApplication.instance() or QApplication([])
     panel = TouchControlPanel()
     device = DeviceInfo(
@@ -147,6 +152,7 @@ def test_manual_input_waits_for_original_finished_callback(monkeypatch) -> None:
         second.completed.emit("完成", True)
         second.finished.emit()
         assert [record[1] for record in records] == [{"x": 10, "y": 20}, {"x": 30, "y": 40}]
+        assert [record[-1] for record in records] == [first_ns, second_ns]
     finally:
         if panel._thread is not None:
             panel._thread.finished.emit()
