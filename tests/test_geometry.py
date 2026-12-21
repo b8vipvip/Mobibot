@@ -1,5 +1,4 @@
 import pytest
-
 from mobibot.geometry import ViewportTransform
 from mobibot.models import ScreenSize
 
