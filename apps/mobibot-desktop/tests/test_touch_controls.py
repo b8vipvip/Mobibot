@@ -88,3 +88,67 @@ def test_touch_controls_disable_actions_when_device_goes_offline() -> None:
     assert not panel.isEnabled()
     panel.close()
     app.quit()
+
+
+def test_manual_input_waits_for_original_finished_callback(monkeypatch) -> None:
+    from PySide6.QtCore import QObject, Signal
+
+    from mobibot_desktop.widgets import touch_controls
+
+    class ActionThreadStub(QObject):
+        completed = Signal(str, bool)
+        finished = Signal()
+
+        def __init__(self, action, parent):
+            super().__init__(parent)
+
+        def start(self):
+            pass
+
+        def isRunning(self):
+            # 原生线程已经退出，但界面还没有收到完成和结束信号。
+            return False
+
+    monkeypatch.setattr(touch_controls, "_ActionThread", ActionThreadStub)
+    app = QApplication.instance() or QApplication([])
+    panel = TouchControlPanel()
+    device = DeviceInfo(
+        serial="phone-test",
+        state=DeviceState.DEVICE,
+        model="测试手机",
+        screen_size=ScreenSize(1080, 2400),
+    )
+    panel.set_device(device)
+    records = []
+    pending = []
+    panel.action_recorded.connect(lambda *args: records.append(args))
+    panel.action_pending_changed.connect(lambda active: pending.append((active, panel._thread)))
+    try:
+        panel.tap_at(10, 20)
+        first = panel._thread
+        assert first is not None
+        panel.set_device(device)
+        assert not panel.tap_button.isEnabled()
+
+        panel.tap_at(30, 40)
+        assert panel._thread is first
+        first.completed.emit("完成", True)
+        panel.tap_at(50, 60)
+        assert panel._thread is first
+        assert [record[:2] for record in records] == [("tap", {"x": 10, "y": 20})]
+        assert pending == [(True, first)]
+        first.finished.emit()
+        assert pending == [(True, first), (False, None)]
+        assert panel.tap_button.isEnabled()
+
+        panel.tap_at(30, 40)
+        second = panel._thread
+        assert second is not None and second is not first
+        second.completed.emit("完成", True)
+        second.finished.emit()
+        assert [record[1] for record in records] == [{"x": 10, "y": 20}, {"x": 30, "y": 40}]
+    finally:
+        if panel._thread is not None:
+            panel._thread.finished.emit()
+        panel.close()
+        app.processEvents()
