@@ -102,6 +102,7 @@ class ScrcpyController(QObject):
     ) -> None:
         super().__init__(parent)
         self._configured_executable = executable
+        self._generation = 0
         self._process = QProcess(self)
         self._process.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
         self._process.started.connect(self.started)
@@ -122,6 +123,7 @@ class ScrcpyController(QObject):
         self._process.setArguments(build_scrcpy_arguments(config))
         environment = QProcessEnvironment.systemEnvironment()
         self._process.setProcessEnvironment(environment)
+        self._generation += 1
         self._process.start()
 
     def stop(self, terminate_timeout_ms: int = 1500) -> None:
@@ -129,14 +131,19 @@ class ScrcpyController(QObject):
             raise ValueError("停止等待时间不能为负数")
         if self._process.state() == QProcess.ProcessState.NotRunning:
             return
+        generation = self._generation
         self._process.terminate()
         QTimer.singleShot(
             terminate_timeout_ms,
-            self._kill_if_running,
+            lambda: self._kill_if_running(generation),
         )
 
-    def _kill_if_running(self) -> None:
-        if self._process.state() != QProcess.ProcessState.NotRunning:
+    def _kill_if_running(self, expected_generation: int) -> None:
+        # 旧进程的延迟强杀回调不能误杀随后启动的新投屏进程。
+        if (
+            expected_generation == self._generation
+            and self._process.state() != QProcess.ProcessState.NotRunning
+        ):
             self._process.kill()
 
     def _read_stdout(self) -> None:
