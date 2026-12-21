@@ -251,6 +251,7 @@ class OperationRecorder:
         }
         if any(key not in params for key in required[action]):
             raise ValueError(f"{action.value} 操作缺少必要参数")
+        coordinates: tuple[object, ...]
         if action in {RecordedAction.TAP, RecordedAction.LONG_PRESS}:
             coordinates = (params["x"], params["y"])
         elif action is RecordedAction.SWIPE:
