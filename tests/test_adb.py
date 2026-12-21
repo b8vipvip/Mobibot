@@ -121,7 +121,13 @@ def test_get_device_info_reads_current_orientation_from_display_viewport(run):
         "List of devices attached\nserial-1 device product:demo model:Pixel_8 device:shiba\n",
         "15\n",
         "35\n",
-        "DISPLAY MANAGER\nmViewports=[DisplayViewport{type=INTERNAL, valid=true, isActive=true, displayId=0, orientation=1, logicalFrame=Rect(0, 0 - 1600, 720), physicalFrame=Rect(0, 0 - 1600, 720), deviceWidth=1600, deviceHeight=720}]",
+        (
+            "DISPLAY MANAGER\\nmViewports=[DisplayViewport{type=INTERNAL, valid=true, "
+            "isActive=true, displayId=0, orientation=1, "
+            "logicalFrame=Rect(0, 0 - 1600, 720), "
+            "physicalFrame=Rect(0, 0 - 1600, 720), "
+            "deviceWidth=1600, deviceHeight=720}]"
+        ),
     ]
 
     info = client().get_device_info("serial-1")
