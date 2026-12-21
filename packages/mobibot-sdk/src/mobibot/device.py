@@ -10,7 +10,6 @@ from urllib.parse import quote
 from .adb import AdbClient
 from .errors import (
     AppNotFoundError,
-    DeviceInfoError,
     DeviceNotFoundError,
     ScreenCaptureError,
 )
@@ -137,16 +136,8 @@ class Phone:
             next_capture = max(next_capture + interval, time.monotonic())
 
     def screen_size(self) -> ScreenSize:
-        """读取 Android 当前逻辑显示尺寸，优先采用系统覆盖尺寸。"""
-        output = self.adb.shell(self.serial, "wm", "size")
-        matches = re.findall(r"(?:Physical|Override) size:\s*(\d+)x(\d+)", output)
-        if not matches:
-            raise DeviceInfoError(f"无法解析设备屏幕尺寸：{output.strip()}")
-        width, height = (int(value) for value in matches[-1])
-        try:
-            return ScreenSize(width=width, height=height)
-        except ValueError as exc:
-            raise DeviceInfoError(f"设备返回了无效屏幕尺寸：{output.strip()}") from exc
+        """读取 Android 当前方向的逻辑显示尺寸。"""
+        return self.adb.get_screen_size(self.serial)
 
     def is_app_installed(self, package_name: str) -> bool:
         """检查应用包是否安装；不会启动或修改目标应用。"""
