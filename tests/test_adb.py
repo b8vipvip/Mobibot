@@ -157,11 +157,11 @@ def test_get_device_info_does_not_shell_into_unauthorized_device(run):
 @patch.object(AdbClient, "_run")
 def test_get_device_info_returns_none_for_unavailable_optional_properties(run):
     run.side_effect = [
-        "List of devices attached\\nserial-1 device model:Pixel_8\\n",
-        "\\n",
-        "not-a-number\\n",
+        "List of devices attached\nserial-1 device model:Pixel_8\n",
+        "\n",
+        "not-a-number\n",
         "display service output without a viewport",
-        "Physical size: unavailable\\n",
+        "Physical size: unavailable\n",
     ]
 
     info = client().get_device_info("serial-1")
@@ -238,7 +238,9 @@ def test_get_screen_size_prefers_current_rotation_to_wm_size(run):
     size = client().get_screen_size("serial-1")
 
     assert (size.width, size.height) == (2400, 1080)
-    run.assert_called_once_with(["shell", "dumpsys", "display"], serial="serial-1")
+    run.assert_called_once_with(
+        ["shell", "dumpsys", "display"], serial="serial-1", timeout=None
+    )
 
 
 @patch.object(AdbClient, "_run")
