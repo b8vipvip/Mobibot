@@ -2,7 +2,7 @@
 
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog
 
-from mobibot import DeviceInfo, DeviceState, ScreenSize
+from mobibot import DeviceInfo, DeviceState, OperationRecorder, ScreenSize
 from mobibot.script import AutomationScript, ScriptExecutionControl, ScriptStep
 from mobibot_desktop.widgets.script_control_panel import ScriptControlPanel
 
@@ -437,5 +437,40 @@ def test_recording_rejects_touch_event_started_before_session() -> None:
 
     assert panel.step_list.count() == 0
     assert len(panel._operation_recorder.snapshot().events) == 0
+    panel.close()
+    app.quit()
+
+
+
+def test_recording_inserts_wait_steps_for_elapsed_action_intervals() -> None:
+    app = QApplication.instance() or QApplication([])
+
+    class FakeClock:
+        now = 0
+
+        def __call__(self) -> int:
+            return self.now
+
+    clock = FakeClock()
+    panel = ScriptControlPanel()
+    panel._operation_recorder = OperationRecorder(clock_ns=clock)
+    panel.set_device(_ready_phone())
+    panel.start_recording()
+
+    clock.now = 100_000_000
+    panel.record_action("tap", {"x": 10, "y": 20})
+    clock.now = 600_000_000
+    panel.record_action("tap", {"x": 30, "y": 40})
+    panel.stop_recording()
+
+    assert panel.current_script is not None
+    assert [step.action for step in panel.current_script.steps] == [
+        "wait", "tap", "wait", "tap"
+    ]
+    assert panel.current_script.steps[0].params == {"seconds": 0.1}
+    assert panel.current_script.steps[2].params == {"seconds": 0.5}
+    generated = panel._operation_recorder.to_python()
+    assert "time.sleep(0.100)" in generated
+    assert "time.sleep(0.500)" in generated
     panel.close()
     app.quit()
