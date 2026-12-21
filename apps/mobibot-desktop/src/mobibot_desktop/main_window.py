@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import Qt, QTimer, QProcess
+from PySide6.QtCore import QProcess, Qt, QTimer
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QFrame,
@@ -20,8 +20,9 @@ from PySide6.QtWidgets import (
 from .scrcpy import ScrcpyConfig, ScrcpyController, ScrcpyError
 from .scrcpy.win32_window import Win32WindowHost
 from .widgets.device_panel import DevicePanel
-from .widgets.touch_controls import TouchControlPanel
+from mobibot import DeviceInfo
 from .widgets.screen_touch_overlay import ScreenTouchOverlay
+from .widgets.touch_controls import TouchControlPanel
 
 
 class MainWindow(QMainWindow):
@@ -140,9 +141,9 @@ class MainWindow(QMainWindow):
         self.touch_overlay.show()
         self.statusBar().showMessage("手机投屏已嵌入工作区，可直接点击或拖动手机画面。")
 
-    def _on_device_selected(self, device: object) -> None:
+    def _on_device_selected(self, device: DeviceInfo | None) -> None:
         self.touch_controls.set_device(device)
-        self.touch_overlay.set_device_size(getattr(device, "screen_size", None))
+        self.touch_overlay.set_device_size(device.screen_size if device else None)
 
     def _on_scrcpy_failed(self, message: str) -> None:
         self.touch_overlay.hide()
