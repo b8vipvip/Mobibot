@@ -229,3 +229,22 @@ def test_rejects_empty_recorded_keycode() -> None:
             screen_height=2400,
             orientation="portrait",
         )
+
+
+def test_recorded_event_parameters_are_isolated_and_read_only() -> None:
+    recorder, _ = make_recorder()
+    source_params = {"x": 120, "y": 300}
+    event = recorder.record(
+        "tap",
+        source_params,
+        device_serial="device-1",
+        screen_width=1080,
+        screen_height=2400,
+        orientation="portrait",
+    )
+
+    source_params["x"] = 999
+    assert event.params["x"] == 120
+    with pytest.raises(TypeError):
+        event.params["x"] = 999  # type: ignore[index]
+    assert recorder.snapshot().events[0].params["x"] == 120
