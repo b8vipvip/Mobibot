@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import pytest
 from mobibot.adb import AdbClient
-from mobibot.errors import AdbCommandError
+from mobibot.errors import AdbCommandError, DeviceNotFoundError
 from mobibot.models import DeviceState
 
 
@@ -66,3 +66,49 @@ def test_screenshot_rejects_non_png_output(run):
 
     with pytest.raises(AdbCommandError, match="不是有效 PNG"):
         client().screenshot("serial-1")
+
+
+@patch.object(AdbClient, "_run")
+def test_wait_for_device_returns_ready_device(run):
+    run.side_effect = [
+        "",
+        "List of devices attached\nserial-1 device model:Pixel_8\n",
+    ]
+
+    device = client().wait_for_device("serial-1", timeout=12)
+
+    assert device.serial == "serial-1"
+    assert device.is_ready
+    assert run.call_args_list[0].args == (["wait-for-device"],)
+    assert run.call_args_list[0].kwargs == {
+        "serial": "serial-1",
+        "timeout": 12,
+    }
+
+
+@patch.object(AdbClient, "_run")
+def test_wait_for_device_rejects_unauthorized_device(run):
+    run.side_effect = [
+        "",
+        "List of devices attached\nserial-1 unauthorized\n",
+    ]
+
+    with pytest.raises(DeviceNotFoundError, match="unauthorized"):
+        client().wait_for_device("serial-1")
+
+
+@patch.object(AdbClient, "_run")
+def test_wait_for_device_rejects_missing_device(run):
+    run.side_effect = [
+        "",
+        "List of devices attached\n",
+    ]
+
+    with pytest.raises(DeviceNotFoundError, match="未发现"):
+        client().wait_for_device("serial-1")
+
+
+@pytest.mark.parametrize("serial, timeout", [("", 10), ("serial-1", 0), ("serial-1", -1)])
+def test_wait_for_device_validates_arguments(serial, timeout):
+    with pytest.raises(ValueError):
+        client().wait_for_device(serial, timeout=timeout)

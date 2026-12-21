@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 
-from .errors import AdbCommandError, AdbNotFoundError
+from .errors import AdbCommandError, AdbNotFoundError, DeviceNotFoundError
 from .models import DeviceInfo, DeviceState
 
 
@@ -80,6 +80,29 @@ class AdbClient:
                 )
             )
         return devices
+
+    def wait_for_device(self, serial: str, *, timeout: float = 60.0) -> DeviceInfo:
+        """等待指定设备恢复为可操作状态，并返回最新设备信息。
+
+        timeout 由 ADB wait-for-device 命令强制执行；超时会抛出 AdbCommandError。
+        命令返回后再次检查设备授权状态，避免把 unauthorized 当作已连接。
+        """
+        if not isinstance(serial, str) or not serial.strip():
+            raise ValueError("设备序列号不能为空")
+        if timeout <= 0:
+            raise ValueError("设备重连等待时间必须大于 0 秒")
+
+        self._run(["wait-for-device"], serial=serial, timeout=timeout)
+        device = next(
+            (item for item in self.list_devices() if item.serial == serial),
+            None,
+        )
+        if device is None or not device.is_ready:
+            state = device.state.value if device else "未发现"
+            raise DeviceNotFoundError(
+                f"设备 {serial} 等待重连后仍不可操作，状态：{state}"
+            )
+        return device
 
     def shell(
         self, serial: str, *args: str, timeout: float | None = None
