@@ -148,6 +148,9 @@ class TouchControlPanel(QGroupBox):
     def tap_at(self, x: int, y: int) -> None:
         self._run_action(lambda phone: phone.tap(x, y))
 
+    def long_press_at(self, x: int, y: int) -> None:
+        self._run_action(lambda phone: phone.long_press(x, y, duration=1.0))
+
     def swipe_between(self, x1: int, y1: int, x2: int, y2: int) -> None:
         self._run_action(lambda phone: phone.swipe(x1, y1, x2, y2))
 
