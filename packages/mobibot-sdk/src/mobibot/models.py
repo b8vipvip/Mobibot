@@ -21,8 +21,11 @@ class ScreenSize:
     height: int
 
     def __post_init__(self) -> None:
-        if self.width <= 0 or self.height <= 0:
-            raise ValueError("屏幕宽度和高度必须大于 0")
+        for label, value in (("宽度", self.width), ("高度", self.height)):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"屏幕{label}必须是整数")
+            if value <= 0:
+                raise ValueError(f"屏幕{label}必须大于 0")
 
     @property
     def is_landscape(self) -> bool:
