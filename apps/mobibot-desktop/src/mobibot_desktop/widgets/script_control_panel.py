@@ -63,6 +63,7 @@ class _ScriptRunThread(QThread):
     step_started = Signal(int, str)
     breakpoint_hit = Signal(int, str)
     variables_changed = Signal(dict)
+    step_result = Signal(int, str, str, float, str)
 
     def __init__(
         self,
@@ -92,6 +93,20 @@ class _ScriptRunThread(QThread):
             raise ValueError("模板资源不能访问脚本目录以外的文件") from exc
         return path.read_bytes()
 
+    def _emit_step_result(
+        self, index: int, step: ScriptStep, result: object,
+        duration: float, error: str | None,
+    ) -> None:
+        detail = (
+            error
+            if error is not None
+            else json.dumps(result, ensure_ascii=False, default=str)
+        )
+        self.step_result.emit(
+            index, step.action, "失败" if error is not None else "成功",
+            duration * 1000, detail,
+        )
+
     def run(self) -> None:
         try:
             phone = Phone(AdbClient(), self._serial)
@@ -106,6 +121,7 @@ class _ScriptRunThread(QThread):
                     index, step.action
                 ),
                 on_variables=lambda values: self.variables_changed.emit(dict(values)),
+                on_step_result=self._emit_step_result,
             )
         except ScriptCancelledError as exc:
             self.completed.emit(str(exc), False)
@@ -223,6 +239,23 @@ class ScriptControlPanel(QGroupBox):
         variable_layout.addWidget(self.variable_table)
         step_workspace.addWidget(variable_group, 2)
         layout.addLayout(step_workspace, 1)
+
+        log_group = QGroupBox("步骤执行记录")
+        log_layout = QVBoxLayout(log_group)
+        self.execution_log_table = QTableWidget(0, 5)
+        self.execution_log_table.setHorizontalHeaderLabels(
+            ["步骤", "动作", "状态", "耗时（毫秒）", "结果 / 错误"]
+        )
+        self.execution_log_table.horizontalHeader().setStretchLastSection(True)
+        self.execution_log_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.execution_log_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self.execution_log_table.setMaximumHeight(190)
+        log_layout.addWidget(self.execution_log_table)
+        layout.addWidget(log_group)
         self._update_controls()
 
     @property
@@ -566,6 +599,21 @@ class ScriptControlPanel(QGroupBox):
         self.status_changed.emit(f"命中断点：第 {index + 1} 步（{action}），脚本已暂停。")
         self._update_controls()
 
+    def _on_step_result(
+        self, index: int, action: str, status: str, duration_ms: float, detail: str
+    ) -> None:
+        table = self.execution_log_table
+        if table.rowCount() >= 500:
+            table.removeRow(0)
+        row = table.rowCount()
+        table.insertRow(row)
+        values = (
+            str(index + 1), action, status, f"{duration_ms:.2f}", detail
+        )
+        for column, value in enumerate(values):
+            table.setItem(row, column, QTableWidgetItem(value))
+        table.scrollToBottom()
+
     def _on_variables_changed(self, values: dict) -> None:
         self.variable_table.setRowCount(len(values))
         for row, (name, value) in enumerate(sorted(values.items())):
@@ -650,6 +698,7 @@ class ScriptControlPanel(QGroupBox):
             )
         self._last_step_index = -1
         self.variable_table.setRowCount(0)
+        self.execution_log_table.setRowCount(0)
         thread = _ScriptRunThread(
             self._device.serial,
             self._script,
@@ -662,6 +711,7 @@ class ScriptControlPanel(QGroupBox):
         thread.step_started.connect(self._on_step_started)
         thread.breakpoint_hit.connect(self._on_breakpoint_hit)
         thread.variables_changed.connect(self._on_variables_changed)
+        thread.step_result.connect(self._on_step_result)
         thread.completed.connect(self._on_run_completed)
         thread.finished.connect(self._on_run_finished)
         self.status_changed.emit(f"正在运行脚本：{self._script.name}")

@@ -655,3 +655,125 @@ def test_regular_breakpoint_replaces_conditional_breakpoint_at_same_step() -> No
     assert control.breakpoints == (3,)
     assert control.toggle_breakpoint(3) is False
     assert control.breakpoints == ()
+
+
+
+def test_runner_emits_step_success_result_and_duration_events() -> None:
+    events: list[tuple[int, str, object, float, str | None]] = []
+    script = AutomationScript(
+        "逐步骤成功事件",
+        [
+            ScriptStep("set_variable", {"name": "count", "value": 2}),
+            ScriptStep("tap", {"x": 12, "y": 34}),
+        ],
+    )
+    results = ScriptRunner(FakePhone()).run(  # type: ignore[arg-type]
+        script,
+        on_step_result=lambda index, step, result, duration, error: events.append(
+            (index, step.action, result, duration, error)
+        ),
+    )
+    assert len(events) == 2
+    assert [event[0:2] for event in events] == [
+        (0, "set_variable"),
+        (1, "tap"),
+    ]
+    assert all(event[3] >= 0 for event in events)
+    assert all(event[4] is None for event in events)
+    assert results == [None, None]
+
+
+def test_runner_emits_step_failure_event_before_raising() -> None:
+    class FailingPhone(FakePhone):
+        def tap(self, x: int, y: int) -> None:
+            raise RuntimeError("设备连接中断")
+
+    events: list[tuple[int, str, object, float, str | None]] = []
+    script = AutomationScript(
+        "逐步骤失败事件", [ScriptStep("tap", {"x": 12, "y": 34})]
+    )
+    with pytest.raises(ScriptExecutionError, match="设备连接中断"):
+        ScriptRunner(FailingPhone()).run(  # type: ignore[arg-type]
+            script,
+            on_step_result=lambda index, step, result, duration, error: events.append(
+                (index, step.action, result, duration, error)
+            ),
+        )
+    assert len(events) == 1
+    index, action, result, duration, error = events[0]
+    assert (index, action, result) == (0, "tap", None)
+    assert duration >= 0
+    assert error == "设备连接中断"
+
+
+def test_runner_emits_events_for_control_flow_steps_that_jump() -> None:
+    events: list[tuple[int, str, str | None]] = []
+    script = AutomationScript(
+        "流程跳转事件",
+        [
+            ScriptStep("if", {"left": 1, "operator": "eq", "right": 2}),
+            ScriptStep("tap", {"x": 1, "y": 1}),
+            ScriptStep("else", {}),
+            ScriptStep("tap", {"x": 2, "y": 2}),
+            ScriptStep("end_if", {}),
+        ],
+    )
+    ScriptRunner(FakePhone()).run(  # type: ignore[arg-type]
+        script,
+        on_step_result=lambda index, step, result, duration, error: events.append(
+            (index, step.action, error)
+        ),
+    )
+    assert events == [
+        (0, "if", None),
+        (3, "tap", None),
+        (4, "end_if", None),
+    ]
+
+
+
+def test_runner_emits_only_executed_true_if_branch_steps() -> None:
+    events: list[tuple[int, str]] = []
+    phone = FakePhone()
+    script = AutomationScript(
+        "真分支执行记录",
+        [
+            ScriptStep("if", {"left": 2, "operator": "eq", "right": 2}),
+            ScriptStep("tap", {"x": 1, "y": 1}),
+            ScriptStep("else", {}),
+            ScriptStep("tap", {"x": 2, "y": 2}),
+            ScriptStep("end_if", {}),
+        ],
+    )
+    ScriptRunner(phone).run(  # type: ignore[arg-type]
+        script,
+        on_step_result=lambda index, step, result, duration, error: events.append(
+            (index, step.action)
+        ),
+    )
+    assert events == [(0, "if"), (1, "tap"), (2, "else")]
+    assert phone.calls == [("tap", 1, 1)]
+
+
+def test_runner_emits_each_repeat_iteration_step_event() -> None:
+    events: list[tuple[int, str]] = []
+    phone = FakePhone()
+    script = AutomationScript(
+        "循环执行记录",
+        [
+            ScriptStep("repeat", {"count": 2}),
+            ScriptStep("tap", {"x": 5, "y": 6}),
+            ScriptStep("end_repeat", {}),
+        ],
+    )
+    ScriptRunner(phone).run(  # type: ignore[arg-type]
+        script,
+        on_step_result=lambda index, step, result, duration, error: events.append(
+            (index, step.action)
+        ),
+    )
+    assert events == [
+        (0, "repeat"), (1, "tap"), (2, "end_repeat"),
+        (1, "tap"), (2, "end_repeat"),
+    ]
+    assert phone.calls == [("tap", 5, 6), ("tap", 5, 6)]
