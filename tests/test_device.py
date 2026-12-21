@@ -75,7 +75,6 @@ def test_screen_size_rejects_unparseable_device_output():
         phone.screen_size()
 
 
-
 def test_is_app_installed_returns_true_for_package_path():
     adb = ready_adb()
     adb.shell.return_value = "package:/data/app/example/base.apk"
