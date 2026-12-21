@@ -262,6 +262,11 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("正在停止脚本。脚本结束后请再次关闭窗口。", 10000)
             event.ignore()
             return
+        if self.touch_controls.has_pending_action:
+            # 保留触控线程和录制状态，等当前操作的结果处理完成。
+            self.statusBar().showMessage("正在完成手机操作。操作结束后请再次关闭窗口。", 10000)
+            event.ignore()
+            return
         if self.script_panel.has_recording_session:
             self.script_panel.stop_recording()
         self.refresh_timer.stop()

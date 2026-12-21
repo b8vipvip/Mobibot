@@ -416,6 +416,7 @@ def test_close_defers_teardown_until_script_finished() -> None:
         has_recording_session=False,
         stop_script=lambda: actions.append("cancel-script"),
     )
+    window.touch_controls = SimpleNamespace(has_pending_action=False)
     window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
     window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
     window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
@@ -508,5 +509,44 @@ def test_manual_input_waits_until_script_finished_signal(monkeypatch) -> None:
         if panel.has_pending_run:
             panel._run_thread.finished.emit()
         window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_close_waits_for_manual_input_before_stopping_recording() -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QCloseEvent
+
+    from mobibot_desktop.widgets.touch_controls import TouchControlPanel
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    actions: list[str] = []
+    window.script_panel = SimpleNamespace(
+        has_pending_run=False,
+        has_recording_session=True,
+        stop_recording=lambda: actions.append("stop-recording"),
+    )
+    window.touch_controls = TouchControlPanel(window)
+    window.touch_controls._thread = SimpleNamespace(isRunning=lambda: False)
+    window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
+    window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
+    window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
+
+    try:
+        pending = QCloseEvent()
+        window.closeEvent(pending)
+        assert not pending.isAccepted()
+        assert not actions
+        assert "手机操作" in window.statusBar().currentMessage()
+
+        window.touch_controls._on_finished()
+        final = QCloseEvent()
+        window.closeEvent(final)
+        assert final.isAccepted()
+        assert actions == ["stop-recording", "stop-refresh", "detach", "stop-scrcpy"]
+    finally:
         window.deleteLater()
         app.processEvents()

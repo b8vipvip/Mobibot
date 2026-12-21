@@ -131,6 +131,11 @@ class TouchControlPanel(QGroupBox):
 
         self._set_buttons_enabled(self._thread is None)
 
+    @property
+    def has_pending_action(self) -> bool:
+        """手动操作尚在运行，或界面还未处理其结束回调。"""
+        return self._thread is not None
+
     def set_script_run_pending(self, pending: bool) -> None:
         """脚本退出回调处理之前，手动操作不得占用设备。"""
         self._script_run_pending = pending
