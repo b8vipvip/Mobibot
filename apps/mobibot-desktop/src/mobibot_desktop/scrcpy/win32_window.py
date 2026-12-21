@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import ctypes
 import sys
 from ctypes import wintypes
-from typing import Callable
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QTimer, Signal
 from PySide6.QtWidgets import QWidget
 
 
@@ -15,12 +15,7 @@ class WindowEmbedError(RuntimeError):
 
 
 class Win32WindowHost(QObject):
-    """通过 Win32 SetParent 托管 scrcpy 原生窗口，不触碰 scrcpy 私有协议。
-
-    仅支持 Windows。调用方必须保证 scrcpy 窗口标题唯一，并在进程退出时
-    调用 detach()。窗口查找采用短轮询，以适配 SDL 窗口创建晚于 QProcess.started
-    的情况。
-    """
+    """通过 Win32 SetParent 托管 scrcpy 原生窗口，不触碰 scrcpy 私有协议。"""
 
     embedded = Signal()
     failed = Signal(str)
@@ -63,33 +58,36 @@ class Win32WindowHost(QObject):
         if self._hwnd is None:
             return
         try:
-            import ctypes
-
             user32 = ctypes.WinDLL("user32", use_last_error=True)
             hwnd = wintypes.HWND(self._hwnd)
-            # 恢复为顶层窗口；scrcpy 即将退出时也可安全执行。
+            user32.SetParent.argtypes = [wintypes.HWND, wintypes.HWND]
+            user32.SetParent.restype = wintypes.HWND
+            get_style = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
+            set_style = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+            get_style.argtypes = [wintypes.HWND, ctypes.c_int]
+            get_style.restype = ctypes.c_ssize_t
+            set_style.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+            set_style.restype = ctypes.c_ssize_t
             user32.SetParent(hwnd, None)
-            style = user32.GetWindowLongW(hwnd, -16)
-            style = (style & ~0x40000000) | 0x80000000
-            user32.SetWindowLongW(hwnd, -16, style)
+            style = get_style(hwnd, -16)
+            set_style(hwnd, -16, (style & ~0x40000000) | 0x80000000)
             user32.ShowWindow(hwnd, 5)
         except (OSError, AttributeError):
             pass
         self._hwnd = None
 
-    def eventFilter(self, watched: QObject, event: object) -> bool:
-        if watched is self.container and self._hwnd is not None:
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self.container and event.type() == QEvent.Type.Resize:
             self._resize_child()
         return super().eventFilter(watched, event)
 
     def _try_embed(self) -> None:
-        import ctypes
-
         user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
         user32.FindWindowW.restype = wintypes.HWND
         hwnd = user32.FindWindowW(None, self.window_title)
         if hwnd:
-            if not self._set_parent(hwnd):
+            if not self._set_parent(int(hwnd)):
                 error = ctypes.get_last_error()
                 self._timer.stop()
                 self.failed.emit(f"嵌入 scrcpy 窗口失败，Win32 错误码：{error}")
@@ -108,29 +106,40 @@ class Win32WindowHost(QObject):
             )
 
     def _set_parent(self, hwnd: int) -> bool:
-        import ctypes
-
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         handle = wintypes.HWND(hwnd)
         parent = wintypes.HWND(int(self.container.winId()))
-        user32.SetLastError(0)
+        user32.SetParent.argtypes = [wintypes.HWND, wintypes.HWND]
+        user32.SetParent.restype = wintypes.HWND
+        get_style = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
+        set_style = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+        get_style.argtypes = [wintypes.HWND, ctypes.c_int]
+        get_style.restype = ctypes.c_ssize_t
+        set_style.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        set_style.restype = ctypes.c_ssize_t
+        ctypes.set_last_error(0)
         user32.SetParent(handle, parent)
         if ctypes.get_last_error():
             return False
-        GWL_STYLE = -16
-        WS_CHILD = 0x40000000
-        WS_POPUP = 0x80000000
-        style = user32.GetWindowLongW(handle, GWL_STYLE)
-        user32.SetWindowLongW(handle, GWL_STYLE, (style & ~WS_POPUP) | WS_CHILD)
+        style = get_style(handle, -16)
+        set_style(handle, -16, (style & ~0x80000000) | 0x40000000)
         user32.ShowWindow(handle, 5)
         return True
 
     def _resize_child(self) -> None:
         if self._hwnd is None:
             return
-        import ctypes
-
         user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND,
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_uint,
+        ]
+        user32.SetWindowPos.restype = wintypes.BOOL
         user32.SetWindowPos(
             wintypes.HWND(self._hwnd),
             None,
