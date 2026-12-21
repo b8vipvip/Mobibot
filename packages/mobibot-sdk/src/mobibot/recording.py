@@ -265,6 +265,20 @@ class OperationRecorder:
         }
         if any(key not in params for key in required[action]):
             raise ValueError(f"{action.value} 操作缺少必要参数")
+        allowed: dict[RecordedAction, set[str]] = {
+            RecordedAction.TAP: {"x", "y"},
+            RecordedAction.LONG_PRESS: {"x", "y", "duration"},
+            RecordedAction.SWIPE: {"x1", "y1", "x2", "y2", "duration"},
+            RecordedAction.PRESS: {"keycode"},
+            RecordedAction.TEXT: {"value"},
+        }
+        if any(not isinstance(key, str) for key in params):
+            raise ValueError("操作参数名称必须是字符串")
+        unknown = set(params) - allowed[action]
+        if unknown:
+            raise ValueError(
+                f"{action.value} 操作包含未知参数：{', '.join(sorted(unknown))}"
+            )
         coordinates: tuple[object, ...]
         if action in {RecordedAction.TAP, RecordedAction.LONG_PRESS}:
             coordinates = (params["x"], params["y"])
@@ -274,8 +288,10 @@ class OperationRecorder:
             coordinates = ()
         if any(type(value) is not int or value < 0 for value in coordinates):
             raise ValueError("坐标必须是非负整数")
-        if action is RecordedAction.PRESS and not isinstance(params["keycode"], str):
-            raise ValueError("按键名称必须是字符串")
+        if action is RecordedAction.PRESS and (
+            not isinstance(params["keycode"], str) or not params["keycode"].strip()
+        ):
+            raise ValueError("按键名称必须是非空字符串")
         if action is RecordedAction.TEXT and not isinstance(params["value"], str):
             raise ValueError("输入文本必须是字符串")
         if action in {RecordedAction.LONG_PRESS, RecordedAction.SWIPE}:
