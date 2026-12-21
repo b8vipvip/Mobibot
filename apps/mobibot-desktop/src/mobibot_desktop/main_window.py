@@ -21,6 +21,7 @@ from .scrcpy import ScrcpyConfig, ScrcpyController, ScrcpyError
 from .scrcpy.win32_window import Win32WindowHost
 from .widgets.device_panel import DevicePanel
 from .widgets.touch_controls import TouchControlPanel
+from .widgets.screen_touch_overlay import ScreenTouchOverlay
 
 
 class MainWindow(QMainWindow):
@@ -68,6 +69,13 @@ class MainWindow(QMainWindow):
             "background: #17191d; border: 1px solid #343941;"
         )
         self.screen_placeholder.setLayout(QVBoxLayout())
+        self.touch_controls = TouchControlPanel()
+        self.touch_overlay = ScreenTouchOverlay(
+            self.screen_placeholder,
+            self.touch_controls.tap_at,
+            self.touch_controls.swipe_between,
+            lambda message: self.statusBar().showMessage(message, 5000),
+        )
         if sys.platform == "win32":
             self._window_host = Win32WindowHost(
                 self.screen_placeholder, "", parent=self
@@ -78,8 +86,7 @@ class MainWindow(QMainWindow):
         workspace_layout.addWidget(title)
         workspace_layout.addLayout(controls)
         workspace_layout.addWidget(self.screen_placeholder, 1)
-        self.touch_controls = TouchControlPanel()
-        self.device_panel.selected_device_changed.connect(self.touch_controls.set_device)
+        self.device_panel.selected_device_changed.connect(self._on_device_selected)
         self.touch_controls.status_changed.connect(self.statusBar().showMessage)
         workspace_layout.addWidget(self.touch_controls)
         splitter.addWidget(workspace)
@@ -128,9 +135,17 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("scrcpy 已启动；当前平台暂不支持窗口内嵌。")
 
     def _on_scrcpy_embedded(self) -> None:
-        self.statusBar().showMessage("手机投屏已嵌入工作区。")
+        self.touch_overlay.setGeometry(self.screen_placeholder.rect())
+        self.touch_overlay.raise_()
+        self.touch_overlay.show()
+        self.statusBar().showMessage("手机投屏已嵌入工作区，可直接点击或拖动手机画面。")
+
+    def _on_device_selected(self, device: object) -> None:
+        self.touch_controls.set_device(device)
+        self.touch_overlay.set_device_size(getattr(device, "screen_size", None))
 
     def _on_scrcpy_failed(self, message: str) -> None:
+        self.touch_overlay.hide()
         self.start_mirroring_button.setEnabled(True)
         self.stop_mirroring_button.setEnabled(False)
         self.statusBar().showMessage(message, 10000)
@@ -141,6 +156,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(line[-1][:240], 5000)
 
     def _on_scrcpy_finished(self, exit_code: int, status: QProcess.ExitStatus) -> None:
+        self.touch_overlay.hide()
         if self._window_host is not None:
             self._window_host.detach()
         self.start_mirroring_button.setEnabled(True)
