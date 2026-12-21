@@ -415,11 +415,14 @@ class ScriptRunner:
         on_step: Callable[[int, ScriptStep], None] | None = None,
         execution_control: ScriptExecutionControl | None = None,
         on_breakpoint: Callable[[int, ScriptStep], None] | None = None,
+        on_variables: Callable[[Mapping[str, Any]], None] | None = None,
         max_executed_steps: int = 100000,
     ) -> list[Any]:
         jumps = _compile_control_flow(script.steps)
         results: list[Any] = []
         variables: dict[str, Any] = {}
+        if on_variables is not None:
+            on_variables({})
         loop_remaining: dict[int, int] = {}
         pc = 0
         executed = 0
@@ -452,6 +455,8 @@ class ScriptRunner:
                 params = step.params
                 if action == "set_variable":
                     variables[params["name"]] = self._resolve(params["value"], variables)
+                    if on_variables is not None:
+                        on_variables(dict(variables))
                     result = None
                 elif action == "repeat":
                     count = params["count"]
