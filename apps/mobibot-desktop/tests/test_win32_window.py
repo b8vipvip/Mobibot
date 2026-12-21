@@ -191,3 +191,40 @@ def test_resize_reports_destroyed_scrcpy_window_and_clears_handle(
     assert failures == ["scrcpy 投屏窗口已意外关闭，正在清理投屏进程。"]
     container.close()
     app.quit()
+
+
+@pytest.mark.parametrize("resize_succeeds", [False, True])
+def test_initial_resize_controls_embedded_signal(
+    monkeypatch: pytest.MonkeyPatch, resize_succeeds: bool
+) -> None:
+    import ctypes
+    from unittest.mock import Mock
+
+    user32 = Mock()
+    user32.FindWindowW.return_value = 123
+    user32.IsWindow.return_value = 1
+    user32.GetClientRect.return_value = 1
+    user32.SetWindowPos.return_value = int(resize_succeeds)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: user32, raising=False)
+    monkeypatch.setattr(ctypes, "set_last_error", lambda value: None, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 1400, raising=False)
+    app = QApplication.instance() or QApplication([])
+    container = QWidget()
+    host = Win32WindowHost(container, "Mobibot")
+    monkeypatch.setattr(host, "_set_parent", lambda hwnd: True)
+    events: list[str] = []
+    host.embedded.connect(lambda: events.append("embedded"))
+    host.failed.connect(events.append)
+
+    host.start()
+    host._try_embed()
+
+    if resize_succeeds:
+        assert events == ["embedded"]
+    else:
+        assert events == ["调整 scrcpy 投屏窗口尺寸失败，Win32 错误码：1400"]
+    assert not host._timer.isActive()
+    host._hwnd = None
+    container.close()
+    app.quit()

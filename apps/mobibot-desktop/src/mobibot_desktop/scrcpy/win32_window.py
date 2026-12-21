@@ -103,9 +103,9 @@ class Win32WindowHost(QObject):
                 self.failed.emit(f"嵌入 scrcpy 窗口失败，Win32 错误码：{error}")
                 return
             self._hwnd = int(hwnd)
-            self._resize_child()
-            self.embedded.emit()
             self._timer.stop()
+            if self._resize_child():
+                self.embedded.emit()
             return
 
         self._elapsed_ms += self.POLL_INTERVAL_MS
@@ -143,13 +143,13 @@ class Win32WindowHost(QObject):
         user32.IsWindow.restype = wintypes.BOOL
         return bool(user32.IsWindow(wintypes.HWND(hwnd)))
 
-    def _resize_child(self) -> None:
+    def _resize_child(self) -> bool:
         if self._hwnd is None:
-            return
+            return False
         if not self._is_window_valid(self._hwnd):
             self._hwnd = None
             self.failed.emit("scrcpy 投屏窗口已意外关闭，正在清理投屏进程。")
-            return
+            return False
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         rect = wintypes.RECT()
         user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
@@ -157,7 +157,7 @@ class Win32WindowHost(QObject):
         if not user32.GetClientRect(wintypes.HWND(int(self.container.winId())), ctypes.byref(rect)):
             error = ctypes.get_last_error()
             self.failed.emit(f"读取投屏容器客户区失败，Win32 错误码：{error}")
-            return
+            return False
         # QWidget.width()/height() 是 Qt 逻辑像素；Win32 SetWindowPos 需要
         # 原生客户区物理像素。高 DPI 缩放时必须使用 GetClientRect 的结果。
         user32.SetWindowPos.argtypes = [
@@ -185,3 +185,5 @@ class Win32WindowHost(QObject):
             self.failed.emit(
                 f"调整 scrcpy 投屏窗口尺寸失败，Win32 错误码：{error}"
             )
+            return False
+        return True
