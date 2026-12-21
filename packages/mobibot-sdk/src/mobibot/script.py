@@ -150,7 +150,7 @@ class AutomationScript:
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("脚本名称不能为空")
-        if self.version != 1:
+        if isinstance(self.version, bool) or not isinstance(self.version, int) or self.version != 1:
             raise ValueError("不支持的脚本版本")
         if not isinstance(self.steps, list):
             raise ValueError("steps 必须是数组")
