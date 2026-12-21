@@ -112,7 +112,7 @@ def test_script_panel_rejects_drag_order_that_breaks_control_flow() -> None:
         ScriptStep("end_repeat", {}),
     ]
     assert panel._commit_step_changes(steps, 0)
-    panel._on_steps_reordered([0, 2, 1])
+    panel._on_steps_reordered([2, 1, 0])
     assert panel.current_script is not None
     assert [step.action for step in panel.current_script.steps] == [
         "repeat", "press", "end_repeat"
