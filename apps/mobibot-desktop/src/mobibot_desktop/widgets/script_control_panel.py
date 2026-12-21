@@ -251,6 +251,8 @@ class ScriptControlPanel(QGroupBox):
         self._recorder.start()
         self._script = None
         self._steps = []
+        self._breakpoints.clear()
+        self.variable_table.setRowCount(0)
         self.step_list.clear()
         self.status_changed.emit("开始录制：请在投屏画面或手机操作面板中执行操作。")
         self._update_controls()
