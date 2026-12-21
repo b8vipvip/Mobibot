@@ -94,7 +94,7 @@ def test_switching_selected_device_stops_old_device_mirroring() -> None:
     window.start_mirroring_button.setEnabled(False)
     window.stop_mirroring_button.setEnabled(True)
 
-    new_device = SimpleNamespace(serial="phone-new", screen_size=None)
+    new_device = SimpleNamespace(serial="phone-new", screen_size=None, is_ready=True)
     window._on_device_selected(new_device)
 
     assert window._mirroring_serial is None
@@ -143,13 +143,80 @@ def test_selecting_same_device_keeps_current_mirroring_session() -> None:
     window._window_host = None
     window.start_mirroring_button = QPushButton()
     window.stop_mirroring_button = QPushButton()
-    device = SimpleNamespace(serial="phone-same", screen_size=None)
+    device = SimpleNamespace(serial="phone-same", screen_size=None, is_ready=True)
 
     window._on_device_selected(device)
 
     assert window._mirroring_serial == "phone-same"
     assert not window.scrcpy.stopped
     assert window.touch_controls.device is device
+
+    window.deleteLater()
+    app.processEvents()
+    app.quit()
+
+
+def test_offline_selected_device_stops_mirroring_and_disables_overlay() -> None:
+    from types import SimpleNamespace
+
+    from mobibot import DeviceState, ScreenSize
+
+    app = QApplication.instance() or QApplication([])
+
+    class OverlayStub:
+        hidden = False
+        device_size = "unset"
+
+        def hide(self) -> None:
+            self.hidden = True
+
+        def set_device_size(self, size) -> None:
+            self.device_size = size
+
+    class ControlsStub:
+        def set_device(self, device) -> None:
+            self.device = device
+
+    class ScrcpyStub:
+        is_running = True
+        stopped = False
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    class HostStub:
+        detached = False
+
+        def detach(self) -> None:
+            self.detached = True
+
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window._mirroring_serial = "phone-disconnected"
+    window.touch_overlay = OverlayStub()
+    window.touch_controls = ControlsStub()
+    window.screen_inspector = ControlsStub()
+    window.script_panel = ControlsStub()
+    window.scrcpy = ScrcpyStub()
+    window._window_host = HostStub()
+    window.start_mirroring_button = QPushButton()
+    window.stop_mirroring_button = QPushButton()
+    window.start_mirroring_button.setEnabled(False)
+    window.stop_mirroring_button.setEnabled(True)
+
+    offline = SimpleNamespace(
+        serial="phone-disconnected",
+        state=DeviceState.OFFLINE,
+        screen_size=ScreenSize(1080, 2400),
+        is_ready=False,
+    )
+    window._on_device_selected(offline)
+
+    assert window.scrcpy.stopped
+    assert window.touch_overlay.hidden
+    assert window.touch_overlay.device_size is None
+    assert window._mirroring_serial is None
+    assert not window.start_mirroring_button.isEnabled()
 
     window.deleteLater()
     app.processEvents()
