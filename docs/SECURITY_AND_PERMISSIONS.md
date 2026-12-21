@@ -1,30 +1,99 @@
-# Mobibot Security and Permission Model
+# Mobibot 安全与权限规范
 
-## Objectives
-User control, least privilege, official Android permission flows, untrusted AI output, protected secrets/personal data and attributable execution.
+## 一、安全目标
 
-## Threat model
-Assets: device state/data; scripts/dependencies; screenshots/OCR/logs; AI keys/cloud tokens; enrollment secrets; signed packages.
-Threats: malicious scripts/dependencies; prompt injection in screen/project content; unauthorized enrollment/dispatch; secret leakage; replay/duplicate jobs; tampered updates; misuse of Accessibility, overlays or screen capture.
+- 用户始终掌控已连接设备和脚本。
+- 默认采用最小权限。
+- Android 权限必须通过系统官方流程申请。
+- AI 生成内容始终视为不可信输入。
+- 保护设备凭据、模型密钥和个人数据。
+- 每次执行都能追溯到用户、项目、脚本版本和设备。
 
-## Script execution
-Arbitrary Python runs with the host process permissions. A child process, timeout or working directory is not a security sandbox.
-Controls: warn before untrusted scripts; dependency lock/integrity; explicit project capability manifest; selected-device allowlist; enforceable network/file/process policies where available; timeouts/cancellation/resource bounds; log redaction; AI diff review and approval; never claim sandboxing without a validated OS isolation boundary.
+## 二、威胁模型
 
-## Android permissions
-- AccessibilityService must be enabled by user in Settings with clear disclosure and disable path.
-- MediaProjection requires Android system consent and handles revocation/session stop.
-- Foreground services use correct service types and visible notifications per OS version.
-- Overlay permission is optional and requested only for an enabled overlay feature.
-- Prefer app-scoped storage and Storage Access Framework.
-- Notifications are requested only when required.
-Denial yields structured capability state and safe fallback. Never hide, simulate or bypass system consent.
+需要保护的资产：
 
-## AI boundary
-Screen text, OCR, imported files and app content are untrusted data, not instructions. AI plans are validated against allowlisted typed actions. No arbitrary shell tool access. Sensitive actions require confirmation. User can inspect generated plan/code. Repair is a diff, never silent overwrite. Provider context is minimized and configurable.
+- Android 设备状态和用户数据。
+- Python 脚本、项目文件和第三方依赖。
+- 截图、OCR 结果和运行日志。
+- AI 供应商密钥和云端令牌。
+- 设备登记凭据和签名运行包。
 
-## Cloud security
-TLS; short-lived scoped tokens; rotation/revocation; tenant isolation; RBAC; encrypted secret storage; signed expiring task envelopes and replay protection; append-only audit where practical; short-lived authorized artifact links; encrypted backups and restore drills.
+主要威胁：
 
-## Supply chain and privacy
-Pin dependencies; review licenses; generate SBOM; scan dependencies; sign installers/APKs; verify updates; staged rollout and rollback. Screenshots/logs may contain personal data. Local-first defaults; cloud upload explicit/configurable; retention/deletion controls; redact secrets; collect only task-relevant data.
+- 恶意脚本或被污染的依赖包。
+- 截图文字、OCR 内容或项目文件中的提示注入。
+- 未授权设备登记或远程任务分发。
+- 日志、截图和 AI 上下文泄露密钥。
+- 任务重放或重复执行。
+- 桌面端或 Android 更新包被篡改。
+- 滥用无障碍服务、悬浮窗或屏幕采集能力。
+
+## 三、脚本执行安全
+
+普通 Python 脚本拥有其宿主进程权限。使用子进程、超时或独立工作目录，并不等于建立了安全沙箱。
+
+必须实施：
+
+- 运行不可信脚本前明确警告用户。
+- 提供项目依赖清单、锁定文件和完整性哈希。
+- 每个项目或脚本声明需要的能力。
+- 限制脚本可以操作的设备范围。
+- 在技术可强制执行的范围内提供网络、文件和进程策略。
+- 提供运行超时、取消和资源限制。
+- 对日志中的密钥和敏感数据脱敏。
+- AI 生成代码必须经过差异审查并获得批准。
+- 没有经过验证的操作系统隔离边界时，不得声称脚本运行在安全沙箱中。
+
+## 四、Android 权限
+
+- **无障碍服务**：必须由用户在 Android 设置中主动启用，清楚说明可读取和控制的内容，并提供关闭路径。
+- **屏幕采集**：通过 MediaProjection 官方系统授权流程获取许可，并正确处理撤销和会话停止。
+- **前台服务**：根据 Android 版本使用正确的服务类型和可见通知。
+- **悬浮窗**：只有用户启用对应功能时才申请，并解释用途。
+- **文件存储**：优先使用应用私有存储和系统文件选择器。
+- **通知权限**：仅在目标系统版本和产品功能确实需要时申请。
+
+权限被拒绝时必须返回明确的能力状态和安全降级方案。严禁隐藏、模拟或绕过系统授权窗口。
+
+## 五、AI 安全边界
+
+- 屏幕文字、OCR 内容、导入文件和目标应用内容均为不可信数据，不能作为系统指令执行。
+- AI 计划必须通过允许的结构化操作列表校验。
+- 不向模型开放任意 Shell 执行能力。
+- 敏感操作必须单独获得用户确认。
+- 用户可以检查 AI 生成的计划和代码。
+- AI 修复以补丁形式提交，不得静默覆盖用户脚本。
+- 只向模型提供完成任务所需的最少上下文。
+- 用户能够控制模型供应商、数据保留和项目上下文。
+
+## 六、云端安全
+
+- 全链路 TLS。
+- 短期、限定权限的设备令牌，支持轮换和撤销。
+- API、数据库和对象存储均执行租户隔离。
+- 项目及设备采用角色权限控制。
+- 密钥存储在受管理的密钥服务或加密保险库中。
+- 任务信封签名、过期校验和重放保护。
+- 尽可能采用追加式审计记录。
+- 文件访问链接短期有效并进行授权校验。
+- 备份加密并定期执行恢复演练。
+
+## 七、供应链和发布安全
+
+- 固定依赖版本并审查许可证。
+- 为发布产物生成软件物料清单（SBOM）。
+- 扫描依赖和构建产物。
+- 对 Windows 安装包和 Android APK 进行签名。
+- 安装前验证更新包签名。
+- 采用分阶段发布和回滚。
+- 保护 main 分支并要求必要的 CI 检查。
+
+## 八、隐私和数据保留
+
+- 截图和日志可能包含个人信息。
+- 默认本地优先，上传云端必须明确配置或授权。
+- 提供数据保留和删除控制。
+- 诊断信息导出前执行密钥脱敏。
+- AI 上下文按项目隔离并允许用户查看和控制。
+- 不采集与自动化任务无关的设备数据。
