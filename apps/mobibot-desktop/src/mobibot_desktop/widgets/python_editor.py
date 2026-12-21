@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from PySide6.QtCore import QIODevice, QRect, QSaveFile, QSize, Qt, Signal
+from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -24,6 +24,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+
+from ..file_io import write_utf8_atomically
 
 
 class PythonSyntaxHighlighter(QSyntaxHighlighter):
@@ -274,17 +277,7 @@ class PythonEditorPanel(QWidget):
             return False
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            payload = self.code().encode("utf-8")
-            output = QSaveFile(str(target))
-            output.setDirectWriteFallback(False)
-            if not output.open(QIODevice.OpenModeFlag.WriteOnly):
-                raise OSError(output.errorString())
-            if output.write(payload) != len(payload):
-                error = output.errorString()
-                output.cancelWriting()
-                raise OSError(error)
-            if not output.commit():
-                raise OSError(output.errorString())
+            write_utf8_atomically(target, self.code())
         except (OSError, UnicodeError) as exc:
             self.status_changed.emit(f"保存脚本失败：{exc}")
             return False

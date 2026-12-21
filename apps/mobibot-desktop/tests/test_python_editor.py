@@ -87,7 +87,7 @@ def test_python_editor_has_line_number_area_and_highlighter() -> None:
 def test_editor_failed_save_preserves_existing_script(tmp_path: Path, monkeypatch) -> None:
     from PySide6.QtCore import QSaveFile
 
-    from mobibot_desktop.widgets import python_editor
+    from mobibot_desktop import file_io
 
     app = _app()
     panel = PythonEditorPanel()
@@ -121,7 +121,7 @@ def test_editor_failed_save_preserves_existing_script(tmp_path: Path, monkeypatc
         path.write_bytes(text[:5].encode("utf-8"))
         raise OSError("模拟直接写入中断")
 
-    monkeypatch.setattr(python_editor, "QSaveFile", FailedCommit, raising=False)
+    monkeypatch.setattr(file_io, "QSaveFile", FailedCommit)
     monkeypatch.setattr(Path, "write_text", interrupted_direct_write)
     try:
         assert panel.save_file() is False
