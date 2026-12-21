@@ -678,8 +678,27 @@ class ScriptControlPanel(QGroupBox):
             self.status_changed.emit("录制或运行期间不能删除步骤。")
             return
         steps = list(self._steps)
-        del steps[index]
-        self._commit_step_changes(steps, min(index, len(steps) - 1))
+        selected = min(index, len(steps) - 2)
+        removed = steps[index]
+        if removed.action != "wait":
+            # 每个动作前的 wait 属于该动作的录制间隔。
+            # 删除动作时把它的间隔合并到下一动作前，避免时间线被压缩。
+            previous_wait = 0.0
+            if index > 0 and steps[index - 1].action == "wait":
+                previous_wait = float(steps[index - 1].params.get("seconds", 0))
+                del steps[index - 1]
+                index -= 1
+            del steps[index]
+            if previous_wait > 0 and index < len(steps) and steps[index].action == "wait":
+                next_wait = float(steps[index].params.get("seconds", 0))
+                steps[index] = ScriptStep(
+                    "wait", {"seconds": previous_wait + next_wait}
+                )
+            elif previous_wait > 0 and index < len(steps):
+                steps.insert(index, ScriptStep("wait", {"seconds": previous_wait}))
+        else:
+            del steps[index]
+        self._commit_step_changes(steps, min(max(selected, 0), len(steps) - 1))
 
     def move_step(self, offset: int) -> None:
         index = self._selected_step_index()
@@ -795,7 +814,7 @@ class ScriptControlPanel(QGroupBox):
             )
 
     def save_script(self) -> None:
-        if self.is_recording:
+        if self.has_recording_session:
             self.status_changed.emit("请先停止录制，再保存脚本。")
             return
         if self._script is None:
@@ -849,7 +868,7 @@ class ScriptControlPanel(QGroupBox):
         if self._device is None or not self._device.is_ready:
             self.status_changed.emit("请先选择已连接并授权的手机。")
             return
-        if self.is_recording:
+        if self.has_recording_session:
             self.status_changed.emit("请先停止录制，再运行脚本。")
             return
         if self._script is None or not self._script.steps:
