@@ -408,27 +408,54 @@ class ScriptControlPanel(QGroupBox):
         self._update_controls()
 
     def preview_recorded_code(self) -> None:
-        if self._operation_recorder.state != "stopped":
-            self.status_changed.emit("请先停止录制，再预览生成代码。")
+        if self.has_recording_session:
+            self.status_changed.emit("请先停止当前录制，再预览生成代码。")
             return
         if self._script is None:
-            self.status_changed.emit("当前没有可预览的录制脚本。")
+            self.status_changed.emit("当前没有可预览的脚本。")
             return
         try:
-            snapshot = self._operation_recorder.snapshot()
+            snapshot = (
+                self._operation_recorder.snapshot()
+                if self._operation_recorder.state == "stopped"
+                else None
+            )
+            device_serial = (
+                snapshot.device_serial
+                if snapshot is not None
+                else self._device.serial
+                if self._device is not None
+                else None
+            )
             lines = [
-                "# 由 Mobibot 桌面录制器生成；请检查后再运行。",
-                f"# 设备：{snapshot.device_serial}",
-                (
-                    f"# 录制屏幕：{snapshot.screen_width}x{snapshot.screen_height}，"
-                    f"方向：{snapshot.orientation}"
-                ),
+                "# 由 Mobibot 桌面工作台生成；请检查设备信息后再运行。",
+            ]
+            if snapshot is not None:
+                lines.extend([
+                    f"# 设备：{snapshot.device_serial}",
+                    (
+                        f"# 录制屏幕：{snapshot.screen_width}x{snapshot.screen_height}，"
+                        f"方向：{snapshot.orientation}"
+                    ),
+                ])
+            elif self._device is not None and self._device.screen_size is not None:
+                size = self._device.screen_size
+                lines.extend([
+                    f"# 当前选中设备：{self._device.serial}",
+                    f"# 当前屏幕：{size.width}x{size.height}",
+                ])
+            lines.extend([
                 "import time",
                 "",
                 "from mobibot import AdbClient, Phone",
                 "",
-                f"phone = Phone(AdbClient(), {snapshot.device_serial!r})",
-            ]
+                (
+                    f"phone = Phone(AdbClient(), {device_serial!r})"
+                    if device_serial
+                    else 'DEVICE_SERIAL = "请填写已授权设备序列号"'
+                    "\nphone = Phone(AdbClient(), DEVICE_SERIAL)"
+                ),
+            ])
             for step in self._script.steps:
                 params = step.params
                 if step.action == "wait":
@@ -1045,9 +1072,7 @@ class ScriptControlPanel(QGroupBox):
             not running and (session_active or self._script is not None)
         )
         self.preview_code_button.setEnabled(
-            not running
-            and self._operation_recorder.state == "stopped"
-            and self._script is not None
+            not running and not session_active and self._script is not None
         )
         self.save_button.setEnabled(self._script is not None and not session_active)
         self.load_button.setEnabled(not running and not session_active)

@@ -587,3 +587,78 @@ def test_clear_recording_clears_script_after_step_edits() -> None:
     assert not panel.clear_record_button.isEnabled()
     panel.close()
     app.quit()
+
+
+
+def test_loaded_script_can_preview_python_without_recording_metadata(
+    monkeypatch, tmp_path
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    source = tmp_path / "loaded-script.json"
+    script = AutomationScript(
+        name="载入后预览",
+        steps=[
+            ScriptStep("wait", {"seconds": 0.25}),
+            ScriptStep("tap", {"x": 120, "y": 240}),
+        ],
+    )
+    source.write_text(script.to_json(), encoding="utf-8")
+    monkeypatch.setattr(
+        QFileDialog,
+        "getOpenFileName",
+        lambda *args, **kwargs: (str(source), "Mobibot 脚本 (*.json)"),
+    )
+    monkeypatch.setattr(
+        QDialog, "exec", lambda self: QDialog.DialogCode.Accepted
+    )
+
+    panel = ScriptControlPanel()
+    panel.load_script()
+
+    assert panel.current_script is not None
+    assert panel.preview_code_button.isEnabled()
+    emitted: list[str] = []
+    panel.generated_code.connect(emitted.append)
+    panel.preview_recorded_code()
+
+    assert len(emitted) == 1
+    assert 'DEVICE_SERIAL = "请填写已授权设备序列号"' in emitted[0]
+    assert "time.sleep(0.25)" in emitted[0]
+    assert "phone.tap(120, 240)" in emitted[0]
+    panel.close()
+    app.quit()
+
+
+def test_loaded_script_preview_uses_selected_device_serial(
+    monkeypatch, tmp_path
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    source = tmp_path / "loaded-script-device.json"
+    source.write_text(
+        AutomationScript(
+            name="当前设备预览",
+            steps=[ScriptStep("tap", {"x": 1, "y": 2})],
+        ).to_json(),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        QFileDialog,
+        "getOpenFileName",
+        lambda *args, **kwargs: (str(source), "Mobibot 脚本 (*.json)"),
+    )
+    monkeypatch.setattr(
+        QDialog, "exec", lambda self: QDialog.DialogCode.Accepted
+    )
+
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone("phone-loaded"))
+    panel.load_script()
+    emitted: list[str] = []
+    panel.generated_code.connect(emitted.append)
+    panel.preview_recorded_code()
+
+    assert len(emitted) == 1
+    assert "Phone(AdbClient(), 'phone-loaded')" in emitted[0]
+    assert "DEVICE_SERIAL" not in emitted[0]
+    panel.close()
+    app.quit()
