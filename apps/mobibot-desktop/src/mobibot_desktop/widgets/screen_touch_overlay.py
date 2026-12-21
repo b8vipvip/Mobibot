@@ -31,6 +31,7 @@ class ScreenTouchOverlay(QWidget):
         self._on_swipe = on_swipe
         self._on_rejected = on_rejected
         self._device_size: ScreenSize | None = None
+        self._last_viewport_size = parent.size()
         self._press_position: QPoint | None = None
         self._long_press_triggered = False
         self._long_press_timer = QTimer(self)
@@ -45,6 +46,9 @@ class ScreenTouchOverlay(QWidget):
         self.hide()
 
     def set_device_size(self, size: ScreenSize | None) -> None:
+        # 设备扫描会周期性重复发布同一尺寸；不能因此取消用户正在进行的手势。
+        if size == self._device_size:
+            return
         self._device_size = size
         self._cancel_gesture()
         self.setEnabled(size is not None)
@@ -52,6 +56,12 @@ class ScreenTouchOverlay(QWidget):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         parent = self.parentWidget()
         if watched is parent and parent is not None and event.type() == QEvent.Type.Resize:
+            new_size = parent.size()
+            if new_size != self._last_viewport_size:
+                # 视口几何变化后，旧手势的起点与新坐标系不再兼容，必须丢弃，
+                # 防止把跨越 resize 的拖动错误映射到手机屏幕。
+                self._cancel_gesture()
+                self._last_viewport_size = new_size
             self.setGeometry(parent.rect())
             self.raise_()
         return super().eventFilter(watched, event)
