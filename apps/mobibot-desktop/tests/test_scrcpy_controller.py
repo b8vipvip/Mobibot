@@ -88,3 +88,23 @@ def test_stale_stop_timer_cannot_kill_restarted_scrcpy_process() -> None:
     assert process.killed
     controller.deleteLater()
     app.processEvents()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"serial": 123}, "序列号"),
+        ({"serial": "phone", "max_size": 1600.5}, "最大边长"),
+        ({"serial": "phone", "max_size": True}, "最大边长"),
+        ({"serial": "phone", "max_fps": 30.5}, "帧率"),
+        ({"serial": "phone", "max_fps": True}, "帧率"),
+        ({"serial": "phone", "video_bit_rate": 8}, "码率"),
+        ({"serial": "phone", "no_audio": 1}, "布尔值"),
+        ({"serial": "phone", "window_title": 123}, "窗口标题"),
+    ],
+)
+def test_scrcpy_config_rejects_invalid_field_types(
+    kwargs: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        ScrcpyConfig(**kwargs)  # type: ignore[arg-type]
