@@ -781,3 +781,20 @@ def test_running_script_is_cancelled_when_device_screen_size_changes() -> None:
     panel._run_thread = None
     panel.close()
     app.quit()
+
+
+def test_invalid_script_action_does_not_partially_commit_recording_event() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone())
+    panel.start_recording()
+
+    # OperationRecorder 接受未知扩展字段，但 ScriptStep 必须拒绝；
+    # 验证 ScriptStep 预校验先发生，不留下只有底层事件的半提交状态。
+    panel.record_action("tap", {"x": 10, "y": 20, "unexpected": True})
+
+    assert len(panel._operation_recorder.snapshot().events) == 0
+    assert panel.step_list.count() == 0
+    assert panel.current_script is None
+    panel.close()
+    app.quit()
