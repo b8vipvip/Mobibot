@@ -384,7 +384,14 @@ class ScriptControlPanel(QGroupBox):
         self._update_controls()
 
     def clear_recording(self) -> None:
-        if not self.has_recording_session and self._recorder is None:
+        if self._run_thread is not None and self._run_thread.isRunning():
+            self.status_changed.emit("脚本运行期间不能清空录制内容。")
+            return
+        if (
+            not self.has_recording_session
+            and self._recorder is None
+            and self._script is None
+        ):
             self._operation_recorder.clear()
             self.status_changed.emit("当前没有可清空的录制记录。")
             return
@@ -1034,9 +1041,13 @@ class ScriptControlPanel(QGroupBox):
         self.pause_record_button.setEnabled(recording)
         self.resume_record_button.setEnabled(session_active and self._recording_paused)
         self.stop_record_button.setEnabled(session_active)
-        self.clear_record_button.setEnabled(session_active or self._script is not None)
+        self.clear_record_button.setEnabled(
+            not running and (session_active or self._script is not None)
+        )
         self.preview_code_button.setEnabled(
-            self._operation_recorder.state == "stopped" and self._script is not None
+            not running
+            and self._operation_recorder.state == "stopped"
+            and self._script is not None
         )
         self.save_button.setEnabled(self._script is not None and not session_active)
         self.load_button.setEnabled(not running and not session_active)
