@@ -175,7 +175,7 @@ class OperationRecorder:
             orientation=orientation,
         )
         self._events.append(event)
-        self._last_timestamp_ns = now
+        self._last_timestamp_ns = event_time
         self._paused_total_ns = 0
         return event
 
