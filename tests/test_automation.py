@@ -37,7 +37,7 @@ def _sample() -> tuple[bytes, bytes]:
     draw.rectangle((0, 0, 2, 5), fill=(255, 0, 0))
     draw.rectangle((3, 0, 5, 2), fill=(0, 255, 0))
     source.paste(template, (12, 9))
-    source.putpixel((3, 4), (255, 0, 0))
+    source.putpixel((3, 4), (0, 0, 255))
     return _png(source), _png(template)
 
 
@@ -52,7 +52,7 @@ def test_tap_image_clicks_match_center_after_size_validation() -> None:
 def test_tap_color_clicks_first_matching_pixel() -> None:
     screenshot, _ = _sample()
     phone = FakePhone(screenshot)
-    match = AutomationSession(phone).tap_color((255, 0, 0))
+    match = AutomationSession(phone).tap_color((0, 0, 255))
     assert match is not None
     assert phone.taps == [(3, 4)]
 
