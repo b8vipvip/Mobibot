@@ -1,0 +1,242 @@
+"""可观测手机操作录制模型与 Python 代码生成。"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from enum import StrEnum
+from uuid import uuid4
+
+
+class RecordedAction(StrEnum):
+    TAP = "tap"
+    LONG_PRESS = "long_press"
+    SWIPE = "swipe"
+    PRESS = "press"
+    TEXT = "text"
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingEvent:
+    """一次已成功执行的手机操作及其设备坐标上下文。"""
+
+    action: RecordedAction
+    params: dict[str, object]
+    elapsed_ms: int
+    timestamp_ns: int
+    device_serial: str
+    screen_width: int
+    screen_height: int
+    orientation: str
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingSnapshot:
+    session_id: str
+    device_serial: str
+    screen_width: int
+    screen_height: int
+    orientation: str
+    events: tuple[RecordingEvent, ...]
+    state: str
+
+
+class OperationRecorder:
+    """只记录 Mobibot 自身成功下发的操作，不捕获 Android 全局触摸。"""
+
+    def __init__(self, clock_ns: object = time.monotonic_ns) -> None:
+        self._clock_ns = clock_ns
+        self._session_id: str | None = None
+        self._device_serial = ""
+        self._screen_width = 0
+        self._screen_height = 0
+        self._orientation = "unknown"
+        self._events: list[RecordingEvent] = []
+        self._state = "idle"
+        self._last_timestamp_ns: int | None = None
+        self._paused_at_ns: int | None = None
+        self._paused_total_ns = 0
+
+    @property
+    def state(self) -> str:
+        return self._state
+
+    def start(
+        self,
+        device_serial: str,
+        screen_width: int,
+        screen_height: int,
+        orientation: str = "unknown",
+    ) -> str:
+        if self._state in {"recording", "paused"}:
+            raise RuntimeError("当前录制尚未结束")
+        if not device_serial.strip():
+            raise ValueError("设备序列号不能为空")
+        if screen_width <= 0 or screen_height <= 0:
+            raise ValueError("屏幕宽高必须大于零")
+        if orientation not in {"portrait", "landscape", "unknown"}:
+            raise ValueError("屏幕方向必须是 portrait、landscape 或 unknown")
+        self._session_id = str(uuid4())
+        self._device_serial = device_serial
+        self._screen_width = screen_width
+        self._screen_height = screen_height
+        self._orientation = orientation
+        self._events = []
+        self._last_timestamp_ns = self._clock()
+        self._paused_at_ns = None
+        self._paused_total_ns = 0
+        self._state = "recording"
+        return self._session_id
+
+    def pause(self) -> None:
+        self._require_state("recording")
+        self._paused_at_ns = self._clock()
+        self._state = "paused"
+
+    def resume(self) -> None:
+        self._require_state("paused")
+        now = self._clock()
+        if self._paused_at_ns is not None:
+            self._paused_total_ns += max(0, now - self._paused_at_ns)
+        self._paused_at_ns = None
+        self._state = "recording"
+
+    def stop(self) -> RecordingSnapshot:
+        if self._state not in {"recording", "paused"}:
+            raise RuntimeError("当前没有正在进行的录制")
+        self._state = "stopped"
+        return self.snapshot()
+
+    def clear(self) -> None:
+        self._events = []
+        self._session_id = None
+        self._last_timestamp_ns = None
+        self._paused_at_ns = None
+        self._paused_total_ns = 0
+        self._state = "idle"
+
+    def record(
+        self,
+        action: RecordedAction | str,
+        params: dict[str, object],
+        *,
+        device_serial: str,
+        screen_width: int,
+        screen_height: int,
+        orientation: str = "unknown",
+    ) -> RecordingEvent | None:
+        self._require_state("recording")
+        if device_serial != self._device_serial:
+            raise ValueError("操作设备与当前录制设备不一致")
+        if (screen_width, screen_height) != (self._screen_width, self._screen_height):
+            raise ValueError("屏幕尺寸发生变化，请先结束当前录制并重新开始")
+        if orientation != self._orientation:
+            raise ValueError("屏幕方向发生变化，请先结束当前录制并重新开始")
+        try:
+            kind = RecordedAction(action)
+        except ValueError as exc:
+            raise ValueError("不支持的录制操作类型") from exc
+        self._validate_params(kind, params)
+        now = self._clock()
+        previous = self._last_timestamp_ns if self._last_timestamp_ns is not None else now
+        elapsed_ms = max(0, (now - previous - self._paused_total_ns) // 1_000_000)
+        event = RecordingEvent(
+            action=kind,
+            params=dict(params),
+            elapsed_ms=int(elapsed_ms),
+            timestamp_ns=now,
+            device_serial=device_serial,
+            screen_width=screen_width,
+            screen_height=screen_height,
+            orientation=orientation,
+        )
+        self._events.append(event)
+        self._last_timestamp_ns = now
+        self._paused_total_ns = 0
+        return event
+
+    def snapshot(self) -> RecordingSnapshot:
+        if self._session_id is None:
+            raise RuntimeError("当前没有录制会话")
+        return RecordingSnapshot(
+            session_id=self._session_id,
+            device_serial=self._device_serial,
+            screen_width=self._screen_width,
+            screen_height=self._screen_height,
+            orientation=self._orientation,
+            events=tuple(self._events),
+            state=self._state,
+        )
+
+    def remove_event(self, index: int) -> RecordingEvent:
+        self._require_state("stopped")
+        return self._events.pop(index)
+
+    def to_python(self) -> str:
+        snapshot = self.snapshot()
+        lines = [
+            "# 由 Mobibot 录制器生成；请检查后再运行。",
+            f"# 设备：{snapshot.device_serial}",
+            f"# 录制屏幕：{snapshot.screen_width}x{snapshot.screen_height}，方向：{snapshot.orientation}",
+            "import time",
+            "",
+            "from mobibot import AdbClient, Phone",
+            "",
+            f"phone = Phone(AdbClient(), {snapshot.device_serial!r})",
+        ]
+        for event in snapshot.events:
+            if event.elapsed_ms > 0:
+                lines.append(f"time.sleep({event.elapsed_ms / 1000:.3f})")
+            p = event.params
+            if event.action is RecordedAction.TAP:
+                lines.append(f"phone.tap({p['x']}, {p['y']})")
+            elif event.action is RecordedAction.LONG_PRESS:
+                lines.append(
+                    f"phone.long_press({p['x']}, {p['y']}, duration={p.get('duration', 1.0)!r})"
+                )
+            elif event.action is RecordedAction.SWIPE:
+                lines.append(
+                    "phone.swipe("
+                    f"{p['x1']}, {p['y1']}, {p['x2']}, {p['y2']}, "
+                    f"duration={p.get('duration', 0.3)!r})"
+                )
+            elif event.action is RecordedAction.PRESS:
+                lines.append(f"phone.press({p['keycode']!r})")
+            elif event.action is RecordedAction.TEXT:
+                lines.append(f"phone.text({p['value']!r})")
+        return "\n".join(lines) + "\n"
+
+    def _clock(self) -> int:
+        return int(self._clock_ns())  # type: ignore[operator]
+
+    def _require_state(self, expected: str) -> None:
+        if self._state != expected:
+            raise RuntimeError(f"当前录制状态为 {self._state}，要求状态为 {expected}")
+
+    @staticmethod
+    def _validate_params(action: RecordedAction, params: dict[str, object]) -> None:
+        required: dict[RecordedAction, tuple[str, ...]] = {
+            RecordedAction.TAP: ("x", "y"),
+            RecordedAction.LONG_PRESS: ("x", "y"),
+            RecordedAction.SWIPE: ("x1", "y1", "x2", "y2"),
+            RecordedAction.PRESS: ("keycode",),
+            RecordedAction.TEXT: ("value",),
+        }
+        if any(key not in params for key in required[action]):
+            raise ValueError(f"{action.value} 操作缺少必要参数")
+        if action in {RecordedAction.TAP, RecordedAction.LONG_PRESS}:
+            coordinates = (params["x"], params["y"])
+        elif action is RecordedAction.SWIPE:
+            coordinates = (params["x1"], params["y1"], params["x2"], params["y2"])
+        else:
+            coordinates = ()
+        if any(type(value) is not int or value < 0 for value in coordinates):
+            raise ValueError("坐标必须是非负整数")
+        if action is RecordedAction.PRESS and not isinstance(params["keycode"], str):
+            raise ValueError("按键名称必须是字符串")
+        if action is RecordedAction.TEXT and not isinstance(params["value"], str):
+            raise ValueError("输入文本必须是字符串")
+        if action in {RecordedAction.LONG_PRESS, RecordedAction.SWIPE}:
+            duration = params.get("duration", 1.0 if action is RecordedAction.LONG_PRESS else 0.3)
+            if not isinstance(duration, (int, float)) or duration <= 0:
+                raise ValueError("操作时长必须大于零")
