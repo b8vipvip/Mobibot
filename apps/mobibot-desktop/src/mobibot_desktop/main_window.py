@@ -112,6 +112,9 @@ class MainWindow(QMainWindow):
         self.touch_controls.action_pending_changed.connect(
             self.script_panel.set_action_pending
         )
+        self.script_panel.run_pending_changed.connect(
+            self.touch_controls.set_script_run_pending
+        )
         self.script_panel.status_changed.connect(self.statusBar().showMessage)
         self.script_panel.generated_code.connect(self._insert_generated_code)
         workspace_layout.addWidget(self.tool_tabs)
