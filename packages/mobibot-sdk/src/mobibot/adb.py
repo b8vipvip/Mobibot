@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from collections.abc import Sequence
 
 from .errors import AdbCommandError, AdbNotFoundError, DeviceNotFoundError
-from .models import DeviceInfo, DeviceState
+from .models import DeviceInfo, DeviceState, ScreenSize
 
 
 class AdbClient:
@@ -80,6 +81,47 @@ class AdbClient:
                 )
             )
         return devices
+
+    def get_device_info(self, serial: str) -> DeviceInfo:
+        """获取设备连接状态及 Android 版本、API 级别和逻辑屏幕尺寸。
+
+        未授权或离线设备只返回 ADB 可见的基础信息，不对其执行 shell 命令。
+        """
+        if not isinstance(serial, str) or not serial.strip():
+            raise ValueError("设备序列号不能为空")
+        device = next(
+            (item for item in self.list_devices() if item.serial == serial),
+            None,
+        )
+        if device is None:
+            raise DeviceNotFoundError(f"未发现设备：{serial}")
+        if not device.is_ready:
+            return device
+
+        android_version = (
+            self.shell(serial, "getprop", "ro.build.version.release").strip() or None
+        )
+        api_output = self.shell(serial, "getprop", "ro.build.version.sdk").strip()
+        android_api_level = int(api_output) if api_output.isdigit() else None
+
+        size_output = self.shell(serial, "wm", "size")
+        matches = re.findall(r"(?:Physical|Override) size:\\s*(\\d+)x(\\d+)", size_output)
+        screen_size = None
+        if matches:
+            width, height = (int(value) for value in matches[-1])
+            if width > 0 and height > 0:
+                screen_size = ScreenSize(width=width, height=height)
+
+        return DeviceInfo(
+            serial=device.serial,
+            state=device.state,
+            model=device.model,
+            product=device.product,
+            device=device.device,
+            android_version=android_version,
+            android_api_level=android_api_level,
+            screen_size=screen_size,
+        )
 
     def wait_for_device(self, serial: str, *, timeout: float = 60.0) -> DeviceInfo:
         """等待指定设备恢复为可操作状态，并返回最新设备信息。
