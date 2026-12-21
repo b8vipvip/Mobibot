@@ -6,8 +6,9 @@ import json
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QInputDialog,
     QListWidget,
+    QListWidgetItem,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -24,6 +26,28 @@ from PySide6.QtWidgets import (
 from mobibot import AdbClient, DeviceInfo, Phone
 from mobibot.errors import ScriptCancelledError
 from mobibot.script import AutomationScript, ScriptRecorder, ScriptRunner, ScriptStep
+
+
+class _ReorderableStepList(QListWidget):
+    """支持拖放排序，并将新的步骤索引顺序交给脚本面板校验。"""
+
+    order_changed = Signal(list)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+
+    def dropEvent(self, event: object) -> None:
+        super().dropEvent(event)  # type: ignore[arg-type]
+        order = [
+            self.item(row).data(Qt.ItemDataRole.UserRole)
+            for row in range(self.count())
+        ]
+        self.order_changed.emit(order)
 
 
 class _ScriptRunThread(QThread):
@@ -132,21 +156,25 @@ class ScriptControlPanel(QGroupBox):
         self.delete_step_button = QPushButton("删除步骤")
         self.move_step_up_button = QPushButton("上移")
         self.move_step_down_button = QPushButton("下移")
+        self.copy_step_button = QPushButton("复制步骤")
         self.add_step_button.clicked.connect(self.add_step)
         self.add_flow_button.clicked.connect(self.add_flow_block)
         self.edit_step_button.clicked.connect(self.edit_step)
         self.delete_step_button.clicked.connect(self.delete_step)
         self.move_step_up_button.clicked.connect(lambda: self.move_step(-1))
         self.move_step_down_button.clicked.connect(lambda: self.move_step(1))
+        self.copy_step_button.clicked.connect(self.copy_step)
         for button in (
             self.add_step_button, self.add_flow_button, self.edit_step_button,
             self.delete_step_button, self.move_step_up_button, self.move_step_down_button,
+            self.copy_step_button,
         ):
             edit_row.addWidget(button)
         layout.addLayout(edit_row)
 
-        self.step_list = QListWidget()
+        self.step_list = _ReorderableStepList()
         self.step_list.currentRowChanged.connect(lambda _row: self._update_controls())
+        self.step_list.order_changed.connect(self._on_steps_reordered)
         layout.addWidget(self.step_list, 1)
         self._update_controls()
 
@@ -209,8 +237,46 @@ class ScriptControlPanel(QGroupBox):
         self._update_controls()
 
     def _append_step(self, index: int, step: ScriptStep) -> None:
-        self.step_list.addItem(f"{index + 1}. {step.action}    {step.params}")
+        item = QListWidgetItem(f"{index + 1}. {step.action}    {step.params}")
+        item.setData(Qt.ItemDataRole.UserRole, index)
+        self.step_list.addItem(item)
         self.step_list.scrollToBottom()
+
+    def _on_steps_reordered(self, order: list) -> None:
+        if self.is_recording or (
+            self._run_thread is not None and self._run_thread.isRunning()
+        ):
+            self.status_changed.emit("录制或运行期间不能调整步骤顺序。")
+            self._refresh_step_list()
+            return
+        if (
+            len(order) != len(self._steps)
+            or set(order) != set(range(len(self._steps)))
+            or any(not isinstance(index, int) for index in order)
+        ):
+            self.status_changed.emit("拖放排序结果无效，已恢复原顺序。")
+            self._refresh_step_list()
+            return
+        reordered = [self._steps[index] for index in order]
+        selected = self.step_list.currentRow()
+        if not self._commit_step_changes(reordered, selected):
+            self._refresh_step_list()
+
+    def copy_step(self) -> None:
+        index = self._selected_step_index()
+        if index is None:
+            self.status_changed.emit("请先选择一个步骤。")
+            return
+        if self.is_recording or (
+            self._run_thread is not None and self._run_thread.isRunning()
+        ):
+            self.status_changed.emit("录制或运行期间不能复制步骤。")
+            return
+        steps = list(self._steps)
+        steps.insert(index + 1, ScriptStep(
+            self._steps[index].action, dict(self._steps[index].params)
+        ))
+        self._commit_step_changes(steps, index + 1)
 
     def _refresh_step_list(self, selected: int | None = None) -> None:
         self.step_list.clear()
@@ -474,6 +540,7 @@ class ScriptControlPanel(QGroupBox):
         self.add_flow_button.setEnabled(editable)
         self.edit_step_button.setEnabled(editable and has_selection)
         self.delete_step_button.setEnabled(editable and has_selection)
+        self.copy_step_button.setEnabled(editable and has_selection)
         self.move_step_up_button.setEnabled(editable and has_selection and self.step_list.currentRow() > 0)
         self.move_step_down_button.setEnabled(
             editable and has_selection and self.step_list.currentRow() < len(self._steps) - 1

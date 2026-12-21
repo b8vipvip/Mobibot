@@ -76,3 +76,46 @@ def test_script_panel_keeps_structured_blocks_valid_when_editing_steps() -> None
     assert panel.step_list.currentRow() == 1
     panel.close()
     app.quit()
+
+
+def test_script_panel_supports_drag_reordering_and_copying_steps() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = [
+        ScriptStep("press", {"keycode": "KEYCODE_BACK"}),
+        ScriptStep("wait", {"seconds": 1}),
+    ]
+    assert panel._commit_step_changes(steps, 0)
+    assert panel.step_list.dragEnabled()
+    assert panel.step_list.acceptDrops()
+    panel._on_steps_reordered([1, 0])
+    assert panel.current_script is not None
+    assert [step.action for step in panel.current_script.steps] == ["wait", "press"]
+
+    panel.step_list.setCurrentRow(0)
+    panel.copy_step()
+    assert panel.current_script is not None
+    assert [step.action for step in panel.current_script.steps] == [
+        "wait", "wait", "press"
+    ]
+    assert panel.step_list.currentRow() == 1
+    panel.close()
+    app.quit()
+
+
+def test_script_panel_rejects_drag_order_that_breaks_control_flow() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = [
+        ScriptStep("repeat", {"count": 2}),
+        ScriptStep("press", {"keycode": "KEYCODE_BACK"}),
+        ScriptStep("end_repeat", {}),
+    ]
+    assert panel._commit_step_changes(steps, 0)
+    panel._on_steps_reordered([2, 1, 0])
+    assert panel.current_script is not None
+    assert [step.action for step in panel.current_script.steps] == [
+        "repeat", "press", "end_repeat"
+    ]
+    panel.close()
+    app.quit()
