@@ -82,3 +82,36 @@ def test_overlay_recognizes_long_press_without_extra_tap() -> None:
     assert not taps
     parent.close()
     app.quit()
+
+
+def test_repeated_device_size_does_not_cancel_active_gesture() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, _, _, _ = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+    overlay.set_device_size(ScreenSize(width=1080, height=2400))
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+    assert taps == [(540, 1200)]
+    parent.close()
+    app.quit()
+
+
+def test_viewport_resize_cancels_in_flight_gesture_and_updates_mapping() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, _, swipes, _ = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+    parent.resize(800, 400)
+    app.processEvents()
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+    assert not taps
+    assert not swipes
+    assert overlay._map(QPoint(400, 200)) == (540, 1200)
+    parent.close()
+    app.quit()
