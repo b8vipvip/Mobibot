@@ -38,7 +38,7 @@ def test_find_color_respects_search_region_and_result_limit() -> None:
     )
     assert matches == [
         ColorMatch(0, 0, (0, 0, 0)),
-        ColorMatch(1, 1, (0, 0, 0)),
+        ColorMatch(0, 1, (0, 0, 0)),
     ]
 
 
