@@ -1,9 +1,10 @@
-"""可序列化的自动化脚本、动作录制器和顺序执行器。"""
+"""可序列化的自动化脚本、动作录制器和流程控制执行器。"""
 
 from __future__ import annotations
 
 import json
 import math
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -13,6 +14,8 @@ from .automation import AutomationSession
 from .device import Phone
 from .errors import ScriptCancelledError, ScriptExecutionError
 
+_VARIABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_CONTROL_ACTIONS = {"repeat", "end_repeat", "if", "else", "end_if"}
 _ACTION_FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "tap": ({"x", "y"}, set()),
     "long_press": ({"x", "y", "duration"}, set()),
@@ -24,6 +27,12 @@ _ACTION_FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "wait_image": ({"template"}, {"threshold", "timeout", "interval", "region"}),
     "tap_color": ({"rgb"}, {"tolerance", "region"}),
     "wait_color": ({"rgb"}, {"tolerance", "timeout", "interval", "region"}),
+    "set_variable": ({"name", "value"}, set()),
+    "repeat": ({"count"}, set()),
+    "end_repeat": (set(), set()),
+    "if": ({"left", "operator", "right"}, set()),
+    "else": (set(), set()),
+    "end_if": (set(), set()),
 }
 
 
@@ -53,6 +62,12 @@ def _validate_region(value: Any) -> None:
     x, y, width, height = value
     if x < 0 or y < 0 or width <= 0 or height <= 0:
         raise ValueError("region 坐标和尺寸无效")
+
+
+def _is_variable_ref(value: Any) -> bool:
+    return isinstance(value, dict) and set(value) == {"$var"} and isinstance(
+        value["$var"], str
+    )
 
 
 def _validate_step(action: str, params: Mapping[str, Any]) -> None:
@@ -124,10 +139,61 @@ def _validate_step(action: str, params: Mapping[str, Any]) -> None:
     if "region" in params:
         _validate_region(params["region"])
 
+    if action == "set_variable":
+        name = params["name"]
+        if not isinstance(name, str) or not _VARIABLE_NAME.fullmatch(name):
+            raise ValueError("变量名必须以字母或下划线开头，且只包含字母、数字和下划线")
+        try:
+            json.dumps(params["value"], allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("变量值必须是有效 JSON 数据") from exc
+    elif action == "repeat":
+        count = params["count"]
+        if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= 10000:
+            raise ValueError("repeat.count 必须是 0～10000 的整数")
+    elif action == "if":
+        operators = {"eq", "ne", "gt", "gte", "lt", "lte", "contains", "not_contains", "truthy"}
+        if params["operator"] not in operators:
+            raise ValueError("if.operator 不受支持")
+
+
+def _compile_control_flow(steps: list[ScriptStep]) -> dict[int, int]:
+    """预编译结构化控制块的跳转位置，并拒绝不完整/交叉嵌套。"""
+    stack: list[tuple[str, int, int | None]] = []
+    jumps: dict[int, int] = {}
+    for index, step in enumerate(steps):
+        action = step.action
+        if action == "repeat":
+            stack.append(("repeat", index, None))
+        elif action == "end_repeat":
+            if not stack or stack[-1][0] != "repeat":
+                raise ValueError(f"第 {index + 1} 步 end_repeat 没有匹配的 repeat")
+            _, start, _ = stack.pop()
+            jumps[start] = index
+            jumps[index] = start
+        elif action == "if":
+            stack.append(("if", index, None))
+        elif action == "else":
+            if not stack or stack[-1][0] != "if":
+                raise ValueError(f"第 {index + 1} 步 else 没有匹配的 if，或重复出现")
+            kind, start, _ = stack.pop()
+            stack.append((kind, start, index))
+        elif action == "end_if":
+            if not stack or stack[-1][0] != "if":
+                raise ValueError(f"第 {index + 1} 步 end_if 没有匹配的 if")
+            _, start, else_index = stack.pop()
+            jumps[start] = index
+            if else_index is not None:
+                jumps[else_index] = index
+    if stack:
+        kind, start, _ = stack[-1]
+        raise ValueError(f"第 {start + 1} 步 {kind} 缺少结束标记")
+    return jumps
+
 
 @dataclass(frozen=True, slots=True)
 class ScriptStep:
-    """一个可保存的自动化动作步骤。"""
+    """一个可保存的自动化动作或流程控制步骤。"""
 
     action: str
     params: dict[str, Any] = field(default_factory=dict)
@@ -160,6 +226,7 @@ class AutomationScript:
             raise ValueError("steps 必须是数组")
         if len(self.steps) > 10000:
             raise ValueError("单个脚本最多允许 10000 个步骤")
+        _compile_control_flow(self.steps)
 
     def to_json(self, *, indent: int = 2) -> str:
         payload = {
@@ -191,7 +258,10 @@ class AutomationScript:
                 steps.append(ScriptStep(action=item["action"], params=item["params"]))
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"第 {index + 1} 步参数错误：{exc}") from exc
-        return cls(name=data["name"], steps=steps, version=data["version"])
+        try:
+            return cls(name=data["name"], steps=steps, version=data["version"])
+        except ValueError as exc:
+            raise ValueError(f"脚本流程结构错误：{exc}") from exc
 
 
 class ScriptRecorder:
@@ -222,7 +292,7 @@ class ScriptRecorder:
 
 
 class ScriptRunner:
-    """按顺序执行脚本；桌面端应将 run 放入工作线程。"""
+    """按顺序执行脚本，支持变量、条件和有限次数循环。"""
 
     def __init__(self, phone: Phone) -> None:
         self.phone = phone
@@ -235,35 +305,119 @@ class ScriptRunner:
         asset_loader: Callable[[str], bytes] | None = None,
         should_cancel: Callable[[], bool] | None = None,
         on_step: Callable[[int, ScriptStep], None] | None = None,
+        max_executed_steps: int = 100000,
     ) -> list[Any]:
+        jumps = _compile_control_flow(script.steps)
         results: list[Any] = []
-        for index, step in enumerate(script.steps):
+        variables: dict[str, Any] = {}
+        loop_remaining: dict[int, int] = {}
+        pc = 0
+        executed = 0
+
+        while pc < len(script.steps):
             if should_cancel is not None and should_cancel():
                 raise ScriptCancelledError("脚本已取消")
+            executed += 1
+            if executed > max_executed_steps:
+                raise ScriptExecutionError(pc, script.steps[pc].action, "超过最大执行步骤数限制")
+            step = script.steps[pc]
             if on_step is not None:
-                on_step(index, step)
+                on_step(pc, step)
             try:
-                result = self._execute_step(
-                    step,
-                    asset_loader=asset_loader,
-                    should_cancel=should_cancel,
-                )
+                action = step.action
+                params = step.params
+                if action == "set_variable":
+                    variables[params["name"]] = self._resolve(params["value"], variables)
+                    result = None
+                elif action == "repeat":
+                    count = params["count"]
+                    if count == 0:
+                        pc = jumps[pc] + 1
+                        continue
+                    loop_remaining[pc] = count
+                    result = None
+                elif action == "end_repeat":
+                    start = jumps[pc]
+                    remaining = loop_remaining.get(start, 0) - 1
+                    if remaining > 0:
+                        loop_remaining[start] = remaining
+                        pc = start + 1
+                        continue
+                    loop_remaining.pop(start, None)
+                    result = None
+                elif action == "if":
+                    left = self._resolve(params["left"], variables)
+                    right = self._resolve(params["right"], variables)
+                    if self._compare(left, params["operator"], right):
+                        result = None
+                    else:
+                        target = jumps[pc]
+                        pc = target + 1
+                        continue
+                elif action == "else":
+                    pc = jumps[pc] + 1
+                    continue
+                elif action == "end_if":
+                    result = None
+                else:
+                    resolved = self._resolve(params, variables)
+                    result = self._execute_step(
+                        action,
+                        resolved,
+                        asset_loader=asset_loader,
+                        should_cancel=should_cancel,
+                    )
             except ScriptCancelledError:
                 raise
             except Exception as exc:
-                raise ScriptExecutionError(index, step.action, str(exc)) from exc
+                raise ScriptExecutionError(pc, step.action, str(exc)) from exc
             results.append(result)
+            pc += 1
         return results
+
+    @staticmethod
+    def _resolve(value: Any, variables: Mapping[str, Any]) -> Any:
+        if _is_variable_ref(value):
+            name = value["$var"]
+            if name not in variables:
+                raise ValueError(f"变量尚未赋值：{name}")
+            return variables[name]
+        if isinstance(value, dict):
+            return {key: ScriptRunner._resolve(item, variables) for key, item in value.items()}
+        if isinstance(value, list):
+            return [ScriptRunner._resolve(item, variables) for item in value]
+        return value
+
+    @staticmethod
+    def _compare(left: Any, operator: str, right: Any) -> bool:
+        if operator == "eq":
+            return left == right
+        if operator == "ne":
+            return left != right
+        if operator == "gt":
+            return left > right
+        if operator == "gte":
+            return left >= right
+        if operator == "lt":
+            return left < right
+        if operator == "lte":
+            return left <= right
+        if operator == "contains":
+            return right in left
+        if operator == "not_contains":
+            return right not in left
+        if operator == "truthy":
+            return bool(left)
+        raise ValueError(f"不支持的条件运算符：{operator}")
 
     def _execute_step(
         self,
-        step: ScriptStep,
+        action: str,
+        params: Mapping[str, Any],
         *,
         asset_loader: Callable[[str], bytes] | None,
         should_cancel: Callable[[], bool] | None,
     ) -> Any:
-        params = step.params
-        action = step.action
         if action == "tap":
             return self.phone.tap(params["x"], params["y"])
         if action == "long_press":
@@ -272,13 +426,12 @@ class ScriptRunner:
             )
         if action == "swipe":
             return self.phone.swipe(
-                params["x1"],
-                params["y1"],
-                params["x2"],
-                params["y2"],
+                params["x1"], params["y1"], params["x2"], params["y2"],
                 duration=params["duration"],
             )
         if action == "text":
+            if not isinstance(params["value"], str):
+                raise ValueError("text.value 变量解析后必须是字符串")
             return self.phone.text(params["value"])
         if action == "press":
             return self.phone.press(params["keycode"])
@@ -292,8 +445,7 @@ class ScriptRunner:
             template = asset_loader(params["template"])
             if action == "tap_image":
                 match = self.automation.tap_image(
-                    template,
-                    threshold=params.get("threshold", 0.90),
+                    template, threshold=params.get("threshold", 0.90),
                     region=params.get("region"),
                 )
             else:
@@ -302,19 +454,15 @@ class ScriptRunner:
                     if should_cancel is not None and should_cancel():
                         raise ScriptCancelledError("等待模板图片期间被取消")
                     matches = self.automation.find_image(
-                        template,
-                        threshold=params.get("threshold", 0.90),
-                        region=params.get("region"),
-                        max_results=1,
+                        template, threshold=params.get("threshold", 0.90),
+                        region=params.get("region"), max_results=1,
                     )
                     if matches:
                         return matches[0]
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise TimeoutError("等待模板图片超时或未找到模板")
-                    self._wait(
-                        min(params.get("interval", 0.5), remaining), should_cancel
-                    )
+                    self._wait(min(params.get("interval", 0.5), remaining), should_cancel)
             if match is None:
                 raise TimeoutError("未找到模板图片")
             return match
@@ -322,33 +470,27 @@ class ScriptRunner:
         if action in {"tap_color", "wait_color"}:
             rgb = tuple(params["rgb"])
             if action == "tap_color":
-                color_match = self.automation.tap_color(
-                    rgb,
-                    tolerance=params.get("tolerance", 0),
+                match = self.automation.tap_color(
+                    rgb, tolerance=params.get("tolerance", 0),
                     region=params.get("region"),
                 )
-                if color_match is None:
+                if match is None:
                     raise TimeoutError("未找到目标颜色")
-                return color_match
-            else:
-                deadline = time.monotonic() + params.get("timeout", 10)
-                while True:
-                    if should_cancel is not None and should_cancel():
-                        raise ScriptCancelledError("等待目标颜色期间被取消")
-                    color_matches = self.automation.find_color(
-                        rgb,
-                        tolerance=params.get("tolerance", 0),
-                        region=params.get("region"),
-                        max_results=1,
-                    )
-                    if color_matches:
-                        return color_matches[0]
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise TimeoutError("等待目标颜色超时或未找到颜色")
-                    self._wait(
-                        min(params.get("interval", 0.5), remaining), should_cancel
-                    )
+                return match
+            deadline = time.monotonic() + params.get("timeout", 10)
+            while True:
+                if should_cancel is not None and should_cancel():
+                    raise ScriptCancelledError("等待目标颜色期间被取消")
+                matches = self.automation.find_color(
+                    rgb, tolerance=params.get("tolerance", 0),
+                    region=params.get("region"), max_results=1,
+                )
+                if matches:
+                    return matches[0]
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("等待目标颜色超时或未找到颜色")
+                self._wait(min(params.get("interval", 0.5), remaining), should_cancel)
         raise ValueError(f"不支持的脚本动作：{action}")
 
     @staticmethod
