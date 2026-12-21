@@ -982,6 +982,9 @@ class ScriptControlPanel(QGroupBox):
         if self.has_recording_session:
             self.status_changed.emit("请先停止录制，再运行脚本。")
             return
+        if self._action_pending:
+            self.status_changed.emit("请等待当前手动操作结束，再运行脚本。")
+            return
         if self._script is None or not self._script.steps:
             self.status_changed.emit("请先录制或载入一个非空脚本。")
             return
@@ -1119,6 +1122,7 @@ class ScriptControlPanel(QGroupBox):
         self.load_button.setEnabled(not running and not session_active)
         self.run_button.setEnabled(
             ready and self._script is not None and not session_active and not running
+            and not self._action_pending
         )
         self.stop_run_button.setEnabled(active)
         paused = (

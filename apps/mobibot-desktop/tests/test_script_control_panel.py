@@ -850,3 +850,33 @@ def test_script_launch_and_edit_stay_locked_until_pending_finished_signal(monkey
     second.finished.emit()
     panel.close()
     app.processEvents()
+
+
+def test_pending_manual_phone_action_blocks_script_launch(monkeypatch) -> None:
+    from mobibot_desktop.widgets import script_control_panel
+
+    def unexpected_launch(*args):
+        raise AssertionError("手动操作结束前不能启动脚本线程")
+
+    monkeypatch.setattr(script_control_panel, "_ScriptRunThread", unexpected_launch)
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone())
+    panel._script = AutomationScript(
+        name="测试脚本", steps=[ScriptStep(action="wait", params={"seconds": 0.1})]
+    )
+    panel.set_action_pending(False)
+    assert panel.run_button.isEnabled()
+
+    statuses: list[str] = []
+    panel.status_changed.connect(statuses.append)
+    panel.set_action_pending(True)
+    assert not panel.run_button.isEnabled()
+    panel.run_script()
+    assert not panel.has_pending_run
+    assert "手动操作" in statuses[-1]
+
+    panel.set_action_pending(False)
+    assert panel.run_button.isEnabled()
+    panel.close()
+    app.processEvents()
