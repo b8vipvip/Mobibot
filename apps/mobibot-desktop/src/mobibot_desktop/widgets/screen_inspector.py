@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from mobibot import AdbClient, DeviceInfo, Phone
 from mobibot.errors import MobibotError
+from mobibot.vision import ColorMatch, find_color
 from PySide6.QtCore import QPointF, QRectF, QThread, Signal, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
@@ -11,7 +12,10 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListWidget,
     QPushButton,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -31,6 +35,31 @@ class _ScreenshotThread(QThread):
             self.completed.emit(b"", str(exc))
         else:
             self.completed.emit(image, "")
+
+
+class _ColorSearchThread(QThread):
+    completed = Signal(object, str)
+
+    def __init__(self, payload, target_rgb, tolerance, region, parent):
+        super().__init__(parent)
+        self.payload = payload
+        self.target_rgb = target_rgb
+        self.tolerance = tolerance
+        self.region = region
+
+    def run(self) -> None:
+        try:
+            matches = find_color(
+                self.payload,
+                self.target_rgb,
+                tolerance=self.tolerance,
+                region=self.region,
+                max_results=500,
+            )
+        except (RuntimeError, ValueError, OSError) as exc:
+            self.completed.emit([], str(exc))
+        else:
+            self.completed.emit(matches, "")
 
 
 class ScreenImageView(QLabel):
@@ -219,6 +248,9 @@ class ScreenInspectorPanel(QGroupBox):
         self._thread: _ScreenshotThread | None = None
         self._last_selection = ""
         self._last_region = ""
+        self._region_bounds = None
+        self._png_payload = None
+        self._color_thread = None
         layout = QVBoxLayout(self)
 
         toolbar = QHBoxLayout()
@@ -261,9 +293,51 @@ class ScreenInspectorPanel(QGroupBox):
         self.copy_region_button.clicked.connect(self._copy_region)
         self.copy_region_button.setEnabled(False)
         side.addWidget(self.copy_region_button)
+
+        color_form = QFormLayout()
+        self.target_color_input = QLineEdit("#FF5020")
+        self.target_color_input.setPlaceholderText("#RRGGBB 或 R,G,B")
+        self.tolerance_input = QSpinBox()
+        self.tolerance_input.setRange(0, 255)
+        self.tolerance_input.setValue(12)
+        color_form.addRow("目标颜色：", self.target_color_input)
+        color_form.addRow("通道容差：", self.tolerance_input)
+        side.addLayout(color_form)
+        self.find_color_button = QPushButton("在截图中找色")
+        self.find_color_button.clicked.connect(self._start_color_search)
+        self.find_color_button.setEnabled(False)
+        side.addWidget(self.find_color_button)
+        self.color_results = QListWidget()
+        self.color_results.setMaximumHeight(150)
+        side.addWidget(self.color_results)
         side.addStretch(1)
         content.addLayout(side)
         layout.addLayout(content, 1)
+
+
+    @staticmethod
+    def parse_target_rgb(value: str) -> tuple[int, int, int]:
+        text = value.strip()
+        if text.startswith("#"):
+            text = text[1:]
+            if len(text) == 3:
+                text = "".join(channel * 2 for channel in text)
+            if len(text) != 6:
+                raise ValueError("HEX 颜色请使用 #RGB 或 #RRGGBB 格式")
+            try:
+                return tuple(int(text[index:index + 2], 16) for index in (0, 2, 4))
+            except ValueError as exc:
+                raise ValueError("HEX 颜色包含无效字符") from exc
+        parts = [part.strip() for part in text.split(",")]
+        if len(parts) != 3:
+            raise ValueError("RGB 颜色请使用 R,G,B 格式")
+        try:
+            channels = tuple(int(part) for part in parts)
+        except ValueError as exc:
+            raise ValueError("RGB 颜色必须是 0～255 的整数") from exc
+        if any(channel < 0 or channel > 255 for channel in channels):
+            raise ValueError("RGB 每个通道必须在 0～255 之间")
+        return channels
 
     def set_device(self, device: DeviceInfo | None) -> None:
         self._device = device
@@ -302,11 +376,15 @@ class ScreenInspectorPanel(QGroupBox):
         if image.isNull():
             self.status_changed.emit("截图失败：设备返回的 PNG 无法解码。")
             return
+        self._png_payload = payload
+        self.find_color_button.setEnabled(True)
         self.image_view.set_image(image)
         self.image_size_label.setText(f"{image.width()} × {image.height()}")
         self.region_value.setText("未框选")
         self.copy_region_button.setEnabled(False)
         self._last_region = ""
+        self._region_bounds = None
+        self.color_results.clear()
         self.status_changed.emit("截图已更新，可拾取像素或拖动框选区域。")
 
     def _show_hover(self, x: int, y: int, color) -> None:
@@ -349,6 +427,7 @@ class ScreenInspectorPanel(QGroupBox):
             self.status_changed.emit(f"已拾取：{result}")
 
     def _select_region(self, x: int, y: int, width: int, height: int) -> None:
+        self._region_bounds = (x, y, width, height)
         self._last_region = f"({x}, {y}, {width}, {height})"
         self.region_value.setText(self._last_region)
         self.copy_region_button.setEnabled(True)
@@ -361,6 +440,57 @@ class ScreenInspectorPanel(QGroupBox):
 
         QApplication.clipboard().setText(self._last_selection)
         self.status_changed.emit("已复制坐标与颜色信息。")
+
+
+    def _start_color_search(self) -> None:
+        if not self._png_payload:
+            self.status_changed.emit("请先获取手机截图，再执行找色。")
+            return
+        if self._color_thread is not None and self._color_thread.isRunning():
+            self.status_changed.emit("正在执行找色，请稍候。")
+            return
+        try:
+            target_rgb = self.parse_target_rgb(self.target_color_input.text())
+        except ValueError as exc:
+            self.status_changed.emit(f"颜色格式错误：{exc}")
+            return
+        self.find_color_button.setEnabled(False)
+        self.color_results.clear()
+        scope = "当前框选区域" if self._region_bounds else "整张截图"
+        self.status_changed.emit(f"正在{scope}中查找 RGB {target_rgb}……")
+        thread = _ColorSearchThread(
+            self._png_payload,
+            target_rgb,
+            self.tolerance_input.value(),
+            self._region_bounds,
+            self,
+        )
+        self._color_thread = thread
+        thread.completed.connect(self._apply_color_results)
+        thread.finished.connect(self._color_search_finished)
+        thread.start()
+
+    def _color_search_finished(self) -> None:
+        self._color_thread = None
+        self.find_color_button.setEnabled(self._png_payload is not None)
+
+    def _apply_color_results(self, matches: list[ColorMatch], error: str) -> None:
+        if error:
+            self.status_changed.emit(f"找色失败：{error}")
+            return
+        self.color_results.clear()
+        for match in matches:
+            red, green, blue = match.rgb
+            self.color_results.addItem(
+                f"({match.x}, {match.y}) RGB({red}, {green}, {blue}) "
+                f"#{red:02X}{green:02X}{blue:02X}"
+            )
+        if matches:
+            self.status_changed.emit(
+                f"找色完成：找到 {len(matches)} 个匹配像素（最多显示 500 个）。"
+            )
+        else:
+            self.status_changed.emit("找色完成：当前截图/区域没有匹配像素。")
 
     def _copy_region(self) -> None:
         if not self._last_region:
