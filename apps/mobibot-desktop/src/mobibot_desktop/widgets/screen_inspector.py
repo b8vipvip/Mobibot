@@ -301,6 +301,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._image_thread: _ImageSearchThread | None = None
         self._image_matches: list[ImageMatch] = []
         self._selected_image_match: ImageMatch | None = None
+        self._selected_pixel: tuple[int, int] | None = None
         layout = QVBoxLayout(self)
 
         toolbar = QHBoxLayout()
@@ -345,6 +346,10 @@ class ScreenInspectorPanel(QGroupBox):
         self.copy_region_button.clicked.connect(self._copy_region)
         self.copy_region_button.setEnabled(False)
         side.addWidget(self.copy_region_button)
+        self.copy_python_button = QPushButton("复制 Python 代码")
+        self.copy_python_button.clicked.connect(self._copy_python_snippet)
+        self.copy_python_button.setEnabled(False)
+        side.addWidget(self.copy_python_button)
 
         color_form = QFormLayout()
         self.target_color_input = QLineEdit("#FF5020")
@@ -402,6 +407,42 @@ class ScreenInspectorPanel(QGroupBox):
         content.addWidget(side_scroll, 1)
         layout.addLayout(content, 1)
 
+
+    @staticmethod
+    def build_python_snippet(
+        *,
+        pixel: tuple[int, int] | None = None,
+        region: tuple[int, int, int, int] | None = None,
+        image_template_path: str = "",
+        image_threshold: float = 0.90,
+    ) -> str:
+        """将抓抓选区转换为可粘贴到 Mobibot 脚本中的 Python 代码。"""
+        if image_template_path:
+            template_path = repr(image_template_path)
+            return (
+                "# 需要先在脚本中定义 phone（当前设备的 Phone 实例）\n"
+                "from pathlib import Path\n"
+                "from mobibot import AutomationSession\n\n"
+                f"template = Path({template_path}).read_bytes()\n"
+                "match = AutomationSession(phone).tap_image(\n"
+                f"    template, threshold={image_threshold:.2f},\n"
+                f"    region={region!r},\n"
+                ")\n"
+                "if match is None:\n"
+                "    print('未找到模板图片')\n"
+            )
+        if pixel is not None:
+            x, y = pixel
+            return (
+                "# 需要先在脚本中定义 phone（当前设备的 Phone 实例）\n"
+                f"phone.tap({x}, {y})\n"
+            )
+        if region is not None:
+            return (
+                "# 手机截图中的区域坐标（x, y, width, height）\n"
+                f"region = {region!r}\n"
+            )
+        return ""
 
     @staticmethod
     def parse_target_rgb(value: str) -> tuple[int, int, int]:
@@ -465,6 +506,8 @@ class ScreenInspectorPanel(QGroupBox):
             self.status_changed.emit("截图失败：设备返回的 PNG 无法解码。")
             return
         self._png_payload = payload
+        self._selected_pixel = None
+        self.copy_python_button.setEnabled(self._region_bounds is not None)
         self.find_color_button.setEnabled(True)
         self.find_image_button.setEnabled(self._template_payload is not None)
         self.image_view.set_image(image)
@@ -517,7 +560,9 @@ class ScreenInspectorPanel(QGroupBox):
         self.magnifier.setToolTip(hex_color + " (" + str(x) + ", " + str(y) + ")")
         if selected:
             self._last_selection = result
+            self._selected_pixel = (x, y)
             self.copy_button.setEnabled(True)
+            self.copy_python_button.setEnabled(True)
             self.status_changed.emit(f"已拾取：{result}")
 
     def _select_region(self, x: int, y: int, width: int, height: int) -> None:
@@ -525,7 +570,25 @@ class ScreenInspectorPanel(QGroupBox):
         self._last_region = f"({x}, {y}, {width}, {height})"
         self.region_value.setText(self._last_region)
         self.copy_region_button.setEnabled(True)
+        self.copy_python_button.setEnabled(True)
         self.status_changed.emit(f"已框选区域：{self._last_region}")
+
+    def _copy_python_snippet(self) -> None:
+        snippet = self.build_python_snippet(
+            pixel=self._selected_pixel,
+            region=self._region_bounds,
+            image_template_path=(
+                self._template_path if self._selected_image_match is not None else ""
+            ),
+            image_threshold=self.image_threshold_input.value(),
+        )
+        if not snippet:
+            self.status_changed.emit("请先拾取坐标、框选区域或选择找图结果。")
+            return
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.clipboard().setText(snippet)
+        self.status_changed.emit("已复制 Python 代码片段，可粘贴到脚本中。")
 
     def _copy_selection(self) -> None:
         if not self._last_selection:
