@@ -6,10 +6,11 @@ import pytest
 
 from mobibot.models import ScreenFrame
 from mobibot.vision import ColorMatch, find_color
-from PIL import Image
 
 
 def _png() -> bytes:
+    from PIL import Image
+
     image = Image.new("RGB", (4, 3), (0, 0, 0))
     image.putpixel((1, 0), (255, 0, 0))
     image.putpixel((2, 1), (250, 4, 3))
