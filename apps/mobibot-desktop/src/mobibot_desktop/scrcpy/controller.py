@@ -27,16 +27,28 @@ class ScrcpyConfig:
     window_title: str = "Mobibot 手机投屏"
 
     def __post_init__(self) -> None:
-        if not self.serial or not self.serial.strip():
-            raise ValueError("设备序列号不能为空")
-        if not 256 <= self.max_size <= 8192:
-            raise ValueError("投屏最大边长必须在 256 到 8192 之间")
-        if not 1 <= self.max_fps <= 240:
-            raise ValueError("投屏帧率必须在 1 到 240 之间")
-        if not re.fullmatch(r"[1-9]\d*(?:K|M|G)?", self.video_bit_rate, re.IGNORECASE):
+        if not isinstance(self.serial, str) or not self.serial.strip():
+            raise ValueError("设备序列号必须是非空字符串")
+        if (
+            isinstance(self.max_size, bool)
+            or not isinstance(self.max_size, int)
+            or not 256 <= self.max_size <= 8192
+        ):
+            raise ValueError("投屏最大边长必须是 256 到 8192 之间的整数")
+        if (
+            isinstance(self.max_fps, bool)
+            or not isinstance(self.max_fps, int)
+            or not 1 <= self.max_fps <= 240
+        ):
+            raise ValueError("投屏帧率必须是 1 到 240 之间的整数")
+        if not isinstance(self.video_bit_rate, str) or not re.fullmatch(
+            r"[1-9]\d*(?:K|M|G)?", self.video_bit_rate, re.IGNORECASE
+        ):
             raise ValueError("视频码率格式无效，例如 8M 或 8000000")
-        if not self.window_title.strip():
-            raise ValueError("投屏窗口标题不能为空")
+        if not isinstance(self.no_audio, bool):
+            raise ValueError("是否关闭音频必须是布尔值")
+        if not isinstance(self.window_title, str) or not self.window_title.strip():
+            raise ValueError("投屏窗口标题必须是非空字符串")
 
 
 def build_scrcpy_arguments(config: ScrcpyConfig) -> list[str]:
