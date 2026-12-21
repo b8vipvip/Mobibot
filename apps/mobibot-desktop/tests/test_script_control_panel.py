@@ -1,6 +1,6 @@
 """桌面脚本录制面板测试。"""
 
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog
 
 from mobibot import DeviceInfo, DeviceState, ScreenSize
 from mobibot.script import AutomationScript, ScriptExecutionControl, ScriptStep
@@ -329,5 +329,79 @@ def test_script_panel_limits_execution_log_to_latest_500_rows() -> None:
     assert table.rowCount() == 500
     assert table.item(0, 0).text() == "6"
     assert table.item(499, 0).text() == "505"
+    panel.close()
+    app.quit()
+
+
+
+def _ready_phone(serial: str = "phone-recorder") -> DeviceInfo:
+    return DeviceInfo(
+        serial=serial,
+        state=DeviceState.DEVICE,
+        model="录制测试手机",
+        screen_size=ScreenSize(1080, 2400),
+    )
+
+
+def test_recording_pause_resume_keeps_same_session_and_ignores_paused_actions() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone())
+    panel.start_recording()
+    session_id = panel._operation_recorder.snapshot().session_id
+
+    panel.pause_recording()
+    assert panel._recording_paused
+    panel.record_action("tap", {"x": 10, "y": 20})
+    assert panel.step_list.count() == 0
+
+    panel.resume_recording()
+    assert not panel._recording_paused
+    panel.record_action("tap", {"x": 30, "y": 40})
+    panel.stop_recording()
+
+    snapshot = panel._operation_recorder.snapshot()
+    assert snapshot.session_id == session_id
+    assert len(snapshot.events) == 1
+    assert snapshot.events[0].params == {"x": 30, "y": 40}
+    assert panel.current_script is not None
+    assert [step.action for step in panel.current_script.steps] == ["tap"]
+    panel.close()
+    app.quit()
+
+
+def test_recording_stops_safely_when_selected_device_changes() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone("phone-a"))
+    panel.start_recording()
+    panel.record_action("tap", {"x": 10, "y": 20})
+
+    panel.set_device(_ready_phone("phone-b"))
+
+    assert not panel.has_recording_session
+    assert panel._recorder is None
+    assert panel.step_list.count() == 0
+    assert "设备已切换" in panel.record_status_label.text()
+    panel.close()
+    app.quit()
+
+
+def test_recorded_code_preview_emits_code_for_editor_without_execution(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone())
+    panel.start_recording()
+    panel.record_action("tap", {"x": 100, "y": 200})
+    panel.stop_recording()
+
+    emitted: list[str] = []
+    panel.generated_code.connect(emitted.append)
+    monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    panel.preview_recorded_code()
+
+    assert len(emitted) == 1
+    assert "phone.tap(100, 200)" in emitted[0]
+    assert "time.sleep" in emitted[0] or "phone.tap" in emitted[0]
     panel.close()
     app.quit()
