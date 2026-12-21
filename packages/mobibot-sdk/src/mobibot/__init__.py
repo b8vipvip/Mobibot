@@ -2,7 +2,6 @@
 
 from .adb import AdbClient
 from .automation import AutomationSession
-from .script import AutomationScript, ScriptRecorder, ScriptRunner, ScriptStep
 from .device import Phone
 from .errors import (
     AdbCommandError,
@@ -15,6 +14,7 @@ from .errors import (
 )
 from .geometry import ViewportTransform
 from .models import DeviceInfo, DeviceState, ScreenFrame, ScreenSize
+from .script import AutomationScript, ScriptRecorder, ScriptRunner, ScriptStep
 
 __all__ = [
     "AdbClient",
