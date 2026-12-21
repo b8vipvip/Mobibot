@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from mobibot import AdbClient, DeviceInfo, Phone
 from mobibot.errors import MobibotError
+from mobibot.vision import ColorMatch, ImageMatch, find_color, find_image
 from mobibot.vision import ColorMatch, find_color
 from PySide6.QtCore import QPointF, QRectF, QThread, Signal, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -15,6 +18,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -62,6 +66,31 @@ class _ColorSearchThread(QThread):
             self.completed.emit(matches, "")
 
 
+class _ImageSearchThread(QThread):
+    completed = Signal(object, str)
+
+    def __init__(self, payload, template, threshold, region, parent):
+        super().__init__(parent)
+        self.payload = payload
+        self.template = template
+        self.threshold = threshold
+        self.region = region
+
+    def run(self) -> None:
+        try:
+            matches = find_image(
+                self.payload,
+                self.template,
+                threshold=self.threshold,
+                region=self.region,
+                max_results=20,
+            )
+        except (RuntimeError, ValueError, OSError) as exc:
+            self.completed.emit([], str(exc))
+        else:
+            self.completed.emit(matches, "")
+
+
 class ScreenImageView(QLabel):
     """按比例显示截图，支持像素拾取和矩形区域选择。"""
 
@@ -76,6 +105,7 @@ class ScreenImageView(QLabel):
         self._press_point: QPointF | None = None
         self._current_point: QPointF | None = None
         self._selected_region: tuple[int, int, int, int] | None = None
+        self._image_matches: list[ImageMatch] = []
         self.setMinimumSize(360, 260)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMouseTracking(True)
@@ -126,7 +156,12 @@ class ScreenImageView(QLabel):
         self._press_point = None
         self._current_point = None
         self._selected_region = None
+        self._image_matches = []
         self._render_image()
+
+    def set_image_matches(self, matches: list[ImageMatch]) -> None:
+        self._image_matches = matches
+        self.update()
 
     def _render_image(self) -> None:
         if self._image.isNull():
@@ -219,21 +254,31 @@ class ScreenImageView(QLabel):
                 self._press_point,
                 self._current_point,
             )
-        if region is None or self._image.isNull():
+        if self._image.isNull():
             return
-        x, y, width, height = region
         scale_x = self._display_rect.width() / self._image.width()
         scale_y = self._display_rect.height() / self._image.height()
-        rect = QRectF(
-            self._display_rect.x() + x * scale_x,
-            self._display_rect.y() + y * scale_y,
-            width * scale_x,
-            height * scale_y,
-        )
         painter = QPainter(self)
-        painter.setPen(QPen(Qt.GlobalColor.yellow, 2))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRect(rect)
+        if region is not None:
+            x, y, width, height = region
+            rect = QRectF(
+                self._display_rect.x() + x * scale_x,
+                self._display_rect.y() + y * scale_y,
+                width * scale_x,
+                height * scale_y,
+            )
+            painter.setPen(QPen(Qt.GlobalColor.yellow, 2))
+            painter.drawRect(rect)
+        painter.setPen(QPen(Qt.GlobalColor.green, 2))
+        for match in self._image_matches:
+            match_rect = QRectF(
+                self._display_rect.x() + match.x * scale_x,
+                self._display_rect.y() + match.y * scale_y,
+                match.width * scale_x,
+                match.height * scale_y,
+            )
+            painter.drawRect(match_rect)
         painter.end()
 
 
@@ -251,6 +296,11 @@ class ScreenInspectorPanel(QGroupBox):
         self._region_bounds = None
         self._png_payload = None
         self._color_thread = None
+        self._template_payload: bytes | None = None
+        self._template_path = ""
+        self._image_thread: _ImageSearchThread | None = None
+        self._image_matches: list[ImageMatch] = []
+        self._selected_image_match: ImageMatch | None = None
         layout = QVBoxLayout(self)
 
         toolbar = QHBoxLayout()
@@ -269,7 +319,9 @@ class ScreenInspectorPanel(QGroupBox):
         self.image_view.region_selected.connect(self._select_region)
         content.addWidget(self.image_view, 3)
 
-        side = QVBoxLayout()
+        side_widget = QWidget()
+        side_widget.setMinimumWidth(260)
+        side = QVBoxLayout(side_widget)
         self.coordinate_value = QLabel("—")
         self.color_value = QLabel("—")
         self.hex_value = QLabel("—")
@@ -310,8 +362,44 @@ class ScreenInspectorPanel(QGroupBox):
         self.color_results = QListWidget()
         self.color_results.setMaximumHeight(150)
         side.addWidget(self.color_results)
+
+        image_form = QFormLayout()
+        self.template_path_label = QLabel("未选择模板图片")
+        self.template_path_label.setWordWrap(True)
+        image_form.addRow("模板图片：", self.template_path_label)
+        self.image_threshold_input = QDoubleSpinBox()
+        self.image_threshold_input.setRange(0.0, 1.0)
+        self.image_threshold_input.setSingleStep(0.01)
+        self.image_threshold_input.setDecimals(2)
+        self.image_threshold_input.setValue(0.90)
+        image_form.addRow("相似度阈值：", self.image_threshold_input)
+        side.addLayout(image_form)
+        template_actions = QHBoxLayout()
+        self.load_template_button = QPushButton("选择模板")
+        self.load_template_button.clicked.connect(self._load_template)
+        self.save_template_button = QPushButton("框选保存模板")
+        self.save_template_button.clicked.connect(self._save_region_as_template)
+        template_actions.addWidget(self.load_template_button)
+        template_actions.addWidget(self.save_template_button)
+        side.addLayout(template_actions)
+        self.find_image_button = QPushButton("在截图中找图")
+        self.find_image_button.clicked.connect(self._start_image_search)
+        self.find_image_button.setEnabled(False)
+        side.addWidget(self.find_image_button)
+        self.image_results = QListWidget()
+        self.image_results.setMaximumHeight(140)
+        self.image_results.currentRowChanged.connect(self._select_image_result)
+        side.addWidget(self.image_results)
+        self.copy_image_result_button = QPushButton("复制找图坐标")
+        self.copy_image_result_button.clicked.connect(self._copy_image_result)
+        self.copy_image_result_button.setEnabled(False)
+        side.addWidget(self.copy_image_result_button)
         side.addStretch(1)
-        content.addLayout(side)
+        side_scroll = QScrollArea()
+        side_scroll.setWidgetResizable(True)
+        side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        side_scroll.setWidget(side_widget)
+        content.addWidget(side_scroll, 1)
         layout.addLayout(content, 1)
 
 
@@ -378,6 +466,7 @@ class ScreenInspectorPanel(QGroupBox):
             return
         self._png_payload = payload
         self.find_color_button.setEnabled(True)
+        self.find_image_button.setEnabled(self._template_payload is not None)
         self.image_view.set_image(image)
         self.image_size_label.setText(f"{image.width()} × {image.height()}")
         self.region_value.setText("未框选")
@@ -385,6 +474,11 @@ class ScreenInspectorPanel(QGroupBox):
         self._last_region = ""
         self._region_bounds = None
         self.color_results.clear()
+        self.image_results.clear()
+        self._image_matches = []
+        self._selected_image_match = None
+        self.image_view.set_image_matches([])
+        self.copy_image_result_button.setEnabled(False)
         self.status_changed.emit("截图已更新，可拾取像素或拖动框选区域。")
 
     def _show_hover(self, x: int, y: int, color) -> None:
@@ -491,6 +585,135 @@ class ScreenInspectorPanel(QGroupBox):
             )
         else:
             self.status_changed.emit("找色完成：当前截图/区域没有匹配像素。")
+
+
+    def _load_template(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择找图模板", "", "图片文件 (*.png *.jpg *.jpeg *.bmp *.webp)"
+        )
+        if not path:
+            return
+        try:
+            with open(path, "rb") as template_file:
+                payload = template_file.read()
+        except OSError as exc:
+            self.status_changed.emit(f"读取模板失败：{exc}")
+            return
+        if not payload:
+            self.status_changed.emit("模板图片为空。")
+            return
+        self._template_payload = payload
+        self._template_path = path
+        self.template_path_label.setText(path)
+        self.find_image_button.setEnabled(self._png_payload is not None)
+        self.status_changed.emit("模板图片已载入，可以执行找图。")
+
+    def _save_region_as_template(self) -> None:
+        if self.image_view.image.isNull():
+            self.status_changed.emit("请先获取手机截图。")
+            return
+        if self._region_bounds is None:
+            self.status_changed.emit("请先在截图上框选要保存的模板区域。")
+            return
+        x, y, width, height = self._region_bounds
+        cropped = self.image_view.image.copy(x, y, width, height)
+        path, selected_filter = QFileDialog.getSaveFileName(
+            self, "保存模板图片", "模板.png", "PNG 图片 (*.png);;JPEG 图片 (*.jpg *.jpeg)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith((".png", ".jpg", ".jpeg")):
+            path += ".jpg" if "JPEG" in selected_filter else ".png"
+        if not cropped.save(path):
+            self.status_changed.emit("保存模板图片失败，请检查目标路径和权限。")
+            return
+        try:
+            with open(path, "rb") as template_file:
+                self._template_payload = template_file.read()
+        except OSError as exc:
+            self.status_changed.emit(f"模板已保存，但重新读取失败：{exc}")
+            return
+        self._template_path = path
+        self.template_path_label.setText(path)
+        self.find_image_button.setEnabled(self._png_payload is not None)
+        self.status_changed.emit("已将框选区域保存为找图模板。")
+
+    def _start_image_search(self) -> None:
+        if not self._png_payload:
+            self.status_changed.emit("请先获取手机截图，再执行找图。")
+            return
+        if not self._template_payload:
+            self.status_changed.emit("请先选择模板图片或将框选区域保存为模板。")
+            return
+        if self._image_thread is not None and self._image_thread.isRunning():
+            self.status_changed.emit("正在执行找图，请稍候。")
+            return
+        self.find_image_button.setEnabled(False)
+        self.image_results.clear()
+        self._image_matches = []
+        self._selected_image_match = None
+        self.image_view.set_image_matches([])
+        self.copy_image_result_button.setEnabled(False)
+        scope = "当前框选区域" if self._region_bounds else "整张截图"
+        self.status_changed.emit(f"正在{scope}中搜索模板图片……")
+        thread = _ImageSearchThread(
+            self._png_payload,
+            self._template_payload,
+            self.image_threshold_input.value(),
+            self._region_bounds,
+            self,
+        )
+        self._image_thread = thread
+        thread.completed.connect(self._apply_image_results)
+        thread.finished.connect(self._image_search_finished)
+        thread.start()
+
+    def _image_search_finished(self) -> None:
+        self._image_thread = None
+        self.find_image_button.setEnabled(
+            self._png_payload is not None and self._template_payload is not None
+        )
+
+    def _apply_image_results(self, matches: list[ImageMatch], error: str) -> None:
+        if error:
+            self.status_changed.emit(f"找图失败：{error}")
+            return
+        self._image_matches = matches
+        self.image_view.set_image_matches(matches)
+        for index, match in enumerate(matches, start=1):
+            self.image_results.addItem(
+                f"#{index} ({match.x}, {match.y}) {match.width}×{match.height} "
+                f"相似度 {match.score:.3f}"
+            )
+        if matches:
+            self.image_results.setCurrentRow(0)
+            self.status_changed.emit(f"找图完成：找到 {len(matches)} 个匹配位置。")
+        else:
+            self.status_changed.emit("找图完成：没有达到相似度阈值的匹配位置。")
+
+    def _select_image_result(self, row: int) -> None:
+        if row < 0 or row >= len(self._image_matches):
+            self._selected_image_match = None
+            self.copy_image_result_button.setEnabled(False)
+            return
+        self._selected_image_match = self._image_matches[row]
+        self.copy_image_result_button.setEnabled(True)
+        match = self._selected_image_match
+        self.status_changed.emit(
+            f"选中找图结果：({match.x}, {match.y}, {match.width}, {match.height}) "
+            f"相似度 {match.score:.3f}"
+        )
+
+    def _copy_image_result(self) -> None:
+        if self._selected_image_match is None:
+            return
+        from PySide6.QtWidgets import QApplication
+
+        match = self._selected_image_match
+        QApplication.clipboard().setText(
+            f"({match.x}, {match.y}, {match.width}, {match.height})"
+        )
+        self.status_changed.emit("已复制找图坐标。")
 
     def _copy_region(self) -> None:
         if not self._last_region:
