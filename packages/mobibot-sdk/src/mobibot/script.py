@@ -306,6 +306,38 @@ class ScriptExecutionControl:
         self._condition = threading.Condition()
         self._paused = False
         self._step_permits = 0
+        self._breakpoints: set[int] = set()
+        self._paused_at_breakpoint: int | None = None
+        self._skip_breakpoint_once: int | None = None
+
+    @property
+    def breakpoints(self) -> tuple[int, ...]:
+        with self._condition:
+            return tuple(sorted(self._breakpoints))
+
+    def add_breakpoint(self, step_index: int) -> None:
+        self._validate_breakpoint_index(step_index)
+        with self._condition:
+            self._breakpoints.add(step_index)
+
+    def remove_breakpoint(self, step_index: int) -> None:
+        self._validate_breakpoint_index(step_index)
+        with self._condition:
+            self._breakpoints.discard(step_index)
+
+    def toggle_breakpoint(self, step_index: int) -> bool:
+        self._validate_breakpoint_index(step_index)
+        with self._condition:
+            if step_index in self._breakpoints:
+                self._breakpoints.remove(step_index)
+                return False
+            self._breakpoints.add(step_index)
+            return True
+
+    @staticmethod
+    def _validate_breakpoint_index(step_index: int) -> None:
+        if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
+            raise ValueError("断点步骤索引必须是非负整数")
 
     @property
     def is_paused(self) -> bool:
@@ -320,6 +352,9 @@ class ScriptExecutionControl:
     def resume(self) -> None:
         """继续执行，并清除尚未消费的单步许可。"""
         with self._condition:
+            if self._paused_at_breakpoint is not None:
+                self._skip_breakpoint_once = self._paused_at_breakpoint
+            self._paused_at_breakpoint = None
             self._paused = False
             self._step_permits = 0
             self._condition.notify_all()
@@ -332,10 +367,25 @@ class ScriptExecutionControl:
             self._condition.notify_all()
 
     def wait_for_permission(
-        self, should_cancel: Callable[[], bool] | None = None
+        self,
+        should_cancel: Callable[[], bool] | None = None,
+        *,
+        step_index: int | None = None,
+        on_breakpoint: Callable[[int], None] | None = None,
     ) -> bool:
-        """等待运行许可；返回 False 表示执行已取消。"""
+        """等待运行许可；命中断点时暂停；返回 False 表示执行已取消。"""
         with self._condition:
+            if (
+                step_index is not None
+                and step_index in self._breakpoints
+                and self._skip_breakpoint_once != step_index
+                and self._paused_at_breakpoint != step_index
+            ):
+                self._paused = True
+                self._paused_at_breakpoint = step_index
+                if on_breakpoint is not None:
+                    on_breakpoint(step_index)
+
             while self._paused and self._step_permits == 0:
                 if should_cancel is not None and should_cancel():
                     return False
@@ -344,6 +394,8 @@ class ScriptExecutionControl:
                 return False
             if self._paused and self._step_permits > 0:
                 self._step_permits -= 1
+            if self._skip_breakpoint_once == step_index:
+                self._skip_breakpoint_once = None
             return True
 
 
@@ -362,6 +414,7 @@ class ScriptRunner:
         should_cancel: Callable[[], bool] | None = None,
         on_step: Callable[[int, ScriptStep], None] | None = None,
         execution_control: ScriptExecutionControl | None = None,
+        on_breakpoint: Callable[[int, ScriptStep], None] | None = None,
         max_executed_steps: int = 100000,
     ) -> list[Any]:
         jumps = _compile_control_flow(script.steps)
@@ -372,16 +425,22 @@ class ScriptRunner:
         executed = 0
 
         while pc < len(script.steps):
+            step = script.steps[pc]
             if execution_control is not None and not execution_control.wait_for_permission(
-                should_cancel
+                should_cancel,
+                step_index=pc,
+                on_breakpoint=(
+                    (lambda index: on_breakpoint(index, step))
+                    if on_breakpoint is not None
+                    else None
+                ),
             ):
                 raise ScriptCancelledError("脚本已取消")
             if should_cancel is not None and should_cancel():
                 raise ScriptCancelledError("脚本已取消")
             executed += 1
             if executed > max_executed_steps:
-                raise ScriptExecutionError(pc, script.steps[pc].action, "超过最大执行步骤数限制")
-            step = script.steps[pc]
+                raise ScriptExecutionError(pc, step.action, "超过最大执行步骤数限制")
             if on_step is not None:
                 on_step(pc, step)
             try:
