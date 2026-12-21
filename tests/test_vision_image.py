@@ -3,7 +3,6 @@
 from io import BytesIO
 
 import pytest
-
 from mobibot.models import ScreenFrame
 from mobibot.vision import find_image
 from PIL import Image, ImageDraw
