@@ -1,80 +1,199 @@
-# Mobibot Development Roadmap
+# Mobibot 开发路线与里程碑
 
-## Delivery rules
-Build testable vertical slices. Android is the first OS; both PC-assisted and on-device modes are in scope. AI is full-scope but depends on stable SDK/runtime contracts. No calendar dates are fabricated; milestone order and exit criteria are the baseline.
+## 一、交付策略
 
-## Workstreams
-- WS1 SDK/protocol: API, models, capability manifest, bridge schemas.
-- WS2 PC adapter: ADB lifecycle, actions, screenshots, transport.
-- WS3 Desktop: Windows UI, editor, inspector, debugger.
-- WS4 Android: Kotlin host, Python runtime, native capabilities.
-- WS5 Vision: image/color/OCR/object detection.
-- WS6 AI: planning, generation, review, execution feedback and repair.
-- WS7 Cloud: identity, devices, projects, scheduling and audit.
-- WS8 Quality/release: CI, device lab, packaging, signing, update/rollback.
+采用可运行、可测试的纵向功能切片逐步交付。首发操作系统为 Android，同时支持 PC 辅助和手机独立运行。AI 按完整产品目标建设，但高级能力必须建立在稳定的 SDK 和运行时协议之上。
 
-## M0 — Repository and engineering foundation
-Tasks: monorepo conventions, license, security and contribution docs; toolchain/dependency policy; GitHub Actions for lint/type/unit/Android build; issue/PR templates; SDK versioning and error/capability taxonomy.
-Exit: clean checkout builds; PR CI works; documented commands reproduce checks.
+不凭空承诺日历日期。以里程碑顺序、任务依赖和验收条件作为开发基线。每个阶段只有在验收条件和证据齐备后才能标记完成。
 
-## M1 — SDK contract and PC device control (P0)
-Tasks: device discovery/selection/lifecycle; tap/long-press/swipe/drag/key/text; screenshot metadata/orientation/coordinate transforms; app launch/inspection; timeout/cancellation/retry/typed errors; ADB USB/Wi-Fi harness.
-Exit: fake and ADB contract tests pass; at least two physical Android devices pass core actions; reconnect and unauthorized states tested.
+## 二、工作方向
 
-## M2 — Desktop Studio shell (P0)
-Tasks: PySide6 shell/project manager; device/status panel; live view and coordinate transform; Python editor/project tree/API completion; run/stop and structured console; project manifest/dependencies.
-Exit: installer works on clean Windows VM; preview does not freeze UI; script run/stop/log export reliable.
+- **方向一：SDK 与协议**——公共接口、数据模型、能力清单和桥接协议。
+- **方向二：PC 设备适配**——ADB 生命周期、操作、截图和传输。
+- **方向三：桌面工作台**——Windows 界面、编辑器、检查器和调试器。
+- **方向四：Android 运行端**——Kotlin 宿主、Python 运行时和原生能力。
+- **方向五：视觉识别**——找图、找色、OCR 和目标检测。
+- **方向六：AI 助手**——规划、生成、审查、执行反馈和修复。
+- **方向七：云端服务**——用户、设备、项目、任务调度和审计。
+- **方向八：质量与发布**——CI、真机实验室、打包、签名、更新和回滚。
 
-## M3 — Visual inspector and vision core (P0/P1)
-Tasks: capture/crop/annotate/assets; magnifier/color/coordinate picker; template matching with threshold/ROI/multi-scale; color search; OCR adapter; screenshot regression corpus.
-Exit: precision/recall measured on labeled corpus; coordinate mapping verified across densities/orientations; CPU/memory budgets documented.
+## 三、阶段计划
 
-## M4 — Runner and debugger (P1)
-Tasks: run event protocol and IDs; pause/resume/stop/cancel; breakpoints/step/stack/variables; failure artifacts and replay where feasible; project dependency lock.
-Exit: no orphan process after stop/timeout; debugger consistent through exceptions/device loss; run artifact records script/runtime versions.
+### M0 — 仓库与工程基础
 
-## M5 — Android runtime feasibility and MVP (P0 feasibility, then P1)
-Tasks: CPython packaging/license comparison; Kotlin runtime shell and bridge prototype; permission/capability onboarding; screenshot and supported input adapters; project import/local execution; foreground service/notification; crash recovery.
-Exit: signed debug APK on target matrix; permission denial/process death handled; shared contract tests pass for supported capabilities; ABI/package/app-size report delivered.
+任务：
+- 建立 Monorepo 目录、许可证、安全政策和贡献规范。
+- 固定 Python、Android 工具链和依赖管理规则。
+- 建立 GitHub Actions：代码检查、类型检查、单元测试和 Android 构建。
+- 建立 Issue/PR 模板及必要的代码所有者配置。
+- 定义 SDK 版本、能力状态和错误分类。
 
-## M6 — AI automation agent (P1)
-Tasks: provider abstraction; typed task planner/clarification; SDK-grounded code generation; AST/dependency/policy validation; screenshot/UI context; human approval; failure analysis/diff repair; tests/evidence report.
-Exit: benchmark tasks have measured success/edit/regression rates; no script runs before approval; unsafe prompts blocked; tool calls auditable.
+验收条件：
+- 全新克隆后可以按文档完成构建。
+- PR 自动触发 CI。
+- 开发者能够按中文文档复现所有基础检查。
 
-## M7 — Cloud and multi-device (P2)
-Tasks: identity/workspaces/RBAC; unique device enrollment/revocation; project/script registry; task queue/dispatch/idempotency/cancel; logs/artifacts/audit; admin console.
-Exit: concurrent jobs isolated; revoked devices cannot dispatch/retrieve artifacts; retry cannot duplicate non-idempotent actions without policy approval.
+### M1 — SDK 契约与 PC 设备控制（P0）
 
-## M8 — Commercial release hardening
-Tasks: signed Windows installer and updates; Android release signing/staged rollout; opt-in diagnostics; third-party notices/SBOM; performance/security/device matrix; user docs/examples/migration.
-Exit: clean install/upgrade/rollback/uninstall; signed artifacts verified; no release-blocking security/data-loss defects; known limitations published.
+任务：
+- 实现设备发现、选择和生命周期事件。
+- 实现点击、长按、滑动、拖动、按键和文本输入。
+- 实现截图元数据、屏幕方向和坐标变换。
+- 实现应用启动和包信息检查。
+- 实现超时、取消、重试和类型化错误。
+- 建立 ADB USB/无线连接集成测试环境。
 
-## Priority and dependency summary
-| Priority | Deliverable | Dependency |
+验收条件：
+- 模拟后端和真实 ADB 适配器通过共享契约测试。
+- 至少两台真实 Android 设备通过核心操作测试。
+- 断开重连和未授权状态经过验证。
+
+### M2 — 桌面工作台基础版本（P0）
+
+任务：
+- PySide6 桌面程序框架和项目管理器。
+- 设备列表及状态面板。
+- 实时画面和正确的坐标映射。
+- Python 编辑器、项目树和 API 补全。
+- 运行/停止、结构化控制台和日志导出。
+- 项目清单和依赖管理。
+
+验收条件：
+- Windows 全新虚拟机可以安装并启动。
+- 实时预览不阻塞界面。
+- 脚本可以可靠运行、停止并导出日志。
+- 所有用户可见界面和提示均为简体中文。
+
+### M3 — 视觉检查器和视觉识别核心（P0/P1）
+
+任务：
+- 截图、裁剪、标注和资源管理。
+- 放大镜、颜色拾取和坐标拾取。
+- 带阈值、搜索区域、多尺度能力的找图。
+- 找色和连通区域分析。
+- OCR 适配层及首个可用引擎。
+- 建立代表性截图回归样本集。
+
+验收条件：
+- 在带标签样本集上测量准确率和召回率。
+- 多种屏幕密度和方向下坐标映射正确。
+- 形成桌面端和目标手机的 CPU、内存预算。
+
+### M4 — 脚本运行器和调试器（P1）
+
+任务：
+- 运行生命周期协议、事件流和运行编号。
+- 暂停、恢复、停止和取消。
+- 断点、单步、调用堆栈和变量检查。
+- 失败附件和可行范围内的确定性重放。
+- 脚本打包和依赖锁定格式。
+
+验收条件：
+- 停止或超时后不遗留孤儿进程。
+- 异常和设备断开时调试状态正确。
+- 运行包记录脚本版本及运行时版本。
+
+### M5 — Android 运行端技术验证与 MVP（P0 验证，后续 P1）
+
+任务：
+- 对比嵌入式 CPython 方案及许可证。
+- 构建 Kotlin 运行端框架和桥接原型。
+- 实现权限与能力引导。
+- 实现截图和受支持的输入适配器。
+- 实现项目导入及本地脚本执行。
+- 实现符合系统要求的前台服务和通知。
+- 实现崩溃恢复和诊断信息。
+
+验收条件：
+- 签名调试 APK 在目标设备矩阵安装成功。
+- 权限拒绝和进程终止均有正确处理。
+- PC 与手机端支持的能力通过共享契约测试。
+- 提交 Python ABI、依赖兼容性、许可证和应用体积报告。
+
+### M6 — AI 自动化 Agent（P1）
+
+任务：
+- 模型供应商适配层和配置管理。
+- 结构化任务规划及澄清机制。
+- 基于 SDK 文档的 Python 代码生成。
+- AST、依赖和安全策略检查。
+- 截图/UI 上下文理解。
+- 人工审批及执行确认。
+- 故障分析和差异补丁修复。
+- 自动生成测试和验收报告。
+
+验收条件：
+- 基准任务集具备可量化的成功率、修改率和回归率。
+- 未经批准绝不执行生成脚本。
+- 不安全请求能够被策略拦截。
+- AI 操作和工具调用均可审计。
+
+### M7 — 云端与多设备管理（P2）
+
+任务：
+- 用户、工作空间和角色权限。
+- 唯一设备身份登记及撤销。
+- 项目和脚本版本仓库。
+- 任务队列、分发、幂等和取消。
+- 日志、文件和审计。
+- 管理控制台。
+
+验收条件：
+- 多设备并发任务相互隔离。
+- 撤销凭据后不能继续分发任务或读取文件。
+- 重试不会未经策略批准重复执行不可幂等操作。
+
+### M8 — 商业化正式版加固
+
+任务：
+- Windows 安装包、代码签名和更新回滚。
+- Android 正式签名及分阶段发布。
+- 崩溃报告和用户主动开启的诊断。
+- 第三方许可证声明和 SBOM。
+- 性能、安全和兼容性测试矩阵。
+- 中文用户手册、示例和迁移说明。
+
+验收条件：
+- 全新安装、升级、回滚和卸载全部经过验证。
+- 正式产物签名正确。
+- 没有未解决的发布阻断级安全或数据丢失问题。
+- 已知限制以中文公开说明。
+
+## 四、优先级和依赖关系
+
+| 优先级 | 交付内容 | 依赖阶段 |
 |---|---|---|
-| P0 | SDK contract, ADB, CI, typed errors | M0 |
-| P0 | Desktop device panel and live screen | M1 |
-| P0 | Basic inspector and runner | M1-M2 |
-| P0 | Android Python packaging spike | M0-M1 |
-| P1 | OCR and robust matching | M3 |
-| P1 | Debugger and project packaging | M2 |
-| P1 | Kotlin runtime MVP | M5 |
-| P1 | AI planning and safe codegen | stable SDK docs |
-| P2 | YOLO and advanced vision | M3 |
-| P2 | Cloud orchestration | M1/M5 |
-| P2 | Marketplace/team/billing | M7 |
+| P0 | SDK 契约、ADB、CI、错误体系 | M0 |
+| P0 | 桌面设备面板和实时投屏 | M1 |
+| P0 | 基础检查器和脚本运行器 | M1～M2 |
+| P0 | Android Python 运行时可行性验证 | M0～M1 |
+| P1 | OCR 和高可靠找图 | M3 |
+| P1 | 调试器和项目打包 | M2 |
+| P1 | Kotlin 运行端 MVP | M5 |
+| P1 | AI 规划和安全代码生成 | SDK 文档稳定后 |
+| P2 | YOLO 和高级视觉 | M3 |
+| P2 | 云端编排和多设备 | M1/M5 |
+| P2 | 市场、团队协作和计费 | M7 |
 
-## First ten engineering tickets
-1. Define SDK capability/error/result schemas.
-2. Implement ADB discovery and lifecycle.
-3. Implement touch/swipe/key/text adapters.
-4. Implement screenshot metadata and coordinate transforms.
-5. Create fake backend and shared contract tests.
-6. Create PySide6 app shell.
-7. Add live screen and coordinate inspector.
-8. Add Python project manifest, runner and structured logs.
-9. Complete CPython-on-Android packaging/ABI/license feasibility report.
-10. Prototype Kotlin bridge and parity test for screenshot/action.
+## 五、首批十项开发任务
 
-## Branch and PR policy
-Every independent change branches from latest main and has its own focused PR. PR includes code, tests, device evidence, docs, known limitations and security impact. Required CI passes before merge. Mock tests alone cannot close device/runtime acceptance. Roadmap status changes with evidence in the same PR.
+1. 定义 SDK 能力、错误和结果数据结构。
+2. 实现 ADB 设备发现和连接生命周期。
+3. 实现触摸、滑动、按键和文本输入适配器。
+4. 实现截图元数据和坐标变换。
+5. 建立模拟后端及共享契约测试。
+6. 创建 PySide6 桌面程序框架。
+7. 实现实时投屏和坐标检查器。
+8. 实现 Python 项目清单、运行器和结构化日志。
+9. 完成 Android CPython 打包、ABI 和许可证可行性报告。
+10. 构建 Kotlin 桥接原型，并验证截图和操作能力的一致性。
+
+## 六、分支与 PR 规则
+
+- 每项独立改造必须从最新 `main` 创建分支。
+- 一个 PR 只处理一项相对独立的功能或修复。
+- PR 必须包含代码、测试、真机证据、中文说明和已知限制。
+- CI 及必要检查通过后才能合并。
+- 设备和运行时功能不能只凭模拟测试关闭验收。
+- 里程碑状态变化必须附带证据并同步更新路线图。
+- 只有完成版本兼容、安装升级和回滚验证后才能创建正式发布标签。
