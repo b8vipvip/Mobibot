@@ -216,9 +216,11 @@ class MainWindow(QMainWindow):
             device_panel.selected_device if device_panel is not None else None
         )
         process_running = self.scrcpy.is_running
-        self.start_mirroring_button.setEnabled(
-            selected_device is not None and not process_running
+        device_ready = (
+            selected_device is not None
+            and selected_device.is_ready
         )
+        self.start_mirroring_button.setEnabled(device_ready and not process_running)
         self.stop_mirroring_button.setEnabled(
             process_running and self._mirroring_serial is not None
         )
