@@ -179,7 +179,7 @@ class OperationRecorder:
         lines = [
             "# 由 Mobibot 录制器生成；请检查后再运行。",
             f"# 设备：{snapshot.device_serial}",
-            f"# 录制屏幕：{snapshot.screen_width}x{snapshot.screen_height}，方向：{snapshot.orientation}",
+            (\n                f"# 录制屏幕：{snapshot.screen_width}x{snapshot.screen_height}，"\n                f"方向：{snapshot.orientation}"\n            ),
             "import time",
             "",
             "from mobibot import AdbClient, Phone",
