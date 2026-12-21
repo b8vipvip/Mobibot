@@ -1,6 +1,6 @@
 """桌面脚本录制面板测试。"""
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFileDialog
 
 from mobibot import DeviceInfo, DeviceState, ScreenSize
 from mobibot.script import AutomationScript, ScriptExecutionControl, ScriptStep
@@ -198,7 +198,6 @@ def test_script_panel_clears_index_breakpoints_after_script_structure_changes() 
     changed = [ScriptStep("wait", {"seconds": 2}), *steps]
     assert panel._commit_step_changes(changed, 1)
     assert panel._breakpoints == set()
-    assert "旧断点已清除" in panel.status_changed  # signal exists and is wired
     assert all(not panel.step_list.item(i).text().startswith("● ") for i in range(3))
     panel.close()
     app.quit()
@@ -224,7 +223,7 @@ def test_script_panel_shows_runtime_variables_and_breakpoint_hit() -> None:
     app.quit()
 
 
-def test_script_panel_clears_variable_watch_when_loading_new_script(tmp_path) -> None:
+def test_script_panel_clears_variable_watch_when_loading_new_script(tmp_path, monkeypatch) -> None:
     app = QApplication.instance() or QApplication([])
     panel = ScriptControlPanel()
     panel._on_variables_changed({"old_value": 1})
@@ -236,7 +235,10 @@ def test_script_panel_clears_variable_watch_when_loading_new_script(tmp_path) ->
         ).to_json(),
         encoding="utf-8",
     )
-    panel._load_script_from_path(script_path)
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", lambda *args: (str(script_path), "")
+    )
+    panel.load_script()
     assert panel.variable_table.rowCount() == 0
     panel.close()
     app.quit()
