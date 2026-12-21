@@ -16,6 +16,7 @@ def test_scrcpy_embedding_failure_stops_process_and_detaches_window() -> None:
 
     class ScrcpyStub:
         stopped = False
+        is_running = False
 
         def stop(self) -> None:
             self.stopped = True
@@ -30,7 +31,9 @@ def test_scrcpy_embedding_failure_stops_process_and_detaches_window() -> None:
     QMainWindow.__init__(window)
     window.touch_overlay = OverlayStub()
     window.scrcpy = ScrcpyStub()
+    window.device_panel = type("DevicePanelStub", (), {"selected_device": None})()
     window._window_host = WindowHostStub()
+    window._mirroring_serial = None
     window.start_mirroring_button = QPushButton()
     window.stop_mirroring_button = QPushButton()
     window.start_mirroring_button.setEnabled(False)
@@ -41,7 +44,7 @@ def test_scrcpy_embedding_failure_stops_process_and_detaches_window() -> None:
     assert window.touch_overlay.hidden
     assert window.scrcpy.stopped
     assert window._window_host.detached
-    assert window.start_mirroring_button.isEnabled()
+    assert not window.start_mirroring_button.isEnabled()
     assert not window.stop_mirroring_button.isEnabled()
 
     window.deleteLater()
@@ -217,6 +220,87 @@ def test_offline_selected_device_stops_mirroring_and_disables_overlay() -> None:
     assert window.touch_overlay.device_size is None
     assert window._mirroring_serial is None
     assert not window.start_mirroring_button.isEnabled()
+
+    window.deleteLater()
+    app.processEvents()
+    app.quit()
+
+
+def test_mirroring_start_is_disabled_without_ready_selected_device() -> None:
+    from types import SimpleNamespace
+
+    app = QApplication.instance() or QApplication([])
+
+    class DevicePanelStub:
+        selected_device = None
+
+    class ScrcpyStub:
+        is_running = False
+
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window.device_panel = DevicePanelStub()
+    window.scrcpy = ScrcpyStub()
+    window._mirroring_serial = None
+    window.start_mirroring_button = QPushButton()
+    window.stop_mirroring_button = QPushButton()
+
+    window._update_mirroring_controls()
+    assert not window.start_mirroring_button.isEnabled()
+    assert not window.stop_mirroring_button.isEnabled()
+
+    window.device_panel.selected_device = SimpleNamespace(is_ready=True)
+    window._update_mirroring_controls()
+    assert window.start_mirroring_button.isEnabled()
+
+    window.scrcpy.is_running = True
+    window._mirroring_serial = "phone-1"
+    window._update_mirroring_controls()
+    assert not window.start_mirroring_button.isEnabled()
+    assert window.stop_mirroring_button.isEnabled()
+
+    window.deleteLater()
+    app.processEvents()
+    app.quit()
+
+
+def test_scrcpy_finished_keeps_start_disabled_if_device_is_offline() -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QProcess
+
+    app = QApplication.instance() or QApplication([])
+
+    class DevicePanelStub:
+        selected_device = None
+
+    class OverlayStub:
+        def hide(self) -> None:
+            pass
+
+    class ScrcpyStub:
+        is_running = False
+
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window.device_panel = DevicePanelStub()
+    window.touch_overlay = OverlayStub()
+    window.scrcpy = ScrcpyStub()
+    window._mirroring_serial = None
+    window._window_host = None
+    window.start_mirroring_button = QPushButton()
+    window.stop_mirroring_button = QPushButton()
+    window.start_mirroring_button.setEnabled(False)
+    window.stop_mirroring_button.setEnabled(False)
+
+    window._on_scrcpy_finished(1, QProcess.ExitStatus.NormalExit)
+
+    assert not window.start_mirroring_button.isEnabled()
+    assert not window.stop_mirroring_button.isEnabled()
+
+    window.device_panel.selected_device = SimpleNamespace(is_ready=True)
+    window._on_scrcpy_finished(0, QProcess.ExitStatus.NormalExit)
+    assert window.start_mirroring_button.isEnabled()
 
     window.deleteLater()
     app.processEvents()
