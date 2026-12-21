@@ -123,3 +123,29 @@ def test_script_loader_rejects_invalid_document_shape() -> None:
         AutomationScript.from_json('{"version":1,"name":"x","steps":[],"extra":1}')
     with pytest.raises(ValueError):
         AutomationScript.from_json('{"version":2,"name":"x","steps":[]}')
+
+
+def test_script_step_normalizes_tuple_parameters_for_json_round_trip() -> None:
+    step = ScriptStep("tap_color", {"rgb": (10, 20, 30)})
+    assert step.params["rgb"] == [10, 20, 30]
+
+
+def test_visual_wait_step_can_be_cancelled_while_waiting() -> None:
+    runner = ScriptRunner(FakePhone())  # type: ignore[arg-type]
+    script = AutomationScript(
+        "等待取消",
+        [ScriptStep("wait_image", {"template": "button.png", "timeout": 10})],
+    )
+    checks = 0
+
+    def should_cancel() -> bool:
+        nonlocal checks
+        checks += 1
+        return checks > 1
+
+    with pytest.raises(ScriptCancelledError):
+        runner.run(
+            script,
+            asset_loader=lambda name: b"template",
+            should_cancel=should_cancel,
+        )
