@@ -6,7 +6,11 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QProcess
 
 from mobibot_desktop.scrcpy import ScrcpyConfig, ScrcpyError
-from mobibot_desktop.scrcpy.controller import (\n    ScrcpyController,\n    build_scrcpy_arguments,\n    find_scrcpy,\n)
+from mobibot_desktop.scrcpy.controller import (
+    ScrcpyController,
+    build_scrcpy_arguments,
+    find_scrcpy,
+)
 
 
 def test_build_arguments_selects_exact_device_and_disables_audio() -> None:
