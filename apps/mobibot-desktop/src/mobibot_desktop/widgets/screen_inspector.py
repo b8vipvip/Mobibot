@@ -585,7 +585,12 @@ class ScreenInspectorPanel(QGroupBox):
             self.status_changed.emit(f"已拾取：{result}")
 
     def _select_region(self, x: int, y: int, width: int, height: int) -> None:
-        self._region_bounds = (x, y, width, height)
+        bounds = (x, y, width, height)
+        if bounds != self._region_bounds:
+            self._region_bounds = bounds
+            self._color_search_revision = -1
+            self.color_results.clear()
+            self._invalidate_image_search()
         self._selected_pixel = None
         self._last_region = f"({x}, {y}, {width}, {height})"
         self.region_value.setText(self._last_region)
@@ -695,17 +700,20 @@ class ScreenInspectorPanel(QGroupBox):
     def _set_template(self, payload: bytes, path: str) -> None:
         if payload != self._template_payload or path != self._template_path:
             # 模板可以在找图过程中改变；旧任务不能替新模板公布匹配结果。
-            self._image_search_revision = -1
-            self._image_matches = []
-            self.image_results.clear()
-            self.image_view.set_image_matches([])
-            self._select_image_result(-1)
+            self._invalidate_image_search()
         self._template_payload = payload
         self._template_path = path
         self.template_path_label.setText(path)
         self.find_image_button.setEnabled(
             self._png_payload is not None and self._image_thread is None
         )
+
+    def _invalidate_image_search(self) -> None:
+        self._image_search_revision = -1
+        self._image_matches = []
+        self.image_results.clear()
+        self.image_view.set_image_matches([])
+        self._select_image_result(-1)
 
     def _save_region_as_template(self) -> None:
         if self.image_view.image.isNull():
