@@ -1,6 +1,6 @@
 """桌面脚本录制面板测试。"""
 
-from PySide6.QtWidgets import QApplication, QFileDialog
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
 
 from mobibot import DeviceInfo, DeviceState, ScreenSize
 from mobibot.script import AutomationScript, ScriptExecutionControl, ScriptStep
@@ -240,5 +240,62 @@ def test_script_panel_clears_variable_watch_when_loading_new_script(tmp_path, mo
     )
     panel.load_script()
     assert panel.variable_table.rowCount() == 0
+    panel.close()
+    app.quit()
+
+
+
+def test_script_panel_creates_and_displays_conditional_breakpoint(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    assert panel._commit_step_changes(
+        [
+            ScriptStep("set_variable", {"name": "count", "value": 3}),
+            ScriptStep("wait", {"seconds": 1}),
+        ],
+        1,
+    )
+    expression = '{"left":{"$var":"count"},"operator":"gt","right":2}'
+    monkeypatch.setattr(
+        QInputDialog, "getText", lambda *args, **kwargs: (expression, True)
+    )
+    panel.toggle_conditional_breakpoint()
+    assert panel._conditional_breakpoints == {1: ({"$var": "count"}, "gt", 2)}
+    assert panel._breakpoints == set()
+    assert panel.step_list.item(1).text().startswith("◆ ")
+    assert panel.conditional_breakpoint_button.text() == "编辑条件断点"
+
+    panel.toggle_breakpoint()
+    assert panel._conditional_breakpoints == {}
+    assert panel._breakpoints == {1}
+    assert panel.step_list.item(1).text().startswith("● ")
+    panel.close()
+    app.quit()
+
+
+def test_script_panel_rejects_invalid_conditional_breakpoint_expression(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    assert panel._commit_step_changes([ScriptStep("wait", {"seconds": 1})], 0)
+    monkeypatch.setattr(
+        QInputDialog, "getText", lambda *args, **kwargs: ('{"operator":"invalid"}', True)
+    )
+    panel.toggle_conditional_breakpoint()
+    assert panel._conditional_breakpoints == {}
+    assert panel._breakpoints == set()
+    panel.close()
+    app.quit()
+
+
+def test_script_panel_clears_conditional_breakpoints_when_script_changes() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    assert panel._commit_step_changes([ScriptStep("wait", {"seconds": 1})], 0)
+    panel._conditional_breakpoints[0] = ({"$var": "ready"}, "truthy", None)
+    panel._refresh_step_list(0)
+    assert panel.step_list.item(0).text().startswith("◆ ")
+    assert panel._commit_step_changes([ScriptStep("wait", {"seconds": 2})], 0)
+    assert panel._conditional_breakpoints == {}
+    assert panel.step_list.item(0).text().startswith("○ ")
     panel.close()
     app.quit()
