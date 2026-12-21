@@ -23,3 +23,7 @@ class AdbCommandError(MobibotError):
 
 class DeviceNotFoundError(MobibotError):
     """指定序列号的设备不存在或未处于可操作状态。"""
+
+
+class AppNotFoundError(MobibotError):
+    """设备上不存在指定 Android 应用包。"""
