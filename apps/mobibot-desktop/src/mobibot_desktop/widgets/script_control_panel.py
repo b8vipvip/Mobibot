@@ -25,7 +25,13 @@ from PySide6.QtWidgets import (
 
 from mobibot import AdbClient, DeviceInfo, Phone
 from mobibot.errors import ScriptCancelledError
-from mobibot.script import AutomationScript, ScriptRecorder, ScriptRunner, ScriptStep
+from mobibot.script import (
+    AutomationScript,
+    ScriptExecutionControl,
+    ScriptRecorder,
+    ScriptRunner,
+    ScriptStep,
+)
 
 
 class _ReorderableStepList(QListWidget):
@@ -60,6 +66,7 @@ class _ScriptRunThread(QThread):
         script: AutomationScript,
         asset_directory: Path,
         cancel_event: threading.Event,
+        execution_control: ScriptExecutionControl,
         parent: QWidget,
     ) -> None:
         super().__init__(parent)
@@ -67,6 +74,7 @@ class _ScriptRunThread(QThread):
         self._script = script
         self._asset_directory = asset_directory
         self._cancel_event = cancel_event
+        self._execution_control = execution_control
 
     def _load_asset(self, name: str) -> bytes:
         relative = Path(name)
@@ -89,6 +97,7 @@ class _ScriptRunThread(QThread):
                 asset_loader=self._load_asset,
                 should_cancel=self._cancel_event.is_set,
                 on_step=lambda index, step: self.step_started.emit(index, step.action),
+                execution_control=self._execution_control,
             )
         except ScriptCancelledError as exc:
             self.completed.emit(str(exc), False)
@@ -112,6 +121,8 @@ class ScriptControlPanel(QGroupBox):
         self._script_directory = Path.cwd()
         self._run_thread: _ScriptRunThread | None = None
         self._cancel_event = threading.Event()
+        self._execution_control: ScriptExecutionControl | None = None
+        self._last_step_index = -1
 
         layout = QVBoxLayout(self)
         self.device_label = QLabel("请先选择已连接并授权的手机")
@@ -143,9 +154,18 @@ class ScriptControlPanel(QGroupBox):
         run_row = QHBoxLayout()
         self.run_button = QPushButton("运行脚本")
         self.stop_run_button = QPushButton("停止运行")
+        self.pause_run_button = QPushButton("暂停")
+        self.resume_run_button = QPushButton("继续")
+        self.step_run_button = QPushButton("单步执行")
         self.run_button.clicked.connect(self.run_script)
         self.stop_run_button.clicked.connect(self.stop_script)
+        self.pause_run_button.clicked.connect(self.pause_script)
+        self.resume_run_button.clicked.connect(self.resume_script)
+        self.step_run_button.clicked.connect(self.step_script)
         run_row.addWidget(self.run_button)
+        run_row.addWidget(self.pause_run_button)
+        run_row.addWidget(self.resume_run_button)
+        run_row.addWidget(self.step_run_button)
         run_row.addWidget(self.stop_run_button)
         layout.addLayout(run_row)
 
@@ -497,11 +517,14 @@ class ScriptControlPanel(QGroupBox):
             return
 
         self._cancel_event = threading.Event()
+        self._execution_control = ScriptExecutionControl()
+        self._last_step_index = -1
         thread = _ScriptRunThread(
             self._device.serial,
             self._script,
             self._script_directory,
             self._cancel_event,
+            self._execution_control or ScriptExecutionControl(),
             self,
         )
         self._run_thread = thread
@@ -512,6 +535,27 @@ class ScriptControlPanel(QGroupBox):
         self._update_controls()
         thread.start()
 
+    def pause_script(self) -> None:
+        if self._execution_control is None or not self._is_running():
+            return
+        self._execution_control.pause()
+        self.status_changed.emit("已请求暂停：当前设备操作完成后暂停。")
+        self._update_controls()
+
+    def resume_script(self) -> None:
+        if self._execution_control is None or not self._is_running():
+            return
+        self._execution_control.resume()
+        self.status_changed.emit("脚本继续执行。")
+        self._update_controls()
+
+    def step_script(self) -> None:
+        if self._execution_control is None or not self._is_running():
+            return
+        self._execution_control.step()
+        self.status_changed.emit("已放行一个步骤。")
+        self._update_controls()
+
     def stop_script(self) -> None:
         if self._run_thread is None or not self._run_thread.isRunning():
             return
@@ -519,15 +563,21 @@ class ScriptControlPanel(QGroupBox):
         self.status_changed.emit("已请求停止脚本，将在当前设备操作结束后停止。")
         self.stop_run_button.setEnabled(False)
 
+    def _is_running(self) -> bool:
+        return self._run_thread is not None and self._run_thread.isRunning()
+
     def _on_step_started(self, index: int, action: str) -> None:
+        self._last_step_index = index
         self.step_list.setCurrentRow(index)
         self.status_changed.emit(f"正在执行第 {index + 1} 步：{action}")
+        self._update_controls()
 
     def _on_run_completed(self, message: str, success: bool) -> None:
         self.status_changed.emit(message if success else f"脚本未完成：{message}")
 
     def _on_run_finished(self) -> None:
         self._run_thread = None
+        self._execution_control = None
         self._update_controls()
 
     def _update_controls(self) -> None:
@@ -551,3 +601,11 @@ class ScriptControlPanel(QGroupBox):
         self.load_button.setEnabled(not running and not recording)
         self.run_button.setEnabled(ready and self._script is not None and not recording and not running)
         self.stop_run_button.setEnabled(running)
+        paused = (
+            running
+            and self._execution_control is not None
+            and self._execution_control.is_paused
+        )
+        self.pause_run_button.setEnabled(running and not paused)
+        self.resume_run_button.setEnabled(paused)
+        self.step_run_button.setEnabled(paused)

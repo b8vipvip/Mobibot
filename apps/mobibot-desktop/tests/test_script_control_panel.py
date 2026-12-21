@@ -3,7 +3,7 @@
 from PySide6.QtWidgets import QApplication
 
 from mobibot import DeviceInfo, DeviceState, ScreenSize
-from mobibot.script import ScriptStep
+from mobibot.script import ScriptExecutionControl, ScriptStep
 from mobibot_desktop.widgets.script_control_panel import ScriptControlPanel
 
 
@@ -117,5 +117,46 @@ def test_script_panel_rejects_drag_order_that_breaks_control_flow() -> None:
     assert [step.action for step in panel.current_script.steps] == [
         "repeat", "press", "end_repeat"
     ]
+    panel.close()
+    app.quit()
+
+
+
+def test_script_panel_exposes_execution_debug_controls() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    assert panel.pause_run_button.text() == "暂停"
+    assert panel.resume_run_button.text() == "继续"
+    assert panel.step_run_button.text() == "单步执行"
+    assert not panel.pause_run_button.isEnabled()
+    assert not panel.resume_run_button.isEnabled()
+    assert not panel.step_run_button.isEnabled()
+    panel.close()
+    app.quit()
+
+
+def test_script_panel_wires_pause_resume_and_step_to_execution_control() -> None:
+    app = QApplication.instance() or QApplication([])
+
+    class RunningStub:
+        def isRunning(self) -> bool:
+            return True
+
+    panel = ScriptControlPanel()
+    panel._run_thread = RunningStub()  # type: ignore[assignment]
+    panel._execution_control = ScriptExecutionControl()
+    panel._update_controls()
+
+    assert panel.pause_run_button.isEnabled()
+    panel.pause_script()
+    assert panel._execution_control.is_paused
+    assert panel.resume_run_button.isEnabled()
+    assert panel.step_run_button.isEnabled()
+
+    panel.step_script()
+    panel.resume_script()
+    assert not panel._execution_control.is_paused
+    panel._run_thread = None
+    panel._execution_control = None
     panel.close()
     app.quit()
