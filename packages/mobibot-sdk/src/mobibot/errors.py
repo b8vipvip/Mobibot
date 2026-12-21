@@ -27,3 +27,7 @@ class DeviceNotFoundError(MobibotError):
 
 class DeviceInfoError(MobibotError):
     """无法从设备读取或解析设备信息。"""
+
+
+class AppNotFoundError(MobibotError):
+    """设备上不存在指定 Android 应用包。"""
