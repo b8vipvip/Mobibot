@@ -94,7 +94,7 @@ def test_switching_selected_device_stops_old_device_mirroring() -> None:
     window.start_mirroring_button.setEnabled(False)
     window.stop_mirroring_button.setEnabled(True)
 
-    new_device = SimpleNamespace(serial="phone-new", screen_size=None)
+    new_device = SimpleNamespace(serial="phone-new", screen_size=None, is_ready=True)
     window._on_device_selected(new_device)
 
     assert window._mirroring_serial is None
@@ -143,7 +143,7 @@ def test_selecting_same_device_keeps_current_mirroring_session() -> None:
     window._window_host = None
     window.start_mirroring_button = QPushButton()
     window.stop_mirroring_button = QPushButton()
-    device = SimpleNamespace(serial="phone-same", screen_size=None)
+    device = SimpleNamespace(serial="phone-same", screen_size=None, is_ready=True)
 
     window._on_device_selected(device)
 
