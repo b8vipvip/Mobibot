@@ -504,3 +504,56 @@ def test_runner_can_cancel_while_stopped_at_breakpoint() -> None:
     cancelled.set()
     worker.join(timeout=1)
     assert not worker.is_alive()
+
+
+
+def test_runner_emits_initial_and_updated_variable_snapshots() -> None:
+    snapshots: list[dict[str, object]] = []
+    script = AutomationScript(
+        "变量监视",
+        [
+            ScriptStep("set_variable", {"name": "count", "value": 1}),
+            ScriptStep("set_variable", {"name": "label", "value": "ready"}),
+            ScriptStep(
+                "set_variable",
+                {"name": "next_count", "value": {"$var": "count"}},
+            ),
+        ],
+    )
+
+    ScriptRunner(FakePhone()).run(  # type: ignore[arg-type]
+        script,
+        on_variables=lambda values: snapshots.append(dict(values)),
+    )
+
+    assert snapshots == [
+        {},
+        {"count": 1},
+        {"count": 1, "label": "ready"},
+        {"count": 1, "label": "ready", "next_count": 1},
+    ]
+
+
+def test_runner_variable_snapshots_do_not_mutate_runner_state() -> None:
+    snapshots: list[dict[str, object]] = []
+
+    def observe(values: object) -> None:
+        snapshots.append(dict(values))  # type: ignore[arg-type]
+        if "items" in values:  # type: ignore[operator]
+            values["items"].append("external")  # type: ignore[index]
+
+    script = AutomationScript(
+        "变量快照隔离",
+        [
+            ScriptStep("set_variable", {"name": "items", "value": ["internal"]}),
+            ScriptStep(
+                "set_variable",
+                {"name": "copy", "value": {"$var": "items"}},
+            ),
+        ],
+    )
+    ScriptRunner(FakePhone()).run(  # type: ignore[arg-type]
+        script,
+        on_variables=observe,  # type: ignore[arg-type]
+    )
+    assert snapshots[-1]["copy"] == ["internal"]
