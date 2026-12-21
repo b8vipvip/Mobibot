@@ -1,6 +1,7 @@
 """Mobibot：以 Python 为核心的 Android 手机自动化 SDK。"""
 
 from .adb import AdbClient
+from .automation import AutomationSession
 from .device import Phone
 from .errors import (
     AdbCommandError,
@@ -16,6 +17,7 @@ from .models import DeviceInfo, DeviceState, ScreenFrame, ScreenSize
 
 __all__ = [
     "AdbClient",
+    "AutomationSession",
     "Phone",
     "DeviceInfo",
     "DeviceState",
