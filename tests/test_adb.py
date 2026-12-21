@@ -5,8 +5,10 @@ from mobibot.adb import AdbClient
 from mobibot.errors import AdbCommandError
 from mobibot.models import DeviceState
 
+
 def client() -> AdbClient:
     return AdbClient(executable="/usr/bin/adb")
+
 
 
 @patch("mobibot.adb.subprocess.run")
@@ -30,6 +32,7 @@ def test_list_devices_parses_states_and_metadata(run):
     assert devices[0].model == "Pixel_8"
 
 
+
 @patch("mobibot.adb.subprocess.run")
 def test_shell_uses_argument_list_and_device_serial(run):
     run.return_value.stdout = b""
@@ -43,6 +46,7 @@ def test_shell_uses_argument_list_and_device_serial(run):
     assert "shell" not in run.call_args.kwargs
 
 
+
 @patch("mobibot.adb.subprocess.run")
 def test_failed_command_raises_structured_error(run):
     run.return_value.stdout = b""
@@ -51,6 +55,7 @@ def test_failed_command_raises_structured_error(run):
 
     with pytest.raises(AdbCommandError, match="ADB 命令执行失败"):
         client().shell("serial-1", "input", "tap", "1", "2")
+
 
 
 @patch("mobibot.adb.subprocess.run")
