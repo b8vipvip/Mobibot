@@ -31,6 +31,7 @@ class ScreenTouchOverlay(QWidget):
         self._on_swipe = on_swipe
         self._on_rejected = on_rejected
         self._device_size: ScreenSize | None = None
+        self._script_run_pending = False
         self._last_viewport_size = parent.size()
         self._press_position: QPoint | None = None
         self._long_press_triggered = False
@@ -45,6 +46,12 @@ class ScreenTouchOverlay(QWidget):
         self.setStyleSheet("background: transparent;")
         parent.installEventFilter(self)
         self.hide()
+
+    def set_script_run_pending(self, pending: bool) -> None:
+        """脚本占用期间不保留投屏手势，避免脚本结束后误派发。"""
+        if self._script_run_pending != pending:
+            self._script_run_pending = pending
+            self._cancel_gesture()
 
     def set_device_size(self, size: ScreenSize | None) -> None:
         # 设备扫描会周期性重复发布同一尺寸；不能因此取消用户正在进行的手势。
@@ -100,6 +107,9 @@ class ScreenTouchOverlay(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
             event.ignore()
+            return
+        if self._script_run_pending:
+            event.accept()
             return
         self._press_position = event.position().toPoint()
         self._long_press_triggered = False
