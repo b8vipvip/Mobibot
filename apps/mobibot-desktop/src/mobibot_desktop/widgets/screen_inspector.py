@@ -507,7 +507,6 @@ class ScreenInspectorPanel(QGroupBox):
             return
         self._png_payload = payload
         self._selected_pixel = None
-        self.copy_python_button.setEnabled(self._region_bounds is not None)
         self.find_color_button.setEnabled(True)
         self.find_image_button.setEnabled(self._template_payload is not None)
         self.image_view.set_image(image)
@@ -522,6 +521,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._selected_image_match = None
         self.image_view.set_image_matches([])
         self.copy_image_result_button.setEnabled(False)
+        self.copy_python_button.setEnabled(False)
         self.status_changed.emit("截图已更新，可拾取像素或拖动框选区域。")
 
     def _show_hover(self, x: int, y: int, color) -> None:
@@ -758,9 +758,13 @@ class ScreenInspectorPanel(QGroupBox):
         if row < 0 or row >= len(self._image_matches):
             self._selected_image_match = None
             self.copy_image_result_button.setEnabled(False)
+            self.copy_python_button.setEnabled(
+                self._selected_pixel is not None or self._region_bounds is not None
+            )
             return
         self._selected_image_match = self._image_matches[row]
         self.copy_image_result_button.setEnabled(True)
+        self.copy_python_button.setEnabled(True)
         match = self._selected_image_match
         self.status_changed.emit(
             f"选中找图结果：({match.x}, {match.y}, {match.width}, {match.height}) "
