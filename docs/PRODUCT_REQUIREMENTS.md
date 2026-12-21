@@ -1,100 +1,216 @@
-# Mobibot Product Requirements
+# Mobibot 产品需求说明书
 
-Status: baseline requirements for engineering decomposition.
-Product: Mobibot. Initial OS: Android. Run modes: PC-assisted and on-device. AI: full. Development scope: full.
+- 产品名称：Mobibot
+- 首发操作系统：Android
+- 运行方式：PC 辅助运行、Android 手机独立运行
+- AI 能力：完整 AI 辅助开发与自动化能力
+- 开发范围：完整产品范围
+- 文档状态：产品需求基线，用于后续技术拆解和开发验收
 
-## 1. Vision and outcomes
-Mobibot lets users describe, build, inspect, debug, execute and maintain Android automation workflows in Python. It combines a Windows desktop studio, shared Python SDK, Android standalone runtime, visual recognition, AI assistance and optional cloud orchestration.
+## 1. 产品愿景
 
-Both run modes are first-class. PC mode uses authorized ADB connections. On-device mode uses a Kotlin Android host and Python runtime. The SDK API should remain consistent; unavailable or permission-gated features return structured capability states.
+Mobibot 是一套以 Python 为核心的 Android 手机自动化平台。用户可以通过 Python 或自然语言描述任务，在电脑或手机上创建、检查、调试、执行和维护自动化流程。
 
-## 2. Personas
-- Python beginner needing guided examples and AI assistance.
-- Automation developer needing SDK, editor, debugger and reusable modules.
-- QA engineer needing deterministic flows, screenshots, logs and device matrices.
-- Power user needing standalone scripts and schedules.
-- Team administrator needing enrollment, access control, audit and policy.
+产品由 Windows 桌面工作台、统一 Python SDK、Android 独立运行端、视觉识别模块、AI 助手和可选云端管理服务组成。
 
-## 3. Core user journeys and outcomes
-### Connect and inspect
-Install desktop tools, connect an authorized phone, inspect model/OS/resolution/density/capabilities, view live screen and inspect coordinates/colors/UI tree. Must distinguish connected, offline and unauthorized states; preview coordinates must map to device pixels.
+两种运行方式必须同时纳入架构设计：
 
-### Create and execute Python
-Create a project, write code with completion/docs, run on a selected device, view correlated logs/screenshots/errors, stop and export. Runs have unique IDs; stop is reliable; stack traces are retained; dependencies are declared.
+- **PC 辅助模式**：Android 设备通过 USB 或受支持的无线 ADB 连接 Windows 电脑，由电脑端工作台负责开发和执行。
+- **手机独立运行模式**：安装 Mobibot Android 运行端，在手机本机导入并执行受支持的 Python 项目。
 
-### Visual automation
-Capture screen, select region, create image/color template, tune thresholds and preview matches. Results expose confidence and bounding boxes; no-match differs from engine failure.
+两种模式共用同一套 SDK 能力定义。某项能力在特定设备上不可用或需要额外授权时，必须返回明确的能力状态，不能静默切换或伪装成功。
 
-### AI-assisted authoring
-Describe task; AI clarifies missing details, creates typed plan and code, lists required capabilities, validates code and generates tests. User reviews code diff and approves execution. AI may diagnose results and propose repairs, but cannot silently overwrite or execute generated scripts.
+## 2. 产品目标
 
-### Standalone Android
-Install signed runtime, import project, review capability requests, grant Android permissions through system UI, run/pause/resume/stop, inspect logs and export diagnostics. Permission denial and OS background limits are explicit.
+1. 通过易读的 Python 接口降低 Android 自动化开发门槛。
+2. 提供坐标操作、截图、图像匹配、颜色识别、OCR，以及在条件允许时的 UI 语义识别。
+3. 提供完整的 Windows 桌面开发环境，包括设备管理、实时投屏、代码编辑、运行和调试。
+4. 支持不依赖电脑持续连接的手机独立执行。
+5. 使用 AI 完成任务拆解、脚本生成、故障解释、修复建议和测试生成。
+6. 支持多设备、多项目、可复用模块和可追踪的版本发布。
+7. 通过明确的权限和审计机制保障个人及团队使用安全。
 
-### Multi-device/cloud
-Enroll devices with scoped credentials, assign projects/runtime versions, dispatch approved tasks, track status/artifacts/audit, revoke devices. Task delivery is idempotent and device identity unique.
+## 3. 用户类型
 
-## 4. Functional requirements
-### Device management
-- ADB discovery and explicit states: device, offline, unauthorized, missing permissions, unknown.
-- USB and supported Wi-Fi ADB; multiple devices; reconnect events.
-- Device metadata: model, manufacturer, Android/API level, resolution, density, orientation and available safe metadata.
-- Diagnostics export and stable device selection.
+- Python 初学者：希望通过自然语言和示例快速创建自动化任务。
+- 自动化开发者：需要稳定 SDK、编辑器、调试器和可复用模块。
+- 测试工程师：需要可重复执行的流程、截图、日志和设备矩阵。
+- 高级用户：需要脚本独立运行、计划任务和手机本地执行。
+- 团队管理员：需要设备登记、项目权限、审计和策略管理。
 
-### Automation actions
-- Tap, long press, double tap, swipe, drag, multi-touch where supported.
-- Back/home/recents, key input and text input subject to Android constraints.
-- Wait, polling, timeout, retry and cancellation.
-- App launch and permitted package/app inspection.
-- File, clipboard, notification and media APIs only through explicit capabilities.
-- Physical and normalized coordinates, rotation-aware transforms and safe-area handling.
+## 4. 核心用户场景
 
-### Screen and visual inspection
-- Screenshot and optional video stream; crop, resize, rotate, annotate and compare.
-- Template matching with score, bounding box, ROI and optional multi-scale search.
-- Color sampling/search with tolerance and color-space selection.
-- OCR with language, bounding boxes and confidence.
-- Optional object detection with model/version metadata.
-- Magnifier, coordinate picker, pixel/color panel, UI hierarchy where user-enabled and exposed by target app.
+### 场景一：电脑连接手机并检查设备
 
-### Python SDK
-- Stable typed API, structured results/errors, versioned capability contract.
-- Same names and semantics across PC and Android where supported.
-- Sync and async APIs, timeouts, cancellation and event subscriptions.
-- Project manifest, dependencies, examples and compatibility policy.
+1. 安装 Mobibot 桌面工作台和 Android Platform Tools。
+2. 通过 USB 或受支持的无线 ADB 连接已授权设备。
+3. 查看设备型号、Android 版本、分辨率、屏幕密度和能力列表。
+4. 打开实时画面，检查坐标、颜色、图像区域和可读取的 UI 层级。
+5. 将检查结果和图片资源保存到项目。
 
-### Windows desktop studio
-- Installer/updater with rollback; project explorer and Python editor.
-- Syntax highlighting, completion and diagnostics.
-- Device manager, live screen, inspector, command palette and asset manager.
-- Run/stop/pause/resume, structured console and log export.
-- Breakpoints, step execution, stack and variable inspection.
-- Project import/export and templates.
+验收要求：能够正确处理重新连接、ADB 重启、设备离线和未授权状态；预览坐标必须准确映射到手机实际像素。
 
-### Android runtime
-- Signed APK, onboarding, project import and local execution.
-- Embedded Python after feasibility and licensing review.
-- Versioned Kotlin/Python bridge and capability manifest.
-- Permission setup, foreground execution/notification where required, user-visible controls.
-- Logs, crash diagnostics, project storage and safe update/rollback.
+### 场景二：创建并运行 Python 自动化脚本
 
-### AI
-- Provider abstraction for cloud and local models.
-- Natural-language task decomposition and clarification.
-- SDK-aware Python generation and API grounding.
-- Screenshot/UI-tree interpretation only from authorized data.
-- Explanation, static review, test generation, failure diagnosis and diff-based repair.
-- Project-scoped context controls, usage/cost/latency reporting.
-- Policy engine and explicit approval before execution.
+1. 从项目模板创建项目。
+2. 使用统一的 `mobibot` Python SDK 编写脚本。
+3. 获得代码补全、API 文档和错误提示。
+4. 选择设备并执行脚本。
+5. 查看结构化日志、截图、异常和调用堆栈。
+6. 停止、重新运行或导出项目。
 
-### Cloud (later)
-Identity/workspaces, device enrollment/revocation, project/script versions, task dispatch/queue/retry/cancel, device health, audit, role-based access, secrets and web console.
+验收要求：每次运行都有唯一运行编号；停止操作可靠；异常保留完整堆栈；项目依赖明确声明。
 
-## 5. Non-functional requirements
-Reliability: no silent success; typed actionable errors. Performance: responsive actions and non-blocking desktop preview. Compatibility: explicit Android device/API matrix. Maintainability: modular packages, typing, API versioning and tests. Accessibility: keyboard-operable desktop UI. Privacy: user-controlled screenshot/log/AI context. Security: least privilege, scoped tokens, signed updates and audit. Localization-ready for English and Simplified Chinese.
+### 场景三：视觉自动化
 
-## 6. Boundaries and non-goals
-No root requirement for baseline features. No guarantee of indefinite background execution. No bypass of Android permissions, authentication, CAPTCHA, payment confirmation or app security boundaries. No covert surveillance, credential theft or unauthorized account access. A subprocess is not a security sandbox. Platform-specific unsupported capabilities must be clearly reported.
+1. 截取手机画面或选择画面区域。
+2. 创建图片模板或颜色识别规则。
+3. 设置匹配阈值、缩放范围和搜索区域。
+4. 预览候选匹配结果。
+5. 生成 Python 调用并执行验证流程。
 
-## 7. Release definition
-A release requires compatible SDK/desktop/runtime versions, green CI, supported-device smoke tests, documented permissions and limitations, verified install/upgrade/rollback, signed artifacts and release notes.
+验收要求：坐标准确；返回匹配分数和边界框；未找到目标与识别引擎故障必须区分。
+
+### 场景四：AI 自动生成脚本
+
+1. 用户用中文描述任务和目标应用。
+2. AI 根据需要询问缺失信息，或读取用户授权的截图/UI 信息。
+3. AI 输出任务计划、Python 代码、所需能力和测试用例。
+4. 执行静态检查、依赖检查和安全策略检查。
+5. 用户查看代码差异并明确批准执行。
+6. 运行后由 AI 分析结果，并提出补丁及回归测试。
+
+验收要求：未经用户批准不得执行 AI 生成代码；敏感操作必须二次确认；脚本包含合理的超时、重试和异常恢复逻辑。
+
+### 场景五：Android 手机独立运行
+
+1. 安装经过签名的 Mobibot Android 运行端。
+2. 导入自动化项目。
+3. 查看项目要求的能力，并通过 Android 系统界面授予权限。
+4. 在运行端启动、暂停、恢复或停止任务。
+5. 查看日志并导出诊断信息。
+
+验收要求：权限拒绝必须明确反馈；前台服务和电池限制必须说明；在 Android 允许的范围内安全处理进程或界面重建。
+
+### 场景六：多设备和云端管理
+
+1. 使用受限凭据登记设备。
+2. 分配项目和运行时版本。
+3. 将已批准任务下发到一台或多台设备。
+4. 跟踪状态、日志、文件和审计事件。
+5. 撤销设备并轮换凭据。
+
+验收要求：设备身份唯一；任务下发具备幂等保护；凭据撤销后设备不能继续接收新任务。
+
+## 5. 功能需求
+
+### FR-01 设备管理
+
+- 通过 ADB 发现设备，并区分在线、离线、未授权、权限不足和未知状态。
+- 支持 USB 和受支持的无线 ADB。
+- 获取型号、制造商、Android/API 版本、分辨率、屏幕密度、方向及可用能力。
+- 支持多设备及稳定的设备选择。
+- 提供连接、断开、重连事件和诊断信息导出。
+- 手机端运行时可注册本机身份，但不得暴露设备密钥。
+
+### FR-02 自动化操作
+
+- 点击、长按、双击、滑动、拖动及设备支持的多点触控。
+- 返回、主页、最近任务、按键和文本输入，但必须遵守平台限制。
+- 等待、轮询、超时、重试和取消机制。
+- 在允许范围内启动应用、读取应用包信息和应用状态。
+- 剪贴板、通知、文件和媒体操作必须通过明确授权的能力接口。
+- 支持物理像素、归一化坐标、屏幕旋转变换和安全区域处理。
+
+### FR-03 屏幕和视觉检查
+
+- 截图及可选视频流。
+- 裁剪、缩放、旋转、标注和图像比较。
+- 图片模板匹配，返回置信度、边界框、搜索区域和可选多尺度结果。
+- 颜色采样、颜色搜索、容差和连通区域分析。
+- OCR 文字识别，返回语言、文本框和置信度。
+- 可选目标检测，记录模型和版本信息。
+- 提供放大镜、坐标拾取、像素颜色面板和资源库。
+- 在用户启用相关服务且目标应用提供数据时，支持 UI 层级检查。
+
+### FR-04 Python SDK
+
+- 稳定公开命名空间、类型模型、结构化异常和版本化 API。
+- 在 PC 和 Android 端尽可能保持相同方法名称及语义。
+- 提供同步与异步接口、设备上下文、能力发现和事件订阅。
+- 支持项目配置、依赖声明、可复用模块和示例。
+- 提供 API 文档和兼容性策略。
+
+### FR-05 Windows 桌面工作台
+
+- Windows 安装包、自动更新和失败回滚。
+- 项目管理器、Python 编辑器、语法高亮、补全和诊断。
+- 设备管理、实时投屏、画面检查器、命令面板和资源管理。
+- 运行、停止、暂停、恢复和结构化控制台。
+- 断点、单步执行、变量检查和调用堆栈。
+- 脚本打包、项目导入导出和项目模板。
+- 所有面向用户的界面、菜单、按钮、提示和错误说明均使用简体中文。
+
+### FR-06 Android 运行端
+
+- 签名 APK、首次启动引导和项目导入。
+- 在完成技术与许可证验证后集成 Python 运行时。
+- Kotlin 原生桥接层及版本化消息协议。
+- 能力清单和权限引导。
+- 在系统要求下使用前台服务及常驻通知。
+- 用户可见的暂停、停止控制。
+- 运行日志、崩溃信息、脚本存储和更新回滚。
+- Android 端所有用户界面及权限说明使用简体中文。
+
+### FR-07 AI 能力
+
+- 支持云端和本地模型的供应商适配层。
+- 自然语言任务拆解和补充信息询问。
+- 基于 SDK 文档生成正确的 Python 代码。
+- 基于用户授权的截图和 UI 信息理解界面。
+- 代码解释、静态审查、测试生成、故障诊断和补丁建议。
+- 项目级上下文及用户控制。
+- 记录费用、延迟、Token 和模型错误。
+- 安全策略阻止未经批准或不允许的操作。
+
+### FR-08 云端管理（后续阶段）
+
+- 用户、工作空间、设备登记和受限令牌。
+- 项目及脚本版本管理。
+- 任务分发、队列、重试和取消。
+- 设备在线状态、健康状态和运行时版本。
+- 日志、文件、审计、角色权限和密钥管理。
+- Web 管理界面及开放 API。
+
+### FR-09 可靠性与可观测性
+
+- 日志包含时间、运行编号、设备编号和步骤编号。
+- 可配置失败截图和附件采集。
+- 错误分类清晰，并给出中文原因和处理建议。
+- 运行时心跳和健康状态。
+- 对任务重试、取消和分发进行边界控制及幂等保护。
+
+## 6. 非功能需求
+
+- **可靠性**：不允许虚假成功，错误必须明确且可处理。
+- **性能**：操作响应及时，实时预览不得阻塞桌面界面。
+- **兼容性**：建立明确的 Android 版本和设备测试矩阵。
+- **可维护性**：模块化、类型约束、API 版本管理和自动化测试。
+- **易用性**：桌面端支持键盘操作，中文界面清晰易读。
+- **隐私**：截图、日志和 AI 上下文由用户或工作空间策略控制。
+- **安全性**：最小权限、受限令牌、更新签名和审计。
+- **可扩展性**：SDK 避免依赖 Windows 专属能力，平台差异由适配器处理。
+- **语言**：简体中文为唯一默认界面语言和文档验收基准，架构预留其他语言扩展能力。
+
+## 7. 产品边界
+
+- 基础功能不要求设备 Root。
+- 不承诺 Android 允许应用无限期后台运行。
+- 不绕过 Android 权限、登录认证、验证码、支付确认或其他应用安全边界。
+- 不支持隐蔽监控、凭据窃取或未经授权的账户操作。
+- 不能将普通子进程描述为安全沙箱。
+- 不支持的系统能力必须明确说明原因和替代方案。
+
+## 8. 正式版发布条件
+
+SDK、桌面端和 Android 运行端版本兼容；CI 全部通过；支持设备完成冒烟测试；权限和限制有中文说明；安装、升级和回滚经过验证；发布说明列出已知问题。
