@@ -170,6 +170,8 @@ def find_image(
     _, target = _decode_bgr(template, label="模板图片")
     source_height, source_width = source.shape[:2]
     template_height, template_width = target.shape[:2]
+    if float(target.std()) < 1.0:
+        raise ValueError("模板图片纹理信息不足，无法可靠执行模板匹配")
 
     if template_width > source_width or template_height > source_height:
         raise ValueError("模板图片尺寸不能大于截图尺寸")
