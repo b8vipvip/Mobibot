@@ -240,5 +240,10 @@ class OperationRecorder:
             raise ValueError("输入文本必须是字符串")
         if action in {RecordedAction.LONG_PRESS, RecordedAction.SWIPE}:
             duration = params.get("duration", 1.0 if action is RecordedAction.LONG_PRESS else 0.3)
-            if (\n                isinstance(duration, bool)\n                or not isinstance(duration, (int, float))\n                or not math.isfinite(duration)\n                or duration <= 0\n            ):
+            if (
+                isinstance(duration, bool)
+                or not isinstance(duration, (int, float))
+                or not math.isfinite(duration)
+                or duration <= 0
+            ):
                 raise ValueError("操作时长必须大于零")
