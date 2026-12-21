@@ -461,12 +461,12 @@ class ScriptControlPanel(QGroupBox):
                 screen_height=height,
                 orientation=orientation,
             )
-            self._recorder.record(action, **params)
             if event.elapsed_ms > 0:
                 wait_step = ScriptStep("wait", {"seconds": event.elapsed_ms / 1000})
                 self._steps.append(wait_step)
                 self._recorder.record("wait", seconds=event.elapsed_ms / 1000)
                 self._append_step(len(self._steps) - 1, wait_step)
+            self._recorder.record(action, **params)
             step = ScriptStep(action, dict(params))
         except (TypeError, ValueError, RuntimeError) as exc:
             self.status_changed.emit(f"录制动作失败：{exc}")
