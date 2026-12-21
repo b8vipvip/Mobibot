@@ -80,3 +80,24 @@ def test_viewport_rejects_non_finite_coordinates():
 
     with pytest.raises(TypeError, match="有限数字"):
         transform.to_device(float("nan"), 20)
+
+
+@pytest.mark.parametrize(
+    "width,height",
+    [
+        (True, 200),
+        (100, False),
+        (100.5, 200),
+        (100, 200.5),
+        ("1080", 2400),
+    ],
+)
+def test_screen_size_rejects_non_integer_dimensions(width, height):
+    with pytest.raises(TypeError, match="必须是整数"):
+        ScreenSize(width=width, height=height)
+
+
+@pytest.mark.parametrize("width,height", [(0, 200), (100, 0), (-1, 200)])
+def test_screen_size_rejects_non_positive_dimensions(width, height):
+    with pytest.raises(ValueError, match="必须大于 0"):
+        ScreenSize(width=width, height=height)
