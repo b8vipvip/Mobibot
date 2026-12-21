@@ -24,7 +24,7 @@ python -m pip install -e ".[dev]"
 ## 示例
 
 ```python
-from mobibot import AdbClient, Phone
+from mobibot import AdbClient, Phone, ScreenSize, ViewportTransform
 
 adb = AdbClient()
 phones = adb.list_devices()
