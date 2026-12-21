@@ -55,4 +55,9 @@ ScriptRecorder 提供 start / record / stop，可由桌面端的点击、长按�
 - 运行器逐步执行，并提供步骤回调、取消检查和带步骤编号的异常。
 - 视觉模板通过 asset_loader 加载，脚本不允许自行执行任意文件路径操作。
 - 桌面端必须把 ScriptRunner.run() 放入工作线程，不能阻塞 Qt 主线程。
-- 当前不支持循环、分支、变量、函数、断点和并行任务；后续由可视化脚本编辑器逐步增加。
+- 已支持 set_variable、if/else/end_if、repeat/end_repeat，支持嵌套循环及条件块。
+- ScriptExecutionControl 支持线程安全暂停、继续、单步执行。
+- 可通过 add_breakpoint(index)、remove_breakpoint(index)、toggle_breakpoint(index) 管理步骤断点；断点索引从 0 开始。
+- ScriptRunner.run() 的 on_breakpoint(index, step) 在命中断点、动作执行前触发；执行控制器自动暂停，调用 resume() 继续或 step() 单步放行。
+- 断点仅对当前运行会话生效，不写入 JSON 脚本文件；重新运行时应由桌面端重新装载断点集合。
+- 暂不支持函数、条件表达式编辑器和并行任务；后续由可视化脚本编辑器逐步增加。
