@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from io import BytesIO
+from typing import Any
 
 from .models import ScreenFrame
 
@@ -17,7 +18,7 @@ class ColorMatch:
     rgb: tuple[int, int, int]
 
 
-def _load_rgb(image: bytes | ScreenFrame):
+def _load_rgb(image: bytes | ScreenFrame) -> Any:
     try:
         from PIL import Image, UnidentifiedImageError
     except ImportError as exc:
