@@ -1,7 +1,6 @@
 from unittest.mock import Mock
 
 import pytest
-
 from mobibot.device import Phone
 from mobibot.errors import DeviceInfoError, DeviceNotFoundError
 from mobibot.models import DeviceInfo, DeviceState
