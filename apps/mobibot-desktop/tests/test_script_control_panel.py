@@ -299,3 +299,35 @@ def test_script_panel_clears_conditional_breakpoints_when_script_changes() -> No
     assert panel.step_list.item(0).text().startswith("○ ")
     panel.close()
     app.quit()
+
+
+
+def test_script_panel_displays_step_execution_result_and_error() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel._on_step_result(2, "tap", "成功", 12.345, "null")
+    panel._on_step_result(3, "wait", "失败", 4.5, "设备连接中断")
+
+    table = panel.execution_log_table
+    assert table.rowCount() == 2
+    assert [table.item(0, column).text() for column in range(5)] == [
+        "3", "tap", "成功", "12.35", "null"
+    ]
+    assert [table.item(1, column).text() for column in range(5)] == [
+        "4", "wait", "失败", "4.50", "设备连接中断"
+    ]
+    panel.close()
+    app.quit()
+
+
+def test_script_panel_limits_execution_log_to_latest_500_rows() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    for index in range(505):
+        panel._on_step_result(index, "tap", "成功", 1.0, "null")
+    table = panel.execution_log_table
+    assert table.rowCount() == 500
+    assert table.item(0, 0).text() == "6"
+    assert table.item(499, 0).text() == "505"
+    panel.close()
+    app.quit()
