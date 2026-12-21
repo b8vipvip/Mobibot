@@ -4,7 +4,7 @@ import re
 from urllib.parse import quote
 
 from .adb import AdbClient
-from .errors import DeviceInfoError, DeviceNotFoundError
+from .errors import AppNotFoundError, DeviceInfoError, DeviceNotFoundError
 from .models import DeviceState, ScreenSize
 
 
@@ -71,8 +71,44 @@ class Phone:
         except ValueError as exc:
             raise DeviceInfoError(f"设备返回了无效屏幕尺寸：{output.strip()}") from exc
 
+    def is_app_installed(self, package_name: str) -> bool:
+        """检查应用包是否安装；不会启动或修改目标应用。"""
+        self._validate_package_name(package_name)
+        output = self.adb.shell(self.serial, "pm", "path", package_name)
+        return any(line.strip().startswith("package:") for line in output.splitlines())
+
+    def launch_app(self, package_name: str) -> str:
+        """启动应用的 Launcher 入口，返回 Android monkey 命令输出。"""
+        self._validate_package_name(package_name)
+        if not self.is_app_installed(package_name):
+            raise AppNotFoundError(f"设备 {self.serial} 未安装应用：{package_name}")
+        return self.adb.shell(
+            self.serial,
+            "monkey",
+            "-p",
+            package_name,
+            "-c",
+            "android.intent.category.LAUNCHER",
+            "1",
+        )
+
+    def stop_app(self, package_name: str) -> None:
+        """强制停止指定应用；不会清除应用数据。"""
+        self._validate_package_name(package_name)
+        if not self.is_app_installed(package_name):
+            raise AppNotFoundError(f"设备 {self.serial} 未安装应用：{package_name}")
+        self.adb.shell(self.serial, "am", "force-stop", package_name)
+
     @staticmethod
-    def _validate_point(x: int, y: int) -> None:
+    def _validate_package_name(package_name: str) -> None:
+        if not isinstance(package_name, str) or not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+",
+            package_name,
+        ):
+            raise ValueError("Android 应用包名格式不正确")
+
+    @staticmethod
+    def _validate_point(x: int, y: int) -> None
         if (
             not isinstance(x, int)
             or isinstance(x, bool)
