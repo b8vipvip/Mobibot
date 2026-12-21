@@ -1,0 +1,97 @@
+"""ADB 命令封装：所有调用均使用参数数组，不经由本地 Shell。"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from collections.abc import Sequence
+
+from .errors import AdbCommandError, AdbNotFoundError
+from .models import DeviceInfo, DeviceState
+
+
+class AdbClient:
+    def __init__(self, executable: str = "adb", timeout: float = 15.0) -> None:
+        self.executable = shutil.which(executable) or (
+            executable if executable != "adb" else None
+        )
+        self.timeout = timeout
+        if self.executable is None:
+            raise AdbNotFoundError("未找到 adb，请安装 Android Platform Tools 并配置 PATH。")
+
+    def _run(
+        self,
+        args: Sequence[str],
+        *,
+        serial: str | None = None,
+        timeout: float | None = None,
+        binary: bool = False,
+    ) -> bytes | str:
+        command = [self.executable]
+        if serial:
+            command.extend(["-s", serial])
+        command.extend(args)
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                check=False,
+                timeout=timeout if timeout is not None else self.timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise AdbCommandError(command, -1, "ADB 命令执行超时") from exc
+        except OSError as exc:
+            raise AdbNotFoundError(f"无法启动 ADB：{exc}") from exc
+
+        if result.returncode != 0:
+            stderr = result.stderr.decode("utf-8", errors="replace")
+            raise AdbCommandError(command, result.returncode, stderr)
+        return result.stdout if binary else result.stdout.decode("utf-8", errors="replace")
+
+    def list_devices(self) -> list[DeviceInfo]:
+        output = self._run(["devices", "-l"])
+        assert isinstance(output, str)
+        devices: list[DeviceInfo] = []
+        for line in output.splitlines()[1:]:
+            fields = line.split()
+            if len(fields) < 2:
+                continue
+            serial, raw_state = fields[0], fields[1]
+            state = {
+                "device": DeviceState.DEVICE,
+                "offline": DeviceState.OFFLINE,
+                "unauthorized": DeviceState.UNAUTHORIZED,
+            }.get(raw_state, DeviceState.UNKNOWN)
+            metadata = {
+                item.split(":", 1)[0]: item.split(":", 1)[1]
+                for item in fields[2:]
+                if ":" in item
+            }
+            devices.append(
+                DeviceInfo(
+                    serial=serial,
+                    state=state,
+                    model=metadata.get("model"),
+                    product=metadata.get("product"),
+                    device=metadata.get("device"),
+                )
+            )
+        return devices
+
+    def shell(
+        self, serial: str, *args: str, timeout: float | None = None
+    ) -> str:
+        output = self._run(["shell", *args], serial=serial, timeout=timeout)
+        assert isinstance(output, str)
+        return output
+
+    def screenshot(self, serial: str) -> bytes:
+        output = self._run(["exec-out", "screencap", "-p"], serial=serial, binary=True)
+        assert isinstance(output, bytes)
+        if not output.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise AdbCommandError(
+                [self.executable, "-s", serial, "exec-out", "screencap", "-p"],
+                0,
+                "设备返回内容不是有效 PNG 图片",
+            )
+        return output
