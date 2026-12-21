@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import pytest
+
+from mobibot.recording import OperationRecorder, RecordedAction
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1_000_000_000
+
+    def __call__(self) -> int:
+        return self.now
+
+    def advance(self, milliseconds: int) -> None:
+        self.now += milliseconds * 1_000_000
+
+
+def make_recorder() -> tuple[OperationRecorder, FakeClock]:
+    clock = FakeClock()
+    recorder = OperationRecorder(clock)
+    recorder.start("device-1", 1080, 2400, "portrait")
+    return recorder, clock
+
+
+def record_tap(recorder: OperationRecorder) -> None:
+    recorder.record(
+        RecordedAction.TAP,
+        {"x": 120, "y": 300},
+        device_serial="device-1",
+        screen_width=1080,
+        screen_height=2400,
+        orientation="portrait",
+    )
+
+
+def test_records_order_and_monotonic_delay() -> None:
+    recorder, clock = make_recorder()
+    clock.advance(250)
+    record_tap(recorder)
+    clock.advance(500)
+    recorder.record(
+        "text",
+        {"value": "中文输入"},
+        device_serial="device-1",
+        screen_width=1080,
+        screen_height=2400,
+        orientation="portrait",
+    )
+    snapshot = recorder.stop()
+    assert [event.action for event in snapshot.events] == [
+        RecordedAction.TAP,
+        RecordedAction.TEXT,
+    ]
+    assert [event.elapsed_ms for event in snapshot.events] == [250, 500]
+
+
+def test_pause_time_is_not_added_to_next_event() -> None:
+    recorder, clock = make_recorder()
+    clock.advance(100)
+    record_tap(recorder)
+    recorder.pause()
+    clock.advance(10_000)
+    recorder.resume()
+    clock.advance(200)
+    record_tap(recorder)
+    assert recorder.stop().events[1].elapsed_ms == 200
+
+
+def test_paused_recorder_rejects_events() -> None:
+    recorder, _ = make_recorder()
+    recorder.pause()
+    with pytest.raises(RuntimeError):
+        record_tap(recorder)
+
+
+def test_rejects_other_device_and_orientation_change() -> None:
+    recorder, _ = make_recorder()
+    with pytest.raises(ValueError, match="设备"):
+        recorder.record(
+            "tap", {"x": 1, "y": 2}, device_serial="device-2",
+            screen_width=1080, screen_height=2400, orientation="portrait",
+        )
+    with pytest.raises(ValueError, match="方向"):
+        recorder.record(
+            "tap", {"x": 1, "y": 2}, device_serial="device-1",
+            screen_width=1080, screen_height=2400, orientation="landscape",
+        )
+
+
+def test_generates_editable_python_without_executing_it() -> None:
+    recorder, clock = make_recorder()
+    clock.advance(120)
+    record_tap(recorder)
+    clock.advance(300)
+    recorder.record(
+        "press", {"keycode": "BACK"}, device_serial="device-1",
+        screen_width=1080, screen_height=2400, orientation="portrait",
+    )
+    recorder.stop()
+    code = recorder.to_python()
+    assert "phone.tap(120, 300)" in code
+    assert "phone.press('BACK')" in code
+    assert "time.sleep(0.300)" in code
+    assert "请检查后再运行" in code
+
+
+def test_rejects_invalid_coordinates_and_missing_fields() -> None:
+    recorder, _ = make_recorder()
+    with pytest.raises(ValueError):
+        recorder.record(
+            "tap", {"x": -1, "y": 2}, device_serial="device-1",
+            screen_width=1080, screen_height=2400, orientation="portrait",
+        )
+    with pytest.raises(ValueError, match="缺少"):
+        recorder.record(
+            "swipe", {"x1": 1}, device_serial="device-1",
+            screen_width=1080, screen_height=2400, orientation="portrait",
+        )
