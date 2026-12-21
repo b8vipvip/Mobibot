@@ -466,6 +466,9 @@ class ScriptRunner:
         asset_loader: Callable[[str], bytes] | None = None,
         should_cancel: Callable[[], bool] | None = None,
         on_step: Callable[[int, ScriptStep], None] | None = None,
+        on_step_result: Callable[
+            [int, ScriptStep, Any, float, str | None], None
+        ] | None = None,
         execution_control: ScriptExecutionControl | None = None,
         on_breakpoint: Callable[[int, ScriptStep], None] | None = None,
         on_variables: Callable[[Mapping[str, Any]], None] | None = None,
@@ -504,6 +507,8 @@ class ScriptRunner:
                 raise ScriptExecutionError(pc, step.action, "超过最大执行步骤数限制")
             if on_step is not None:
                 on_step(pc, step)
+            step_started_at = time.perf_counter()
+            next_pc: int | None = None
             try:
                 action = step.action
                 params = step.params
@@ -515,31 +520,28 @@ class ScriptRunner:
                 elif action == "repeat":
                     count = params["count"]
                     if count == 0:
-                        pc = jumps[pc] + 1
-                        continue
-                    loop_remaining[pc] = count
+                        next_pc = jumps[pc] + 1
+                    else:
+                        loop_remaining[pc] = count
                     result = None
                 elif action == "end_repeat":
                     start = jumps[pc]
                     remaining = loop_remaining.get(start, 0) - 1
                     if remaining > 0:
                         loop_remaining[start] = remaining
-                        pc = start + 1
-                        continue
-                    loop_remaining.pop(start, None)
+                        next_pc = start + 1
+                    else:
+                        loop_remaining.pop(start, None)
                     result = None
                 elif action == "if":
                     left = self._resolve(params["left"], variables)
                     right = self._resolve(params["right"], variables)
-                    if self._compare(left, params["operator"], right):
-                        result = None
-                    else:
-                        target = jumps[pc]
-                        pc = target + 1
-                        continue
+                    result = None
+                    if not self._compare(left, params["operator"], right):
+                        next_pc = jumps[pc] + 1
                 elif action == "else":
-                    pc = jumps[pc] + 1
-                    continue
+                    result = None
+                    next_pc = jumps[pc] + 1
                 elif action == "end_if":
                     result = None
                 else:
@@ -553,9 +555,18 @@ class ScriptRunner:
             except ScriptCancelledError:
                 raise
             except Exception as exc:
+                if on_step_result is not None:
+                    on_step_result(
+                        pc, step, None,
+                        max(0.0, time.perf_counter() - step_started_at),
+                        str(exc),
+                    )
                 raise ScriptExecutionError(pc, step.action, str(exc)) from exc
+            duration = max(0.0, time.perf_counter() - step_started_at)
+            if on_step_result is not None:
+                on_step_result(pc, step, result, duration, None)
             results.append(result)
-            pc += 1
+            pc = next_pc if next_pc is not None else pc + 1
         return results
 
     @staticmethod
