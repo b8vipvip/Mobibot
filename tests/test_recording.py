@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from mobibot.recording import OperationRecorder, RecordedAction
-
 import pytest
+from mobibot.recording import OperationRecorder, RecordedAction
 
 
 class FakeClock:
