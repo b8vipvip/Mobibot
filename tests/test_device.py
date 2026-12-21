@@ -48,32 +48,23 @@ def test_phone_rejects_negative_coordinates():
         phone.tap(-1, 2)
 
 
-def test_screen_size_uses_override_dimensions():
+def test_screen_size_uses_current_orientation_from_adb_client():
+    from mobibot.models import ScreenSize
+
     adb = ready_adb()
-    adb.shell.return_value = "Physical size: 1080x2400\nOverride size: 720x1600"
-    phone = Phone(adb, "phone-1")
-
-    size = phone.screen_size()
-
-    assert (size.width, size.height) == (720, 1600)
-    assert size.is_portrait
-    adb.shell.assert_called_with("phone-1", "wm", "size")
-
-
-def test_screen_size_uses_physical_dimensions_when_no_override():
-    adb = ready_adb()
-    adb.shell.return_value = "Physical size: 2400x1080"
+    adb.get_screen_size.return_value = ScreenSize(2400, 1080)
     phone = Phone(adb, "phone-1")
 
     size = phone.screen_size()
 
     assert (size.width, size.height) == (2400, 1080)
     assert size.is_landscape
+    adb.get_screen_size.assert_called_once_with("phone-1")
 
 
-def test_screen_size_rejects_unparseable_device_output():
+def test_screen_size_propagates_adb_display_size_errors():
     adb = ready_adb()
-    adb.shell.return_value = "Physical size: unknown"
+    adb.get_screen_size.side_effect = DeviceInfoError("无法解析设备当前屏幕尺寸")
     phone = Phone(adb, "phone-1")
 
     with pytest.raises(DeviceInfoError, match="无法解析"):
