@@ -549,6 +549,9 @@ class ScriptControlPanel(QGroupBox):
         height = screen_height if screen_height is not None else size.height
         orientation = "landscape" if width > height else "portrait"
         try:
+            # 先用脚本模型完整校验动作，避免后续 ScriptStep 校验失败时，
+            # OperationRecorder 已经写入事件而界面步骤却没有提交。
+            step = ScriptStep(action, dict(params))
             event = self._operation_recorder.record(
                 action, params,
                 device_serial=self._device.serial,
@@ -557,16 +560,20 @@ class ScriptControlPanel(QGroupBox):
                 orientation=orientation,
                 timestamp_ns=dispatched_at_ns,
             )
-            if event.elapsed_ms > 0:
-                wait_step = ScriptStep("wait", {"seconds": event.elapsed_ms / 1000})
-                self._steps.append(wait_step)
+            wait_step = (
+                ScriptStep("wait", {"seconds": event.elapsed_ms / 1000})
+                if event.elapsed_ms > 0
+                else None
+            )
+            if wait_step is not None:
                 self._recorder.record("wait", seconds=event.elapsed_ms / 1000)
-                self._append_step(len(self._steps) - 1, wait_step)
-            self._recorder.record(action, **params)
-            step = ScriptStep(action, dict(params))
+            self._recorder.record(step.action, **step.params)
         except (TypeError, ValueError, RuntimeError) as exc:
             self.status_changed.emit(f"录制动作失败：{exc}")
             return
+        if wait_step is not None:
+            self._steps.append(wait_step)
+            self._append_step(len(self._steps) - 1, wait_step)
         self._steps.append(step)
         self._append_step(len(self._steps) - 1, step)
         self._update_controls()
