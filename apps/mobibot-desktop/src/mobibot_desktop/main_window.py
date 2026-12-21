@@ -195,6 +195,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"scrcpy 已退出，退出码：{exit_code}")
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self.script_panel.has_recording_session:
+            self.script_panel.stop_recording()
         self.refresh_timer.stop()
         if self._window_host is not None:
             self._window_host.detach()
