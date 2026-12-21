@@ -37,12 +37,9 @@ class Phone:
     def swipe(
         self, x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.3
     ) -> None:
-        for value in (x1, y1, x2, y2):
-            if value < 0:
-                raise ValueError("坐标不能为负数")
-        if duration <= 0:
-            raise ValueError("滑动时长必须大于 0")
-        duration_ms = max(1, round(duration * 1000))
+        self._validate_point(x1, y1)
+        self._validate_point(x2, y2)
+        duration_ms = self._duration_ms(duration, "滑动时长")
         self.adb.shell(
             self.serial,
             "input",
@@ -53,6 +50,33 @@ class Phone:
             str(y2),
             str(duration_ms),
         )
+
+    def long_press(self, x: int, y: int, *, duration: float = 1.0) -> None:
+        """在指定屏幕坐标长按；时长由 Android input swipe 模拟。"""
+        self._validate_point(x, y)
+        duration_ms = self._duration_ms(duration, "长按时长")
+        self.adb.shell(
+            self.serial,
+            "input",
+            "swipe",
+            str(x),
+            str(y),
+            str(x),
+            str(y),
+            str(duration_ms),
+        )
+
+    def drag(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        *,
+        duration: float = 0.5,
+    ) -> None:
+        """从起点拖动到终点；坐标使用设备当前逻辑屏幕像素。"""
+        self.swipe(x1, y1, x2, y2, duration=duration)
 
     def press(self, keycode: str) -> None:
         if not keycode or not keycode.replace("_", "").isalnum():
@@ -159,6 +183,18 @@ class Phone:
             package_name,
         ):
             raise ValueError("Android 应用包名格式不正确")
+
+    @staticmethod
+    def _duration_ms(duration: float, label: str) -> int:
+        if (
+            isinstance(duration, bool)
+            or not isinstance(duration, (int, float))
+            or not math.isfinite(duration)
+        ):
+            raise TypeError(f"{label}必须是有限数字")
+        if duration <= 0:
+            raise ValueError(f"{label}必须大于 0")
+        return max(1, round(duration * 1000))
 
     @staticmethod
     def _validate_point(x: int, y: int) -> None:
