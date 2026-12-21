@@ -7,8 +7,7 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 
-from . import errors
-from .models import DeviceInfo, DeviceState, ScreenSize
+from . import errors, models
 
 
 _DISPLAY_VIEWPORT_BLOCK = re.compile(r"DisplayViewport\{([^}]*)\}")
@@ -17,7 +16,7 @@ _LOGICAL_FRAME = re.compile(
 )
 
 
-def parse_current_display_size(output: str) -> ScreenSize | None:
+def parse_current_display_size(output: str) -> models.ScreenSize | None:
     """从 dumpsys display 的默认活动显示 viewport 读取当前方向逻辑尺寸。"""
     for match in _DISPLAY_VIEWPORT_BLOCK.finditer(output):
         fields = match.group(1)
@@ -36,7 +35,7 @@ def parse_current_display_size(output: str) -> ScreenSize | None:
         left, top, right, bottom = (int(value) for value in frame.groups())
         width, height = right - left, bottom - top
         if width > 0 and height > 0:
-            return ScreenSize(width=width, height=height)
+            return models.ScreenSize(width=width, height=height)
     return None
 
 
@@ -81,27 +80,27 @@ class AdbClient:
             raise errors.AdbCommandError(command, result.returncode, stderr)
         return result.stdout if binary else result.stdout.decode("utf-8", errors="replace")
 
-    def list_devices(self) -> list[DeviceInfo]:
+    def list_devices(self) -> list[models.DeviceInfo]:
         output = self._run(["devices", "-l"])
         assert isinstance(output, str)
-        devices: list[DeviceInfo] = []
+        devices: list[models.DeviceInfo] = []
         for line in output.splitlines()[1:]:
             fields = line.split()
             if len(fields) < 2:
                 continue
             serial, raw_state = fields[0], fields[1]
             state = {
-                "device": DeviceState.DEVICE,
-                "offline": DeviceState.OFFLINE,
-                "unauthorized": DeviceState.UNAUTHORIZED,
-            }.get(raw_state, DeviceState.UNKNOWN)
+                "device": models.DeviceState.DEVICE,
+                "offline": models.DeviceState.OFFLINE,
+                "unauthorized": models.DeviceState.UNAUTHORIZED,
+            }.get(raw_state, models.DeviceState.UNKNOWN)
             metadata = {
                 item.split(":", 1)[0]: item.split(":", 1)[1]
                 for item in fields[2:]
                 if ":" in item
             }
             devices.append(
-                DeviceInfo(
+                models.DeviceInfo(
                     serial=serial,
                     state=state,
                     model=metadata.get("model"),
@@ -111,7 +110,7 @@ class AdbClient:
             )
         return devices
 
-    def get_device_info(self, serial: str) -> DeviceInfo:
+    def get_device_info(self, serial: str) -> models.DeviceInfo:
         """获取设备连接状态及 Android 版本、API 级别和逻辑屏幕尺寸。
 
         未授权或离线设备只返回 ADB 可见的基础信息，不对其执行 shell 命令。
@@ -139,7 +138,7 @@ class AdbClient:
             # 屏幕尺寸属于可选详情；尺寸解析失败不能丢失其他设备信息。
             screen_size = None
 
-        return DeviceInfo(
+        return models.DeviceInfo(
             serial=device.serial,
             state=device.state,
             model=device.model,
@@ -150,7 +149,7 @@ class AdbClient:
             screen_size=screen_size,
         )
 
-    def wait_for_device(self, serial: str, *, timeout: float = 60.0) -> DeviceInfo:
+    def wait_for_device(self, serial: str, *, timeout: float = 60.0) -> models.DeviceInfo:
         """等待指定设备恢复为可操作状态，并返回最新设备信息。
 
         timeout 由 ADB wait-for-device 命令强制执行；超时会抛出 errors.AdbCommandError。
@@ -173,7 +172,7 @@ class AdbClient:
             )
         return device
 
-    def get_screen_size(self, serial: str) -> ScreenSize:
+    def get_screen_size(self, serial: str) -> models.ScreenSize:
         """读取当前方向的默认显示逻辑尺寸，优先解析 DisplayViewport。
 
         wm size 描述 WindowManager 的尺寸配置，不能单独保证宽高顺序
@@ -199,7 +198,7 @@ class AdbClient:
             )
         width, height = (int(value) for value in matches[-1])
         try:
-            return ScreenSize(width=width, height=height)
+            return models.ScreenSize(width=width, height=height)
         except ValueError as exc:
             raise errors.DeviceInfoError(
                 f"设备返回了无效屏幕尺寸：{size_output.strip()}"
