@@ -2,7 +2,13 @@
 
 import pytest
 from mobibot.errors import ScriptCancelledError, ScriptExecutionError
-from mobibot.script import AutomationScript, ScriptRecorder, ScriptRunner, ScriptStep
+from mobibot.script import (
+    AutomationScript,
+    ScriptExecutionControl,
+    ScriptRecorder,
+    ScriptRunner,
+    ScriptStep,
+)
 
 
 class FakePhone:
@@ -264,3 +270,106 @@ def test_runner_enforces_execution_step_budget_for_nested_loops() -> None:
         ScriptRunner(FakePhone()).run(  # type: ignore[arg-type]
             script, max_executed_steps=10
         )
+
+
+
+def test_runner_can_pause_and_resume_between_steps() -> None:
+    import threading
+
+    started = threading.Event()
+    finished = threading.Event()
+
+    class ObservablePhone(FakePhone):
+        def tap(self, x: int, y: int) -> None:
+            super().tap(x, y)
+            started.set()
+
+    phone = ObservablePhone()
+    control = ScriptExecutionControl()
+    control.pause()
+    script = AutomationScript(
+        "暂停恢复",
+        [
+            ScriptStep("tap", {"x": 1, "y": 1}),
+            ScriptStep("tap", {"x": 2, "y": 2}),
+        ],
+    )
+
+    def run() -> None:
+        ScriptRunner(phone).run(script, execution_control=control)  # type: ignore[arg-type]
+        finished.set()
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert not started.wait(0.1)
+    assert not finished.is_set()
+    control.resume()
+    assert started.wait(1)
+    worker.join(timeout=1)
+    assert finished.is_set()
+    assert phone.calls == [("tap", 1, 1), ("tap", 2, 2)]
+
+
+def test_runner_single_step_releases_exactly_one_step() -> None:
+    import threading
+
+    first = threading.Event()
+    second = threading.Event()
+    finished = threading.Event()
+
+    class ObservablePhone(FakePhone):
+        def tap(self, x: int, y: int) -> None:
+            super().tap(x, y)
+            (first if x == 1 else second).set()
+
+    phone = ObservablePhone()
+    control = ScriptExecutionControl()
+    control.pause()
+    script = AutomationScript(
+        "单步执行",
+        [
+            ScriptStep("tap", {"x": 1, "y": 1}),
+            ScriptStep("tap", {"x": 2, "y": 2}),
+        ],
+    )
+
+    def run() -> None:
+        ScriptRunner(phone).run(script, execution_control=control)  # type: ignore[arg-type]
+        finished.set()
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    control.step()
+    assert first.wait(1)
+    assert not second.wait(0.1)
+    assert not finished.is_set()
+    control.step()
+    assert second.wait(1)
+    worker.join(timeout=1)
+    assert finished.is_set()
+    assert phone.calls == [("tap", 1, 1), ("tap", 2, 2)]
+
+
+def test_runner_can_cancel_while_paused() -> None:
+    import threading
+
+    cancelled = threading.Event()
+    control = ScriptExecutionControl()
+    control.pause()
+    script = AutomationScript(
+        "暂停时取消", [ScriptStep("tap", {"x": 1, "y": 1})]
+    )
+
+    def run() -> None:
+        with pytest.raises(ScriptCancelledError):
+            ScriptRunner(FakePhone()).run(  # type: ignore[arg-type]
+                script,
+                execution_control=control,
+                should_cancel=cancelled.is_set,
+            )
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    cancelled.set()
+    worker.join(timeout=1)
+    assert not worker.is_alive()

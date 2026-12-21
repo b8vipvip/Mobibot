@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -298,6 +299,54 @@ class ScriptRecorder:
         return AutomationScript(name=self.name, steps=list(self._steps))
 
 
+class ScriptExecutionControl:
+    """线程安全的脚本暂停、继续和单步执行控制器。"""
+
+    def __init__(self) -> None:
+        self._condition = threading.Condition()
+        self._paused = False
+        self._step_permits = 0
+
+    @property
+    def is_paused(self) -> bool:
+        with self._condition:
+            return self._paused
+
+    def pause(self) -> None:
+        """在当前动作完成后暂停后续步骤。"""
+        with self._condition:
+            self._paused = True
+
+    def resume(self) -> None:
+        """继续执行，并清除尚未消费的单步许可。"""
+        with self._condition:
+            self._paused = False
+            self._step_permits = 0
+            self._condition.notify_all()
+
+    def step(self) -> None:
+        """暂停状态下只放行一个脚本步骤。"""
+        with self._condition:
+            self._paused = True
+            self._step_permits += 1
+            self._condition.notify_all()
+
+    def wait_for_permission(
+        self, should_cancel: Callable[[], bool] | None = None
+    ) -> bool:
+        """等待运行许可；返回 False 表示执行已取消。"""
+        with self._condition:
+            while self._paused and self._step_permits == 0:
+                if should_cancel is not None and should_cancel():
+                    return False
+                self._condition.wait(timeout=0.05)
+            if should_cancel is not None and should_cancel():
+                return False
+            if self._paused and self._step_permits > 0:
+                self._step_permits -= 1
+            return True
+
+
 class ScriptRunner:
     """按顺序执行脚本，支持变量、条件和有限次数循环。"""
 
@@ -312,6 +361,7 @@ class ScriptRunner:
         asset_loader: Callable[[str], bytes] | None = None,
         should_cancel: Callable[[], bool] | None = None,
         on_step: Callable[[int, ScriptStep], None] | None = None,
+        execution_control: ScriptExecutionControl | None = None,
         max_executed_steps: int = 100000,
     ) -> list[Any]:
         jumps = _compile_control_flow(script.steps)
@@ -322,6 +372,10 @@ class ScriptRunner:
         executed = 0
 
         while pc < len(script.steps):
+            if execution_control is not None and not execution_control.wait_for_permission(
+                should_cancel
+            ):
+                raise ScriptCancelledError("脚本已取消")
             if should_cancel is not None and should_cancel():
                 raise ScriptCancelledError("脚本已取消")
             executed += 1

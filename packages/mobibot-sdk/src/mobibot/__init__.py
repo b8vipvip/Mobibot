@@ -14,12 +14,19 @@ from .errors import (
 )
 from .geometry import ViewportTransform
 from .models import DeviceInfo, DeviceState, ScreenFrame, ScreenSize
-from .script import AutomationScript, ScriptRecorder, ScriptRunner, ScriptStep
+from .script import (
+    AutomationScript,
+    ScriptExecutionControl,
+    ScriptRecorder,
+    ScriptRunner,
+    ScriptStep,
+)
 
 __all__ = [
     "AdbClient",
     "AutomationSession",
     "AutomationScript",
+    "ScriptExecutionControl",
     "ScriptStep",
     "ScriptRecorder",
     "ScriptRunner",
