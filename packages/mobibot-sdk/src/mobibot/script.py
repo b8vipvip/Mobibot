@@ -315,7 +315,7 @@ class ScriptExecutionControl:
     @property
     def breakpoints(self) -> tuple[int, ...]:
         with self._condition:
-            return tuple(sorted(self._breakpoints))
+            return tuple(sorted(self._breakpoints | set(self._conditional_breakpoints)))
 
     def add_breakpoint(self, step_index: int) -> None:
         self._validate_breakpoint_index(step_index)
