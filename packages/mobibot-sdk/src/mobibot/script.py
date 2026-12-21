@@ -430,6 +430,7 @@ class ScriptExecutionControl:
                     )
             if (
                 should_break
+                and step_index is not None
                 and self._skip_breakpoint_once != step_index
                 and self._paused_at_breakpoint != step_index
             ):
