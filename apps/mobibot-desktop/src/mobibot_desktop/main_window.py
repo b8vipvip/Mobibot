@@ -108,6 +108,7 @@ class MainWindow(QMainWindow):
         self.screen_inspector.status_changed.connect(self.statusBar().showMessage)
         self.touch_controls.action_recorded.connect(self.script_panel.record_action)
         self.script_panel.status_changed.connect(self.statusBar().showMessage)
+        self.script_panel.generated_code.connect(self._insert_generated_code)
         workspace_layout.addWidget(self.tool_tabs)
         splitter.addWidget(workspace)
         splitter.setStretchFactor(0, 0)
