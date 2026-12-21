@@ -880,3 +880,43 @@ def test_pending_manual_phone_action_blocks_script_launch(monkeypatch) -> None:
     assert panel.run_button.isEnabled()
     panel.close()
     app.processEvents()
+
+
+def test_json_script_save_failure_keeps_previous_file_and_state(tmp_path, monkeypatch) -> None:
+    from mobibot_desktop.widgets import script_control_panel
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    previous_directory = panel._script_directory
+    original = AutomationScript(name="旧脚本", steps=[ScriptStep(action="wait", params={"seconds": 1})])
+    target = tmp_path / "脚本.json"
+    target.write_bytes(original.to_json().encode("utf-8"))
+    previous_bytes = target.read_bytes()
+    panel._script = original
+    panel.script_name_input.setText("新脚本")
+    monkeypatch.setattr(
+        script_control_panel.QFileDialog, "getSaveFileName", lambda *args: (str(target), "")
+    )
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+
+    def failed_write(*args, **kwargs):
+        raise OSError("模拟写入失败")
+
+    try:
+        with monkeypatch.context() as failed:
+            failed.setattr(script_control_panel, "write_utf8_atomically", failed_write, raising=False)
+            panel.save_script()
+        assert target.read_bytes() == previous_bytes
+        assert panel._script is original
+        assert panel._script_directory == previous_directory
+        assert "保存脚本失败" in statuses[-1]
+
+        panel.save_script()
+        saved = AutomationScript.from_json(target.read_text(encoding="utf-8"))
+        assert saved.name == "新脚本"
+        assert saved.steps == original.steps
+        assert panel._script_directory == tmp_path
+    finally:
+        panel.close()
+        app.processEvents()
