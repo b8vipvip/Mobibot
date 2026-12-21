@@ -10,6 +10,8 @@ from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
+    QDialog,
+    QDialogButtonBox,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -19,13 +21,14 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QPlainTextEdit,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from mobibot import AdbClient, DeviceInfo, Phone
+from mobibot import AdbClient, DeviceInfo, OperationRecorder, Phone
 from mobibot.errors import ScriptCancelledError
 from mobibot.script import (
     AutomationScript,
@@ -135,11 +138,14 @@ class ScriptControlPanel(QGroupBox):
     """把触控面板成功执行的操作录制为脚本，并支持回放。"""
 
     status_changed = Signal(str)
+    generated_code = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("脚本录制与运行", parent)
         self._device: DeviceInfo | None = None
         self._recorder: ScriptRecorder | None = None
+        self._operation_recorder = OperationRecorder()
+        self._recording_paused = False
         self._script: AutomationScript | None = None
         self._steps: list[ScriptStep] = []
         self._script_directory = Path.cwd()
@@ -161,11 +167,24 @@ class ScriptControlPanel(QGroupBox):
 
         record_row = QHBoxLayout()
         self.record_button = QPushButton("开始录制")
+        self.pause_record_button = QPushButton("暂停录制")
+        self.resume_record_button = QPushButton("继续录制")
         self.stop_record_button = QPushButton("停止录制")
+        self.clear_record_button = QPushButton("清空录制")
+        self.preview_code_button = QPushButton("预览并插入代码")
+        self.record_status_label = QLabel("录制状态：未开始")
         self.record_button.clicked.connect(self.start_recording)
+        self.pause_record_button.clicked.connect(self.pause_recording)
+        self.resume_record_button.clicked.connect(self.resume_recording)
         self.stop_record_button.clicked.connect(self.stop_recording)
-        record_row.addWidget(self.record_button)
-        record_row.addWidget(self.stop_record_button)
+        self.clear_record_button.clicked.connect(self.clear_recording)
+        self.preview_code_button.clicked.connect(self.preview_recorded_code)
+        for button in (
+            self.record_button, self.pause_record_button, self.resume_record_button,
+            self.stop_record_button, self.clear_record_button, self.preview_code_button,
+        ):
+            record_row.addWidget(button)
+        layout.addWidget(self.record_status_label)
         layout.addLayout(record_row)
 
         file_row = QHBoxLayout()
@@ -264,9 +283,30 @@ class ScriptControlPanel(QGroupBox):
 
     @property
     def is_recording(self) -> bool:
-        return self._recorder is not None and self._recorder.is_recording
+        return (
+            self._recorder is not None
+            and self._recorder.is_recording
+            and not self._recording_paused
+        )
+
+    @property
+    def has_recording_session(self) -> bool:
+        return self._operation_recorder.state in {"recording", "paused"}
 
     def set_device(self, device: DeviceInfo | None) -> None:
+        if (
+            self.has_recording_session
+            and self._device is not None
+            and (device is None or device.serial != self._device.serial)
+        ):
+            self._operation_recorder.clear()
+            self._recorder = None
+            self._recording_paused = False
+            self._script = None
+            self._steps = []
+            self.step_list.clear()
+            self.record_status_label.setText("录制状态：设备已切换，原录制已丢弃")
+            self.status_changed.emit("录制已安全终止：设备发生切换，禁止跨设备混录。")
         self._device = device
         if device is None:
             self.device_label.setText("请先选择已连接并授权的手机")
@@ -283,17 +323,100 @@ class ScriptControlPanel(QGroupBox):
         if self._run_thread is not None and self._run_thread.isRunning():
             self.status_changed.emit("脚本运行期间不能开始录制。")
             return
+        if self._device.screen_size is None:
+            self.status_changed.emit("无法开始录制：尚未获取手机逻辑屏幕分辨率。")
+            return
         name = self.script_name_input.text().strip() or "未命名脚本"
+        size = self._device.screen_size
+        orientation = "landscape" if size.is_landscape else "portrait"
+        try:
+            self._operation_recorder.start(
+                self._device.serial, size.width, size.height, orientation
+            )
+        except (RuntimeError, ValueError) as exc:
+            self.status_changed.emit(f"无法开始录制：{exc}")
+            return
         self._recorder = ScriptRecorder(name)
         self._recorder.start()
+        self._recording_paused = False
         self._script = None
         self._steps = []
         self._breakpoints.clear()
         self._conditional_breakpoints.clear()
         self.variable_table.setRowCount(0)
         self.step_list.clear()
+        self.record_status_label.setText("录制状态：正在录制")
         self.status_changed.emit("开始录制：请在投屏画面或手机操作面板中执行操作。")
         self._update_controls()
+
+    def pause_recording(self) -> None:
+        if not self.is_recording:
+            return
+        try:
+            self._operation_recorder.pause()
+        except RuntimeError as exc:
+            self.status_changed.emit(f"暂停录制失败：{exc}")
+            return
+        self._recording_paused = True
+        self.record_status_label.setText("录制状态：已暂停")
+        self.status_changed.emit("录制已暂停，暂停期间的操作不会写入录制记录。")
+        self._update_controls()
+
+    def resume_recording(self) -> None:
+        if not self._recording_paused:
+            return
+        try:
+            self._operation_recorder.resume()
+        except RuntimeError as exc:
+            self.status_changed.emit(f"继续录制失败：{exc}")
+            return
+        self._recording_paused = False
+        self.record_status_label.setText("录制状态：正在录制")
+        self.status_changed.emit("录制已继续，仍使用当前录制会话。")
+        self._update_controls()
+
+    def clear_recording(self) -> None:
+        if not self.has_recording_session and self._recorder is None:
+            self._operation_recorder.clear()
+            self.status_changed.emit("当前没有可清空的录制记录。")
+            return
+        self._operation_recorder.clear()
+        self._recorder = None
+        self._recording_paused = False
+        self._script = None
+        self._steps = []
+        self._breakpoints.clear()
+        self._conditional_breakpoints.clear()
+        self.step_list.clear()
+        self.record_status_label.setText("录制状态：已清空")
+        self.status_changed.emit("录制记录已清空。")
+        self._update_controls()
+
+    def preview_recorded_code(self) -> None:
+        if self._operation_recorder.state != "stopped":
+            self.status_changed.emit("请先停止录制，再预览生成代码。")
+            return
+        try:
+            source = self._operation_recorder.to_python()
+        except (RuntimeError, ValueError) as exc:
+            self.status_changed.emit(f"生成代码失败：{exc}")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("录制代码预览")
+        dialog.resize(760, 560)
+        layout = QVBoxLayout(dialog)
+        editor = QPlainTextEdit(dialog)
+        editor.setReadOnly(True)
+        editor.setPlainText(source)
+        layout.addWidget(editor, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, parent=dialog)
+        insert_button = buttons.addButton("插入 Python 编辑器", QDialogButtonBox.ButtonRole.AcceptRole)
+        insert_button.clicked.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.generated_code.emit(source)
+            self.status_changed.emit("录制代码已插入 Python 编辑器；未自动执行。")
 
     def record_action(self, action: str, params: object) -> None:
         if not self.is_recording:
@@ -301,10 +424,27 @@ class ScriptControlPanel(QGroupBox):
         if not isinstance(params, dict):
             self.status_changed.emit("录制失败：动作参数格式不正确。")
             return
+        if self._device is None or self._device.screen_size is None:
+            self.status_changed.emit("录制动作失败：当前设备屏幕信息不可用。")
+            return
+        size = self._device.screen_size
+        orientation = "landscape" if size.is_landscape else "portrait"
         try:
             self._recorder.record(action, **params)
+            event = self._operation_recorder.record(
+                action, params,
+                device_serial=self._device.serial,
+                screen_width=size.width,
+                screen_height=size.height,
+                orientation=orientation,
+            )
+            if event.elapsed_ms > 0:
+                wait_step = ScriptStep("wait", {"seconds": event.elapsed_ms / 1000})
+                self._steps.append(wait_step)
+                self._recorder.record("wait", seconds=event.elapsed_ms / 1000)
+                self._append_step(len(self._steps) - 1, wait_step)
             step = ScriptStep(action, dict(params))
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, RuntimeError) as exc:
             self.status_changed.emit(f"录制动作失败：{exc}")
             return
         self._steps.append(step)
@@ -315,7 +455,14 @@ class ScriptControlPanel(QGroupBox):
         if not self.is_recording or self._recorder is None:
             return
         self._script = self._recorder.stop()
+        try:
+            self._operation_recorder.stop()
+        except RuntimeError as exc:
+            self.status_changed.emit(f"停止录制时出现异常：{exc}")
+            return
+        self._recording_paused = False
         self.script_name_input.setText(self._script.name)
+        self.record_status_label.setText("录制状态：已停止")
         self.status_changed.emit(f"录制完成，共 {len(self._script.steps)} 个步骤。")
         self._update_controls()
 
@@ -794,8 +941,13 @@ class ScriptControlPanel(QGroupBox):
         self.move_step_down_button.setEnabled(
             editable and has_selection and self.step_list.currentRow() < len(self._steps) - 1
         )
-        self.record_button.setEnabled(ready and not running and not recording)
-        self.stop_record_button.setEnabled(recording)
+        session_active = self.has_recording_session
+        self.record_button.setEnabled(ready and not running and not session_active)
+        self.pause_record_button.setEnabled(recording)
+        self.resume_record_button.setEnabled(session_active and self._recording_paused)
+        self.stop_record_button.setEnabled(session_active)
+        self.clear_record_button.setEnabled(session_active or self._script is not None)
+        self.preview_code_button.setEnabled(self._operation_recorder.state == "stopped")
         self.save_button.setEnabled(self._script is not None and not recording)
         self.load_button.setEnabled(not running and not recording)
         self.run_button.setEnabled(ready and self._script is not None and not recording and not running)
