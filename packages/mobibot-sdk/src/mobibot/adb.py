@@ -105,7 +105,7 @@ class AdbClient:
         android_api_level = int(api_output) if api_output.isdigit() else None
 
         size_output = self.shell(serial, "wm", "size")
-        matches = re.findall(r"(?:Physical|Override) size:\\s*(\\d+)x(\\d+)", size_output)
+        matches = re.findall(r"(?:Physical|Override) size:\s*(\d+)x(\d+)", size_output)
         screen_size = None
         if matches:
             width, height = (int(value) for value in matches[-1])
