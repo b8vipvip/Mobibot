@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QWidget
 
@@ -36,6 +36,7 @@ class ScreenTouchOverlay(QWidget):
         self.setMouseTracking(True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setStyleSheet("background: transparent;")
+        parent.installEventFilter(self)
         self.hide()
 
     def set_device_size(self, size: ScreenSize | None) -> None:
@@ -48,6 +49,13 @@ class ScreenTouchOverlay(QWidget):
         if self.parentWidget() is not None:
             self.setGeometry(self.parentWidget().rect())
             self.raise_()
+
+
+    def eventFilter(self, watched: object, event: QEvent) -> bool:
+        if watched is self.parentWidget() and event.type() == QEvent.Type.Resize:
+            self.setGeometry(self.parentWidget().rect())
+            self.raise_()
+        return super().eventFilter(watched, event)
 
     def _map(self, point: QPoint) -> tuple[int, int]:
         if self._device_size is None:
