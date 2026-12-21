@@ -9,7 +9,6 @@ from collections.abc import Sequence
 
 from . import errors, models
 
-
 _DISPLAY_VIEWPORT_BLOCK = re.compile(r"DisplayViewport\{([^}]*)\}")
 _LOGICAL_FRAME = re.compile(
     r"logicalFrame=Rect\(\s*(-?\d+)\s*,\s*(-?\d+)\s*-\s*(-?\d+)\s*,\s*(-?\d+)\s*\)"
