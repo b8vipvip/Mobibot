@@ -65,12 +65,8 @@ def test_script_panel_keeps_structured_blocks_valid_when_editing_steps() -> None
         ScriptStep(
             "repeat", {"count": 2}
         ),
-        __import__("mobibot.script", fromlist=["ScriptStep"]).ScriptStep(
-            "press", {"keycode": "KEYCODE_BACK"}
-        ),
-        __import__("mobibot.script", fromlist=["ScriptStep"]).ScriptStep(
-            "end_repeat", {}
-        ),
+        ScriptStep("press", {"keycode": "KEYCODE_BACK"}),
+        ScriptStep("end_repeat", {}),
     ]
     assert panel._commit_step_changes(steps, 1)
     assert panel.current_script is not None
