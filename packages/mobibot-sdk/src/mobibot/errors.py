@@ -35,3 +35,16 @@ class AppNotFoundError(MobibotError):
 
 class ScreenCaptureError(MobibotError):
     """设备屏幕截图不是有效的 PNG 图像或无法解析图像尺寸。"""
+
+
+class ScriptExecutionError(MobibotError):
+    """自动化脚本在指定步骤执行失败。"""
+
+    def __init__(self, step_index: int, action: str, message: str) -> None:
+        self.step_index = step_index
+        self.action = action
+        super().__init__(f"脚本第 {step_index + 1} 步（{action}）执行失败：{message}")
+
+
+class ScriptCancelledError(MobibotError):
+    """自动化脚本被用户或运行控制器主动取消。"""
