@@ -149,3 +149,118 @@ def test_visual_wait_step_can_be_cancelled_while_waiting() -> None:
             asset_loader=lambda name: b"template",
             should_cancel=should_cancel,
         )
+
+
+def test_runner_supports_variables_and_safe_text_interpolation() -> None:
+    phone = FakePhone()
+    script = AutomationScript(
+        "变量流程",
+        [
+            ScriptStep("set_variable", {"name": "username", "value": "小明"}),
+            ScriptStep("text", {"value": {"$var": "username"}}),
+        ],
+    )
+    ScriptRunner(phone).run(script)  # type: ignore[arg-type]
+    assert phone.calls == [("text", "小明")]
+
+
+def test_runner_supports_if_else_and_comparison_operators() -> None:
+    phone = FakePhone()
+    script = AutomationScript(
+        "条件流程",
+        [
+            ScriptStep("set_variable", {"name": "level", "value": 3}),
+            ScriptStep(
+                "if",
+                {
+                    "left": {"$var": "level"},
+                    "operator": "gte",
+                    "right": 3,
+                },
+            ),
+            ScriptStep("text", {"value": "满足条件"}),
+            ScriptStep("else"),
+            ScriptStep("text", {"value": "不满足条件"}),
+            ScriptStep("end_if"),
+        ],
+    )
+    ScriptRunner(phone).run(script)  # type: ignore[arg-type]
+    assert phone.calls == [("text", "满足条件")]
+
+
+def test_runner_supports_repeat_and_nested_repeat_blocks() -> None:
+    phone = FakePhone()
+    script = AutomationScript(
+        "循环流程",
+        [
+            ScriptStep("repeat", {"count": 2}),
+            ScriptStep("repeat", {"count": 2}),
+            ScriptStep("press", {"keycode": "KEYCODE_BACK"}),
+            ScriptStep("end_repeat"),
+            ScriptStep("end_repeat"),
+        ],
+    )
+    ScriptRunner(phone).run(script)  # type: ignore[arg-type]
+    assert phone.calls == [("press", "KEYCODE_BACK")] * 4
+
+
+def test_zero_repeat_skips_body_and_false_if_without_else_skips_block() -> None:
+    phone = FakePhone()
+    script = AutomationScript(
+        "跳过流程",
+        [
+            ScriptStep("repeat", {"count": 0}),
+            ScriptStep("press", {"keycode": "KEYCODE_BACK"}),
+            ScriptStep("end_repeat"),
+            ScriptStep("if", {"left": 1, "operator": "eq", "right": 2}),
+            ScriptStep("text", {"value": "不应执行"}),
+            ScriptStep("end_if"),
+            ScriptStep("text", {"value": "完成"}),
+        ],
+    )
+    ScriptRunner(phone).run(script)  # type: ignore[arg-type]
+    assert phone.calls == [("text", "完成")]
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [ScriptStep("end_repeat")],
+        [ScriptStep("repeat", {"count": 2})],
+        [ScriptStep("else")],
+        [ScriptStep("if", {"left": 1, "operator": "eq", "right": 1})],
+        [
+            ScriptStep("if", {"left": 1, "operator": "eq", "right": 1}),
+            ScriptStep("else"),
+            ScriptStep("else"),
+            ScriptStep("end_if"),
+        ],
+    ],
+)
+def test_script_rejects_malformed_control_flow(steps) -> None:
+    with pytest.raises(ValueError):
+        AutomationScript("结构错误", steps)
+
+
+def test_runner_rejects_unassigned_variable_with_step_context() -> None:
+    script = AutomationScript(
+        "未定义变量",
+        [ScriptStep("text", {"value": {"$var": "missing"}})],
+    )
+    with pytest.raises(ScriptExecutionError, match="变量尚未赋值"):
+        ScriptRunner(FakePhone()).run(script)  # type: ignore[arg-type]
+
+
+def test_runner_enforces_execution_step_budget_for_nested_loops() -> None:
+    script = AutomationScript(
+        "执行预算",
+        [
+            ScriptStep("repeat", {"count": 100}),
+            ScriptStep("press", {"keycode": "KEYCODE_BACK"}),
+            ScriptStep("end_repeat"),
+        ],
+    )
+    with pytest.raises(ScriptExecutionError, match="最大执行步骤数"):
+        ScriptRunner(FakePhone()).run(  # type: ignore[arg-type]
+            script, max_executed_steps=10
+        )
