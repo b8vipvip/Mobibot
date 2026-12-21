@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum
 from uuid import uuid4
 
 
-class RecordedAction(StrEnum):
+class RecordedAction(str, Enum):
     TAP = "tap"
     LONG_PRESS = "long_press"
     SWIPE = "swipe"
@@ -44,7 +46,7 @@ class RecordingSnapshot:
 class OperationRecorder:
     """只记录 Mobibot 自身成功下发的操作，不捕获 Android 全局触摸。"""
 
-    def __init__(self, clock_ns: object = time.monotonic_ns) -> None:
+    def __init__(self, clock_ns: Callable[[], int] = time.monotonic_ns) -> None:
         self._clock_ns = clock_ns
         self._session_id: str | None = None
         self._device_serial = ""
@@ -124,7 +126,7 @@ class OperationRecorder:
         screen_width: int,
         screen_height: int,
         orientation: str = "unknown",
-    ) -> RecordingEvent | None:
+    ) -> RecordingEvent:
         self._require_state("recording")
         if device_serial != self._device_serial:
             raise ValueError("操作设备与当前录制设备不一致")
@@ -207,7 +209,7 @@ class OperationRecorder:
         return "\n".join(lines) + "\n"
 
     def _clock(self) -> int:
-        return int(self._clock_ns())  # type: ignore[operator]
+        return self._clock_ns()
 
     def _require_state(self, expected: str) -> None:
         if self._state != expected:
@@ -238,5 +240,5 @@ class OperationRecorder:
             raise ValueError("输入文本必须是字符串")
         if action in {RecordedAction.LONG_PRESS, RecordedAction.SWIPE}:
             duration = params.get("duration", 1.0 if action is RecordedAction.LONG_PRESS else 0.3)
-            if not isinstance(duration, (int, float)) or duration <= 0:
+            if (\n                isinstance(duration, bool)\n                or not isinstance(duration, (int, float))\n                or not math.isfinite(duration)\n                or duration <= 0\n            ):
                 raise ValueError("操作时长必须大于零")
