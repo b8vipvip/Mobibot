@@ -798,3 +798,55 @@ def test_invalid_script_action_does_not_partially_commit_recording_event() -> No
     assert panel.current_script is None
     panel.close()
     app.quit()
+
+
+def test_script_launch_and_edit_stay_locked_until_pending_finished_signal(monkeypatch) -> None:
+    from PySide6.QtCore import QObject, Signal
+
+    from mobibot_desktop.widgets import script_control_panel
+
+    class FinishingThread(QObject):
+        started = Signal()
+        step_started = Signal(int, str)
+        breakpoint_hit = Signal(int, str)
+        variables_changed = Signal(dict)
+        step_result = Signal(int, str, bool, str)
+        completed = Signal(str, bool)
+        finished = Signal()
+
+        def __init__(self, *args):
+            super().__init__(args[-1])
+
+        def start(self):
+            pass
+
+        def isRunning(self):
+            return False
+
+    monkeypatch.setattr(script_control_panel, "_ScriptRunThread", FinishingThread)
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone())
+    panel._script = AutomationScript(
+        name="测试脚本", steps=[ScriptStep(action="wait", params={"seconds": 0.1})]
+    )
+    panel._steps = list(panel._script.steps)
+    panel.run_script()
+    first = panel._run_thread
+    control = panel._execution_control
+    assert first is not None
+
+    assert not panel.run_button.isEnabled()
+    assert not panel.add_step_button.isEnabled()
+    panel.run_script()
+    assert panel._run_thread is first
+    assert panel._execution_control is control
+
+    first.finished.emit()
+    assert panel.run_button.isEnabled()
+    panel.run_script()
+    second = panel._run_thread
+    assert second is not None and second is not first
+    second.finished.emit()
+    panel.close()
+    app.processEvents()

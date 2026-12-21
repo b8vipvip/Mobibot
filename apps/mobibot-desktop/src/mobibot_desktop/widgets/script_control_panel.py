@@ -346,7 +346,7 @@ class ScriptControlPanel(QGroupBox):
         if self._device is None or not self._device.is_ready:
             self.status_changed.emit("请先选择已连接并授权的手机。")
             return
-        if self._run_thread is not None and self._run_thread.isRunning():
+        if self._run_thread is not None:
             self.status_changed.emit("脚本运行期间不能开始录制。")
             return
         if self._device.screen_size is None:
@@ -403,7 +403,7 @@ class ScriptControlPanel(QGroupBox):
         self._update_controls()
 
     def clear_recording(self) -> None:
-        if self._run_thread is not None and self._run_thread.isRunning():
+        if self._run_thread is not None:
             self.status_changed.emit("脚本运行期间不能清空录制内容。")
             return
         if (
@@ -606,7 +606,7 @@ class ScriptControlPanel(QGroupBox):
 
     def _on_steps_reordered(self, order: list) -> None:
         if self.is_recording or (
-            self._run_thread is not None and self._run_thread.isRunning()
+            self._run_thread is not None
         ):
             self.status_changed.emit("录制或运行期间不能调整步骤顺序。")
             self._refresh_step_list()
@@ -630,7 +630,7 @@ class ScriptControlPanel(QGroupBox):
             self.status_changed.emit("请先选择一个步骤。")
             return
         if self.is_recording or (
-            self._run_thread is not None and self._run_thread.isRunning()
+            self._run_thread is not None
         ):
             self.status_changed.emit("录制或运行期间不能复制步骤。")
             return
@@ -671,7 +671,7 @@ class ScriptControlPanel(QGroupBox):
         return index if 0 <= index < len(self._steps) else None
 
     def add_step(self) -> None:
-        if self.is_recording or (self._run_thread is not None and self._run_thread.isRunning()):
+        if self.is_recording or self._run_thread is not None:
             self.status_changed.emit("录制或运行期间不能编辑步骤。")
             return
         actions = [
@@ -715,7 +715,7 @@ class ScriptControlPanel(QGroupBox):
         self._commit_step_changes(steps, insert_at)
 
     def add_flow_block(self) -> None:
-        if self.is_recording or (self._run_thread is not None and self._run_thread.isRunning()):
+        if self.is_recording or self._run_thread is not None:
             self.status_changed.emit("录制或运行期间不能编辑流程块。")
             return
         choices = ["重复执行块", "条件分支块"]
@@ -752,7 +752,7 @@ class ScriptControlPanel(QGroupBox):
         if index is None:
             self.status_changed.emit("请先选择一个步骤。")
             return
-        if self.is_recording or (self._run_thread is not None and self._run_thread.isRunning()):
+        if self.is_recording or self._run_thread is not None:
             self.status_changed.emit("录制或运行期间不能编辑步骤。")
             return
         step = self._steps[index]
@@ -777,7 +777,7 @@ class ScriptControlPanel(QGroupBox):
         if index is None:
             self.status_changed.emit("请先选择一个步骤。")
             return
-        if self.is_recording or (self._run_thread is not None and self._run_thread.isRunning()):
+        if self.is_recording or self._run_thread is not None:
             self.status_changed.emit("录制或运行期间不能删除步骤。")
             return
         steps = list(self._steps)
@@ -811,7 +811,7 @@ class ScriptControlPanel(QGroupBox):
         target = index + offset
         if not 0 <= target < len(self._steps):
             return
-        if self.is_recording or (self._run_thread is not None and self._run_thread.isRunning()):
+        if self.is_recording or self._run_thread is not None:
             self.status_changed.emit("录制或运行期间不能调整步骤顺序。")
             return
         steps = list(self._steps)
@@ -980,7 +980,7 @@ class ScriptControlPanel(QGroupBox):
         if self._script is None or not self._script.steps:
             self.status_changed.emit("请先录制或载入一个非空脚本。")
             return
-        if self._run_thread is not None and self._run_thread.isRunning():
+        if self._run_thread is not None:
             self.status_changed.emit("脚本已经在运行。")
             return
 
@@ -1004,6 +1004,7 @@ class ScriptControlPanel(QGroupBox):
             self,
         )
         self._run_thread = thread
+        thread.started.connect(self._update_controls)
         thread.step_started.connect(self._on_step_started)
         thread.breakpoint_hit.connect(self._on_breakpoint_hit)
         thread.variables_changed.connect(self._on_variables_changed)
@@ -1061,7 +1062,10 @@ class ScriptControlPanel(QGroupBox):
 
     def _update_controls(self) -> None:
         ready = self._device is not None and self._device.is_ready
-        running = self._run_thread is not None and self._run_thread.isRunning()
+        # QThread 可能已退出，但此前的状态和 finished 回调尚未送到界面。
+        # 收到 finished 前仍由原任务持有运行状态，不能编辑或启动另一脚本。
+        running = self._run_thread is not None
+        active = self._is_running()
         recording = self.is_recording
         session_active = self.has_recording_session
         editable = not running and not session_active
@@ -1111,12 +1115,12 @@ class ScriptControlPanel(QGroupBox):
         self.run_button.setEnabled(
             ready and self._script is not None and not session_active and not running
         )
-        self.stop_run_button.setEnabled(running)
+        self.stop_run_button.setEnabled(active)
         paused = (
-            running
+            active
             and self._execution_control is not None
             and self._execution_control.is_paused
         )
-        self.pause_run_button.setEnabled(running and not paused)
+        self.pause_run_button.setEnabled(active and not paused)
         self.resume_run_button.setEnabled(paused)
         self.step_run_button.setEnabled(paused)
