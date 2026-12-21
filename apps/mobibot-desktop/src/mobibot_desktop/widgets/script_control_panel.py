@@ -297,7 +297,12 @@ class ScriptControlPanel(QGroupBox):
         if (
             self.has_recording_session
             and self._device is not None
-            and (device is None or device.serial != self._device.serial)
+            and (
+                device is None
+                or device.serial != self._device.serial
+                or device.screen_size != self._device.screen_size
+                or not device.is_ready
+            )
         ):
             self._operation_recorder.clear()
             self._recorder = None
@@ -452,7 +457,7 @@ class ScriptControlPanel(QGroupBox):
         self._update_controls()
 
     def stop_recording(self) -> None:
-        if not self.is_recording or self._recorder is None:
+        if not self.has_recording_session or self._recorder is None:
             return
         self._script = self._recorder.stop()
         try:
@@ -914,7 +919,8 @@ class ScriptControlPanel(QGroupBox):
         ready = self._device is not None and self._device.is_ready
         running = self._run_thread is not None and self._run_thread.isRunning()
         recording = self.is_recording
-        editable = not running and not recording
+        session_active = self.has_recording_session
+        editable = not running and not session_active
         has_selection = self._selected_step_index() is not None
         self.add_step_button.setEnabled(editable)
         self.add_flow_button.setEnabled(editable)
@@ -941,16 +947,17 @@ class ScriptControlPanel(QGroupBox):
         self.move_step_down_button.setEnabled(
             editable and has_selection and self.step_list.currentRow() < len(self._steps) - 1
         )
-        session_active = self.has_recording_session
         self.record_button.setEnabled(ready and not running and not session_active)
         self.pause_record_button.setEnabled(recording)
         self.resume_record_button.setEnabled(session_active and self._recording_paused)
         self.stop_record_button.setEnabled(session_active)
         self.clear_record_button.setEnabled(session_active or self._script is not None)
         self.preview_code_button.setEnabled(self._operation_recorder.state == "stopped")
-        self.save_button.setEnabled(self._script is not None and not recording)
-        self.load_button.setEnabled(not running and not recording)
-        self.run_button.setEnabled(ready and self._script is not None and not recording and not running)
+        self.save_button.setEnabled(self._script is not None and not session_active)
+        self.load_button.setEnabled(not running and not session_active)
+        self.run_button.setEnabled(
+            ready and self._script is not None and not session_active and not running
+        )
         self.stop_run_button.setEnabled(running)
         paused = (
             running
