@@ -150,7 +150,8 @@ class Win32WindowHost(QObject):
             ctypes.c_uint,
         ]
         user32.SetWindowPos.restype = wintypes.BOOL
-        user32.SetWindowPos(
+        ctypes.set_last_error(0)
+        resized = user32.SetWindowPos(
             wintypes.HWND(self._hwnd),
             None,
             0,
@@ -159,3 +160,8 @@ class Win32WindowHost(QObject):
             max(1, rect.bottom - rect.top),
             0x0004 | 0x0010,
         )
+        if not resized:
+            error = ctypes.get_last_error()
+            self.failed.emit(
+                f"调整 scrcpy 投屏窗口尺寸失败，Win32 错误码：{error}"
+            )
