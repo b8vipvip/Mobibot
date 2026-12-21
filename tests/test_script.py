@@ -373,3 +373,134 @@ def test_runner_can_cancel_while_paused() -> None:
     cancelled.set()
     worker.join(timeout=1)
     assert not worker.is_alive()
+
+
+
+def test_execution_control_manages_breakpoint_indices() -> None:
+    control = ScriptExecutionControl()
+    assert control.breakpoints == ()
+    assert control.toggle_breakpoint(2)
+    assert control.breakpoints == (2,)
+    control.add_breakpoint(0)
+    assert control.breakpoints == (0, 2)
+    assert not control.toggle_breakpoint(2)
+    assert control.breakpoints == (0,)
+    control.remove_breakpoint(0)
+    assert control.breakpoints == ()
+    with pytest.raises(ValueError, match="非负整数"):
+        control.add_breakpoint(-1)
+    with pytest.raises(ValueError, match="非负整数"):
+        control.add_breakpoint(True)
+
+
+def test_runner_pauses_before_breakpoint_and_resumes_exact_step() -> None:
+    import threading
+
+    hit = threading.Event()
+    finished = threading.Event()
+    phone = FakePhone()
+    control = ScriptExecutionControl()
+    control.add_breakpoint(1)
+    script = AutomationScript(
+        "断点暂停",
+        [
+            ScriptStep("tap", {"x": 1, "y": 1}),
+            ScriptStep("tap", {"x": 2, "y": 2}),
+            ScriptStep("tap", {"x": 3, "y": 3}),
+        ],
+    )
+
+    def run() -> None:
+        ScriptRunner(phone).run(  # type: ignore[arg-type]
+            script,
+            execution_control=control,
+            on_breakpoint=lambda index, step: hit.set(),
+        )
+        finished.set()
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert hit.wait(1)
+    assert phone.calls == [("tap", 1, 1)]
+    assert control.is_paused
+    assert not finished.is_set()
+    control.resume()
+    worker.join(timeout=1)
+    assert finished.is_set()
+    assert phone.calls == [
+        ("tap", 1, 1), ("tap", 2, 2), ("tap", 3, 3)
+    ]
+
+
+def test_runner_single_step_from_breakpoint_executes_only_one_step() -> None:
+    import threading
+
+    hit = threading.Event()
+    second_hit = threading.Event()
+    finished = threading.Event()
+    phone = FakePhone()
+    control = ScriptExecutionControl()
+    control.add_breakpoint(1)
+    control.add_breakpoint(2)
+    script = AutomationScript(
+        "断点单步",
+        [
+            ScriptStep("tap", {"x": 1, "y": 1}),
+            ScriptStep("tap", {"x": 2, "y": 2}),
+            ScriptStep("tap", {"x": 3, "y": 3}),
+        ],
+    )
+
+    def on_breakpoint(index: int, step: ScriptStep) -> None:
+        (hit if index == 1 else second_hit).set()
+
+    def run() -> None:
+        ScriptRunner(phone).run(  # type: ignore[arg-type]
+            script,
+            execution_control=control,
+            on_breakpoint=on_breakpoint,
+        )
+        finished.set()
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert hit.wait(1)
+    control.step()
+    assert second_hit.wait(1)
+    assert phone.calls == [("tap", 1, 1), ("tap", 2, 2)]
+    assert control.is_paused
+    assert not finished.is_set()
+    control.resume()
+    worker.join(timeout=1)
+    assert finished.is_set()
+    assert phone.calls == [
+        ("tap", 1, 1), ("tap", 2, 2), ("tap", 3, 3)
+    ]
+
+
+def test_runner_can_cancel_while_stopped_at_breakpoint() -> None:
+    import threading
+
+    hit = threading.Event()
+    cancelled = threading.Event()
+    control = ScriptExecutionControl()
+    control.add_breakpoint(0)
+    script = AutomationScript(
+        "断点取消", [ScriptStep("tap", {"x": 1, "y": 1})]
+    )
+
+    def run() -> None:
+        with pytest.raises(ScriptCancelledError):
+            ScriptRunner(FakePhone()).run(  # type: ignore[arg-type]
+                script,
+                execution_control=control,
+                should_cancel=cancelled.is_set,
+                on_breakpoint=lambda index, step: hit.set(),
+            )
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert hit.wait(1)
+    cancelled.set()
+    worker.join(timeout=1)
+    assert not worker.is_alive()
