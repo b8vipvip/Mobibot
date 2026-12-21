@@ -1,0 +1,84 @@
+"""Python 编辑器工作区测试。"""
+
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from mobibot_desktop.widgets.python_editor import (
+    PythonCodeEditor,
+    PythonEditorPanel,
+    PythonSyntaxHighlighter,
+)
+
+
+def _app() -> QApplication:
+    return QApplication.instance() or QApplication([])
+
+
+def test_editor_can_set_and_insert_python_code() -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    panel.set_code("from mobibot import Phone\n")
+    cursor = panel.editor.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    panel.editor.setTextCursor(cursor)
+    panel.insert_code("phone.tap(10, 20)\n")
+    assert panel.code() == "from mobibot import Phone\nphone.tap(10, 20)\n"
+    panel.close()
+    app.processEvents()
+
+
+def test_editor_saves_and_loads_utf8_python_file(tmp_path: Path) -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "脚本" / "自动点击.py"
+    source = "# 中文脚本\nphone.tap(100, 200)\n"
+    panel.set_code(source)
+
+    assert panel.save_file(target)
+    assert target.read_text(encoding="utf-8") == source
+    assert panel.file_path == target
+
+    panel.set_code("")
+    assert panel.load_file(target)
+    assert panel.code() == source
+    assert panel.file_path == target
+    panel.close()
+    app.processEvents()
+
+
+def test_editor_reports_missing_save_path_without_writing() -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    assert panel.save_file() is False
+    panel.close()
+    app.processEvents()
+
+
+def test_editor_new_file_clears_content_and_path(tmp_path: Path) -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "existing.py"
+    target.write_text("print('hello')\n", encoding="utf-8")
+    assert panel.load_file(target)
+    panel.new_file()
+    assert panel.code() == ""
+    assert panel.file_path is None
+    assert panel.file_label.text() == "未保存的脚本"
+    panel.close()
+    app.processEvents()
+
+
+def test_python_editor_has_line_number_area_and_highlighter() -> None:
+    app = _app()
+    editor = PythonCodeEditor()
+    highlighter = PythonSyntaxHighlighter(editor.document())
+    editor.setPlainText("def run():\n    print('ok')\n")
+    editor.resize(800, 500)
+    editor.show()
+    app.processEvents()
+    assert editor.line_number_area.width() > 0
+    assert editor.line_number_area_width() > 0
+    assert highlighter.document() is editor.document()
+    editor.close()
+    app.processEvents()
