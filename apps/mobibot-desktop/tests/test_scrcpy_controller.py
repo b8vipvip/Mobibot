@@ -3,9 +3,14 @@
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import QCoreApplication, QProcess
 
 from mobibot_desktop.scrcpy import ScrcpyConfig, ScrcpyError
-from mobibot_desktop.scrcpy.controller import build_scrcpy_arguments, find_scrcpy
+from mobibot_desktop.scrcpy.controller import (
+    ScrcpyController,
+    build_scrcpy_arguments,
+    find_scrcpy,
+)
 
 
 def test_build_arguments_selects_exact_device_and_disables_audio() -> None:
@@ -56,3 +61,30 @@ def test_find_scrcpy_accepts_explicit_existing_path(tmp_path: Path) -> None:
 def test_find_scrcpy_rejects_missing_explicit_path(tmp_path: Path) -> None:
     with pytest.raises(ScrcpyError, match="不存在"):
         find_scrcpy(tmp_path / "missing.exe")
+
+
+
+def test_stale_stop_timer_cannot_kill_restarted_scrcpy_process() -> None:
+    class FakeProcess:
+        def __init__(self) -> None:
+            self.killed = False
+
+        def state(self) -> QProcess.ProcessState:
+            return QProcess.ProcessState.Running
+
+        def kill(self) -> None:
+            self.killed = True
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    controller = ScrcpyController()
+    process = FakeProcess()
+    controller._process = process  # type: ignore[assignment]
+    controller._generation = 2
+
+    controller._kill_if_running(1)
+    assert not process.killed
+
+    controller._kill_if_running(2)
+    assert process.killed
+    controller.deleteLater()
+    app.processEvents()
