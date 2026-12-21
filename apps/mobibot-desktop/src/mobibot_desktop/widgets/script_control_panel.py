@@ -146,6 +146,7 @@ class ScriptControlPanel(QGroupBox):
         layout.addLayout(edit_row)
 
         self.step_list = QListWidget()
+        self.step_list.currentRowChanged.connect(lambda _row: self._update_controls())
         layout.addWidget(self.step_list, 1)
         self._update_controls()
 
@@ -197,6 +198,7 @@ class ScriptControlPanel(QGroupBox):
             return
         self._steps.append(step)
         self._append_step(len(self._steps) - 1, step)
+        self._update_controls()
 
     def stop_recording(self) -> None:
         if not self.is_recording or self._recorder is None:
