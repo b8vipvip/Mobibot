@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import time
 
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
@@ -42,14 +43,14 @@ class TouchControlPanel(QGroupBox):
     """显式坐标触控与 Android 导航按键；所有 ADB 操作在后台线程执行。"""
 
     status_changed = Signal(str)
-    action_recorded = Signal(str, object)
+    action_recorded = Signal(str, object, str, int, int, int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("手机操作")
         self.setParent(parent)
         self._device: DeviceInfo | None = None
         self._thread: _ActionThread | None = None
-        self._pending_record: tuple[str, dict[str, object]] | None = None
+        self._pending_record: tuple[str, dict[str, object], str, int, int, int] | None = None
 
         layout = QVBoxLayout(self)
         self.device_label = QLabel("尚未选择设备")
@@ -131,12 +132,16 @@ class TouchControlPanel(QGroupBox):
             self.status_changed.emit("上一条手机操作尚未完成，请稍候。")
             return
         serial = self._device.serial
+        size = self._device.screen_size
+        width = size.width if size is not None else 0
+        height = size.height if size is not None else 0
+        dispatched_at_ns = time.monotonic_ns()
 
         def execute() -> None:
             phone = Phone(AdbClient(), serial)
             action(phone)
 
-        self._pending_record = record
+        self._pending_record = (record[0], record[1], serial, width, height, dispatched_at_ns) if record else None
         thread = _ActionThread(execute, self)
         self._thread = thread
         thread.completed.connect(self._on_completed)
@@ -159,8 +164,10 @@ class TouchControlPanel(QGroupBox):
 
     def _on_completed(self, message: str, success: bool) -> None:
         if success and self._pending_record is not None:
-            action, params = self._pending_record
-            self.action_recorded.emit(action, params)
+            action, params, serial, width, height, dispatched_at_ns = self._pending_record
+            self.action_recorded.emit(
+                action, params, serial, width, height, dispatched_at_ns
+            )
         self._pending_record = None
         self.status_changed.emit(message if success else f"手机操作失败：{message}")
 
