@@ -1,9 +1,11 @@
-"""抓抓工具：设备截图、坐标拾取、像素放大镜和取色。"""
+"""抓抓工具：设备截图、坐标拾取、像素放大镜、取色和区域框选。"""
 
 from __future__ import annotations
 
+from mobibot import AdbClient, DeviceInfo, Phone
+from mobibot.errors import MobibotError
 from PySide6.QtCore import QPointF, QRectF, QThread, Signal, Qt
-from PySide6.QtGui import QImage, QMouseEvent, QPixmap
+from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
@@ -13,9 +15,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-
-from mobibot import AdbClient, DeviceInfo, Phone
-from mobibot.errors import MobibotError
 
 
 class _ScreenshotThread(QThread):
@@ -35,22 +34,26 @@ class _ScreenshotThread(QThread):
 
 
 class ScreenImageView(QLabel):
-    """按比例显示截图，并把鼠标位置映射回原始图像像素。"""
+    """按比例显示截图，支持像素拾取和矩形区域选择。"""
 
     pixel_hovered = Signal(int, int, object)
     pixel_selected = Signal(int, int, object)
+    region_selected = Signal(int, int, int, int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._image = QImage()
         self._display_rect = QRectF()
+        self._press_point: QPointF | None = None
+        self._current_point: QPointF | None = None
+        self._selected_region: tuple[int, int, int, int] | None = None
         self.setMinimumSize(360, 260)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMouseTracking(True)
         self.setStyleSheet(
             "background: #17191d; color: #d8dee9; border: 1px solid #343941;"
         )
-        self.setText("点击“获取手机截图”后，在图像上移动或点击拾取坐标与颜色。")
+        self.setText("点击“获取手机截图”后，可移动鼠标拾取像素，拖动框选区域。")
 
     @staticmethod
     def map_to_image(
@@ -67,26 +70,49 @@ class ScreenImageView(QLabel):
         y = int((point.y() - display_rect.y()) * image_height / display_rect.height())
         return min(x, image_width - 1), min(y, image_height - 1)
 
+    @classmethod
+    def map_region_to_image(
+        cls,
+        image_width: int,
+        image_height: int,
+        display_rect: QRectF,
+        start: QPointF,
+        end: QPointF,
+    ) -> tuple[int, int, int, int] | None:
+        first = cls.map_to_image(image_width, image_height, display_rect, start)
+        last = cls.map_to_image(image_width, image_height, display_rect, end)
+        if first is None or last is None:
+            return None
+        x1, y1 = first
+        x2, y2 = last
+        left, top = min(x1, x2), min(y1, y2)
+        return left, top, abs(x2 - x1) + 1, abs(y2 - y1) + 1
+
     @property
     def image(self) -> QImage:
         return self._image
 
     def set_image(self, image: QImage) -> None:
         self._image = image
+        self._press_point = None
+        self._current_point = None
+        self._selected_region = None
         self._render_image()
 
     def _render_image(self) -> None:
         if self._image.isNull():
             return
+        content_rect = self.contentsRect()
         pixmap = QPixmap.fromImage(self._image).scaled(
-            self.contentsRect().size(),
+            content_rect.size(),
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
-        x = (self.width() - pixmap.width()) / 2
-        y = (self.height() - pixmap.height()) / 2
+        x = content_rect.x() + (content_rect.width() - pixmap.width()) / 2
+        y = content_rect.y() + (content_rect.height() - pixmap.height()) / 2
         self._display_rect = QRectF(x, y, pixmap.width(), pixmap.height())
         self.setPixmap(pixmap)
+        self.update()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -102,7 +128,11 @@ class ScreenImageView(QLabel):
         self.pixel_hovered.emit(x, y, self._image.pixelColor(x, y))
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        self._read_pixel(event.position())
+        if self._press_point is not None:
+            self._current_point = event.position()
+            self.update()
+        else:
+            self._read_pixel(event.position())
         super().mouseMoveEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -114,15 +144,72 @@ class ScreenImageView(QLabel):
                 event.position(),
             )
             if mapped is not None:
-                x, y = mapped
-                self.pixel_selected.emit(x, y, self._image.pixelColor(x, y))
+                self._press_point = event.position()
+                self._current_point = event.position()
+                self._selected_region = None
+                self.update()
                 event.accept()
                 return
         super().mousePressEvent(event)
 
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton or self._press_point is None:
+            super().mouseReleaseEvent(event)
+            return
+        start = self._press_point
+        end = event.position()
+        self._press_point = None
+        self._current_point = None
+        if (end - start).manhattanLength() >= 5:
+            region = self.map_region_to_image(
+                self._image.width(), self._image.height(), self._display_rect, start, end
+            )
+            if region is not None:
+                self._selected_region = region
+                self.region_selected.emit(*region)
+                self.update()
+                event.accept()
+                return
+        mapped = self.map_to_image(
+            self._image.width(), self._image.height(), self._display_rect, end
+        )
+        if mapped is not None:
+            x, y = mapped
+            self.pixel_selected.emit(x, y, self._image.pixelColor(x, y))
+        self.update()
+        event.accept()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        region = self._selected_region
+        if region is None and self._press_point is not None and self._current_point is not None:
+            region = self.map_region_to_image(
+                self._image.width(),
+                self._image.height(),
+                self._display_rect,
+                self._press_point,
+                self._current_point,
+            )
+        if region is None or self._image.isNull():
+            return
+        x, y, width, height = region
+        scale_x = self._display_rect.width() / self._image.width()
+        scale_y = self._display_rect.height() / self._image.height()
+        rect = QRectF(
+            self._display_rect.x() + x * scale_x,
+            self._display_rect.y() + y * scale_y,
+            width * scale_x,
+            height * scale_y,
+        )
+        painter = QPainter(self)
+        painter.setPen(QPen(Qt.GlobalColor.yellow, 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(rect)
+        painter.end()
+
 
 class ScreenInspectorPanel(QGroupBox):
-    """从已连接设备获取截图，拾取像素坐标与颜色。"""
+    """从已连接设备获取截图，拾取像素坐标与颜色并框选区域。"""
 
     status_changed = Signal(str)
 
@@ -131,6 +218,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._device: DeviceInfo | None = None
         self._thread: _ScreenshotThread | None = None
         self._last_selection = ""
+        self._last_region = ""
         layout = QVBoxLayout(self)
 
         toolbar = QHBoxLayout()
@@ -146,12 +234,14 @@ class ScreenInspectorPanel(QGroupBox):
         self.image_view = ScreenImageView()
         self.image_view.pixel_hovered.connect(self._show_hover)
         self.image_view.pixel_selected.connect(self._select_pixel)
+        self.image_view.region_selected.connect(self._select_region)
         content.addWidget(self.image_view, 3)
 
         side = QVBoxLayout()
         self.coordinate_value = QLabel("—")
         self.color_value = QLabel("—")
         self.hex_value = QLabel("—")
+        self.region_value = QLabel("未框选")
         self.magnifier = QLabel("移动鼠标查看像素颜色")
         self.magnifier.setFixedSize(168, 168)
         self.magnifier.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -160,12 +250,17 @@ class ScreenInspectorPanel(QGroupBox):
         form.addRow("图像坐标：", self.coordinate_value)
         form.addRow("RGB：", self.color_value)
         form.addRow("HEX：", self.hex_value)
+        form.addRow("区域 (x,y,w,h)：", self.region_value)
         side.addLayout(form)
         side.addWidget(self.magnifier)
         self.copy_button = QPushButton("复制拾取结果")
         self.copy_button.clicked.connect(self._copy_selection)
         self.copy_button.setEnabled(False)
         side.addWidget(self.copy_button)
+        self.copy_region_button = QPushButton("复制区域坐标")
+        self.copy_region_button.clicked.connect(self._copy_region)
+        self.copy_region_button.setEnabled(False)
+        side.addWidget(self.copy_region_button)
         side.addStretch(1)
         content.addLayout(side)
         layout.addLayout(content, 1)
@@ -209,7 +304,10 @@ class ScreenInspectorPanel(QGroupBox):
             return
         self.image_view.set_image(image)
         self.image_size_label.setText(f"{image.width()} × {image.height()}")
-        self.status_changed.emit("截图已更新，可移动鼠标拾取坐标和颜色。")
+        self.region_value.setText("未框选")
+        self.copy_region_button.setEnabled(False)
+        self._last_region = ""
+        self.status_changed.emit("截图已更新，可拾取像素或拖动框选区域。")
 
     def _show_hover(self, x: int, y: int, color) -> None:
         self._show_pixel(x, y, color, selected=False)
@@ -226,7 +324,6 @@ class ScreenInspectorPanel(QGroupBox):
         self.coordinate_value.setText(f"({x}, {y})")
         self.color_value.setText(f"({red}, {green}, {blue})")
         self.hex_value.setText(hex_color)
-        text_color = "#000" if red + green + blue > 380 else "#fff"
         image = self.image_view.image
         if not image.isNull():
             radius = 8
@@ -241,6 +338,7 @@ class ScreenInspectorPanel(QGroupBox):
                 Qt.TransformationMode.FastTransformation,
             )
             self.magnifier.setPixmap(QPixmap.fromImage(zoomed))
+        text_color = "#000" if red + green + blue > 380 else "#fff"
         self.magnifier.setStyleSheet(
             "background: " + hex_color + "; color: " + text_color + "; border: 1px solid #777;"
         )
@@ -250,6 +348,12 @@ class ScreenInspectorPanel(QGroupBox):
             self.copy_button.setEnabled(True)
             self.status_changed.emit(f"已拾取：{result}")
 
+    def _select_region(self, x: int, y: int, width: int, height: int) -> None:
+        self._last_region = f"({x}, {y}, {width}, {height})"
+        self.region_value.setText(self._last_region)
+        self.copy_region_button.setEnabled(True)
+        self.status_changed.emit(f"已框选区域：{self._last_region}")
+
     def _copy_selection(self) -> None:
         if not self._last_selection:
             return
@@ -257,3 +361,11 @@ class ScreenInspectorPanel(QGroupBox):
 
         QApplication.clipboard().setText(self._last_selection)
         self.status_changed.emit("已复制坐标与颜色信息。")
+
+    def _copy_region(self) -> None:
+        if not self._last_region:
+            return
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.clipboard().setText(self._last_region)
+        self.status_changed.emit("已复制区域坐标。")
