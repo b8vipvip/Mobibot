@@ -1,10 +1,11 @@
 """面向脚本作者的手机自动化高层接口。"""
 
+import re
 from urllib.parse import quote
 
 from .adb import AdbClient
-from .errors import DeviceNotFoundError
-from .models import DeviceState
+from .errors import DeviceInfoError, DeviceNotFoundError
+from .models import DeviceState, ScreenSize
 
 
 class Phone:
@@ -58,9 +59,21 @@ class Phone:
     def screenshot(self) -> bytes:
         return self.adb.screenshot(self.serial)
 
+    def screen_size(self) -> ScreenSize:
+        """读取 Android 当前逻辑显示尺寸，优先采用系统覆盖尺寸。"""
+        output = self.adb.shell(self.serial, "wm", "size")
+        matches = re.findall(r"(?:Physical|Override) size:\\s*(\\d+)x(\\d+)", output)
+        if not matches:
+            raise DeviceInfoError(f"无法解析设备屏幕尺寸：{output.strip()}")
+        width, height = (int(value) for value in matches[-1])
+        try:
+            return ScreenSize(width=width, height=height)
+        except ValueError as exc:
+            raise DeviceInfoError(f"设备返回了无效屏幕尺寸：{output.strip()}") from exc
+
     @staticmethod
     def _validate_point(x: int, y: int) -> None:
-        if not isinstance(x, int) or not isinstance(y, int):
+        if not isinstance(x, int) or isinstance(x, bool) or not isinstance(y, int) or isinstance(y, bool):
             raise TypeError("屏幕坐标必须是整数")
         if x < 0 or y < 0:
             raise ValueError("屏幕坐标不能为负数")
