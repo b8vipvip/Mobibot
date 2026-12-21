@@ -133,3 +133,52 @@ def test_editor_failed_save_preserves_existing_script(tmp_path: Path, monkeypatc
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_editor_cancelled_or_failed_save_keeps_edited_document(tmp_path: Path, monkeypatch) -> None:
+    from mobibot_desktop.widgets import python_editor
+
+    app = _app()
+    panel = PythonEditorPanel()
+    source = tmp_path / "draft.py"
+    selected = tmp_path / "other.py"
+    selected.write_text("# 另一份脚本", encoding="utf-8")
+    panel.insert_code("# 当前草稿")
+    assert panel.editor.document().isModified()
+    monkeypatch.setattr(python_editor.QFileDialog, "getOpenFileName", lambda *args: (str(selected), ""))
+    try:
+        monkeypatch.setattr(panel, "_ask_unsaved_changes", lambda: "cancel", raising=False)
+        panel.new_file()
+        assert panel.code() == "# 当前草稿"
+        panel.open_dialog()
+        assert panel.code() == "# 当前草稿"
+        assert panel.file_path is None
+
+        monkeypatch.setattr(panel, "_ask_unsaved_changes", lambda: "save")
+        monkeypatch.setattr(python_editor.QFileDialog, "getSaveFileName", lambda *args: ("", ""))
+        panel.open_dialog()
+        assert panel.code() == "# 当前草稿"
+        assert panel.editor.document().isModified()
+
+        monkeypatch.setattr(python_editor.QFileDialog, "getSaveFileName", lambda *args: (str(source), ""))
+        with monkeypatch.context() as failed:
+            failed.setattr(panel, "save_file", lambda *args: False)
+            panel.open_dialog()
+        assert panel.code() == "# 当前草稿"
+        assert not source.exists()
+
+        panel.open_dialog()
+        assert source.read_text(encoding="utf-8") == "# 当前草稿"
+        assert panel.code() == "# 另一份脚本"
+        assert panel.file_path == selected
+        assert not panel.editor.document().isModified()
+
+        panel.insert_code("\n# 未保存")
+        monkeypatch.setattr(panel, "_ask_unsaved_changes", lambda: "discard")
+        panel.new_file()
+        assert panel.code() == ""
+        assert panel.file_path is None
+        assert not panel.editor.document().isModified()
+    finally:
+        panel.close()
+        app.processEvents()

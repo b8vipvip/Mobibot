@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
@@ -220,10 +221,36 @@ class PythonEditorPanel(QWidget):
         self.editor.setTextCursor(cursor)
         self.editor.setFocus()
 
+    def _ask_unsaved_changes(self) -> str:
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("脚本有未保存的修改")
+        dialog.setText("要先保存当前 Python 脚本的修改吗？")
+        save = dialog.addButton("保存", QMessageBox.ButtonRole.AcceptRole)
+        discard = dialog.addButton("不保存", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = dialog.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
+        dialog.exec()
+        clicked = dialog.clickedButton()
+        decision = "save" if clicked is save else "discard" if clicked is discard else "cancel"
+        dialog.deleteLater()
+        return decision
+
+    def confirm_replace_document(self) -> bool:
+        if not self.editor.document().isModified():
+            return True
+        decision = self._ask_unsaved_changes()
+        if decision == "save":
+            return self.save_current()
+        return decision == "discard"
+
     def new_file(self) -> None:
+        if not self.confirm_replace_document():
+            return
         self._file_path = None
         self.file_label.setText("未保存的脚本")
         self.editor.clear()
+        self.editor.document().setModified(False)
         self.status_changed.emit("已新建 Python 脚本。")
 
     def load_file(self, path: str | Path) -> bool:
@@ -234,6 +261,7 @@ class PythonEditorPanel(QWidget):
             self.status_changed.emit(f"打开脚本失败：{exc}")
             return False
         self.set_code(content)
+        self.editor.document().setModified(False)
         self._file_path = source
         self.file_label.setText(str(source))
         self.status_changed.emit(f"已打开 Python 脚本：{source}")
@@ -260,6 +288,7 @@ class PythonEditorPanel(QWidget):
         except (OSError, UnicodeError) as exc:
             self.status_changed.emit(f"保存脚本失败：{exc}")
             return False
+        self.editor.document().setModified(False)
         self._file_path = target
         self.file_label.setText(str(target))
         self.status_changed.emit(f"Python 脚本已保存：{target}")
@@ -269,22 +298,21 @@ class PythonEditorPanel(QWidget):
         path, _ = QFileDialog.getOpenFileName(
             self, "打开 Python 脚本", "", "Python 文件 (*.py);;所有文件 (*)"
         )
-        if path:
+        if path and self.confirm_replace_document():
             self.load_file(path)
 
-    def save_current(self) -> None:
+    def save_current(self) -> bool:
         if self._file_path is None:
-            self.save_as_dialog()
-            return
-        self.save_file()
+            return self.save_as_dialog()
+        return self.save_file()
 
-    def save_as_dialog(self) -> None:
+    def save_as_dialog(self) -> bool:
         path, _ = QFileDialog.getSaveFileName(
             self, "保存 Python 脚本", "未命名.py", "Python 文件 (*.py)"
         )
         if not path:
-            return
+            return False
         target = Path(path)
         if target.suffix.lower() != ".py":
             target = target.with_suffix(".py")
-        self.save_file(target)
+        return self.save_file(target)
