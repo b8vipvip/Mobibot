@@ -83,3 +83,21 @@ def test_build_python_snippet_for_image_template_uses_safe_path_literal() -> Non
 
 def test_build_python_snippet_without_selection_is_empty() -> None:
     assert ScreenInspectorPanel.build_python_snippet() == ""
+
+
+
+def test_copy_python_snippet_emits_code_for_editor_insertion() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    emitted: list[str] = []
+    panel.code_generated.connect(emitted.append)
+    panel._selected_pixel = (123, 456)
+    panel._copy_python_snippet()
+
+    assert len(emitted) == 1
+    assert "phone.tap(123, 456)" in emitted[0]
+    assert "phone.tap(123, 456)" in app.clipboard().text()
+    panel.close()
+    app.processEvents()
