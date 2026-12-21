@@ -302,6 +302,20 @@ class ScriptControlPanel(QGroupBox):
 
     def set_device(self, device: DeviceInfo | None) -> None:
         if (
+            self._is_running()
+            and self._device is not None
+            and (
+                device is None
+                or device.serial != self._device.serial
+                or device.screen_size != self._device.screen_size
+                or not device.is_ready
+            )
+        ):
+            self.stop_script()
+            self.status_changed.emit(
+                "设备已切换、离线或屏幕尺寸发生变化，正在安全停止原设备脚本。"
+            )
+        if (
             self.has_recording_session
             and self._device is not None
             and (
