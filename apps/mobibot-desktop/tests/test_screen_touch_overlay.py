@@ -133,3 +133,55 @@ def test_drag_that_returns_to_start_is_not_misclassified_as_tap() -> None:
     assert swipes == [(540, 1200, 540, 1200)]
     parent.close()
     app.quit()
+
+
+def test_orientation_change_cancels_active_gesture_and_updates_mapping() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, _, swipes, _ = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+    overlay.set_device_size(ScreenSize(width=2400, height=1080))
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+
+    assert not taps
+    assert not swipes
+    assert overlay._map(QPoint(200, 400)) == (1200, 540)
+    try:
+        overlay._map(QPoint(200, 100))
+    except ValueError as exc:
+        assert "垂直黑边" in str(exc)
+    else:
+        raise AssertionError("横屏画面上下黑边必须拒绝触控")
+
+    parent.close()
+    app.quit()
+
+
+def test_clearing_device_size_disables_overlay_and_cancels_gesture() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, _, swipes, _ = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+    overlay.set_device_size(None)
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+
+    assert not overlay.isEnabled()
+    assert not taps
+    assert not swipes
+    try:
+        overlay._map(QPoint(200, 400))
+    except ValueError as exc:
+        assert "尚未获取" in str(exc)
+    else:
+        raise AssertionError("设备尺寸清空后不能继续坐标映射")
+
+    parent.close()
+    app.quit()
