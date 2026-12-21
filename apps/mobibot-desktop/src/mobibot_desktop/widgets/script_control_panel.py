@@ -40,6 +40,9 @@ from mobibot.script import (
 )
 
 
+from ..file_io import write_utf8_atomically
+
+
 class _ReorderableStepList(QListWidget):
     """支持拖放排序，并将新的步骤索引顺序交给脚本面板校验。"""
 
@@ -940,8 +943,8 @@ class ScriptControlPanel(QGroupBox):
         if target.suffix.lower() != ".json":
             target = target.with_suffix(".json")
         try:
-            target.write_text(script.to_json(), encoding="utf-8")
-        except OSError as exc:
+            write_utf8_atomically(target, script.to_json())
+        except (OSError, UnicodeError) as exc:
             self.status_changed.emit(f"保存脚本失败：{exc}")
             return
         self._script = script
