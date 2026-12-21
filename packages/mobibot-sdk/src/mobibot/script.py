@@ -153,8 +153,13 @@ def _validate_step(action: str, params: Mapping[str, Any]) -> None:
             raise ValueError("repeat.count 必须是 0～10000 的整数")
     elif action == "if":
         operators = {"eq", "ne", "gt", "gte", "lt", "lte", "contains", "not_contains", "truthy"}
-        if params["operator"] not in operators:
+        if not isinstance(params["operator"], str) or params["operator"] not in operators:
             raise ValueError("if.operator 不受支持")
+        for key in ("left", "right"):
+            try:
+                json.dumps(params[key], allow_nan=False)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"if.{key} 必须是有效 JSON 数据") from exc
 
 
 def _compile_control_flow(steps: list[ScriptStep]) -> dict[int, int]:
@@ -176,7 +181,9 @@ def _compile_control_flow(steps: list[ScriptStep]) -> dict[int, int]:
         elif action == "else":
             if not stack or stack[-1][0] != "if":
                 raise ValueError(f"第 {index + 1} 步 else 没有匹配的 if，或重复出现")
-            kind, start, _ = stack.pop()
+            kind, start, else_index = stack.pop()
+            if else_index is not None:
+                raise ValueError(f"第 {index + 1} 步 if 不能包含多个 else")
             stack.append((kind, start, index))
         elif action == "end_if":
             if not stack or stack[-1][0] != "if":
