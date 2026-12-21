@@ -1,0 +1,167 @@
+"""基于 Mobibot SDK 的桌面触控控制面板。"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PySide6.QtCore import QThread, Signal
+from PySide6.QtWidgets import (
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mobibot import AdbClient, DeviceInfo, Phone
+from mobibot.errors import MobibotError
+
+
+class _ActionThread(QThread):
+    completed = Signal(str, bool)
+
+    def __init__(self, action: Callable[[], None], parent: QWidget) -> None:
+        super().__init__(parent)
+        self._action = action
+
+    def run(self) -> None:
+        try:
+            self._action()
+        except (MobibotError, ValueError, TypeError, OSError) as exc:
+            self.completed.emit(str(exc), False)
+        else:
+            self.completed.emit("手机操作已执行", True)
+
+
+class TouchControlPanel(QGroupBox):
+    """显式坐标触控与 Android 导航按键；所有 ADB 操作在后台线程执行。"""
+
+    status_changed = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__("手机操作")
+        self.setParent(parent)
+        self._device: DeviceInfo | None = None
+        self._thread: _ActionThread | None = None
+
+        layout = QVBoxLayout(self)
+        self.device_label = QLabel("尚未选择设备")
+        layout.addWidget(self.device_label)
+
+        form = QFormLayout()
+        self.x = self._coordinate()
+        self.y = self._coordinate()
+        self.end_x = self._coordinate()
+        self.end_y = self._coordinate()
+        form.addRow("起点 X：", self.x)
+        form.addRow("起点 Y：", self.y)
+        form.addRow("终点 X：", self.end_x)
+        form.addRow("终点 Y：", self.end_y)
+        layout.addLayout(form)
+
+        grid = QGridLayout()
+        self.tap_button = QPushButton("点击")
+        self.long_press_button = QPushButton("长按 1 秒")
+        self.swipe_button = QPushButton("滑动")
+        self.drag_button = QPushButton("拖动")
+        self.home_button = QPushButton("主页")
+        self.back_button = QPushButton("返回")
+        for button, callback, row, column in [
+            (self.tap_button, self.tap, 0, 0),
+            (self.long_press_button, self.long_press, 0, 1),
+            (self.swipe_button, self.swipe, 1, 0),
+            (self.drag_button, self.drag, 1, 1),
+            (self.home_button, lambda: self.key("HOME"), 2, 0),
+            (self.back_button, lambda: self.key("BACK"), 2, 1),
+        ]:
+            button.clicked.connect(callback)
+            grid.addWidget(button, row, column)
+        layout.addLayout(grid)
+        self.setEnabled(False)
+
+    @staticmethod
+    def _coordinate() -> QSpinBox:
+        field = QSpinBox()
+        field.setRange(0, 20000)
+        field.setValue(0)
+        return field
+
+    def set_device(self, device: DeviceInfo | None) -> None:
+        self._device = device
+        if device is None:
+            self.device_label.setText("尚未选择已授权设备")
+            self.setEnabled(False)
+        else:
+            size = device.screen_size
+            dimensions = f"（{size.width} × {size.height}）" if size else ""
+            self.device_label.setText(f"{device.model or device.serial} {dimensions}")
+            if size:
+                for field in (self.x, self.end_x):
+                    field.setMaximum(size.width - 1)
+                for field in (self.y, self.end_y):
+                    field.setMaximum(size.height - 1)
+            self.setEnabled(True)
+
+    def _run_action(self, action: Callable[[Phone], None]) -> None:
+        if self._device is None:
+            self.status_changed.emit("请先选择已连接并授权的手机。")
+            return
+        if self._thread is not None and self._thread.isRunning():
+            self.status_changed.emit("上一条手机操作尚未完成，请稍候。")
+            return
+        serial = self._device.serial
+
+        def execute() -> None:
+            phone = Phone(AdbClient(), serial)
+            action(phone)
+
+        thread = _ActionThread(execute, self)
+        self._thread = thread
+        thread.completed.connect(self._on_completed)
+        thread.finished.connect(self._on_finished)
+        self._set_buttons_enabled(False)
+        self.status_changed.emit(f"正在向设备 {serial} 发送操作……")
+        thread.start()
+
+    def _set_buttons_enabled(self, enabled: bool) -> None:
+        for button in (
+            self.tap_button,
+            self.long_press_button,
+            self.swipe_button,
+            self.drag_button,
+            self.home_button,
+            self.back_button,
+        ):
+            button.setEnabled(enabled and self._device is not None)
+
+    def _on_completed(self, message: str, success: bool) -> None:
+        self.status_changed.emit(message if success else f"手机操作失败：{message}")
+
+    def _on_finished(self) -> None:
+        self._set_buttons_enabled(True)
+        self._thread = None
+
+    def tap(self) -> None:
+        x, y = self.x.value(), self.y.value()
+        self._run_action(lambda phone: phone.tap(x, y))
+
+    def long_press(self) -> None:
+        x, y = self.x.value(), self.y.value()
+        self._run_action(lambda phone: phone.long_press(x, y, duration=1.0))
+
+    def swipe(self) -> None:
+        x1, y1 = self.x.value(), self.y.value()
+        x2, y2 = self.end_x.value(), self.end_y.value()
+        self._run_action(lambda phone: phone.swipe(x1, y1, x2, y2))
+
+    def drag(self) -> None:
+        x1, y1 = self.x.value(), self.y.value()
+        x2, y2 = self.end_x.value(), self.end_y.value()
+        self._run_action(lambda phone: phone.drag(x1, y1, x2, y2))
+
+    def key(self, keycode: str) -> None:
+        self._run_action(lambda phone: phone.press(keycode))

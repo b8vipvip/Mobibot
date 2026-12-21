@@ -55,6 +55,7 @@ class DeviceScanThread(QThread):
 
 class DevicePanel(QWidget):
     status_changed = Signal(str)
+    selected_device_changed = Signal(object)
 
     def __init__(self) -> None:
         super().__init__()
@@ -158,6 +159,7 @@ class DevicePanel(QWidget):
         if row < 0 or row >= len(self.devices):
             return
         device = self.devices[row]
+        self.selected_device_changed.emit(device if device.is_ready else None)
         self.serial_value.setText(device.serial)
         self.state_value.setText(device_state_label(device.state.value))
         self.android_value.setText(device.android_version or "未知")
@@ -167,6 +169,7 @@ class DevicePanel(QWidget):
         )
 
     def _clear_details(self) -> None:
+        self.selected_device_changed.emit(None)
         self.serial_value.setText("—")
         self.android_value.setText("—")
         self.resolution_value.setText("—")
