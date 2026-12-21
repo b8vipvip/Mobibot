@@ -398,9 +398,9 @@ class ScriptRunner:
     @staticmethod
     def _compare(left: Any, operator: str, right: Any) -> bool:
         if operator == "eq":
-            return left == right
+            return bool(left == right)
         if operator == "ne":
-            return left != right
+            return bool(left != right)
         if operator == "gt":
             return bool(left > right)
         if operator == "gte":
