@@ -47,3 +47,110 @@ def test_scrcpy_embedding_failure_stops_process_and_detaches_window() -> None:
     window.deleteLater()
     app.processEvents()
     app.quit()
+
+
+def test_switching_selected_device_stops_old_device_mirroring() -> None:
+    from types import SimpleNamespace
+
+    app = QApplication.instance() or QApplication([])
+
+    class OverlayStub:
+        hidden = False
+
+        def hide(self) -> None:
+            self.hidden = True
+
+        def set_device_size(self, size) -> None:
+            self.device_size = size
+
+    class ControlsStub:
+        def set_device(self, device) -> None:
+            self.device = device
+
+    class ScrcpyStub:
+        is_running = True
+        stopped = False
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    class HostStub:
+        detached = False
+
+        def detach(self) -> None:
+            self.detached = True
+
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window._mirroring_serial = "phone-old"
+    window.touch_overlay = OverlayStub()
+    window.touch_controls = ControlsStub()
+    window.screen_inspector = ControlsStub()
+    window.script_panel = ControlsStub()
+    window.scrcpy = ScrcpyStub()
+    window._window_host = HostStub()
+    window.start_mirroring_button = QPushButton()
+    window.stop_mirroring_button = QPushButton()
+    window.start_mirroring_button.setEnabled(False)
+    window.stop_mirroring_button.setEnabled(True)
+
+    new_device = SimpleNamespace(serial="phone-new", screen_size=None)
+    window._on_device_selected(new_device)
+
+    assert window._mirroring_serial is None
+    assert window.scrcpy.stopped
+    assert window.touch_overlay.hidden
+    assert window._window_host.detached
+    assert not window.start_mirroring_button.isEnabled()
+    assert not window.stop_mirroring_button.isEnabled()
+    assert window.touch_controls.device is new_device
+    assert window.screen_inspector.device is new_device
+    assert window.script_panel.device is new_device
+
+    window.deleteLater()
+    app.processEvents()
+    app.quit()
+
+
+def test_selecting_same_device_keeps_current_mirroring_session() -> None:
+    from types import SimpleNamespace
+
+    app = QApplication.instance() or QApplication([])
+
+    class OverlayStub:
+        def set_device_size(self, size) -> None:
+            self.device_size = size
+
+    class ControlsStub:
+        def set_device(self, device) -> None:
+            self.device = device
+
+    class ScrcpyStub:
+        is_running = True
+        stopped = False
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window._mirroring_serial = "phone-same"
+    window.touch_overlay = OverlayStub()
+    window.touch_controls = ControlsStub()
+    window.screen_inspector = ControlsStub()
+    window.script_panel = ControlsStub()
+    window.scrcpy = ScrcpyStub()
+    window._window_host = None
+    window.start_mirroring_button = QPushButton()
+    window.stop_mirroring_button = QPushButton()
+    device = SimpleNamespace(serial="phone-same", screen_size=None)
+
+    window._on_device_selected(device)
+
+    assert window._mirroring_serial == "phone-same"
+    assert not window.scrcpy.stopped
+    assert window.touch_controls.device is device
+
+    window.deleteLater()
+    app.processEvents()
+    app.quit()
