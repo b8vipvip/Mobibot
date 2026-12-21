@@ -435,7 +435,6 @@ class ScriptControlPanel(QGroupBox):
         size = self._device.screen_size
         orientation = "landscape" if size.is_landscape else "portrait"
         try:
-            self._recorder.record(action, **params)
             event = self._operation_recorder.record(
                 action, params,
                 device_serial=self._device.serial,
@@ -443,6 +442,7 @@ class ScriptControlPanel(QGroupBox):
                 screen_height=size.height,
                 orientation=orientation,
             )
+            self._recorder.record(action, **params)
             if event.elapsed_ms > 0:
                 wait_step = ScriptStep("wait", {"seconds": event.elapsed_ms / 1000})
                 self._steps.append(wait_step)
