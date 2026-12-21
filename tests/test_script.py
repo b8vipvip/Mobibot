@@ -751,7 +751,7 @@ def test_runner_emits_only_executed_true_if_branch_steps() -> None:
             (index, step.action)
         ),
     )
-    assert events == [(0, "if"), (1, "tap"), (4, "end_if")]
+    assert events == [(0, "if"), (1, "tap"), (2, "else")]
     assert phone.calls == [("tap", 1, 1)]
 
 
