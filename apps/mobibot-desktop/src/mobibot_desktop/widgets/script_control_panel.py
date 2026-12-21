@@ -497,13 +497,16 @@ class ScriptControlPanel(QGroupBox):
         if index is None:
             self.status_changed.emit("请先选择一个步骤，再设置断点。")
             return
-        if index in self._breakpoints or index in self._conditional_breakpoints:
-            self._breakpoints.discard(index)
-            self._conditional_breakpoints.pop(index, None)
-            message = f"已移除第 {index + 1} 步断点。"
+        if index in self._breakpoints:
+            self._breakpoints.remove(index)
+            message = f"已移除第 {index + 1} 步普通断点。"
+        elif index in self._conditional_breakpoints:
+            self._conditional_breakpoints.pop(index)
+            self._breakpoints.add(index)
+            message = f"已将第 {index + 1} 步条件断点切换为普通断点。"
         else:
             self._breakpoints.add(index)
-            message = f"已在第 {index + 1} 步设置断点。"
+            message = f"已在第 {index + 1} 步设置普通断点。"
         self._refresh_step_list(index)
         self.status_changed.emit(message)
 
@@ -729,11 +732,10 @@ class ScriptControlPanel(QGroupBox):
             self.conditional_breakpoint_button.setText("条件断点")
         if has_selection:
             self.toggle_breakpoint_button.setText(
-                "移除断点"
-                if (
-                    self.step_list.currentRow() in self._breakpoints
-                    or self.step_list.currentRow() in self._conditional_breakpoints
-                )
+                "移除普通断点"
+                if self.step_list.currentRow() in self._breakpoints
+                else "切换为普通断点"
+                if self.step_list.currentRow() in self._conditional_breakpoints
                 else "设置断点"
             )
         else:
