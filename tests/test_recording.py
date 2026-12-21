@@ -116,3 +116,38 @@ def test_rejects_invalid_coordinates_and_missing_fields() -> None:
             "swipe", {"x1": 1}, device_serial="device-1",
             screen_width=1080, screen_height=2400, orientation="portrait",
         )
+
+
+
+def test_rejects_coordinates_outside_device_screen() -> None:
+    recorder, _ = make_recorder()
+    with pytest.raises(ValueError, match="屏幕范围"):
+        recorder.record(
+            "tap",
+            {"x": 1080, "y": 200},
+            device_serial="device-1",
+            screen_width=1080,
+            screen_height=2400,
+            orientation="portrait",
+        )
+
+
+def test_removing_event_preserves_elapsed_time() -> None:
+    recorder, clock = make_recorder()
+    clock.advance(100)
+    record_tap(recorder)
+    clock.advance(200)
+    record_tap(recorder)
+    clock.advance(300)
+    record_tap(recorder)
+    recorder.stop()
+    recorder.remove_event(1)
+    events = recorder.snapshot().events
+    assert len(events) == 2
+    assert [event.elapsed_ms for event in events] == [100, 500]
+
+
+def test_generated_code_requires_stopped_recording() -> None:
+    recorder, _ = make_recorder()
+    with pytest.raises(RuntimeError):
+        recorder.to_python()
