@@ -101,6 +101,15 @@ class DevicePanel(QWidget):
         self.details_form.addRow("连接状态：", self.state_value)
         layout.addWidget(details)
 
+    @property
+    def selected_device(self) -> DeviceInfo | None:
+        """返回当前选中设备；仅允许对已授权在线设备启动投屏。"""
+        row = self.device_table.currentRow()
+        if row < 0 or row >= len(self.devices):
+            return None
+        device = self.devices[row]
+        return device if device.is_ready else None
+
     def refresh_devices(self) -> None:
         if self._scan_thread is not None and self._scan_thread.isRunning():
             return
