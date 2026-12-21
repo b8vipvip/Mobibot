@@ -402,17 +402,17 @@ class ScriptRunner:
         if operator == "ne":
             return left != right
         if operator == "gt":
-            return left > right
+            return bool(left > right)
         if operator == "gte":
-            return left >= right
+            return bool(left >= right)
         if operator == "lt":
-            return left < right
+            return bool(left < right)
         if operator == "lte":
-            return left <= right
+            return bool(left <= right)
         if operator == "contains":
-            return right in left
+            return bool(right in left)
         if operator == "not_contains":
-            return right not in left
+            return bool(right not in left)
         if operator == "truthy":
             return bool(left)
         raise ValueError(f"不支持的条件运算符：{operator}")
@@ -477,23 +477,23 @@ class ScriptRunner:
         if action in {"tap_color", "wait_color"}:
             rgb = tuple(params["rgb"])
             if action == "tap_color":
-                match = self.automation.tap_color(
+                color_match = self.automation.tap_color(
                     rgb, tolerance=params.get("tolerance", 0),
                     region=params.get("region"),
                 )
-                if match is None:
+                if color_match is None:
                     raise TimeoutError("未找到目标颜色")
-                return match
+                return color_match
             deadline = time.monotonic() + params.get("timeout", 10)
             while True:
                 if should_cancel is not None and should_cancel():
                     raise ScriptCancelledError("等待目标颜色期间被取消")
-                matches = self.automation.find_color(
+                color_matches = self.automation.find_color(
                     rgb, tolerance=params.get("tolerance", 0),
                     region=params.get("region"), max_results=1,
                 )
-                if matches:
-                    return matches[0]
+                if color_matches:
+                    return color_matches[0]
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError("等待目标颜色超时或未找到颜色")
