@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtGui import QHideEvent, QMouseEvent
 from PySide6.QtWidgets import QWidget
 
 from mobibot import ScreenSize, ViewportTransform
@@ -66,6 +66,11 @@ class ScreenTouchOverlay(QWidget):
             self.setGeometry(parent.rect())
             self.raise_()
         return super().eventFilter(watched, event)
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        # 停止投屏或关闭工作区时，不能再派发之前尚未完成的触控。
+        self._cancel_gesture()
+        super().hideEvent(event)
 
     def _map(self, point: QPoint) -> tuple[int, int]:
         if self._device_size is None:
