@@ -13,7 +13,6 @@ from .automation import AutomationSession
 from .device import Phone
 from .errors import ScriptCancelledError, ScriptExecutionError
 
-
 _ACTION_FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "tap": ({"x", "y"}, set()),
     "long_press": ({"x", "y", "duration"}, set()),
