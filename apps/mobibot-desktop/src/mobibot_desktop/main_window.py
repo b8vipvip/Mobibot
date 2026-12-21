@@ -79,6 +79,7 @@ class MainWindow(QMainWindow):
         self.screen_inspector = ScreenInspectorPanel()
         self.script_panel = ScriptControlPanel()
         self.python_editor = PythonEditorPanel()
+        self.screen_inspector.code_generated.connect(self._insert_generated_code)
         self.tool_tabs = QTabWidget()
         self.tool_tabs.addTab(self.touch_controls, "手机操作")
         self.tool_tabs.addTab(self.screen_inspector, "抓抓工具")
@@ -122,6 +123,11 @@ class MainWindow(QMainWindow):
         self.refresh_timer.timeout.connect(self.device_panel.refresh_devices)
         self.refresh_timer.start()
         self.device_panel.refresh_devices()
+
+    def _insert_generated_code(self, source: str) -> None:
+        self.python_editor.insert_code(source)
+        self.tool_tabs.setCurrentWidget(self.python_editor)
+        self.statusBar().showMessage("抓抓代码已插入 Python 编辑器，可继续编辑和保存。", 5000)
 
     def start_mirroring(self) -> None:
         device = self.device_panel.selected_device
