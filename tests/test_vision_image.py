@@ -3,10 +3,10 @@
 from io import BytesIO
 
 import pytest
-from PIL import Image, ImageDraw
 
 from mobibot.models import ScreenFrame
-from mobibot.vision import ImageMatch, find_image
+from mobibot.vision import find_image
+from PIL import Image, ImageDraw
 
 
 def _png(image: Image.Image) -> bytes:
