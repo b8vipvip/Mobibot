@@ -46,9 +46,15 @@ def test_find_image_accepts_screen_frame_and_region_offset() -> None:
     assert matches[0].y == 9
 
 
-def test_find_image_returns_no_match_when_threshold_is_not_met() -> None:
+def test_find_image_returns_no_match_when_template_is_different() -> None:
     source, template = _sample()
-    assert find_image(source, template, threshold=1.0) == []
+    from PIL import ImageOps
+
+    different_template = BytesIO()
+    ImageOps.invert(Image.open(BytesIO(template)).convert("RGB")).save(
+        different_template, format="PNG"
+    )
+    assert find_image(source, different_template.getvalue(), threshold=0.90) == []
 
 
 @pytest.mark.parametrize(
