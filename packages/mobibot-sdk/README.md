@@ -8,6 +8,7 @@ Mobibot Python SDK 是按键精灵手机助手复刻项目的核心自动化接�
 - 点击、滑动、按键和文本输入
 - PNG 截图字节流获取
 - 按指定帧率连续采集屏幕帧，附带序号、时间戳和图像尺寸
+- 投屏视口等比缩放、居中显示及设备/桌面坐标双向映射
 - 读取 Android 当前逻辑屏幕尺寸（优先采用系统覆盖尺寸）
 - 屏幕方向判断
 - 应用安装检查、启动和停止（不清除应用数据）
@@ -25,7 +26,7 @@ python -m pip install -e ".[dev]"
 ## 示例
 
 ```python
-from mobibot import AdbClient, Phone
+from mobibot import AdbClient, Phone, ScreenSize, ViewportTransform
 
 adb = AdbClient()
 phones = adb.list_devices()
@@ -54,6 +55,15 @@ phone.stop_app("com.example.demo")
 for frame in phone.iter_screenshots(fps=5, max_frames=10):
     print(frame.sequence, frame.width, frame.height, frame.captured_at)
     # frame.png 可交给桌面投屏/抓抓界面进行显示。
+
+# 将手机画面等比居中显示在 1000×800 的桌面区域。
+transform = ViewportTransform(
+    device_size=ScreenSize(width=frame.width, height=frame.height),
+    viewport_width=1000,
+    viewport_height=800,
+)
+# 桌面鼠标坐标反算为手机坐标；黑边区域会抛出 ValueError。
+device_x, device_y = transform.to_device(500, 400)
 
 image_bytes = phone.screenshot()
 with open("手机截图.png", "wb") as image_file:
