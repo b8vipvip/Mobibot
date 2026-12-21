@@ -1,6 +1,5 @@
-from unittest.mock import patch
-
 import pytest
+from unittest.mock import patch
 
 from mobibot.adb import AdbClient
 from mobibot.errors import AdbCommandError
