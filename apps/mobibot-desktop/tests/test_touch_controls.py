@@ -11,7 +11,6 @@ def test_touch_controls_require_ready_device() -> None:
     panel = TouchControlPanel()
     assert not panel.isEnabled()
 
-    unauthorized = DeviceInfo(serial="phone-1", state=DeviceState.UNAUTHORIZED)
     panel.set_device(None)
     assert not panel.isEnabled()
 
