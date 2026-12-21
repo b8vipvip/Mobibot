@@ -282,10 +282,10 @@ class ScriptRunner:
             self._wait(params["seconds"], should_cancel)
             return None
 
-        if asset_loader is None and action in {"tap_image", "wait_image"}:
-            raise ValueError("视觉脚本步骤需要提供 asset_loader 读取模板资源")
         if action in {"tap_image", "wait_image"}:
-            template = asset_loader(params["template"])  # type: ignore[misc]
+            if asset_loader is None:
+                raise ValueError("视觉脚本步骤需要提供 asset_loader 读取模板资源")
+            template = asset_loader(params["template"])
             if action == "tap_image":
                 match = self.automation.tap_image(
                     template,
