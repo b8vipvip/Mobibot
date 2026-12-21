@@ -732,7 +732,7 @@ class ScriptControlPanel(QGroupBox):
             self.conditional_breakpoint_button.setText("条件断点")
         if has_selection:
             self.toggle_breakpoint_button.setText(
-                "移除普通断点"
+                "移除断点"
                 if self.step_list.currentRow() in self._breakpoints
                 else "切换为普通断点"
                 if self.step_list.currentRow() in self._conditional_breakpoints
