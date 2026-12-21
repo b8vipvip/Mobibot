@@ -14,6 +14,12 @@ from .errors import (
 )
 from .geometry import ViewportTransform
 from .models import DeviceInfo, DeviceState, ScreenFrame, ScreenSize
+from .recording import (
+    OperationRecorder,
+    RecordedAction,
+    RecordingEvent,
+    RecordingSnapshot,
+)
 from .script import (
     AutomationScript,
     ScriptExecutionControl,
@@ -30,6 +36,10 @@ __all__ = [
     "ScriptStep",
     "ScriptRecorder",
     "ScriptRunner",
+    "OperationRecorder",
+    "RecordedAction",
+    "RecordingEvent",
+    "RecordingSnapshot",
     "Phone",
     "DeviceInfo",
     "DeviceState",
