@@ -237,15 +237,14 @@ def test_parse_current_display_size_ignores_inactive_viewports():
         "valid=true, isActive=true",
     ],
 )
-@patch.object(AdbClient, "_run")
-def test_get_screen_size_falls_back_for_invalid_or_unknown_default_viewport(fields, run):
-    run.side_effect = [
-        f"mViewports=[DisplayViewport{{type=INTERNAL, {fields}, "
-        "logicalFrame=Rect(0, 0 - 2400, 1080)}]",
-        "Physical size: 1080x2400",
-    ]
-
-    size = client().get_screen_size("serial-1")
+def test_get_screen_size_falls_back_for_invalid_or_unknown_default_viewport(fields):
+    with patch.object(AdbClient, "_run") as run:
+        run.side_effect = [
+            f"mViewports=[DisplayViewport{{type=INTERNAL, {fields}, "
+            "logicalFrame=Rect(0, 0 - 2400, 1080)}]",
+            "Physical size: 1080x2400",
+        ]
+        size = client().get_screen_size("serial-1")
 
     assert (size.width, size.height) == (1080, 2400)
     assert [call.args[0] for call in run.call_args_list] == [
