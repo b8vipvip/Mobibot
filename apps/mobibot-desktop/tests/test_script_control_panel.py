@@ -702,3 +702,27 @@ def test_desktop_recorder_uses_action_dispatch_timestamp(monkeypatch) -> None:
     assert snapshot.events[0].elapsed_ms == 200
     panel.close()
     app.quit()
+
+
+def test_recording_boundaries_are_locked_while_phone_action_is_pending() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(
+        DeviceInfo(
+            serial="phone-1",
+            state=DeviceState.DEVICE,
+            model="测试手机",
+            screen_size=ScreenSize(1080, 2400),
+        )
+    )
+    panel.start_recording()
+    assert panel.stop_record_button.isEnabled()
+    panel.set_action_pending(True)
+    assert not panel.pause_record_button.isEnabled()
+    assert not panel.stop_record_button.isEnabled()
+    assert not panel.clear_record_button.isEnabled()
+    panel.set_action_pending(False)
+    assert panel.stop_record_button.isEnabled()
+    panel.stop_recording()
+    panel.close()
+    app.quit()
