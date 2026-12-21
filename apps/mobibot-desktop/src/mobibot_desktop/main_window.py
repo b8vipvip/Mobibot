@@ -174,6 +174,11 @@ class MainWindow(QMainWindow):
 
     def _on_scrcpy_failed(self, message: str) -> None:
         self.touch_overlay.hide()
+        # 窗口查找/嵌入失败时 scrcpy 子进程可能仍在运行；
+        # 必须主动停止，避免按钮恢复后遗留后台投屏进程。
+        self.scrcpy.stop()
+        if self._window_host is not None:
+            self._window_host.detach()
         self.start_mirroring_button.setEnabled(True)
         self.stop_mirroring_button.setEnabled(False)
         self.statusBar().showMessage(message, 10000)
