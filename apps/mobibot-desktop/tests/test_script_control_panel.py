@@ -587,3 +587,34 @@ def test_clear_recording_clears_script_after_step_edits() -> None:
     assert not panel.clear_record_button.isEnabled()
     panel.close()
     app.quit()
+
+
+
+def test_desktop_recorder_uses_action_dispatch_timestamp() -> None:
+    app = QApplication.instance() or QApplication([])
+
+    class FakeClock:
+        now = 1_000_000_000
+
+        def __call__(self) -> int:
+            return self.now
+
+    clock = FakeClock()
+    panel = ScriptControlPanel()
+    panel._operation_recorder = OperationRecorder(clock_ns=clock)
+    panel.set_device(_ready_phone())
+    panel.start_recording()
+    panel._recording_started_ns = clock.now
+
+    dispatch_at = clock.now + 200_000_000
+    clock.now += 500_000_000
+    panel.record_action(
+        "tap", {"x": 10, "y": 20}, "phone-recorder", 1080, 2400, dispatch_at
+    )
+
+    snapshot = panel._operation_recorder.snapshot()
+    assert len(snapshot.events) == 1
+    assert snapshot.events[0].timestamp_ns == dispatch_at
+    assert snapshot.events[0].elapsed_ms == 200
+    panel.close()
+    app.quit()
