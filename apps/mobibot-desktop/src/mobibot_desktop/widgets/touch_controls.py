@@ -118,7 +118,15 @@ class TouchControlPanel(QGroupBox):
                     field.setMaximum(size.width - 1)
                 for field in (self.y, self.end_y):
                     field.setMaximum(size.height - 1)
-            self.setEnabled(True)
+            self.setEnabled(device.is_ready and size is not None)
+            if not device.is_ready:
+                self.device_label.setText(
+                    f"{device.model or device.serial}（设备未授权或已离线，无法操作）"
+                )
+            elif size is None:
+                self.device_label.setText(
+                    f"{device.model or device.serial}（正在获取屏幕分辨率）"
+                )
 
     def _run_action(
         self,
@@ -126,8 +134,12 @@ class TouchControlPanel(QGroupBox):
         *,
         record: tuple[str, dict[str, object]] | None = None,
     ) -> None:
-        if self._device is None:
-            self.status_changed.emit("请先选择已连接并授权的手机。")
+        if (
+            self._device is None
+            or not self._device.is_ready
+            or self._device.screen_size is None
+        ):
+            self.status_changed.emit("请先选择已连接、已授权且已获取屏幕分辨率的手机。")
             return
         if self._thread is not None and self._thread.isRunning():
             self.status_changed.emit("上一条手机操作尚未完成，请稍候。")
@@ -162,7 +174,12 @@ class TouchControlPanel(QGroupBox):
             self.back_button,
             self.text_button,
         ):
-            button.setEnabled(enabled and self._device is not None)
+            button.setEnabled(
+                enabled
+                and self._device is not None
+                and self._device.is_ready
+                and self._device.screen_size is not None
+            )
 
     def _on_completed(self, message: str, success: bool) -> None:
         if success and self._pending_record is not None:
