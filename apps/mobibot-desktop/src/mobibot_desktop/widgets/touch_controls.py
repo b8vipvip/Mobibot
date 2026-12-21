@@ -51,6 +51,7 @@ class TouchControlPanel(QGroupBox):
         self.setParent(parent)
         self._device: DeviceInfo | None = None
         self._thread: _ActionThread | None = None
+        self._script_run_pending = False
         self._pending_record: tuple[str, dict[str, object], str, int, int, int] | None = None
 
         layout = QVBoxLayout(self)
@@ -128,6 +129,13 @@ class TouchControlPanel(QGroupBox):
                     f"{device.model or device.serial}（正在获取屏幕分辨率）"
                 )
 
+        self._set_buttons_enabled(self._thread is None)
+
+    def set_script_run_pending(self, pending: bool) -> None:
+        """脚本退出回调处理之前，手动操作不得占用设备。"""
+        self._script_run_pending = pending
+        self._set_buttons_enabled(self._thread is None)
+
     def _run_action(
         self,
         action: Callable[[Phone], None],
@@ -140,6 +148,9 @@ class TouchControlPanel(QGroupBox):
             or self._device.screen_size is None
         ):
             self.status_changed.emit("请先选择已连接、已授权且已获取屏幕分辨率的手机。")
+            return
+        if self._script_run_pending:
+            self.status_changed.emit("请等待脚本结束，再操作手机。")
             return
         if self._thread is not None and self._thread.isRunning():
             self.status_changed.emit("上一条手机操作尚未完成，请稍候。")
@@ -176,6 +187,7 @@ class TouchControlPanel(QGroupBox):
         ):
             button.setEnabled(
                 enabled
+                and not self._script_run_pending
                 and self._device is not None
                 and self._device.is_ready
                 and self._device.screen_size is not None
