@@ -5,6 +5,7 @@ from .device import Phone
 from .errors import (
     AdbCommandError,
     AdbNotFoundError,
+    AppNotFoundError,
     DeviceInfoError,
     DeviceNotFoundError,
     MobibotError,
@@ -20,6 +21,7 @@ __all__ = [
     "MobibotError",
     "AdbNotFoundError",
     "AdbCommandError",
+    "AppNotFoundError",
     "DeviceInfoError",
     "DeviceNotFoundError",
 ]
