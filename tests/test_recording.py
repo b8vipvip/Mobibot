@@ -197,3 +197,35 @@ def test_rejects_action_timestamps_outside_monotonic_timeline() -> None:
             orientation="portrait",
             timestamp_ns=clock.now - 200_000_000,
         )
+
+
+@pytest.mark.parametrize(
+    "action, params",
+    [
+        ("tap", {"x": 1, "y": 2, "duration": 0.5}),
+        ("press", {"keycode": "BACK", "unexpected": True}),
+        ("text", {"value": "hello", "secret": "ignored"}),
+    ],
+)
+def test_rejects_unknown_recorded_action_parameters(action, params) -> None:
+    recorder, _ = make_recorder()
+    with pytest.raises(ValueError, match="未知参数"):
+        recorder.record(
+            action, params,
+            device_serial="device-1",
+            screen_width=1080,
+            screen_height=2400,
+            orientation="portrait",
+        )
+
+
+def test_rejects_empty_recorded_keycode() -> None:
+    recorder, _ = make_recorder()
+    with pytest.raises(ValueError, match="非空字符串"):
+        recorder.record(
+            "press", {"keycode": "   "},
+            device_serial="device-1",
+            screen_width=1080,
+            screen_height=2400,
+            orientation="portrait",
+        )
