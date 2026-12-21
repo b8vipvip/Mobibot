@@ -7,8 +7,37 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 
-from .errors import AdbCommandError, AdbNotFoundError, DeviceNotFoundError
+from .errors import AdbCommandError, AdbNotFoundError, DeviceInfoError, DeviceNotFoundError
 from .models import DeviceInfo, DeviceState, ScreenSize
+
+
+_DISPLAY_VIEWPORT_BLOCK = re.compile(r"DisplayViewport\{([^}]*)\}")
+_LOGICAL_FRAME = re.compile(
+    r"logicalFrame=Rect\(\s*(-?\d+)\s*,\s*(-?\d+)\s*-\s*(-?\d+)\s*,\s*(-?\d+)\s*\)"
+)
+
+
+def parse_current_display_size(output: str) -> ScreenSize | None:
+    """从 dumpsys display 的默认活动显示 viewport 读取当前方向逻辑尺寸。"""
+    for match in _DISPLAY_VIEWPORT_BLOCK.finditer(output):
+        fields = match.group(1)
+        display_id = re.search(r"\bdisplayId=(\d+)", fields)
+        if display_id is not None and display_id.group(1) != "0":
+            continue
+        active = re.search(r"\bisActive=(true|false)", fields, re.IGNORECASE)
+        if active is not None and active.group(1).lower() != "true":
+            continue
+        display_type = re.search(r"\btype=([A-Z_]+)", fields)
+        if display_type is not None and display_type.group(1) != "INTERNAL":
+            continue
+        frame = _LOGICAL_FRAME.search(fields)
+        if frame is None:
+            continue
+        left, top, right, bottom = (int(value) for value in frame.groups())
+        width, height = right - left, bottom - top
+        if width > 0 and height > 0:
+            return ScreenSize(width=width, height=height)
+    return None
 
 
 class AdbClient:
@@ -104,13 +133,7 @@ class AdbClient:
         api_output = self.shell(serial, "getprop", "ro.build.version.sdk").strip()
         android_api_level = int(api_output) if api_output.isdigit() else None
 
-        size_output = self.shell(serial, "wm", "size")
-        matches = re.findall(r"(?:Physical|Override) size:\s*(\d+)x(\d+)", size_output)
-        screen_size = None
-        if matches:
-            width, height = (int(value) for value in matches[-1])
-            if width > 0 and height > 0:
-                screen_size = ScreenSize(width=width, height=height)
+        screen_size = self.get_screen_size(serial)
 
         return DeviceInfo(
             serial=device.serial,
@@ -145,6 +168,38 @@ class AdbClient:
                 f"设备 {serial} 等待重连后仍不可操作，状态：{state}"
             )
         return device
+
+    def get_screen_size(self, serial: str) -> ScreenSize:
+        """读取当前方向的默认显示逻辑尺寸，优先解析 DisplayViewport。
+
+        wm size 描述 WindowManager 的尺寸配置，不能单独保证宽高顺序
+        已按当前旋转调整。优先使用 dumpsys display 的 logicalFrame；
+        不支持该格式的旧系统再回退到 wm size。
+        """
+        display_output = ""
+        try:
+            display_output = self.shell(serial, "dumpsys", "display")
+        except AdbCommandError:
+            # 部分 OEM/旧系统可能不允许读取 display 服务，保留 wm size 兼容路径。
+            pass
+        current_size = parse_current_display_size(display_output)
+        if current_size is not None:
+            return current_size
+
+        size_output = self.shell(serial, "wm", "size")
+        matches = re.findall(r"(?:Physical|Override) size:\s*(\d+)x(\d+)", size_output)
+        if not matches:
+            raise DeviceInfoError(
+                "无法解析设备当前屏幕尺寸；dumpsys display 与 wm size 均未提供有效尺寸。"
+                f" wm size 输出：{size_output.strip()}"
+            )
+        width, height = (int(value) for value in matches[-1])
+        try:
+            return ScreenSize(width=width, height=height)
+        except ValueError as exc:
+            raise DeviceInfoError(
+                f"设备返回了无效屏幕尺寸：{size_output.strip()}"
+            ) from exc
 
     def shell(
         self, serial: str, *args: str, timeout: float | None = None
