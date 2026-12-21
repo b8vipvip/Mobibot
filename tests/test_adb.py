@@ -116,12 +116,12 @@ def test_wait_for_device_validates_arguments(serial, timeout):
 
 
 @patch.object(AdbClient, "_run")
-def test_get_device_info_reads_android_version_api_and_override_size(run):
+def test_get_device_info_reads_current_orientation_from_display_viewport(run):
     run.side_effect = [
         "List of devices attached\nserial-1 device product:demo model:Pixel_8 device:shiba\n",
         "15\n",
         "35\n",
-        "Physical size: 1080x2400\nOverride size: 720x1600\n",
+        "DISPLAY MANAGER\nmViewports=[DisplayViewport{type=INTERNAL, valid=true, isActive=true, displayId=0, orientation=1, logicalFrame=Rect(0, 0 - 1600, 720), physicalFrame=Rect(0, 0 - 1600, 720), deviceWidth=1600, deviceHeight=720}]",
     ]
 
     info = client().get_device_info("serial-1")
@@ -130,8 +130,8 @@ def test_get_device_info_reads_android_version_api_and_override_size(run):
     assert info.android_version == "15"
     assert info.android_api_level == 35
     assert info.screen_size is not None
-    assert (info.screen_size.width, info.screen_size.height) == (720, 1600)
-    assert info.screen_size.is_portrait
+    assert (info.screen_size.width, info.screen_size.height) == (1600, 720)
+    assert info.screen_size.is_landscape
 
 
 @patch.object(AdbClient, "_run")
@@ -170,3 +170,93 @@ def test_get_device_info_rejects_unknown_serial(run):
 
     with pytest.raises(DeviceNotFoundError, match="未发现设备"):
         client().get_device_info("missing")
+
+
+def test_parse_current_display_size_uses_active_default_logical_frame():
+    from mobibot.adb import parse_current_display_size
+
+    output = """
+    mViewports=[
+      DisplayViewport{type=EXTERNAL, valid=true, isActive=false, displayId=2,
+        logicalFrame=Rect(0, 0 - 1920, 1080), deviceWidth=1920, deviceHeight=1080},
+      DisplayViewport{type=INTERNAL, valid=true, isActive=true, displayId=0,
+        orientation=1, logicalFrame=Rect(0, 0 - 2400, 1080),
+        physicalFrame=Rect(0, 0 - 2400, 1080), deviceWidth=2400, deviceHeight=1080}
+    ]
+    """
+
+    size = parse_current_display_size(output)
+
+    assert size is not None
+    assert (size.width, size.height) == (2400, 1080)
+    assert size.is_landscape
+
+
+def test_parse_current_display_size_supports_legacy_default_viewport():
+    from mobibot.adb import parse_current_display_size
+
+    output = (
+        "mDefaultViewport=DisplayViewport{valid=true, displayId=0, "
+        "orientation=1, logicalFrame=Rect(0, 0 - 2340, 1080), "
+        "physicalFrame=Rect(0, 0 - 2340, 1080), deviceWidth=2340, "
+        "deviceHeight=1080}"
+    )
+
+    size = parse_current_display_size(output)
+
+    assert size is not None
+    assert (size.width, size.height) == (2340, 1080)
+
+
+def test_parse_current_display_size_ignores_inactive_viewports():
+    from mobibot.adb import parse_current_display_size
+
+    output = (
+        "mViewports=[DisplayViewport{type=INTERNAL, valid=true, "
+        "isActive=false, displayId=0, logicalFrame=Rect(0, 0 - 1080, 2400), "
+        "deviceWidth=1080, deviceHeight=2400}]"
+    )
+
+    assert parse_current_display_size(output) is None
+
+
+@patch.object(AdbClient, "_run")
+def test_get_screen_size_prefers_current_rotation_to_wm_size(run):
+    run.return_value = (
+        "mViewports=[DisplayViewport{type=INTERNAL, valid=true, isActive=true, "
+        "displayId=0, orientation=1, logicalFrame=Rect(0, 0 - 2400, 1080), "
+        "deviceWidth=2400, deviceHeight=1080}]"
+    )
+
+    size = client().get_screen_size("serial-1")
+
+    assert (size.width, size.height) == (2400, 1080)
+    run.assert_called_once_with(["shell", "dumpsys", "display"], serial="serial-1")
+
+
+@patch.object(AdbClient, "_run")
+def test_get_screen_size_falls_back_to_wm_size_when_viewport_is_unavailable(run):
+    run.side_effect = [
+        "display service output without a viewport",
+        "Physical size: 1080x2400\nOverride size: 720x1600\n",
+    ]
+
+    size = client().get_screen_size("serial-1")
+
+    assert (size.width, size.height) == (720, 1600)
+    assert [call.args[0] for call in run.call_args_list] == [
+        ["shell", "dumpsys", "display"],
+        ["shell", "wm", "size"],
+    ]
+
+
+@patch.object(AdbClient, "_run")
+def test_get_screen_size_falls_back_when_display_service_is_unavailable(run):
+    run.side_effect = [
+        AdbCommandError(["adb", "shell", "dumpsys", "display"], 1, "unknown service"),
+        "Physical size: 1080x2400",
+    ]
+
+    size = client().get_screen_size("serial-1")
+
+    assert (size.width, size.height) == (1080, 2400)
