@@ -19,8 +19,11 @@ def parse_current_display_size(output: str) -> models.ScreenSize | None:
     """从 dumpsys display 的默认活动显示 viewport 读取当前方向逻辑尺寸。"""
     for match in _DISPLAY_VIEWPORT_BLOCK.finditer(output):
         fields = match.group(1)
-        display_id = re.search(r"\bdisplayId=(\d+)", fields)
-        if display_id is not None and display_id.group(1) != "0":
+        display_id = re.search(r"(?:^|,\s*)displayId=(-?\d+)(?=\s*(?:,|$))", fields)
+        if display_id is None or display_id.group(1) != "0":
+            continue
+        # Android 可能保留上一帧的区域；明确标为无效时不采用其尺寸。
+        if re.search(r"(?:^|,\s*)valid=false(?=\s*(?:,|$))", fields, re.IGNORECASE):
             continue
         active = re.search(r"\bisActive=(true|false)", fields, re.IGNORECASE)
         if active is not None and active.group(1).lower() != "true":
