@@ -270,6 +270,9 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("正在完成手机操作。操作结束后请再次关闭窗口。", 10000)
             event.ignore()
             return
+        if not self.python_editor.confirm_replace_document():
+            event.ignore()
+            return
         if self.script_panel.has_recording_session:
             self.script_panel.stop_recording()
         self.refresh_timer.stop()

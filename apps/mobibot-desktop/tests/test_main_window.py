@@ -417,6 +417,7 @@ def test_close_defers_teardown_until_script_finished() -> None:
         stop_script=lambda: actions.append("cancel-script"),
     )
     window.touch_controls = SimpleNamespace(has_pending_action=False)
+    window.python_editor = SimpleNamespace(confirm_replace_document=lambda: True)
     window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
     window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
     window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
@@ -531,6 +532,7 @@ def test_close_waits_for_manual_input_before_stopping_recording() -> None:
     )
     window.touch_controls = TouchControlPanel(window)
     window.touch_controls._thread = SimpleNamespace(isRunning=lambda: False)
+    window.python_editor = SimpleNamespace(confirm_replace_document=lambda: True)
     window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
     window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
     window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
@@ -546,6 +548,56 @@ def test_close_waits_for_manual_input_before_stopping_recording() -> None:
         final = QCloseEvent()
         window.closeEvent(final)
         assert final.isAccepted()
+        assert actions == ["stop-recording", "stop-refresh", "detach", "stop-scrcpy"]
+    finally:
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_close_keeps_unsaved_python_draft_until_confirmed(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QCloseEvent
+
+    from mobibot_desktop.widgets.python_editor import PythonEditorPanel
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    actions: list[str] = []
+    window.script_panel = SimpleNamespace(
+        has_pending_run=False,
+        has_recording_session=True,
+        stop_recording=lambda: actions.append("stop-recording"),
+    )
+    window.touch_controls = SimpleNamespace(has_pending_action=False)
+    window.python_editor = PythonEditorPanel(window)
+    window.python_editor.insert_code("# 未保存草稿")
+    window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
+    window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
+    window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
+
+    try:
+        monkeypatch.setattr(window.python_editor, "_ask_unsaved_changes", lambda: "cancel")
+        cancelled = QCloseEvent()
+        window.closeEvent(cancelled)
+        assert not cancelled.isAccepted()
+        assert actions == []
+        assert window.python_editor.code() == "# 未保存草稿"
+        assert window.python_editor.editor.document().isModified()
+
+        monkeypatch.setattr(window.python_editor, "_ask_unsaved_changes", lambda: "save")
+        monkeypatch.setattr(window.python_editor, "save_current", lambda: False)
+        failed_save = QCloseEvent()
+        window.closeEvent(failed_save)
+        assert not failed_save.isAccepted()
+        assert actions == []
+        assert window.python_editor.code() == "# 未保存草稿"
+
+        monkeypatch.setattr(window.python_editor, "_ask_unsaved_changes", lambda: "discard")
+        confirmed = QCloseEvent()
+        window.closeEvent(confirmed)
+        assert confirmed.isAccepted()
         assert actions == ["stop-recording", "stop-refresh", "detach", "stop-scrcpy"]
     finally:
         window.deleteLater()
