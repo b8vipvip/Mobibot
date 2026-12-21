@@ -400,3 +400,37 @@ def test_selected_device_rotation_updates_overlay_without_restarting_scrcpy() ->
     window.deleteLater()
     app.processEvents()
     app.quit()
+
+
+def test_close_defers_teardown_until_script_finished() -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QCloseEvent
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    actions: list[str] = []
+    window.script_panel = SimpleNamespace(
+        has_pending_run=True,
+        has_recording_session=False,
+        stop_script=lambda: actions.append("cancel-script"),
+    )
+    window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
+    window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
+    window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
+
+    pending = QCloseEvent()
+    window.closeEvent(pending)
+    assert not pending.isAccepted()
+    assert actions == ["cancel-script"]
+
+    window.script_panel.has_pending_run = False
+    final = QCloseEvent()
+    window.closeEvent(final)
+    assert final.isAccepted()
+    assert actions == ["cancel-script", "stop-refresh", "detach", "stop-scrcpy"]
+
+    window.deleteLater()
+    app.processEvents()
+    app.quit()
