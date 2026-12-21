@@ -233,3 +233,37 @@ def test_visual_search_drops_result_from_replaced_screenshot(
     new_thread.finished.emit()
     panel.close()
     app.processEvents()
+
+
+@pytest.mark.parametrize("replace_template", [False, True])
+def test_template_reload_drops_only_results_for_a_replaced_template(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, replace_template: bool
+) -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    old_path = tmp_path / "before.png"
+    old_path.write_bytes(b"old")
+    new_path = tmp_path / "after.png"
+    new_path.write_bytes(b"new")
+    panel._template_path = str(old_path)
+    panel._template_payload = b"old"
+    old_match = SimpleNamespace(x=1, y=2, width=3, height=4, score=0.99)
+    panel._apply_image_results([old_match], "")
+    assert panel.copy_image_result_button.isEnabled()
+
+    path = new_path if replace_template else old_path
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(path), ""))
+    panel._load_template()
+
+    assert panel.copy_image_result_button.isEnabled() != replace_template
+    assert panel.image_results.count() == (0 if replace_template else 1)
+    statuses: list[str] = []
+    panel.status_changed.connect(statuses.append)
+    panel._apply_image_results([], "上一份模板的结果")
+    assert bool(statuses) != replace_template
+    panel.close()
+    app.processEvents()

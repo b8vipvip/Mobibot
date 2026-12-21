@@ -689,13 +689,23 @@ class ScreenInspectorPanel(QGroupBox):
         if not payload:
             self.status_changed.emit("模板图片为空。")
             return
+        self._set_template(payload, path)
+        self.status_changed.emit("模板图片已载入，可以执行找图。")
+
+    def _set_template(self, payload: bytes, path: str) -> None:
+        if payload != self._template_payload or path != self._template_path:
+            # 模板可以在找图过程中改变；旧任务不能替新模板公布匹配结果。
+            self._image_search_revision = -1
+            self._image_matches = []
+            self.image_results.clear()
+            self.image_view.set_image_matches([])
+            self._select_image_result(-1)
         self._template_payload = payload
         self._template_path = path
         self.template_path_label.setText(path)
         self.find_image_button.setEnabled(
             self._png_payload is not None and self._image_thread is None
         )
-        self.status_changed.emit("模板图片已载入，可以执行找图。")
 
     def _save_region_as_template(self) -> None:
         if self.image_view.image.isNull():
@@ -718,15 +728,14 @@ class ScreenInspectorPanel(QGroupBox):
             return
         try:
             with open(path, "rb") as template_file:
-                self._template_payload = template_file.read()
+                payload = template_file.read()
         except OSError as exc:
             self.status_changed.emit(f"模板已保存，但重新读取失败：{exc}")
             return
-        self._template_path = path
-        self.template_path_label.setText(path)
-        self.find_image_button.setEnabled(
-            self._png_payload is not None and self._image_thread is None
-        )
+        if not payload:
+            self.status_changed.emit("保存的模板图片为空。")
+            return
+        self._set_template(payload, path)
         self.status_changed.emit("已将框选区域保存为找图模板。")
 
     def _start_image_search(self) -> None:
