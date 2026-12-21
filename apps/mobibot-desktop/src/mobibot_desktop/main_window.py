@@ -61,6 +61,7 @@ class MainWindow(QMainWindow):
 
         controls = QHBoxLayout()
         self.start_mirroring_button = QPushButton("启动手机投屏")
+        self.start_mirroring_button.setEnabled(False)
         self.stop_mirroring_button = QPushButton("停止投屏")
         self.stop_mirroring_button.setEnabled(False)
         self.start_mirroring_button.clicked.connect(self.start_mirroring)
@@ -206,6 +207,21 @@ class MainWindow(QMainWindow):
         self.touch_overlay.set_device_size(
             device.screen_size if device is not None and device.is_ready else None
         )
+        self._update_mirroring_controls()
+
+    def _update_mirroring_controls(self) -> None:
+        """仅在有已授权在线设备且没有旧投屏进程时允许启动。"""
+        device_panel = getattr(self, "device_panel", None)
+        selected_device = (
+            device_panel.selected_device if device_panel is not None else None
+        )
+        process_running = self.scrcpy.is_running
+        self.start_mirroring_button.setEnabled(
+            selected_device is not None and not process_running
+        )
+        self.stop_mirroring_button.setEnabled(
+            process_running and self._mirroring_serial is not None
+        )
 
     def _on_scrcpy_failed(self, message: str) -> None:
         self._mirroring_serial = None
@@ -215,8 +231,7 @@ class MainWindow(QMainWindow):
         self.scrcpy.stop()
         if self._window_host is not None:
             self._window_host.detach()
-        self.start_mirroring_button.setEnabled(True)
-        self.stop_mirroring_button.setEnabled(False)
+        self._update_mirroring_controls()
         self.statusBar().showMessage(message, 10000)
 
     def _on_scrcpy_output(self, output: str) -> None:
@@ -229,8 +244,7 @@ class MainWindow(QMainWindow):
         self.touch_overlay.hide()
         if self._window_host is not None:
             self._window_host.detach()
-        self.start_mirroring_button.setEnabled(True)
-        self.stop_mirroring_button.setEnabled(False)
+        self._update_mirroring_controls()
         if status == QProcess.ExitStatus.NormalExit and exit_code == 0:
             self.statusBar().showMessage("scrcpy 已正常退出。")
         else:
