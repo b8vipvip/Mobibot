@@ -43,6 +43,7 @@ class MainWindow(QMainWindow):
         self.scrcpy.finished.connect(self._on_scrcpy_finished)
         self.scrcpy.output_received.connect(self._on_scrcpy_output)
         self._scrcpy_window_title = ""
+        self._mirroring_serial: str | None = None
         self._window_host: Win32WindowHost | None = None
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -148,7 +149,9 @@ class MainWindow(QMainWindow):
                     window_title=self._scrcpy_window_title,
                 )
             )
+            self._mirroring_serial = device.serial
         except (ScrcpyError, ValueError) as exc:
+            self._mirroring_serial = None
             self.statusBar().showMessage(str(exc), 10000)
             QMessageBox.warning(self, "启动投屏失败", str(exc))
             return
@@ -170,12 +173,36 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("手机投屏已嵌入工作区，可直接点击或拖动手机画面。")
 
     def _on_device_selected(self, device: DeviceInfo | None) -> None:
+        selected_serial = device.serial if device is not None else None
+        if (
+            self._mirroring_serial is not None
+            and selected_serial != self._mirroring_serial
+        ):
+            previous_serial = self._mirroring_serial
+            self._mirroring_serial = None
+            self.touch_overlay.hide()
+            if self._window_host is not None:
+                self._window_host.detach()
+            if self.scrcpy.is_running:
+                self.start_mirroring_button.setEnabled(False)
+                self.stop_mirroring_button.setEnabled(False)
+                self.scrcpy.stop()
+                self.statusBar().showMessage(
+                    f"已切换设备：正在停止 {previous_serial} 的旧投屏。请在停止完成后重新启动新设备投屏。"
+                )
+            else:
+                self.start_mirroring_button.setEnabled(True)
+                self.stop_mirroring_button.setEnabled(False)
+                self.statusBar().showMessage(
+                    f"已切换设备：{previous_serial} 的旧投屏已停止，请重新启动投屏。"
+                )
         self.touch_controls.set_device(device)
         self.screen_inspector.set_device(device)
         self.script_panel.set_device(device)
         self.touch_overlay.set_device_size(device.screen_size if device else None)
 
     def _on_scrcpy_failed(self, message: str) -> None:
+        self._mirroring_serial = None
         self.touch_overlay.hide()
         # 窗口查找/嵌入失败时 scrcpy 子进程可能仍在运行；
         # 必须主动停止，避免按钮恢复后遗留后台投屏进程。
@@ -192,6 +219,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(line[-1][:240], 5000)
 
     def _on_scrcpy_finished(self, exit_code: int, status: QProcess.ExitStatus) -> None:
+        self._mirroring_serial = None
         self.touch_overlay.hide()
         if self._window_host is not None:
             self._window_host.detach()
