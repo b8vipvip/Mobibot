@@ -135,7 +135,12 @@ class ScriptStep:
     def __post_init__(self) -> None:
         if not isinstance(self.params, dict):
             raise ValueError("步骤参数必须是对象")
-        _validate_step(self.action, self.params)
+        normalized = dict(self.params)
+        for key in ("rgb", "region"):
+            if isinstance(normalized.get(key), tuple):
+                normalized[key] = list(normalized[key])
+        object.__setattr__(self, "params", normalized)
+        _validate_step(self.action, normalized)
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,15 +297,26 @@ class ScriptRunner:
                     region=params.get("region"),
                 )
             else:
-                match = self.automation.wait_for_image(
-                    template,
-                    threshold=params.get("threshold", 0.90),
-                    timeout=params.get("timeout", 10),
-                    interval=params.get("interval", 0.5),
-                    region=params.get("region"),
-                )
+                deadline = time.monotonic() + params.get("timeout", 10)
+                while True:
+                    if should_cancel is not None and should_cancel():
+                        raise ScriptCancelledError("等待模板图片期间被取消")
+                    matches = self.automation.find_image(
+                        template,
+                        threshold=params.get("threshold", 0.90),
+                        region=params.get("region"),
+                        max_results=1,
+                    )
+                    if matches:
+                        return matches[0]
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("等待模板图片超时或未找到模板")
+                    self._wait(
+                        min(params.get("interval", 0.5), remaining), should_cancel
+                    )
             if match is None:
-                raise TimeoutError("等待模板图片超时或未找到模板")
+                raise TimeoutError("未找到模板图片")
             return match
 
         if action in {"tap_color", "wait_color"}:
@@ -312,15 +328,26 @@ class ScriptRunner:
                     region=params.get("region"),
                 )
             else:
-                match = self.automation.wait_for_color(
-                    rgb,
-                    tolerance=params.get("tolerance", 0),
-                    timeout=params.get("timeout", 10),
-                    interval=params.get("interval", 0.5),
-                    region=params.get("region"),
-                )
+                deadline = time.monotonic() + params.get("timeout", 10)
+                while True:
+                    if should_cancel is not None and should_cancel():
+                        raise ScriptCancelledError("等待目标颜色期间被取消")
+                    matches = self.automation.find_color(
+                        rgb,
+                        tolerance=params.get("tolerance", 0),
+                        region=params.get("region"),
+                        max_results=1,
+                    )
+                    if matches:
+                        return matches[0]
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("等待目标颜色超时或未找到颜色")
+                    self._wait(
+                        min(params.get("interval", 0.5), remaining), should_cancel
+                    )
             if match is None:
-                raise TimeoutError("等待目标颜色超时或未找到颜色")
+                raise TimeoutError("未找到目标颜色")
             return match
 
         raise ValueError(f"不支持的脚本动作：{action}")
