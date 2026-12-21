@@ -42,7 +42,7 @@ class ScrcpyConfig:
         ):
             raise ValueError("投屏帧率必须是 1 到 240 之间的整数")
         if not isinstance(self.video_bit_rate, str) or not re.fullmatch(
-            r"[1-9]\\d*(?:K|M|G)?", self.video_bit_rate, re.IGNORECASE
+            r"[1-9]\d*(?:K|M|G)?", self.video_bit_rate, re.IGNORECASE
         ):
             raise ValueError("视频码率格式无效，例如 8M 或 8000000")
         if not isinstance(self.no_audio, bool):
