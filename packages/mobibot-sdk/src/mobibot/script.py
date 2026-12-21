@@ -191,7 +191,8 @@ def _compile_control_flow(steps: list[ScriptStep]) -> dict[int, int]:
             if not stack or stack[-1][0] != "if":
                 raise ValueError(f"第 {index + 1} 步 end_if 没有匹配的 if")
             _, start, else_index = stack.pop()
-            jumps[start] = index
+            # 条件为 false 时跳到 else 之后；没有 else 才跳过整个 if。
+            jumps[start] = else_index if else_index is not None else index
             if else_index is not None:
                 jumps[else_index] = index
     if stack:
