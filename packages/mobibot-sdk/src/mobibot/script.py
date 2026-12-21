@@ -430,7 +430,7 @@ class ScriptRunner:
                 should_cancel,
                 step_index=pc,
                 on_breakpoint=(
-                    (lambda index: on_breakpoint(index, step))
+                    (lambda index, current_step=step: on_breakpoint(index, current_step))
                     if on_breakpoint is not None
                     else None
                 ),
