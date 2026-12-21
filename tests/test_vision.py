@@ -3,10 +3,10 @@
 from io import BytesIO
 
 import pytest
-from PIL import Image
 
 from mobibot.models import ScreenFrame
 from mobibot.vision import ColorMatch, find_color
+from PIL import Image
 
 
 def _png() -> bytes:
