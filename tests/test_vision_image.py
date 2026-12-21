@@ -78,3 +78,10 @@ def test_find_image_rejects_template_larger_than_screenshot() -> None:
     template = _png(Image.new("RGB", (60, 60), (1, 2, 3)))
     with pytest.raises(ValueError):
         find_image(source, template)
+
+
+def test_find_image_rejects_low_texture_template() -> None:
+    source, _ = _sample()
+    flat_template = _png(Image.new("RGB", (6, 6), (128, 128, 128)))
+    with pytest.raises(ValueError, match="纹理信息不足"):
+        find_image(source, flat_template)
