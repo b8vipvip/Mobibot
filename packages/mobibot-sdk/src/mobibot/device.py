@@ -62,7 +62,7 @@ class Phone:
     def screen_size(self) -> ScreenSize:
         """读取 Android 当前逻辑显示尺寸，优先采用系统覆盖尺寸。"""
         output = self.adb.shell(self.serial, "wm", "size")
-        matches = re.findall(r"(?:Physical|Override) size:\\s*(\\d+)x(\\d+)", output)
+        matches = re.findall(r"(?:Physical|Override) size:\s*(\d+)x(\d+)", output)
         if not matches:
             raise DeviceInfoError(f"无法解析设备屏幕尺寸：{output.strip()}")
         width, height = (int(value) for value in matches[-1])
