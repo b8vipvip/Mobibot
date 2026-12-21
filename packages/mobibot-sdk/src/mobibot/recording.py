@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
+from types import MappingProxyType
 from uuid import uuid4
 
 
@@ -23,7 +24,7 @@ class RecordingEvent:
     """一次已成功执行的手机操作及其设备坐标上下文。"""
 
     action: RecordedAction
-    params: dict[str, object]
+    params: Mapping[str, object]
     elapsed_ms: int
     timestamp_ns: int
     device_serial: str
@@ -166,7 +167,7 @@ class OperationRecorder:
         elapsed_ms = max(0, (event_time - previous - self._paused_total_ns) // 1_000_000)
         event = RecordingEvent(
             action=kind,
-            params=dict(params),
+            params=MappingProxyType(dict(params)),
             elapsed_ms=int(elapsed_ms),
             timestamp_ns=event_time,
             device_serial=device_serial,
