@@ -14,7 +14,7 @@ def test_overlay_maps_viewport_center_to_device_center() -> None:
     taps: list[tuple[int, int]] = []
     swipes: list[tuple[int, int, int, int]] = []
     rejected: list[str] = []
-    overlay = ScreenTouchOverlay(parent, taps.append, lambda *v: swipes.append(v), rejected.append)
+    overlay = ScreenTouchOverlay(parent, lambda x, y: taps.append((x, y)), lambda *v: swipes.append(v), rejected.append)
     overlay.setGeometry(parent.rect())
     overlay.set_device_size(ScreenSize(width=1080, height=2400))
     assert overlay._map(QPoint(200, 400)) == (540, 1200)
@@ -28,7 +28,7 @@ def test_overlay_rejects_letterbox_black_bars() -> None:
     parent.resize(400, 800)
     overlay = ScreenTouchOverlay(parent, lambda *_: None, lambda *_: None, lambda *_: None)
     overlay.setGeometry(parent.rect())
-    overlay.set_device_size(ScreenSize(width=1080, height=1920))
+    overlay.set_device_size(ScreenSize(width=1080, height=2400))
     try:
         overlay._map(QPoint(10, 400))
     except ValueError as exc:
