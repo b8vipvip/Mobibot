@@ -152,7 +152,8 @@ class TouchControlPanel(QGroupBox):
         if self._script_run_pending:
             self.status_changed.emit("请等待脚本结束，再操作手机。")
             return
-        if self._thread is not None and self._thread.isRunning():
+        # 原生线程可能已退出，但界面还没有处理录制和结束回调。
+        if self._thread is not None:
             self.status_changed.emit("上一条手机操作尚未完成，请稍候。")
             return
         serial = self._device.serial
@@ -203,10 +204,10 @@ class TouchControlPanel(QGroupBox):
         self.status_changed.emit(message if success else f"手机操作失败：{message}")
 
     def _on_finished(self) -> None:
-        self.action_pending_changed.emit(False)
-        self._set_buttons_enabled(True)
         self._pending_record = None
         self._thread = None
+        self._set_buttons_enabled(True)
+        self.action_pending_changed.emit(False)
 
     def tap_at(self, x: int, y: int) -> None:
         self._run_action(
