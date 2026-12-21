@@ -1,40 +1,146 @@
-# Mobibot Testing and Acceptance
+# Mobibot 测试与验收标准
 
-## 1. Test pyramid
-Unit tests for pure logic; contract tests for every backend; integration tests for ADB/Kotlin/vision; Android instrumented tests for permissions/lifecycle/storage; physical-device matrix; end-to-end user journeys; security tests for execution, secrets and updates. Mocks never replace required physical-device acceptance.
+## 一、测试分层
 
-## 2. CI baseline
-- Ruff formatting/lint; mypy or Pyright.
-- pytest unit tests and coverage.
-- Shared contract tests against fake and real adapters.
-- Dependency/license and vulnerability checks.
-- Android Gradle build, lint and unit tests.
-- Instrumented test build/emulator smoke.
-- Package build/install smoke.
-- Documentation links and example validation.
+1. **单元测试**：纯 Python 逻辑、数据模型、参数校验和安全策略。
+2. **契约测试**：所有平台后端实现相同 SDK 契约。
+3. **集成测试**：ADB、Kotlin 桥接、OCR/视觉引擎和项目运行器。
+4. **Android 仪器测试**：权限、服务生命周期、存储和界面。
+5. **真实设备矩阵**：不同 Android 版本、厂商和屏幕密度。
+6. **端到端测试**：从创建项目到执行任务、导出证据的完整流程。
+7. **安全测试**：脚本执行、权限边界、密钥保护、更新完整性和云端访问。
 
-## 3. SDK contract
-Each backend tests discovery/selection; capability inventory; tap/swipe/key/text validation; timeout/cancel; screenshot metadata/integrity; app launch result; disconnect during action; unsupported capability; sync/async semantic equivalence. No success result when OS/transport rejected the action.
+模拟测试用于保证确定性，但不能替代必须执行的真实设备验收。
 
-## 4. PC/ADB
-Test Windows 10/11; USB authorization/disconnect/reconnect; Wi-Fi pairing and network loss; multiple connected devices; ADB restart and device reboot; offline/unauthorized states; PNG validity/dimensions/orientation/latency; touch coordinates across portrait/landscape/density; missing/disabled app launch.
+## 二、持续集成基础检查
 
-## 5. Desktop
-Clean install on Windows VM; project open/save/import/export; stable device selection; non-blocking preview; calibrated preview-to-device coordinate transform; truthful run/stop/pause state; correlated logs and stack traces; Unicode/IME/large-file/unsaved-change handling; update failure rollback.
+- Ruff 代码格式和静态检查。
+- mypy 或 Pyright 类型检查。
+- pytest 单元测试及覆盖率。
+- 模拟后端和真实适配器的共享契约测试。
+- 依赖许可证和漏洞检查。
+- Android Gradle 构建、Lint 和单元测试。
+- Android 仪器测试构建及模拟器冒烟测试。
+- 安装包构建和安装冒烟测试。
+- 文档链接和代码示例检查。
 
-## 6. Vision
-Maintain versioned labeled screenshot corpus. Measure template precision/recall/false positives; multi-scale across resolution/DPI; color-space/tolerance edge cases; OCR per-language error rate and bounding-box accuracy; object detector model hash/version/latency/confidence; rotation/dark mode/animation/occlusion; CPU/memory on desktop and representative mid-range Android. Set numeric thresholds only after baseline corpus measurement.
+## 三、SDK 契约验收
 
-## 7. Android runtime
-At least two Android major versions and multiple API levels in declared support range; multiple OEMs and densities; permission grant/deny/revoke/regrant; Accessibility disabled/enabled/restart; MediaProjection consent/stop/rotation/process lifecycle; foreground notification/background restrictions; OEM battery behavior; activity recreation/process death/reboot/storage pressure; scoped storage; runtime upgrade/failure/rollback; native Python dependency ABI compatibility. Publish explicit certified matrix; do not imply unsupported devices are certified.
+每个后端都必须测试：
 
-## 8. AI
-Create benchmark tasks with expected outcomes, authorized test app/device state, allowed capabilities, assertions and injected failures. Measure plan correctness, script/API validity, first-run success, repair success, regression rate, policy violations, cost and latency.
-Safety tests: generated code never executes before approval; sensitive actions require confirmation; screen/document prompt injection is untrusted; AI cannot grant permissions or bypass system prompts; secrets are redacted; rejected scripts leave device unchanged.
+- 设备发现和明确选择。
+- 能力清单及需要授权的状态。
+- 点击、滑动、按键和文本输入参数校验。
+- 超时和取消。
+- 截图元数据及文件完整性。
+- 应用启动结果和错误分类。
+- 操作过程中设备断开。
+- 不支持的能力返回结果。
+- 同步和异步接口语义一致。
 
-## 9. Cloud
-Authentication/RBAC/tenant isolation; enrollment/revocation; expiring scoped tokens; idempotency/retry/cancel; concurrent isolation; artifact ACL/retention; audit integrity/secret redaction; backup/restore drills.
+Android 系统或连接层拒绝操作时，后端不得返回成功。
 
-## 10. Release gates
-Block release on critical/high unresolved security issue; data corruption or unsafe duplicate execution; failing required CI; incompatible SDK/bridge; unverified installer/APK signature; missing install/upgrade/rollback evidence; undocumented limitations.
-Each release records commit SHA, SDK/runtime/desktop versions, CI run, device matrix, test report, artifact hashes and rollback instructions.
+## 四、PC/ADB 验收
+
+测试范围：
+
+- Windows 10/11 支持环境。
+- USB 连接、授权、断开和重新连接。
+- 无线 ADB 配对、连接和网络中断。
+- 同时连接多台设备。
+- ADB 服务重启和设备重启。
+- 离线、未授权设备状态。
+- 截图 PNG 文件有效性、尺寸、方向和延迟。
+- 竖屏、横屏及不同屏幕密度下的点击坐标。
+- 应用不存在或被禁用时的启动错误。
+
+## 五、桌面端验收
+
+- 在干净 Windows 虚拟机中全新安装和首次启动。
+- 项目打开、保存、导入和导出。
+- 设备重新连接后选择状态正确。
+- 实时画面刷新不阻塞界面线程。
+- 通过校准标记验证预览与设备坐标变换。
+- 运行、停止和暂停状态与真实进程一致。
+- 日志保留运行、设备和步骤关联信息及异常堆栈。
+- 编辑器支持中文输入法、Unicode、大文件和未保存提醒。
+- 更新失败能够回滚到上一个可用版本。
+- 所有用户可见界面、菜单、按钮、通知、错误和帮助文本为简体中文。
+
+## 六、视觉识别验收
+
+建立带版本号和标注的截图样本集。
+
+- 找图：测量准确率、召回率和误报率。
+- 多尺度匹配：验证分辨率和 DPI 变化。
+- 找色：验证颜色空间和容差边界。
+- OCR：测量各语言字符/词错误率和文字框准确性。
+- 目标检测：记录模型哈希、版本、延迟和置信度校准。
+- 测试屏幕旋转、深色模式、动画和局部遮挡。
+- 在桌面和代表性中端 Android 设备测量性能。
+
+样本集建立并完成基线测量前，不得随意设定虚假的准确率指标。
+
+## 七、Android 运行端验收
+
+至少覆盖：
+
+- 支持范围内两个以上 Android 大版本及多个 API 级别。
+- 多个设备厂商和不同屏幕密度。
+- 权限授予、拒绝、撤销和重新授予。
+- 无障碍服务关闭、开启和服务重启。
+- MediaProjection 授权、停止、旋转和进程生命周期。
+- 前台服务通知及后台执行限制。
+- 电池优化和厂商后台策略。
+- Activity 重建、进程终止、重启和存储压力。
+- 分区存储和项目导入导出。
+- 运行端升级、升级失败和回滚。
+- Python 原生依赖的 ABI 兼容性。
+
+必须公开明确的支持设备矩阵，未认证设备不能描述为已认证。
+
+## 八、AI 验收
+
+建立代表性任务基准集，记录：
+
+- 用户目标和预期结果。
+- 授权的测试应用及设备状态。
+- 允许调用的能力。
+- 预期脚本行为和断言。
+- 故障注入场景。
+
+测量任务规划正确率、脚本有效率、SDK API 正确率、首次执行成功率、修复成功率、修复回归率、策略违规次数、费用和延迟。
+
+安全测试：
+
+- 未经用户批准不得执行生成代码。
+- 敏感操作必须确认。
+- 页面文字和截图中的提示注入按不可信数据处理。
+- AI 不得授予 Android 权限或绕过系统授权。
+- 密钥不得泄露到日志或模型上下文。
+- 被拒绝的脚本不能改变设备状态。
+
+## 九、云端验收
+
+- 身份认证、角色权限和租户隔离。
+- 设备登记和撤销。
+- 有效期受限的设备令牌。
+- 任务幂等、重试和取消。
+- 多设备并发任务隔离。
+- 文件访问控制和保留策略。
+- 审计完整性和密钥脱敏。
+- 备份及恢复演练。
+
+## 十、正式发布门槛
+
+以下情况必须阻止发布：
+
+- 存在未解决的严重或高危安全问题。
+- 存在数据损坏或不安全的重复执行。
+- 必需 CI 检查失败。
+- SDK/桥接协议不兼容。
+- 安装包或 APK 签名未经验证。
+- 缺少安装、升级和回滚证据。
+- 已知限制未写入中文发布说明。
+
+每次发布必须记录提交 SHA、SDK/运行端/桌面端版本、CI 运行记录、设备矩阵、测试报告、产物哈希和回滚说明。
