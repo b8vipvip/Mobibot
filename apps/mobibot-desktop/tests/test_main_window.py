@@ -44,5 +44,6 @@ def test_scrcpy_embedding_failure_stops_process_and_detaches_window() -> None:
     assert window.start_mirroring_button.isEnabled()
     assert not window.stop_mirroring_button.isEnabled()
 
-    window.close()
+    window.deleteLater()
+    app.processEvents()
     app.quit()
