@@ -47,6 +47,7 @@ def test_resize_uses_native_client_rect_pixels_not_qt_logical_size(
     class FakeUser32:
         def __init__(self):
             self.position = None
+            self.IsWindow = FakeFunction(lambda hwnd: 1)
             self.GetClientRect = FakeFunction(self.get_client_rect)
             self.SetWindowPos = FakeFunction(self.set_window_pos)
 
@@ -126,5 +127,67 @@ def test_resize_reports_set_window_pos_failure(
     assert failures == ["调整 scrcpy 投屏窗口尺寸失败，Win32 错误码：1400"]
     assert host._hwnd == 123
     host._hwnd = None
+    container.close()
+    app.quit()
+
+
+def test_stale_window_handle_does_not_block_a_new_embed_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ctypes
+
+    class FakeFunction:
+        def __init__(self, callback):
+            self.callback = callback
+
+        def __call__(self, *args):
+            return self.callback(*args)
+
+    class FakeUser32:
+        def __init__(self):
+            self.IsWindow = FakeFunction(lambda hwnd: 0)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: FakeUser32(), raising=False)
+    app = QApplication.instance() or QApplication([])
+    container = QWidget()
+    host = Win32WindowHost(container, "Mobibot")
+    host._hwnd = 123
+    assert not host.is_embedded
+    assert host._hwnd is None
+    host.start()
+    assert host._timer.isActive()
+    host._timer.stop()
+    container.close()
+    app.quit()
+
+
+def test_resize_reports_destroyed_scrcpy_window_and_clears_handle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ctypes
+
+    class FakeFunction:
+        def __init__(self, callback):
+            self.callback = callback
+
+        def __call__(self, *args):
+            return self.callback(*args)
+
+    class FakeUser32:
+        def __init__(self):
+            self.IsWindow = FakeFunction(lambda hwnd: 0)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: FakeUser32(), raising=False)
+    app = QApplication.instance() or QApplication([])
+    container = QWidget()
+    host = Win32WindowHost(container, "Mobibot")
+    failures: list[str] = []
+    host.failed.connect(failures.append)
+    host._hwnd = 123
+    host._resize_child()
+    assert host._hwnd is None
+    assert failures == ["scrcpy 投屏窗口已意外关闭，正在清理投屏进程。"]
     container.close()
     app.quit()
