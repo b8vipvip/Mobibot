@@ -34,6 +34,7 @@ class ScreenTouchOverlay(QWidget):
         self._last_viewport_size = parent.size()
         self._press_position: QPoint | None = None
         self._long_press_triggered = False
+        self._gesture_moved = False
         self._long_press_timer = QTimer(self)
         self._long_press_timer.setSingleShot(True)
         self._long_press_timer.setInterval(self.LONG_PRESS_MS)
@@ -78,6 +79,7 @@ class ScreenTouchOverlay(QWidget):
         self._long_press_timer.stop()
         self._press_position = None
         self._long_press_triggered = False
+        self._gesture_moved = False
 
     def _trigger_long_press(self) -> None:
         if self._press_position is None or self._long_press_triggered:
@@ -96,6 +98,7 @@ class ScreenTouchOverlay(QWidget):
             return
         self._press_position = event.position().toPoint()
         self._long_press_triggered = False
+        self._gesture_moved = False
         self._long_press_timer.start()
         event.accept()
 
@@ -105,6 +108,7 @@ class ScreenTouchOverlay(QWidget):
             return
         current = event.position().toPoint()
         if (current - self._press_position).manhattanLength() > self.MOVE_THRESHOLD:
+            self._gesture_moved = True
             self._long_press_timer.stop()
         event.accept()
 
@@ -115,6 +119,7 @@ class ScreenTouchOverlay(QWidget):
         start = self._press_position
         end = event.position().toPoint()
         was_long_press = self._long_press_triggered
+        was_moved = self._gesture_moved
         self._cancel_gesture()
         if was_long_press:
             event.accept()
@@ -127,7 +132,7 @@ class ScreenTouchOverlay(QWidget):
             event.accept()
             return
 
-        if (end - start).manhattanLength() <= self.MOVE_THRESHOLD:
+        if not was_moved and (end - start).manhattanLength() <= self.MOVE_THRESHOLD:
             self._on_tap(x2, y2)
         else:
             self._on_swipe(x1, y1, x2, y2)
