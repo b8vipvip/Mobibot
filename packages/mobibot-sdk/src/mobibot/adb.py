@@ -7,12 +7,7 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 
-from .errors import (
-    AdbCommandError,
-    AdbNotFoundError,
-    DeviceInfoError,
-    DeviceNotFoundError,
-)
+from . import errors
 from .models import DeviceInfo, DeviceState, ScreenSize
 
 
@@ -51,7 +46,7 @@ class AdbClient:
             executable if executable != "adb" else None
         )
         if resolved is None:
-            raise AdbNotFoundError("未找到 adb，请安装 Android Platform Tools 并配置 PATH。")
+            raise errors.AdbNotFoundError("未找到 adb，请安装 Android Platform Tools 并配置 PATH。")
         self.executable: str = resolved
         if timeout <= 0:
             raise ValueError("ADB 命令超时时间必须大于 0 秒")
@@ -77,13 +72,13 @@ class AdbClient:
                 timeout=timeout if timeout is not None else self.timeout,
             )
         except subprocess.TimeoutExpired as exc:
-            raise AdbCommandError(command, -1, "ADB 命令执行超时") from exc
+            raise errors.AdbCommandError(command, -1, "ADB 命令执行超时") from exc
         except OSError as exc:
-            raise AdbNotFoundError(f"无法启动 ADB：{exc}") from exc
+            raise errors.AdbNotFoundError(f"无法启动 ADB：{exc}") from exc
 
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace")
-            raise AdbCommandError(command, result.returncode, stderr)
+            raise errors.AdbCommandError(command, result.returncode, stderr)
         return result.stdout if binary else result.stdout.decode("utf-8", errors="replace")
 
     def list_devices(self) -> list[DeviceInfo]:
@@ -128,7 +123,7 @@ class AdbClient:
             None,
         )
         if device is None:
-            raise DeviceNotFoundError(f"未发现设备：{serial}")
+            raise errors.DeviceNotFoundError(f"未发现设备：{serial}")
         if not device.is_ready:
             return device
 
@@ -140,7 +135,7 @@ class AdbClient:
 
         try:
             screen_size = self.get_screen_size(serial)
-        except DeviceInfoError:
+        except errors.DeviceInfoError:
             # 屏幕尺寸属于可选详情；尺寸解析失败不能丢失其他设备信息。
             screen_size = None
 
@@ -158,7 +153,7 @@ class AdbClient:
     def wait_for_device(self, serial: str, *, timeout: float = 60.0) -> DeviceInfo:
         """等待指定设备恢复为可操作状态，并返回最新设备信息。
 
-        timeout 由 ADB wait-for-device 命令强制执行；超时会抛出 AdbCommandError。
+        timeout 由 ADB wait-for-device 命令强制执行；超时会抛出 errors.AdbCommandError。
         命令返回后再次检查设备授权状态，避免把 unauthorized 当作已连接。
         """
         if not isinstance(serial, str) or not serial.strip():
@@ -173,7 +168,7 @@ class AdbClient:
         )
         if device is None or not device.is_ready:
             state = device.state.value if device else "未发现"
-            raise DeviceNotFoundError(
+            raise errors.DeviceNotFoundError(
                 f"设备 {serial} 等待重连后仍不可操作，状态：{state}"
             )
         return device
@@ -188,7 +183,7 @@ class AdbClient:
         display_output = ""
         try:
             display_output = self.shell(serial, "dumpsys", "display")
-        except AdbCommandError:
+        except errors.AdbCommandError:
             # 部分 OEM/旧系统可能不允许读取 display 服务，保留 wm size 兼容路径。
             pass
         current_size = parse_current_display_size(display_output)
@@ -198,7 +193,7 @@ class AdbClient:
         size_output = self.shell(serial, "wm", "size")
         matches = re.findall(r"(?:Physical|Override) size:\s*(\d+)x(\d+)", size_output)
         if not matches:
-            raise DeviceInfoError(
+            raise errors.DeviceInfoError(
                 "无法解析设备当前屏幕尺寸；dumpsys display 与 wm size 均未提供有效尺寸。"
                 f" wm size 输出：{size_output.strip()}"
             )
@@ -206,7 +201,7 @@ class AdbClient:
         try:
             return ScreenSize(width=width, height=height)
         except ValueError as exc:
-            raise DeviceInfoError(
+            raise errors.DeviceInfoError(
                 f"设备返回了无效屏幕尺寸：{size_output.strip()}"
             ) from exc
 
@@ -221,7 +216,7 @@ class AdbClient:
         output = self._run(["exec-out", "screencap", "-p"], serial=serial, binary=True)
         assert isinstance(output, bytes)
         if not output.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise AdbCommandError(
+            raise errors.AdbCommandError(
                 [self.executable, "-s", serial, "exec-out", "screencap", "-p"],
                 0,
                 "设备返回内容不是有效 PNG 图片",
