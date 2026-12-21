@@ -72,7 +72,7 @@ def test_screenshot_rejects_non_png_output(run):
 def test_wait_for_device_returns_ready_device(run):
     run.side_effect = [
         "",
-        "List of devices attached\\nserial-1 device model:Pixel_8\\n",
+        "List of devices attached\nserial-1 device model:Pixel_8\n",
     ]
 
     device = client().wait_for_device("serial-1", timeout=12)
@@ -90,7 +90,7 @@ def test_wait_for_device_returns_ready_device(run):
 def test_wait_for_device_rejects_unauthorized_device(run):
     run.side_effect = [
         "",
-        "List of devices attached\\nserial-1 unauthorized\\n",
+        "List of devices attached\nserial-1 unauthorized\n",
     ]
 
     with pytest.raises(DeviceNotFoundError, match="unauthorized"):
@@ -101,7 +101,7 @@ def test_wait_for_device_rejects_unauthorized_device(run):
 def test_wait_for_device_rejects_missing_device(run):
     run.side_effect = [
         "",
-        "List of devices attached\\n",
+        "List of devices attached\n",
     ]
 
     with pytest.raises(DeviceNotFoundError, match="未发现"):
