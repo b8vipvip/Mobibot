@@ -7,8 +7,8 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 
-from . import errors
 from .models import DeviceInfo, DeviceState, ScreenSize
+from . import errors
 
 
 _DISPLAY_VIEWPORT_BLOCK = re.compile(r"DisplayViewport\{([^}]*)\}")
