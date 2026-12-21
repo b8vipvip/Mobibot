@@ -192,3 +192,37 @@ def test_refresh_waits_for_previous_scan_finished_callback(monkeypatch) -> None:
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_device_refresh_does_not_publish_intermediate_row_selection(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = DevicePanel()
+    other = DeviceInfo(serial="phone-other", state=DeviceState.DEVICE)
+    removed = DeviceInfo(serial="phone-removed", state=DeviceState.DEVICE)
+    selected = DeviceInfo(serial="phone-selected", state=DeviceState.DEVICE)
+    panel._apply_scan_result([other, removed, selected], "")
+    panel.device_table.selectRow(2)
+    assert panel.selected_device == selected
+
+    emitted = []
+    panel.selected_device_changed.connect(emitted.append)
+    real_set_row_count = panel.device_table.setRowCount
+
+    def change_to_intermediate_row(count):
+        real_set_row_count(count)
+        # 模拟 Qt 更新表格时自动选择了中间行；最终应恢复原序列号。
+        panel.device_table.clearSelection()
+        panel.device_table.selectRow(0)
+
+    monkeypatch.setattr(panel.device_table, "setRowCount", change_to_intermediate_row)
+    try:
+        panel._apply_scan_result([other, selected], "")
+        assert panel.selected_device == selected
+        assert emitted == []
+        assert not panel.device_table.signalsBlocked()
+
+        panel.device_table.selectRow(0)
+        assert emitted == [other]
+    finally:
+        panel.close()
+        app.processEvents()
