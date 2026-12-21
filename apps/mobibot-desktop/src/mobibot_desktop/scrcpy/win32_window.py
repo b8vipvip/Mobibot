@@ -131,6 +131,15 @@ class Win32WindowHost(QObject):
         if self._hwnd is None:
             return
         user32 = ctypes.WinDLL("user32", use_last_error=True)
+        rect = wintypes.RECT()
+        user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetClientRect.restype = wintypes.BOOL
+        if not user32.GetClientRect(wintypes.HWND(int(self.container.winId())), ctypes.byref(rect)):
+            error = ctypes.get_last_error()
+            self.failed.emit(f"读取投屏容器客户区失败，Win32 错误码：{error}")
+            return
+        # QWidget.width()/height() 是 Qt 逻辑像素；Win32 SetWindowPos 需要
+        # 原生客户区物理像素。高 DPI 缩放时必须使用 GetClientRect 的结果。
         user32.SetWindowPos.argtypes = [
             wintypes.HWND,
             wintypes.HWND,
@@ -146,7 +155,7 @@ class Win32WindowHost(QObject):
             None,
             0,
             0,
-            max(1, self.container.width()),
-            max(1, self.container.height()),
+            max(1, rect.right - rect.left),
+            max(1, rect.bottom - rect.top),
             0x0004 | 0x0010,
         )
