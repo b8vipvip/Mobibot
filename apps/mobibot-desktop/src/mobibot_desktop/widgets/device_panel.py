@@ -1,8 +1,8 @@
-"""ADB 设备列表面板。"""
+"""ADB 设备列表面板；设备扫描在工作线程执行，避免阻塞桌面事件循环。"""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mobibot import AdbClient
-from mobibot.errors import AdbNotFoundError, MobibotError
+from mobibot import AdbClient, DeviceInfo
+from mobibot.errors import MobibotError
 
 
 def device_state_label(state: str) -> str:
@@ -29,13 +29,37 @@ def device_state_label(state: str) -> str:
     }.get(state, "状态未知")
 
 
+class DeviceScanThread(QThread):
+    """扫描设备并读取详情，不在 GUI 主线程执行 ADB 阻塞调用。"""
+
+    completed = Signal(object, str)
+
+    def run(self) -> None:
+        try:
+            adb = AdbClient()
+            devices = adb.list_devices()
+            detailed: list[DeviceInfo] = []
+            for device in devices:
+                if device.is_ready:
+                    try:
+                        detailed.append(adb.get_device_info(device.serial))
+                    except MobibotError:
+                        # 保留基础连接状态；详情读取失败不能隐藏设备。
+                        detailed.append(device)
+                else:
+                    detailed.append(device)
+            self.completed.emit(detailed, "")
+        except MobibotError as exc:
+            self.completed.emit([], str(exc))
+
+
 class DevicePanel(QWidget):
     status_changed = Signal(str)
 
     def __init__(self) -> None:
         super().__init__()
-        self.adb: AdbClient | None = None
-        self.devices: list[object] = []
+        self.devices: list[DeviceInfo] = []
+        self._scan_thread: DeviceScanThread | None = None
         self.setMinimumWidth(300)
         layout = QVBoxLayout(self)
 
@@ -78,36 +102,46 @@ class DevicePanel(QWidget):
         layout.addWidget(details)
 
     def refresh_devices(self) -> None:
-        try:
-            if self.adb is None:
-                self.adb = AdbClient()
-            devices = self.adb.list_devices()
-        except AdbNotFoundError:
-            self.adb = None
-            self.device_table.setRowCount(0)
-            self.status_changed.emit("未找到 ADB，请安装 Android Platform Tools 并配置 PATH。")
+        if self._scan_thread is not None and self._scan_thread.isRunning():
             return
-        except MobibotError as exc:
-            self.status_changed.emit(f"读取设备失败：{exc}")
+        self.refresh_button.setEnabled(False)
+        self.status_changed.emit("正在扫描 Android 设备……")
+        thread = DeviceScanThread(self)
+        self._scan_thread = thread
+        thread.completed.connect(self._apply_scan_result)
+        thread.finished.connect(self._scan_finished)
+        thread.start()
+
+    def _scan_finished(self) -> None:
+        self.refresh_button.setEnabled(True)
+        self._scan_thread = None
+
+    def _apply_scan_result(self, payload: object, error: str) -> None:
+        if error:
+            self.device_table.setRowCount(0)
+            self.devices = []
+            self._clear_details()
+            if "adb" in error.lower():
+                self.status_changed.emit(
+                    "无法启动 ADB，请安装 Android Platform Tools 并配置 PATH。"
+                )
+            else:
+                self.status_changed.emit(f"读取设备失败：{error}")
             return
 
-        selected_serial = self.serial_value.text()
+        devices = payload if isinstance(payload, list) else []
         self.devices = devices
         self.device_table.setRowCount(len(devices))
         for row, device in enumerate(devices):
             model = device.model or device.product or "未知型号"
             values = (device.serial, model, device_state_label(device.state.value))
             for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                self.device_table.setItem(row, column, item)
-            self.device_table.item(row, 0).setData(256, device.serial)
+                self.device_table.setItem(row, column, QTableWidgetItem(value))
 
         self.status_changed.emit(f"已发现 {len(devices)} 台设备")
-        for row, device in enumerate(devices):
-            if device.serial == selected_serial:
-                self.device_table.selectRow(row)
-                break
-        if not devices:
+        if devices:
+            self.device_table.selectRow(0)
+        else:
             self._clear_details()
 
     def _show_selected_device(self) -> None:
@@ -117,22 +151,11 @@ class DevicePanel(QWidget):
         device = self.devices[row]
         self.serial_value.setText(device.serial)
         self.state_value.setText(device_state_label(device.state.value))
-        self.android_value.setText(device.android_version or "尚未读取")
+        self.android_value.setText(device.android_version or "未知")
         size = device.screen_size
         self.resolution_value.setText(
-            f"{size.width} × {size.height}" if size else "尚未读取"
+            f"{size.width} × {size.height}" if size else "未知"
         )
-        if device.is_ready and self.adb is not None:
-            try:
-                details = self.adb.get_device_info(device.serial)
-            except MobibotError as exc:
-                self.status_changed.emit(f"读取设备详情失败：{exc}")
-            else:
-                self.android_value.setText(details.android_version or "未知")
-                size = details.screen_size
-                self.resolution_value.setText(
-                    f"{size.width} × {size.height}" if size else "未知"
-                )
 
     def _clear_details(self) -> None:
         self.serial_value.setText("—")
