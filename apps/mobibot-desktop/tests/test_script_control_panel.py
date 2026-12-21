@@ -3,6 +3,7 @@
 from PySide6.QtWidgets import QApplication
 
 from mobibot import DeviceInfo, DeviceState, ScreenSize
+from mobibot.script import ScriptStep
 from mobibot_desktop.widgets.script_control_panel import ScriptControlPanel
 
 
@@ -39,5 +40,39 @@ def test_script_panel_ignores_actions_outside_recording() -> None:
     panel.record_action("tap", {"x": 1, "y": 2})
     assert panel.current_script is None
     assert panel.step_list.count() == 0
+    panel.close()
+    app.quit()
+
+
+def test_script_panel_exposes_step_editing_controls() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    assert panel.add_step_button.text() == "新增步骤"
+    assert panel.add_flow_button.text() == "新增流程块"
+    assert panel.edit_step_button.text() == "编辑步骤"
+    assert panel.delete_step_button.text() == "删除步骤"
+    assert panel.move_step_up_button.text() == "上移"
+    assert panel.move_step_down_button.text() == "下移"
+    assert not panel.edit_step_button.isEnabled()
+    panel.close()
+    app.quit()
+
+
+def test_script_panel_keeps_structured_blocks_valid_when_editing_steps() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = [
+        ScriptStep(
+            "repeat", {"count": 2}
+        ),
+        ScriptStep("press", {"keycode": "KEYCODE_BACK"}),
+        ScriptStep("end_repeat", {}),
+    ]
+    assert panel._commit_step_changes(steps, 1)
+    assert panel.current_script is not None
+    assert [step.action for step in panel.current_script.steps] == [
+        "repeat", "press", "end_repeat"
+    ]
+    assert panel.step_list.currentRow() == 1
     panel.close()
     app.quit()
