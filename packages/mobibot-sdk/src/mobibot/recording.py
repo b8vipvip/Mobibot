@@ -145,7 +145,11 @@ class OperationRecorder:
             RecordedAction.SWIPE: (("x1", "y1"), ("x2", "y2")),
         }.get(kind, ())
         for x_key, y_key in coordinate_pairs:
-            if params[x_key] >= screen_width or params[y_key] >= screen_height:
+            x_value = params[x_key]
+            y_value = params[y_key]
+            if not isinstance(x_value, int) or not isinstance(y_value, int):
+                raise ValueError("操作坐标必须是整数")
+            if x_value >= screen_width or y_value >= screen_height:
                 raise ValueError("操作坐标超出当前手机屏幕范围")
         now = self._clock()
         previous = self._last_timestamp_ns if self._last_timestamp_ns is not None else now
