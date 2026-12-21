@@ -1,10 +1,10 @@
 """设备数据模型。"""
 
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum
 
 
-class DeviceState(StrEnum):
+class DeviceState(str, Enum):
     DEVICE = "device"
     OFFLINE = "offline"
     UNAUTHORIZED = "unauthorized"
