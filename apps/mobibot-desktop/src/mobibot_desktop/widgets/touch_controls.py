@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -41,12 +42,14 @@ class TouchControlPanel(QGroupBox):
     """显式坐标触控与 Android 导航按键；所有 ADB 操作在后台线程执行。"""
 
     status_changed = Signal(str)
+    action_recorded = Signal(str, object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("手机操作")
         self.setParent(parent)
         self._device: DeviceInfo | None = None
         self._thread: _ActionThread | None = None
+        self._pending_record: tuple[str, dict[str, object]] | None = None
 
         layout = QVBoxLayout(self)
         self.device_label = QLabel("尚未选择设备")
@@ -81,6 +84,15 @@ class TouchControlPanel(QGroupBox):
             button.clicked.connect(callback)
             grid.addWidget(button, row, column)
         layout.addLayout(grid)
+
+        text_row = QHBoxLayout()
+        self.text_input = QLineEdit()
+        self.text_input.setPlaceholderText("输入要发送到手机的文本")
+        self.text_button = QPushButton("输入文本")
+        self.text_button.clicked.connect(self.send_text)
+        text_row.addWidget(self.text_input, 1)
+        text_row.addWidget(self.text_button)
+        layout.addLayout(text_row)
         self.setEnabled(False)
 
     @staticmethod
@@ -106,7 +118,12 @@ class TouchControlPanel(QGroupBox):
                     field.setMaximum(size.height - 1)
             self.setEnabled(True)
 
-    def _run_action(self, action: Callable[[Phone], None]) -> None:
+    def _run_action(
+        self,
+        action: Callable[[Phone], None],
+        *,
+        record: tuple[str, dict[str, object]] | None = None,
+    ) -> None:
         if self._device is None:
             self.status_changed.emit("请先选择已连接并授权的手机。")
             return
@@ -119,6 +136,7 @@ class TouchControlPanel(QGroupBox):
             phone = Phone(AdbClient(), serial)
             action(phone)
 
+        self._pending_record = record
         thread = _ActionThread(execute, self)
         self._thread = thread
         thread.completed.connect(self._on_completed)
@@ -135,42 +153,73 @@ class TouchControlPanel(QGroupBox):
             self.drag_button,
             self.home_button,
             self.back_button,
+            self.text_button,
         ):
             button.setEnabled(enabled and self._device is not None)
 
     def _on_completed(self, message: str, success: bool) -> None:
+        if success and self._pending_record is not None:
+            action, params = self._pending_record
+            self.action_recorded.emit(action, params)
+        self._pending_record = None
         self.status_changed.emit(message if success else f"手机操作失败：{message}")
 
     def _on_finished(self) -> None:
         self._set_buttons_enabled(True)
+        self._pending_record = None
         self._thread = None
 
     def tap_at(self, x: int, y: int) -> None:
-        self._run_action(lambda phone: phone.tap(x, y))
+        self._run_action(
+            lambda phone: phone.tap(x, y),
+            record=("tap", {"x": x, "y": y}),
+        )
 
     def long_press_at(self, x: int, y: int) -> None:
-        self._run_action(lambda phone: phone.long_press(x, y, duration=1.0))
+        self._run_action(
+            lambda phone: phone.long_press(x, y, duration=1.0),
+            record=("long_press", {"x": x, "y": y, "duration": 1.0}),
+        )
 
     def swipe_between(self, x1: int, y1: int, x2: int, y2: int) -> None:
-        self._run_action(lambda phone: phone.swipe(x1, y1, x2, y2))
+        self._run_action(
+            lambda phone: phone.swipe(x1, y1, x2, y2),
+            record=("swipe", {"x1": x1, "y1": y1, "x2": x2, "y2": y2, "duration": 0.3}),
+        )
 
     def tap(self) -> None:
         x, y = self.x.value(), self.y.value()
-        self._run_action(lambda phone: phone.tap(x, y))
+        self.tap_at(x, y)
 
     def long_press(self) -> None:
         x, y = self.x.value(), self.y.value()
-        self._run_action(lambda phone: phone.long_press(x, y, duration=1.0))
+        self.long_press_at(x, y)
 
     def swipe(self) -> None:
         x1, y1 = self.x.value(), self.y.value()
         x2, y2 = self.end_x.value(), self.end_y.value()
-        self._run_action(lambda phone: phone.swipe(x1, y1, x2, y2))
+        self.swipe_between(x1, y1, x2, y2)
 
     def drag(self) -> None:
         x1, y1 = self.x.value(), self.y.value()
         x2, y2 = self.end_x.value(), self.end_y.value()
-        self._run_action(lambda phone: phone.drag(x1, y1, x2, y2))
+        self._run_action(
+            lambda phone: phone.drag(x1, y1, x2, y2),
+            record=("swipe", {"x1": x1, "y1": y1, "x2": x2, "y2": y2, "duration": 0.5}),
+        )
 
     def key(self, keycode: str) -> None:
-        self._run_action(lambda phone: phone.press(keycode))
+        self._run_action(
+            lambda phone: phone.press(keycode),
+            record=("press", {"keycode": keycode}),
+        )
+
+    def send_text(self) -> None:
+        value = self.text_input.text()
+        if not value:
+            self.status_changed.emit("请输入要发送的文本。")
+            return
+        self._run_action(
+            lambda phone: phone.text(value),
+            record=("text", {"value": value}),
+        )
