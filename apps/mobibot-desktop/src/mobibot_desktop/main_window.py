@@ -107,6 +107,9 @@ class MainWindow(QMainWindow):
         self.touch_controls.status_changed.connect(self.statusBar().showMessage)
         self.screen_inspector.status_changed.connect(self.statusBar().showMessage)
         self.touch_controls.action_recorded.connect(self.script_panel.record_action)
+        self.touch_controls.action_pending_changed.connect(
+            self.script_panel.set_action_pending
+        )
         self.script_panel.status_changed.connect(self.statusBar().showMessage)
         self.script_panel.generated_code.connect(self._insert_generated_code)
         workspace_layout.addWidget(self.tool_tabs)

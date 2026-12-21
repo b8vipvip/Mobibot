@@ -147,6 +147,7 @@ class ScriptControlPanel(QGroupBox):
         self._recorder: ScriptRecorder | None = None
         self._operation_recorder = OperationRecorder()
         self._recording_paused = False
+        self._action_pending = False
         self._recording_started_ns = 0
         self._script: AutomationScript | None = None
         self._steps: list[ScriptStep] = []
@@ -294,6 +295,10 @@ class ScriptControlPanel(QGroupBox):
     @property
     def has_recording_session(self) -> bool:
         return self._operation_recorder.state in {"recording", "paused"}
+
+    def set_action_pending(self, pending: bool) -> None:
+        self._action_pending = pending
+        self._update_controls()
 
     def set_device(self, device: DeviceInfo | None) -> None:
         if (
@@ -1065,12 +1070,17 @@ class ScriptControlPanel(QGroupBox):
         self.move_step_down_button.setEnabled(
             editable and has_selection and self.step_list.currentRow() < len(self._steps) - 1
         )
-        self.record_button.setEnabled(ready and not running and not session_active)
-        self.pause_record_button.setEnabled(recording)
-        self.resume_record_button.setEnabled(session_active and self._recording_paused)
-        self.stop_record_button.setEnabled(session_active)
+        self.record_button.setEnabled(
+            ready and not running and not session_active and not self._action_pending
+        )
+        self.pause_record_button.setEnabled(recording and not self._action_pending)
+        self.resume_record_button.setEnabled(
+            session_active and self._recording_paused and not self._action_pending
+        )
+        self.stop_record_button.setEnabled(session_active and not self._action_pending)
         self.clear_record_button.setEnabled(
-            not running and (session_active or self._script is not None)
+            not running and not self._action_pending
+            and (session_active or self._script is not None)
         )
         self.preview_code_button.setEnabled(
             not running and not session_active and self._script is not None

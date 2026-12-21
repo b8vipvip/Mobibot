@@ -44,6 +44,7 @@ class TouchControlPanel(QGroupBox):
 
     status_changed = Signal(str)
     action_recorded = Signal(str, object, str, int, int, int)
+    action_pending_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("手机操作")
@@ -147,6 +148,7 @@ class TouchControlPanel(QGroupBox):
         thread.completed.connect(self._on_completed)
         thread.finished.connect(self._on_finished)
         self._set_buttons_enabled(False)
+        self.action_pending_changed.emit(True)
         self.status_changed.emit(f"正在向设备 {serial} 发送操作……")
         thread.start()
 
@@ -172,6 +174,7 @@ class TouchControlPanel(QGroupBox):
         self.status_changed.emit(message if success else f"手机操作失败：{message}")
 
     def _on_finished(self) -> None:
+        self.action_pending_changed.emit(False)
         self._set_buttons_enabled(True)
         self._pending_record = None
         self._thread = None
