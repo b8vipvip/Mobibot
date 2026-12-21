@@ -1,7 +1,6 @@
 """脚本模型、录制器和执行器测试。"""
 
 import pytest
-
 from mobibot.errors import ScriptCancelledError, ScriptExecutionError
 from mobibot.script import AutomationScript, ScriptRecorder, ScriptRunner, ScriptStep
 
