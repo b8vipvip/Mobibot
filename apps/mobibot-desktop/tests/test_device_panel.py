@@ -105,3 +105,39 @@ def test_device_disconnect_emits_none_only_when_selection_changes() -> None:
     assert emitted == [ready, None]
     panel.close()
     app.quit()
+
+
+
+def test_device_refresh_preserves_selected_serial_when_order_changes() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = DevicePanel()
+    emitted: list[DeviceInfo | None] = []
+    panel.selected_device_changed.connect(emitted.append)
+    first = DeviceInfo(
+        serial="phone-a",
+        state=DeviceState.DEVICE,
+        screen_size=ScreenSize(1080, 2400),
+    )
+    second = DeviceInfo(
+        serial="phone-b",
+        state=DeviceState.DEVICE,
+        screen_size=ScreenSize(1440, 3200),
+    )
+
+    panel._apply_scan_result([first, second], "")
+    panel.device_table.selectRow(1)
+    assert panel.selected_device is not None
+    assert panel.selected_device.serial == "phone-b"
+
+    panel._apply_scan_result([second, first], "")
+    assert panel.selected_device is not None
+    assert panel.selected_device.serial == "phone-b"
+
+    panel._apply_scan_result([first, second], "")
+    assert panel.selected_device is not None
+    assert panel.selected_device.serial == "phone-b"
+    assert [device.serial if device else None for device in emitted] == [
+        "phone-a", "phone-b"
+    ]
+    panel.close()
+    app.quit()
