@@ -1,0 +1,164 @@
+"""ADB 设备列表面板；设备扫描在工作线程执行，避免阻塞桌面事件循环。"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QThread, Signal
+from PySide6.QtWidgets import (
+    QFormLayout,
+    QGroupBox,
+    QHeaderView,
+    QLabel,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mobibot import AdbClient, DeviceInfo
+from mobibot.errors import MobibotError
+
+
+def device_state_label(state: str) -> str:
+    """将 ADB 状态转换为面向用户的中文文案。"""
+    return {
+        "device": "已连接",
+        "offline": "离线",
+        "unauthorized": "等待手机授权",
+        "unknown": "状态未知",
+    }.get(state, "状态未知")
+
+
+class DeviceScanThread(QThread):
+    """扫描设备并读取详情，不在 GUI 主线程执行 ADB 阻塞调用。"""
+
+    completed = Signal(object, str)
+
+    def run(self) -> None:
+        try:
+            adb = AdbClient()
+            devices = adb.list_devices()
+            detailed: list[DeviceInfo] = []
+            for device in devices:
+                if device.is_ready:
+                    try:
+                        detailed.append(adb.get_device_info(device.serial))
+                    except MobibotError:
+                        # 保留基础连接状态；详情读取失败不能隐藏设备。
+                        detailed.append(device)
+                else:
+                    detailed.append(device)
+            self.completed.emit(detailed, "")
+        except MobibotError as exc:
+            self.completed.emit([], str(exc))
+
+
+class DevicePanel(QWidget):
+    status_changed = Signal(str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.devices: list[DeviceInfo] = []
+        self._scan_thread: DeviceScanThread | None = None
+        self.setMinimumWidth(300)
+        layout = QVBoxLayout(self)
+
+        heading = QLabel("设备管理")
+        heading.setStyleSheet("font-size: 18px; font-weight: 600;")
+        layout.addWidget(heading)
+
+        self.device_table = QTableWidget(0, 3)
+        self.device_table.setHorizontalHeaderLabels(["设备", "型号", "状态"])
+        self.device_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Stretch
+        )
+        self.device_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch
+        )
+        self.device_table.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.device_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.device_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.device_table.itemSelectionChanged.connect(self._show_selected_device)
+        layout.addWidget(self.device_table, 1)
+
+        self.refresh_button = QPushButton("刷新设备")
+        self.refresh_button.clicked.connect(self.refresh_devices)
+        layout.addWidget(self.refresh_button)
+
+        details = QGroupBox("设备详情")
+        self.details_form = QFormLayout(details)
+        self.serial_value = QLabel("—")
+        self.android_value = QLabel("—")
+        self.resolution_value = QLabel("—")
+        self.state_value = QLabel("—")
+        self.details_form.addRow("序列号：", self.serial_value)
+        self.details_form.addRow("Android：", self.android_value)
+        self.details_form.addRow("分辨率：", self.resolution_value)
+        self.details_form.addRow("连接状态：", self.state_value)
+        layout.addWidget(details)
+
+    def refresh_devices(self) -> None:
+        if self._scan_thread is not None and self._scan_thread.isRunning():
+            return
+        self.refresh_button.setEnabled(False)
+        self.status_changed.emit("正在扫描 Android 设备……")
+        thread = DeviceScanThread(self)
+        self._scan_thread = thread
+        thread.completed.connect(self._apply_scan_result)
+        thread.finished.connect(self._scan_finished)
+        thread.start()
+
+    def _scan_finished(self) -> None:
+        self.refresh_button.setEnabled(True)
+        self._scan_thread = None
+
+    def _apply_scan_result(self, payload: object, error: str) -> None:
+        if error:
+            self.device_table.setRowCount(0)
+            self.devices = []
+            self._clear_details()
+            if "adb" in error.lower():
+                self.status_changed.emit(
+                    "无法启动 ADB，请安装 Android Platform Tools 并配置 PATH。"
+                )
+            else:
+                self.status_changed.emit(f"读取设备失败：{error}")
+            return
+
+        devices = payload if isinstance(payload, list) else []
+        self.devices = devices
+        self.device_table.setRowCount(len(devices))
+        for row, device in enumerate(devices):
+            model = device.model or device.product or "未知型号"
+            values = (device.serial, model, device_state_label(device.state.value))
+            for column, value in enumerate(values):
+                self.device_table.setItem(row, column, QTableWidgetItem(value))
+
+        self.status_changed.emit(f"已发现 {len(devices)} 台设备")
+        if devices:
+            self.device_table.selectRow(0)
+        else:
+            self._clear_details()
+
+    def _show_selected_device(self) -> None:
+        row = self.device_table.currentRow()
+        if row < 0 or row >= len(self.devices):
+            return
+        device = self.devices[row]
+        self.serial_value.setText(device.serial)
+        self.state_value.setText(device_state_label(device.state.value))
+        self.android_value.setText(device.android_version or "未知")
+        size = device.screen_size
+        self.resolution_value.setText(
+            f"{size.width} × {size.height}" if size else "未知"
+        )
+
+    def _clear_details(self) -> None:
+        self.serial_value.setText("—")
+        self.android_value.setText("—")
+        self.resolution_value.setText("—")
+        self.state_value.setText("—")

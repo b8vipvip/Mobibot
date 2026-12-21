@@ -1,0 +1,16 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mobibot-desktop"
+version = "0.1.0"
+description = "Mobibot Windows 桌面工作台"
+requires-python = ">=3.10"
+dependencies = ["PySide6>=6.7"]
+
+[project.scripts]
+mobibot-desktop = "mobibot_desktop.app:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mobibot_desktop"]
