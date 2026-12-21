@@ -94,7 +94,9 @@ def test_editor_failed_save_preserves_existing_script(tmp_path: Path, monkeypatc
     target = tmp_path / "existing.py"
     original = "print('原版本')\n"
     draft = "print('新草稿')\n"
-    target.write_text(original, encoding="utf-8")
+    # 显式写入 Windows 换行，断言逐字节保留原文件。
+    original_bytes = original.replace("\n", "\r\n").encode("utf-8")
+    target.write_bytes(original_bytes)
     assert panel.load_file(target)
     panel.set_code(draft)
     statuses = []
@@ -123,7 +125,7 @@ def test_editor_failed_save_preserves_existing_script(tmp_path: Path, monkeypatc
     monkeypatch.setattr(Path, "write_text", interrupted_direct_write)
     try:
         assert panel.save_file() is False
-        assert target.read_bytes() == original.encode("utf-8")
+        assert target.read_bytes() == original_bytes
         assert panel.code() == draft
         assert panel.file_path == target
         assert "保存脚本失败" in statuses[-1]
