@@ -139,6 +139,14 @@ class OperationRecorder:
         except ValueError as exc:
             raise ValueError("不支持的录制操作类型") from exc
         self._validate_params(kind, params)
+        coordinate_pairs = {
+            RecordedAction.TAP: (("x", "y"),),
+            RecordedAction.LONG_PRESS: (("x", "y"),),
+            RecordedAction.SWIPE: (("x1", "y1"), ("x2", "y2")),
+        }.get(kind, ())
+        for x_key, y_key in coordinate_pairs:
+            if params[x_key] >= screen_width or params[y_key] >= screen_height:
+                raise ValueError("操作坐标超出当前手机屏幕范围")
         now = self._clock()
         previous = self._last_timestamp_ns if self._last_timestamp_ns is not None else now
         elapsed_ms = max(0, (now - previous - self._paused_total_ns) // 1_000_000)
@@ -172,9 +180,23 @@ class OperationRecorder:
 
     def remove_event(self, index: int) -> RecordingEvent:
         self._require_state("stopped")
-        return self._events.pop(index)
+        removed = self._events.pop(index)
+        if index < len(self._events):
+            following = self._events[index]
+            self._events[index] = RecordingEvent(
+                action=following.action,
+                params=following.params,
+                elapsed_ms=following.elapsed_ms + removed.elapsed_ms,
+                timestamp_ns=following.timestamp_ns,
+                device_serial=following.device_serial,
+                screen_width=following.screen_width,
+                screen_height=following.screen_height,
+                orientation=following.orientation,
+            )
+        return removed
 
     def to_python(self) -> str:
+        self._require_state("stopped")
         snapshot = self.snapshot()
         lines = [
             "# 由 Mobibot 录制器生成；请检查后再运行。",
