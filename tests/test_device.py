@@ -194,3 +194,46 @@ def test_iter_screenshots_rejects_invalid_frame_limit(max_frames):
     phone = Phone(ready_adb(), "phone-1")
     with pytest.raises(ValueError, match="最大帧数"):
         next(phone.iter_screenshots(max_frames=max_frames))
+
+
+def test_phone_long_press_uses_same_point_with_requested_duration():
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
+
+    phone.long_press(120, 340, duration=1.25)
+
+    adb.shell.assert_called_with(
+        "phone-1", "input", "swipe", "120", "340", "120", "340", "1250"
+    )
+
+
+def test_phone_drag_uses_swipe_with_requested_duration():
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
+
+    phone.drag(10, 20, 300, 400, duration=0.75)
+
+    adb.shell.assert_called_with(
+        "phone-1", "input", "swipe", "10", "20", "300", "400", "750"
+    )
+
+
+@pytest.mark.parametrize("point", [(True, 1), (1, False), (1.5, 2), ("1", 2)])
+def test_phone_swipe_rejects_non_integer_coordinates(point):
+    phone = Phone(ready_adb(), "phone-1")
+    with pytest.raises(TypeError, match="整数"):
+        phone.swipe(point[0], point[1], 3, 4)
+
+
+@pytest.mark.parametrize("duration", [0, -1, float("inf"), float("nan"), True])
+def test_phone_swipe_rejects_invalid_duration(duration):
+    phone = Phone(ready_adb(), "phone-1")
+    with pytest.raises((TypeError, ValueError)):
+        phone.swipe(1, 2, 3, 4, duration=duration)
+
+
+@pytest.mark.parametrize("duration", [0, -1, float("inf"), float("nan"), True])
+def test_phone_long_press_rejects_invalid_duration(duration):
+    phone = Phone(ready_adb(), "phone-1")
+    with pytest.raises((TypeError, ValueError)):
+        phone.long_press(1, 2, duration=duration)
