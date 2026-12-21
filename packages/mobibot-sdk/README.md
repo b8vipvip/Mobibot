@@ -3,7 +3,7 @@
 Mobibot Python SDK 是按键精灵手机助手复刻项目的核心自动化接口层。
 
 当前首批能力：
-- ADB 设备发现、连接状态读取及断线重连等待
+- ADB 设备发现、连接状态读取、Android 版本/SDK/屏幕详情及断线重连等待
 - 单设备会话
 - 点击、滑动、按键和文本输入
 - PNG 截图字节流获取
@@ -33,6 +33,8 @@ if not phones:
 
 # USB 线缆重新连接后，等待设备恢复并确认授权状态。
 device = adb.wait_for_device(phones[0].serial, timeout=60)
+details = adb.get_device_info(device.serial)
+print(details.android_version, details.android_api_level, details.screen_size)
 phone = Phone(adb, serial=device.serial)
 size = phone.screen_size()
 print(f"屏幕尺寸：{size.width} × {size.height}")

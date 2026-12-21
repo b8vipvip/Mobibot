@@ -112,3 +112,61 @@ def test_wait_for_device_rejects_missing_device(run):
 def test_wait_for_device_validates_arguments(serial, timeout):
     with pytest.raises(ValueError):
         client().wait_for_device(serial, timeout=timeout)
+
+
+
+@patch.object(AdbClient, "_run")
+def test_get_device_info_reads_android_version_api_and_override_size(run):
+    run.side_effect = [
+        "List of devices attached\nserial-1 device product:demo model:Pixel_8 device:shiba\n",
+        "15\n",
+        "35\n",
+        "Physical size: 1080x2400\nOverride size: 720x1600\n",
+    ]
+
+    info = client().get_device_info("serial-1")
+
+    assert info.model == "Pixel_8"
+    assert info.android_version == "15"
+    assert info.android_api_level == 35
+    assert info.screen_size is not None
+    assert (info.screen_size.width, info.screen_size.height) == (720, 1600)
+    assert info.screen_size.is_portrait
+
+
+@patch.object(AdbClient, "_run")
+def test_get_device_info_does_not_shell_into_unauthorized_device(run):
+    run.return_value = (
+        "List of devices attached\nserial-1 unauthorized usb:1-2\n"
+    )
+
+    info = client().get_device_info("serial-1")
+
+    assert info.state is DeviceState.UNAUTHORIZED
+    assert info.android_version is None
+    assert info.screen_size is None
+    run.assert_called_once_with(["devices", "-l"])
+
+
+@patch.object(AdbClient, "_run")
+def test_get_device_info_returns_none_for_unavailable_optional_properties(run):
+    run.side_effect = [
+        "List of devices attached\nserial-1 device model:Pixel_8\n",
+        "\n",
+        "not-a-number\n",
+        "Physical size: unavailable\n",
+    ]
+
+    info = client().get_device_info("serial-1")
+
+    assert info.android_version is None
+    assert info.android_api_level is None
+    assert info.screen_size is None
+
+
+@patch.object(AdbClient, "_run")
+def test_get_device_info_rejects_unknown_serial(run):
+    run.return_value = "List of devices attached\n"
+
+    with pytest.raises(DeviceNotFoundError, match="未发现设备"):
+        client().get_device_info("missing")
