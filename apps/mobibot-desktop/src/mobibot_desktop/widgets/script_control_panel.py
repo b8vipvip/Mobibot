@@ -447,7 +447,7 @@ class ScriptControlPanel(QGroupBox):
                     raise ValueError(
                         f"步骤动作 {step.action} 暂不支持直接生成 Python API 代码"
                     )
-            source = "\\n".join(lines) + "\\n"
+            source = "\n".join(lines) + "\n"
         except (RuntimeError, ValueError, KeyError, TypeError) as exc:
             self.status_changed.emit(f"生成代码失败：{exc}")
             return
