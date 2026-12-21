@@ -405,3 +405,37 @@ def test_recorded_code_preview_emits_code_for_editor_without_execution(monkeypat
     assert "time.sleep" in emitted[0] or "phone.tap" in emitted[0]
     panel.close()
     app.quit()
+
+
+
+def test_recording_rejects_touch_event_from_another_device() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone("phone-current"))
+    panel.start_recording()
+
+    panel.record_action(
+        "tap", {"x": 10, "y": 20}, "phone-previous", 1080, 2400, 0
+    )
+
+    assert panel.step_list.count() == 0
+    assert len(panel._operation_recorder.snapshot().events) == 0
+    panel.close()
+    app.quit()
+
+
+def test_recording_rejects_touch_event_started_before_session() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone())
+    panel.start_recording()
+
+    panel.record_action(
+        "tap", {"x": 10, "y": 20}, "phone-recorder", 1080, 2400,
+        panel._recording_started_ns - 1,
+    )
+
+    assert panel.step_list.count() == 0
+    assert len(panel._operation_recorder.snapshot().events) == 0
+    panel.close()
+    app.quit()
