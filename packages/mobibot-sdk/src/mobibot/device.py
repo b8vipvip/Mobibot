@@ -97,7 +97,12 @@ class Phone:
 
     @staticmethod
     def _validate_point(x: int, y: int) -> None:
-        if not isinstance(x, int) or isinstance(x, bool) or not isinstance(y, int) or isinstance(y, bool):
+        if (
+            not isinstance(x, int)
+            or isinstance(x, bool)
+            or not isinstance(y, int)
+            or isinstance(y, bool)
+        ):
             raise TypeError("屏幕坐标必须是整数")
         if x < 0 or y < 0:
             raise ValueError("屏幕坐标不能为负数")
