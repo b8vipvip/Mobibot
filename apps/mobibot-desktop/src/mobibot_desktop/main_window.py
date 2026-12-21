@@ -27,6 +27,7 @@ from .widgets.screen_inspector import ScreenInspectorPanel
 from .widgets.script_control_panel import ScriptControlPanel
 from .widgets.screen_touch_overlay import ScreenTouchOverlay
 from .widgets.touch_controls import TouchControlPanel
+from .widgets.python_editor import PythonEditorPanel
 
 
 class MainWindow(QMainWindow):
@@ -77,10 +78,13 @@ class MainWindow(QMainWindow):
         self.touch_controls = TouchControlPanel()
         self.screen_inspector = ScreenInspectorPanel()
         self.script_panel = ScriptControlPanel()
+        self.python_editor = PythonEditorPanel()
         self.tool_tabs = QTabWidget()
         self.tool_tabs.addTab(self.touch_controls, "手机操作")
         self.tool_tabs.addTab(self.screen_inspector, "抓抓工具")
         self.tool_tabs.addTab(self.script_panel, "脚本录制")
+        self.tool_tabs.addTab(self.python_editor, "Python 编辑器")
+        self.python_editor.status_changed.connect(self.statusBar().showMessage)
         self.touch_overlay = ScreenTouchOverlay(
             self.screen_placeholder,
             self.touch_controls.tap_at,
