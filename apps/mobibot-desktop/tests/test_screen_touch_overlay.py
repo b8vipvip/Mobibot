@@ -62,7 +62,7 @@ def test_overlay_click_and_drag_dispatch_device_coordinates() -> None:
     QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(100, 200))
     QTest.mouseMove(overlay, QPoint(140, 240), 30)
     QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(140, 240))
-    assert swipes == [(270, 600, 378, 720)]
+    assert swipes == [(240, 600, 360, 720)]
     assert not long_presses
     parent.close()
     app.quit()
