@@ -1,29 +1,77 @@
 # Mobibot
 
-Python-first Android mobile automation and AI development platform.
+**以 Python 为核心的 Android 手机自动化与 AI 开发平台。**
 
-**Confirmed scope:** Android first; both PC-assisted and on-device execution; full AI capability; full product development scope.
+Mobibot 面向 Android，提供两种同等重要的运行方式：
 
-This repository is the source of truth for product requirements, architecture, roadmap and acceptance evidence. The documents define planned work, not completed functionality.
+1. **PC 辅助模式**：在 Windows 电脑上连接 Android 手机，使用桌面工作台编写、检查、调试和执行 Python 自动化脚本。
+2. **手机独立运行模式**：在 Android 手机上安装 Mobibot 运行端，直接导入并执行 Python 自动化项目。
 
-## Product modes
-- **PC-assisted:** Windows desktop studio connects to authorized Android devices over USB or supported Wi-Fi ADB. Python scripts are authored, inspected, debugged and executed from the PC.
-- **On-device:** signed Android runtime imports and executes Python projects locally using a Kotlin host and permission-aware native bridge.
-- **Shared SDK:** one Python API and capability contract across both modes. Platform-specific limitations are exposed explicitly rather than silently changing behavior.
+两种模式共用一套 Python SDK 和版本化能力协议。平台能力因 Android 版本、设备厂商或权限而受限时，必须明确告知用户，不能静默改变行为。
 
-## Core capabilities
-Python SDK; device manager; screen streaming and inspector; touch/key/app actions; screenshot, template matching and color search; OCR and optional object detection; editor and debugger; Android standalone runtime; AI planning/code generation/review/repair; multi-device and optional cloud control plane.
+> 当前仓库阶段：产品需求、技术架构、开发路线和验收标准已建立。文档中的功能均为规划目标，不代表已经开发完成。
 
-## Documents
-- Product requirements: docs/PRODUCT_REQUIREMENTS.md
-- Technical architecture: docs/TECHNICAL_ARCHITECTURE.md
-- Development roadmap: docs/DEVELOPMENT_ROADMAP.md
-- Testing and acceptance: docs/TESTING_AND_ACCEPTANCE.md
-- Security and permissions: docs/SECURITY_AND_PERMISSIONS.md
-- Engineering workflow: docs/ENGINEERING_WORKFLOW.md
+## 一、产品目标
 
-## Initial technology direction
-Python 3.12+, PySide6 desktop, Kotlin/Android SDK, ADB PC transport, OpenCV vision, OCR engine adapters, provider-neutral AI layer, FastAPI/PostgreSQL/Redis for later cloud services. Embedded Python packaging on Android remains a feasibility decision and must pass ABI, native dependency, app-size and licensing evaluation before commitment.
+- 提供统一、易用、可扩展的 Python 自动化 SDK。
+- 提供 Windows 桌面工作台：设备管理、实时投屏、代码编辑、运行调试和日志查看。
+- 提供 Android 独立运行端：安装、授权、导入项目和本机执行。
+- 提供视觉自动化：截图、找图、找色、OCR，以及可选的目标检测。
+- 提供 AI 辅助：自然语言生成任务流程和 Python 脚本、代码审查、故障分析与修复建议。
+- 提供项目、脚本、资源、日志、设备和运行时版本管理。
+- 通过权限授权、用户确认、审计记录和安全默认值保护用户设备。
 
-## Engineering principles
-Focused branch and PR per independent change; tests and acceptance evidence required; shared SDK contract tests for both execution modes; no false success when Android denies an action; AI-generated code is untrusted until reviewed and approved; security and Android permission boundaries are non-negotiable.
+## 二、界面与文档语言规范
+
+- **所有面向用户的界面默认使用简体中文**，包括桌面端、Android 端、Web 管理端、安装向导、设置项、按钮、菜单、提示、错误说明、权限引导和帮助信息。
+- **所有产品文档、开发文档、用户手册、更新说明和界面文案说明均使用简体中文**。
+- 新增界面不得出现未翻译的英文按钮、菜单或提示。必要的技术名词、协议名、代码标识符和第三方产品名称可以保留英文，但必须在首次出现时提供中文解释。
+- 日志和 API 字段可保留稳定的英文机器标识；展示给用户的日志摘要、错误原因和处理建议必须提供中文。
+- 代码中的类名、函数名、变量名、包名和协议字段遵循编程语言及生态惯例，不强制翻译成中文。
+- 后续如增加其他语言，采用国际化机制扩展；简体中文始终是默认语言和验收基准。
+
+## 三、主要功能
+
+| 模块 | 功能 |
+|---|---|
+| Python SDK | 统一设备接口、自动化动作、视觉能力和运行控制 |
+| 设备管理 | ADB 设备发现、连接、授权状态、多设备管理 |
+| 桌面工作台 | 项目管理、代码编辑、实时投屏、检查器和调试器 |
+| 视觉识别 | 截图、找图、找色、OCR、可选目标检测 |
+| Android 运行端 | 手机本地 Python 项目导入、权限管理和独立执行 |
+| AI 助手 | 任务规划、脚本生成、代码检查、错误分析和修复建议 |
+| 云端管理（后续阶段） | 用户、设备、项目、任务调度、日志和审计 |
+
+## 四、初步技术方向
+
+| 领域 | 初步技术方向 |
+|---|---|
+| 桌面端 | Python 3.12+、PySide6 |
+| SDK 与开发工具 | Python、类型标注、pytest、Ruff、mypy |
+| PC 设备连接 | Android Platform Tools / ADB |
+| Android 宿主 | Kotlin、Android SDK、Gradle |
+| 手机端 Python | 嵌入式 CPython 方案；完成兼容性与许可验证后再定型 |
+| 视觉识别 | OpenCV、OCR 引擎适配层、可选 YOLO |
+| 云端服务 | FastAPI、PostgreSQL、Redis、对象存储（后续阶段） |
+| AI | 与模型供应商解耦的适配层、结构化任务计划和能力权限策略 |
+| CI | GitHub Actions、Python 测试、Android 构建和产物检查 |
+
+Android 端 Python 运行时尚未最终选型，必须先完成 ABI、原生依赖、应用体积、调试能力和许可证验证。
+
+## 五、文档索引
+
+- [产品需求说明](docs/PRODUCT_REQUIREMENTS.md)
+- [技术架构设计](docs/TECHNICAL_ARCHITECTURE.md)
+- [开发路线与里程碑](docs/DEVELOPMENT_ROADMAP.md)
+- [测试与验收标准](docs/TESTING_AND_ACCEPTANCE.md)
+- [安全与权限规范](docs/SECURITY_AND_PERMISSIONS.md)
+- [工程开发规范](docs/ENGINEERING_WORKFLOW.md)
+
+## 六、工程原则
+
+- 每项独立改造从最新 `main` 创建独立分支，并通过独立 PR 合并。
+- PR 必须包含真实代码、测试、验收记录和必要的中文文档。
+- 不能仅凭界面完成或模拟测试认定功能完成。
+- PC 与 Android 端必须执行共享 SDK 契约测试。
+- Android 权限和系统限制必须如实呈现，不得隐藏或绕过系统授权。
+- AI 生成的代码在完成检查并获得用户明确批准前，不得自动执行。
