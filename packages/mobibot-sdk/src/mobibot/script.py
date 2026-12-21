@@ -307,8 +307,8 @@ class ScriptRunner:
                         region=params.get("region"),
                         max_results=1,
                     )
-                    if color_matches:
-                        return color_matches[0]
+                    if matches:
+                        return matches[0]
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise TimeoutError("等待模板图片超时或未找到模板")
@@ -341,8 +341,8 @@ class ScriptRunner:
                         region=params.get("region"),
                         max_results=1,
                     )
-                    if matches:
-                        return matches[0]
+                    if color_matches:
+                        return color_matches[0]
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise TimeoutError("等待目标颜色超时或未找到颜色")
