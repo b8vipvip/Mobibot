@@ -11,7 +11,7 @@ from typing import Protocol
 
 from .models import ScreenSize
 from .ocr import TextMatch
-from .recording import OperationRecorder, RecordingSnapshot, RecordedAction
+from .recording import OperationRecorder, RecordedAction, RecordingSnapshot
 from .vision import ColorMatch, ImageMatch
 
 
