@@ -26,12 +26,14 @@ def test_script_panel_records_successful_manual_actions() -> None:
     script = panel.current_script
     assert script is not None
     assert script.name == "未命名脚本"
-    # 录制器会把真实操作间隔保存为 wait；该间隔取决于运行时调度，
-    # 因此这里只断言动作序列，不假设两次调用之间没有等待步骤。
+    # 调度可能在首个操作之前或两次操作之间插入 wait。
+    # 对实际动作同时检查顺序和完整参数，不按时间步的索引取值。
     assert [
-        step.action for step in script.steps if step.action != "wait"
-    ] == ["tap", "swipe"]
-    assert script.steps[0].params == {"x": 100, "y": 200}
+        (step.action, step.params) for step in script.steps if step.action != "wait"
+    ] == [
+        ("tap", {"x": 100, "y": 200}),
+        ("swipe", {"x1": 1, "y1": 2, "x2": 30, "y2": 40, "duration": 0.3}),
+    ]
     assert panel.step_list.count() == len(script.steps)
     assert panel.run_button.isEnabled()
     panel.close()
