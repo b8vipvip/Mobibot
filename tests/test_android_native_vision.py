@@ -68,3 +68,62 @@ def test_find_screen_color_rejects_malformed_native_response():
     bridge = ColorBridge({"status": "error", "count": 2, "matches": []})
     with pytest.raises(ValueError, match="无效结果"):
         ENTRY["find_screen_color"](bridge, (255, 0, 0))
+
+class ImageBridge:
+    def __init__(self, payload=None):
+        self.calls = []
+        self.payload = payload or {
+            "status": "completed",
+            "width": 1080,
+            "height": 2400,
+            "count": 1,
+            "matches": [{"x": 30, "y": 40, "width": 20, "height": 12, "score": 0.98}],
+        }
+
+    def ensure_ready(self, serial):
+        self.serial = serial
+
+    def find_image(self, serial, template_png, threshold, max_results):
+        self.calls.append((serial, template_png, threshold, max_results))
+        return json.dumps(self.payload)
+
+
+PNG_TEMPLATE = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+
+def test_find_screen_image_returns_native_match_box():
+    bridge = ImageBridge()
+    result = json.loads(ENTRY["find_screen_image"](bridge, PNG_TEMPLATE))
+    assert result["matches"][0]["x"] == 30
+    assert bridge.calls == [("android-local", PNG_TEMPLATE, 0.9, 5)]
+
+
+@pytest.mark.parametrize("template", [b"", b"not png"])
+def test_find_screen_image_rejects_invalid_template(template):
+    with pytest.raises(ValueError, match="PNG"):
+        ENTRY["find_screen_image"](ImageBridge(), template)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"threshold": -0.1},
+    {"threshold": 1.1},
+    {"threshold": True},
+    {"max_results": 0},
+    {"max_results": 11},
+    {"max_results": True},
+])
+def test_find_screen_image_rejects_invalid_options(kwargs):
+    with pytest.raises(ValueError):
+        ENTRY["find_screen_image"](ImageBridge(), PNG_TEMPLATE, **kwargs)
+
+
+def test_find_screen_image_rejects_invalid_native_coordinates():
+    payload = {
+        "status": "completed",
+        "width": 1080,
+        "height": 2400,
+        "count": 1,
+        "matches": [{"x": -1, "y": 0, "width": 10, "height": 10, "score": 0.99}],
+    }
+    with pytest.raises(ValueError, match="坐标或相似度无效"):
+        ENTRY["find_screen_image"](ImageBridge(payload), PNG_TEMPLATE)
