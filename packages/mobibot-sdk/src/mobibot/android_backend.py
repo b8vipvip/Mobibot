@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import math
 import re
+import time
 from collections.abc import Iterable
 from typing import Protocol
 
 from .models import ScreenSize
 from .ocr import TextMatch
+from .recording import OperationRecorder, RecordingSnapshot, RecordedAction
 from .vision import ColorMatch, ImageMatch
 
 
@@ -56,23 +58,91 @@ class AndroidRuntimeBackend:
             raise ValueError("设备标识不能为空")
         self.bridge = bridge
         self.serial = serial
+        self.recorder = OperationRecorder()
+        self.recording_error: str | None = None
 
     def ensure_ready(self) -> None:
         self.bridge.ensure_ready(self.serial)
 
     def tap(self, x: int, y: int) -> None:
+        timestamp_ns = time.monotonic_ns()
         self.bridge.tap(self.serial, x, y)
+        self._record_operation(RecordedAction.TAP, {"x": x, "y": y}, timestamp_ns)
 
     def swipe(
         self, x1: int, y1: int, x2: int, y2: int, duration_ms: int
     ) -> None:
+        timestamp_ns = time.monotonic_ns()
         self.bridge.swipe(self.serial, x1, y1, x2, y2, duration_ms)
+        if (x1, y1) == (x2, y2):
+            self._record_operation(RecordedAction.LONG_PRESS, {
+                "x": x1, "y": y1, "duration": duration_ms / 1000,
+            }, timestamp_ns)
+        else:
+            self._record_operation(RecordedAction.SWIPE, {
+                "x1": x1, "y1": y1, "x2": x2, "y2": y2,
+                "duration": duration_ms / 1000,
+            }, timestamp_ns)
 
     def press(self, keycode: str) -> None:
+        timestamp_ns = time.monotonic_ns()
         self.bridge.press(self.serial, keycode)
+        self._record_operation(RecordedAction.PRESS, {"keycode": keycode}, timestamp_ns)
 
     def text(self, value: str) -> None:
+        timestamp_ns = time.monotonic_ns()
         self.bridge.text(self.serial, value)
+        self._record_operation(RecordedAction.TEXT, {"value": value}, timestamp_ns)
+
+    def start_recording(self) -> str:
+        """Start recording successful operations issued through this backend."""
+        size = self.screen_size()
+        orientation = "portrait" if size.is_portrait else "landscape"
+        self.recording_error = None
+        return self.recorder.start(self.serial, size.width, size.height, orientation)
+
+    def pause_recording(self) -> None:
+        self.recorder.pause()
+
+    def resume_recording(self) -> None:
+        size = self.screen_size()
+        orientation = "portrait" if size.is_portrait else "landscape"
+        snapshot = self.recorder.snapshot()
+        if (
+            snapshot.device_serial != self.serial
+            or snapshot.screen_width != size.width
+            or snapshot.screen_height != size.height
+            or snapshot.orientation != orientation
+        ):
+            self.recorder.stop()
+            self.recording_error = "设备屏幕尺寸或方向已变化，录制已自动停止"
+            raise RuntimeError(self.recording_error)
+        self.recorder.resume()
+
+    def stop_recording(self) -> RecordingSnapshot:
+        return self.recorder.stop()
+
+    def stop_recording_json(self, name: str = "录制脚本") -> str:
+        self.recorder.stop()
+        return self.recorder.to_script_json(name)
+
+    def _record_operation(
+        self, action: RecordedAction, params: dict[str, object], timestamp_ns: int
+    ) -> None:
+        if self.recorder.state != "recording":
+            return
+        try:
+            size = self.screen_size()
+            orientation = "portrait" if size.is_portrait else "landscape"
+            self.recorder.record(
+                action, params, device_serial=self.serial,
+                screen_width=size.width, screen_height=size.height,
+                orientation=orientation, timestamp_ns=timestamp_ns,
+            )
+        except (TypeError, ValueError, RuntimeError) as error:
+            if self.recorder.state in {"recording", "paused"}:
+                self.recorder.stop()
+            self.recording_error = f"录制已自动停止：{error}"
 
     def screenshot(self) -> bytes:
         image = self.bridge.screenshot(self.serial)
