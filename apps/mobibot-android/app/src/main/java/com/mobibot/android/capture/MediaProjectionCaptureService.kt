@@ -21,6 +21,7 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import android.view.Display
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -32,6 +33,9 @@ class MediaProjectionCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private var captureWidth = 0
+    private var captureHeight = 0
+    private var captureDensityDpi = 0
     private var worker: HandlerThread? = null
     private var workerHandler: Handler? = null
     private val stopped = AtomicBoolean(false)
@@ -39,6 +43,17 @@ class MediaProjectionCaptureService : Service() {
 
     @Volatile
     private var latestPng: ByteArray? = null
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) {
+                workerHandler?.post { refreshDisplayMetrics() }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -138,23 +153,11 @@ class MediaProjectionCaptureService : Service() {
         val height = metrics.heightPixels
         require(width > 0 && height > 0) { "无法读取有效屏幕尺寸" }
 
-        val reader = ImageReader.newInstance(
-            width,
-            height,
-            android.graphics.PixelFormat.RGBA_8888,
-            2,
-        )
+        captureWidth = width
+        captureHeight = height
+        captureDensityDpi = metrics.densityDpi
+        val reader = createImageReader(width, height)
         imageReader = reader
-        reader.setOnImageAvailableListener({ source ->
-            val frame = source.acquireLatestImage() ?: return@setOnImageAvailableListener
-            frame.use { image ->
-                val png = imageToPng(image) ?: return@use
-                synchronized(frameLock) {
-                    latestPng = png
-                    frameLock.notifyAll()
-                }
-            }
-        }, workerHandler)
 
         virtualDisplay = activeProjection.createVirtualDisplay(
             "MobibotScreenCapture",
@@ -166,6 +169,59 @@ class MediaProjectionCaptureService : Service() {
             null,
             workerHandler,
         ) ?: throw IllegalStateException("无法创建屏幕虚拟显示")
+        (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
+            .registerDisplayListener(displayListener, workerHandler)
+    }
+
+    private fun createImageReader(width: Int, height: Int): ImageReader {
+        val reader = ImageReader.newInstance(
+            width,
+            height,
+            android.graphics.PixelFormat.RGBA_8888,
+            2,
+        )
+        reader.setOnImageAvailableListener({ source ->
+            val frame = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+            frame.use { image ->
+                val png = imageToPng(image) ?: return@use
+                synchronized(frameLock) {
+                    latestPng = png
+                    frameLock.notifyAll()
+                }
+            }
+        }, workerHandler)
+        return reader
+    }
+
+    /**
+     * Recreate the capture surface when Android rotates or changes the default display.
+     * The virtual display is resized before the old ImageReader is released.
+     */
+    private fun refreshDisplayMetrics() {
+        if (stopped.get() || virtualDisplay == null) return
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
+        if (
+            metrics.widthPixels == captureWidth &&
+            metrics.heightPixels == captureHeight &&
+            metrics.densityDpi == captureDensityDpi
+        ) return
+        if (metrics.widthPixels <= 0 || metrics.heightPixels <= 0) return
+
+        val replacement = createImageReader(metrics.widthPixels, metrics.heightPixels)
+        val previous = imageReader
+        virtualDisplay?.resize(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
+        virtualDisplay?.setSurface(replacement.surface)
+        imageReader = replacement
+        captureWidth = metrics.widthPixels
+        captureHeight = metrics.heightPixels
+        captureDensityDpi = metrics.densityDpi
+        synchronized(frameLock) {
+            latestPng = null
+        }
+        previous?.setOnImageAvailableListener(null, null)
+        previous?.close()
     }
 
     private fun imageToPng(image: Image): ByteArray? {
@@ -210,6 +266,8 @@ class MediaProjectionCaptureService : Service() {
 
     private fun stopCapture() {
         if (!stopped.compareAndSet(false, true)) return
+        (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
+            .unregisterDisplayListener(displayListener)
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.setOnImageAvailableListener(null, null)
