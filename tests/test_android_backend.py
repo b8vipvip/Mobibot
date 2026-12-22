@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import Mock
+
 from mobibot.android_backend import AndroidRuntimeBackend
 from mobibot.device import Phone
 from mobibot.models import ScreenSize
