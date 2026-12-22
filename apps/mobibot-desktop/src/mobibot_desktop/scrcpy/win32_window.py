@@ -93,10 +93,16 @@ class Win32WindowHost(QObject):
         self._hwnd = None
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        # Qt 对象销毁/延迟删除时，原生事件队列可能晚于 Python 属性清理；
+        # 防御性读取，避免析构阶段的 resize 事件抛出异常。
+        container = getattr(self, "container", None)
+        top_level = getattr(self, "_top_level", None)
+        if container is None:
+            return super().eventFilter(watched, event)
         event_type = event.type()
-        if watched is self.container and event_type == QEvent.Type.Resize:
+        if watched is container and event_type == QEvent.Type.Resize:
             self._resize_child()
-        elif watched is self._top_level:
+        elif watched is top_level:
             screen_change_types = {QEvent.Type.ScreenChangeInternal}
             dpr_change = getattr(QEvent.Type, "DevicePixelRatioChange", None)
             if dpr_change is not None:
