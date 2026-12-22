@@ -36,14 +36,14 @@ class MobibotAccessibilityService : AccessibilityService() {
     }
 
     fun tap(x: Int, y: Int) {
-        requireNonNegative(x, y)
+        requireWithinScreen(x, y)
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         dispatch(path, 60L)
     }
 
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int) {
-        requireNonNegative(x1, y1)
-        requireNonNegative(x2, y2)
+        requireWithinScreen(x1, y1)
+        requireWithinScreen(x2, y2)
         require(durationMs in 1..10_000) { "手势时长必须在 1～10000 毫秒之间" }
         val path = Path().apply {
             moveTo(x1.toFloat(), y1.toFloat())
@@ -124,8 +124,11 @@ class MobibotAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun requireNonNegative(vararg coordinates: Int) {
-        require(coordinates.all { it >= 0 }) { "屏幕坐标不能为负数" }
+    private fun requireWithinScreen(x: Int, y: Int) {
+        val size = screenSize()
+        require(x in 0 until size[0] && y in 0 until size[1]) {
+            "屏幕坐标超出当前屏幕范围：(${x}, ${y})，屏幕尺寸：${size[0]}x${size[1]}"
+        }
     }
 
     companion object {
