@@ -82,7 +82,15 @@ object RecordingScriptEditor {
         val document = JSONObject(source)
         val steps = document.getJSONArray("steps")
         require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
-        steps.put(index + 1, JSONObject(steps.getJSONObject(index).toString()))
+        val updated = JSONArray()
+        for (stepIndex in 0 until steps.length()) {
+            val step = steps.getJSONObject(stepIndex)
+            updated.put(step)
+            if (stepIndex == index) {
+                updated.put(JSONObject(step.toString()))
+            }
+        }
+        document.put("steps", updated)
         return document.toString(2)
     }
 
@@ -92,9 +100,14 @@ object RecordingScriptEditor {
         require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
         require(targetIndex in 0 until steps.length()) { "目标步骤索引超出范围" }
         if (index == targetIndex) return document.toString(2)
-        val selected = steps.getJSONObject(index)
-        steps.remove(index)
-        steps.put(targetIndex, selected)
+        val reordered = (0 until steps.length())
+            .map { steps.getJSONObject(it) }
+            .toMutableList()
+        val selected = reordered.removeAt(index)
+        reordered.add(targetIndex, selected)
+        val updated = JSONArray()
+        reordered.forEach { updated.put(it) }
+        document.put("steps", updated)
         return document.toString(2)
     }
 
