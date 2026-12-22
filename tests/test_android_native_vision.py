@@ -158,7 +158,7 @@ def test_find_screen_color_passes_region_to_native_bridge():
 
 
 def test_find_screen_image_passes_region_to_native_bridge():
-    bridge = RegionPhoneBridge()
+    bridge = RegionPhoneBridge(payload=ImageBridge().payload)
     ENTRY["find_screen_image"](
         bridge, PNG_TEMPLATE, region=(10, 20, 200, 300)
     )
