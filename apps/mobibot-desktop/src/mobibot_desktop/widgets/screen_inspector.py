@@ -472,6 +472,14 @@ class ScreenInspectorPanel(QGroupBox):
             raise ValueError("RGB 每个通道必须在 0～255 之间")
         return channels
 
+    @property
+    def has_pending_work(self) -> bool:
+        """结果和结束回调处理前，抓抓面板仍持有工作线程。"""
+        return any(
+            thread is not None
+            for thread in (self._thread, self._color_thread, self._image_thread)
+        )
+
     def set_device(self, device: DeviceInfo | None) -> None:
         previous_serial = (
             self._device.serial if self._device is not None and self._device.is_ready else None
