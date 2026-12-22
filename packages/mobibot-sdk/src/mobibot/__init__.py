@@ -2,8 +2,8 @@
 
 from .adb import AdbClient
 from .adb_backend import AdbBackend
-from .backend import DeviceBackend
 from .automation import AutomationSession
+from .backend import DeviceBackend
 from .device import Phone
 from .errors import (
     AdbCommandError,
