@@ -41,4 +41,8 @@ class PythonRuntimeHost(context: Context) {
     fun recognizeScreenText(language: String, maxResults: Int): String =
         module().callAttr("recognize_screen_text", deviceBridge, "android-local", language, maxResults)
             .toString()
+
+    fun tapScreenText(target: String, exact: Boolean = true): String =
+        module().callAttr("tap_screen_text", deviceBridge, target, "android-local", exact)
+            .toString()
 }

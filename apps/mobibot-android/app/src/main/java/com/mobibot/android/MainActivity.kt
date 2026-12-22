@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.util.Base64
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -33,6 +34,8 @@ class MainActivity : Activity() {
     private lateinit var capturePermissionButton: Button
     private lateinit var screenshotTestButton: Button
     private lateinit var ocrButton: Button
+    private lateinit var ocrTapInput: EditText
+    private lateinit var ocrTapButton: Button
     private lateinit var captureStopButton: Button
     private lateinit var streamButton: Button
     private lateinit var previewImage: ImageView
@@ -190,6 +193,47 @@ class MainActivity : Activity() {
                 )
             }
         }
+        ocrTapInput = EditText(this).apply {
+            hint = "输入要点击的屏幕文字（必须唯一）"
+            setSingleLine(true)
+            textSize = 16f
+        }
+        ocrTapButton = Button(this).apply {
+            text = "识别并点击唯一文字"
+            setOnClickListener {
+                val target = ocrTapInput.text.toString().trim()
+                if (target.isEmpty()) {
+                    status.text = "请先输入要点击的屏幕文字"
+                    return@setOnClickListener
+                }
+                if (!MediaProjectionCaptureService.isRunning()) {
+                    status.text = "请先申请并确认 Android 系统屏幕采集授权"
+                    return@setOnClickListener
+                }
+                if (!MobibotAccessibilityService.isConnected()) {
+                    status.text = "请先在系统设置中开启 Mobibot 无障碍服务"
+                    return@setOnClickListener
+                }
+                isEnabled = false
+                status.text = "正在识别“$target”，确认页面未变化后执行点击……"
+                coordinator.tapScreenText(
+                    target = target,
+                    exact = true,
+                    onResult = { result ->
+                        postUi {
+                            status.text = "文字点击执行结果：\n$result"
+                            ocrTapButton.isEnabled = true
+                        }
+                    },
+                    onError = { error ->
+                        postUi {
+                            status.text = "文字点击失败：${error.message}"
+                            ocrTapButton.isEnabled = true
+                        }
+                    },
+                )
+            }
+        }
         captureStopButton = Button(this).apply {
             text = "停止屏幕采集"
             setOnClickListener {
@@ -302,6 +346,8 @@ class MainActivity : Activity() {
         content.addView(capturePermissionButton)
         content.addView(screenshotTestButton)
         content.addView(ocrButton)
+        content.addView(ocrTapInput)
+        content.addView(ocrTapButton)
         content.addView(captureStopButton)
         content.addView(streamButton)
         content.addView(previewImage)
