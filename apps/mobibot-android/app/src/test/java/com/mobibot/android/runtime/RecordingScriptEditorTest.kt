@@ -102,8 +102,13 @@ class RecordingScriptEditorTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun refusesLongPressWithoutRequiredDuration() {
+        val longPressSource = """
+            {"version":1,"name":"长按","steps":[
+              {"action":"long_press","params":{"x":10,"y":20,"duration":1.2}}
+            ]}
+        """.trimIndent()
         RecordingScriptEditor.updateStepParams(
-            source, 1, """{"x":40,"y":50}""",
+            longPressSource, 0, """{"x":40,"y":50}""",
         )
     }
 
