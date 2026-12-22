@@ -73,4 +73,7 @@ class PythonRuntimeHost(context: Context) {
     ): String = module()
         .callAttr("run_script", deviceBridge, scriptJson, cancellation, progress)
         .toString()
+
+    fun controlScript(action: String, stepIndex: Int? = null): String =
+        module().callAttr("control_script", action, stepIndex).toString()
 }
