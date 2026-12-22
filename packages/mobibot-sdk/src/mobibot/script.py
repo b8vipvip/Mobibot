@@ -145,9 +145,12 @@ def _validate_step(action: str, params: Mapping[str, Any]) -> None:
             raise ValueError("target 必须是非空文字")
         if "exact" in params and not isinstance(params["exact"], bool):
             raise ValueError("exact 必须是布尔值")
-        if "language" in params and params["language"] not in {
-            "zh", "zh-CN", "chi_sim", "chi_sim+eng", "eng"
-        }:
+        if "language" in params and (
+            not isinstance(params["language"], str)
+            or params["language"] not in {
+                "zh", "zh-CN", "chi_sim", "chi_sim+eng", "eng"
+            }
+        ):
             raise ValueError("Android OCR language 不受支持")
         if action == "wait_text":
             _positive_number(params.get("timeout", 10), "timeout")
