@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Base64
+import android.net.Uri
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
@@ -22,6 +23,7 @@ import android.widget.TextView
 import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.AndroidScriptStore
+import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
 
 class MainActivity : Activity() {
@@ -48,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var scriptNameInput: EditText
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
+    private var pendingExportContent: String? = null
 
     private fun decodePreviewFrame(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -404,6 +407,37 @@ class MainActivity : Activity() {
             }
         }
 
+        val importScriptButton = Button(this).apply {
+            text = "从文件导入脚本"
+            setOnClickListener {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                }
+                startActivityForResult(intent, REQUEST_IMPORT_SCRIPT)
+            }
+        }
+        val exportScriptButton = Button(this).apply {
+            text = "导出当前脚本到文件"
+            setOnClickListener {
+                val source = scriptInput.text.toString()
+                if (source.isBlank()) {
+                    status.text = "当前脚本内容为空，无法导出"
+                    return@setOnClickListener
+                }
+                pendingExportContent = source
+                val safeName = scriptNameInput.text.toString().trim()
+                    .takeIf { it.matches(Regex("^[\\u4e00-\\u9fffA-Za-z0-9_-]{1,40}$")) }
+                    ?: "mobibot_script"
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_TITLE, "$safeName.json")
+                }
+                startActivityForResult(intent, REQUEST_EXPORT_SCRIPT)
+            }
+        }
+
         runButton = Button(this).apply {
             text = "运行当前 Python 脚本"
             setOnClickListener {
@@ -463,6 +497,8 @@ class MainActivity : Activity() {
         content.addView(saveScriptButton)
         content.addView(openScriptButton)
         content.addView(deleteScriptButton)
+        content.addView(importScriptButton)
+        content.addView(exportScriptButton)
         content.addView(runButton)
         content.addView(cancelButton)
         val scroll = ScrollView(this).apply {
@@ -480,6 +516,47 @@ class MainActivity : Activity() {
     @Deprecated("使用系统 MediaProjection 授权流程")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_IMPORT_SCRIPT) {
+            if (resultCode != RESULT_OK || data?.data == null) {
+                status.text = "已取消脚本导入"
+                return
+            }
+            try {
+                val uri = data.data!!
+                val source = contentResolver.openInputStream(uri)?.use { input ->
+                    AndroidScriptTransfer.readUtf8(input)
+                } ?: throw IllegalStateException("无法读取所选文件")
+                val displayName = queryDisplayName(uri)
+                val proposedName = displayName.substringBeforeLast(".", displayName)
+                    .replace(Regex("[^\\u4e00-\\u9fffA-Za-z0-9_-]"), "_")
+                    .take(40)
+                    .ifBlank { "imported_script" }
+                val saved = scriptStore.save(proposedName, source)
+                scriptNameInput.setText(saved.name)
+                scriptInput.setText(source)
+                status.text = "脚本导入成功并已保存到手机：${saved.name}"
+            } catch (error: Throwable) {
+                status.text = "脚本导入失败：${error.message}"
+            }
+            return
+        }
+        if (requestCode == REQUEST_EXPORT_SCRIPT) {
+            val source = pendingExportContent
+            pendingExportContent = null
+            if (resultCode != RESULT_OK || data?.data == null || source == null) {
+                status.text = "已取消脚本导出"
+                return
+            }
+            try {
+                contentResolver.openOutputStream(data.data!!, "wt")?.use { output ->
+                    AndroidScriptTransfer.writeUtf8(output, source)
+                } ?: throw IllegalStateException("无法写入目标文件")
+                status.text = "脚本导出成功"
+            } catch (error: Throwable) {
+                status.text = "脚本导出失败：${error.message}"
+            }
+            return
+        }
         if (requestCode != REQUEST_SCREEN_CAPTURE) return
         if (resultCode == RESULT_OK && data != null) {
             try {
@@ -491,6 +568,13 @@ class MainActivity : Activity() {
         } else {
             status.text = "用户取消了屏幕采集授权"
         }
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        val cursor = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+        return cursor?.use {
+            if (it.moveToFirst()) it.getString(0) else "imported_script.json"
+        } ?: "imported_script.json"
     }
 
     override fun onResume() {
@@ -518,5 +602,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_SCREEN_CAPTURE = 7402
+        private const val REQUEST_IMPORT_SCRIPT = 7403
+        private const val REQUEST_EXPORT_SCRIPT = 7404
     }
 }
