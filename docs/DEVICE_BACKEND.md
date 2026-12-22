@@ -1,0 +1,33 @@
+# DeviceBackend 跨平台设备后端
+
+## 目的
+
+`Phone` 是 Python 脚本层的统一手机 API，但不能让它永久绑定桌面电脑上的 ADB subprocess。Android APK 内没有可假设存在的 adb 可执行程序或 adb server，因此 Android 原生运行时需要自己的设备控制实现。
+
+## 当前抽象
+
+- `DeviceBackend`：定义 Phone 所需的设备能力协议。
+- `AdbBackend`：把现有 `AdbClient` 包装为 DeviceBackend，保持桌面端现有 ADB 行为。
+- `Phone.from_backend(backend)`：允许 Android Kotlin/Python 桥接后端在不创建 AdbClient 的情况下复用 Phone 高层 API。
+- `Phone(adb, serial)`：原构造方式保持兼容，内部自动创建 AdbBackend。
+
+协议当前覆盖：就绪检查、点击、滑动/长按、按键、文本输入、截图、屏幕尺寸、应用安装检查、启动和停止。
+
+## Android 端下一步
+
+Android 端将新增 `AndroidRuntimeBackend`，由 Kotlin 宿主提供实现。Python SDK 只依赖 DeviceBackend 协议，不直接导入 Android SDK，也不在 Android 端执行 adb subprocess。
+
+Kotlin 服务负责系统权限和原生 API：
+- 用户授权后的无障碍服务/手势执行。
+- MediaProjection 屏幕采集与会话授权。
+- 屏幕尺寸、旋转和设备状态。
+- 应用包安装检查、启动和停止。
+- 通过结构化请求/响应把操作结果传回 Python。
+
+## 兼容性要求
+
+1. 原有 `Phone(AdbClient(), serial)` 用法保持不变。
+2. 现有 Desktop ADB 单元测试必须继续通过。
+3. 新后端不要求持有 AdbClient，`Phone.adb` 为 `None`。
+4. 坐标和时长校验仍由 Phone 统一执行，后端只负责平台操作。
+5. 后续 AndroidRuntimeBackend 不能绕过用户授权或系统隐私控制。
