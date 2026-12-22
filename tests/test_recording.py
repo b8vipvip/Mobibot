@@ -250,8 +250,6 @@ def test_recorded_event_parameters_are_isolated_and_read_only() -> None:
     assert recorder.snapshot().events[0].params["x"] == 120
 
 def test_generates_valid_editable_script_json_with_timing_and_all_actions() -> None:
-    import json
-
     recorder, clock = make_recorder()
     clock.advance(100)
     recorder.record(
