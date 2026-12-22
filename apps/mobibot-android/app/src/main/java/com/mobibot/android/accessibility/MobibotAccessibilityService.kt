@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
+import android.graphics.Rect
+import android.os.SystemClock
 import android.os.Build
 import android.os.Bundle
 import android.view.Display
@@ -11,6 +13,28 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityEvent
 import android.content.pm.PackageManager
 import android.util.DisplayMetrics
+
+data class AccessibilityViewBounds(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+)
+
+data class AccessibilitySemanticEvent(
+    val action: String,
+    val packageName: String?,
+    val viewBounds: AccessibilityViewBounds?,
+    val scrollX: Int?,
+    val scrollY: Int?,
+    val maxScrollX: Int?,
+    val maxScrollY: Int?,
+    val elapsedRealtimeNanos: Long,
+    val deviceSerial: String? = null,
+    val screenWidth: Int? = null,
+    val screenHeight: Int? = null,
+    val orientation: String? = null,
+)
 
 /**
  * 用户主动启用的 Android 无障碍服务。
@@ -24,7 +48,49 @@ class MobibotAccessibilityService : AccessibilityService() {
         instance = this
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null || semanticEventListener == null) return
+        val action = when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> "view_clicked"
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> "view_scrolled"
+            else -> return
+        }
+        val bounds = if (action == "view_clicked" || action == "view_scrolled") {
+            readSourceBounds(event)
+        } else {
+            null
+        }
+        val semanticEvent = AccessibilitySemanticEvent(
+            action = action,
+            packageName = event.packageName?.toString(),
+            viewBounds = bounds,
+            scrollX = if (action == "view_scrolled") event.scrollX else null,
+            scrollY = if (action == "view_scrolled") event.scrollY else null,
+            maxScrollX = if (action == "view_scrolled") event.maxScrollX else null,
+            maxScrollY = if (action == "view_scrolled") event.maxScrollY else null,
+            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos(),
+        )
+        try {
+            semanticEventListener?.invoke(semanticEvent)
+        } catch (_: RuntimeException) {
+            // 录制回调异常不能中断 Android 无障碍事件分发。
+        }
+    }
+
+    private fun readSourceBounds(event: AccessibilityEvent): AccessibilityViewBounds? {
+        val node = try {
+            event.source
+        } catch (_: RuntimeException) {
+            null
+        } ?: return null
+        return try {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            AccessibilityViewBounds(rect.left, rect.top, rect.right, rect.bottom)
+        } finally {
+            node.recycle()
+        }
+    }
 
     override fun onInterrupt() = Unit
 
@@ -32,6 +98,7 @@ class MobibotAccessibilityService : AccessibilityService() {
         if (instance === this) {
             instance = null
         }
+        semanticEventListener = null
         super.onDestroy()
     }
 
@@ -134,6 +201,17 @@ class MobibotAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         private var instance: MobibotAccessibilityService? = null
+
+        @Volatile
+        private var semanticEventListener: ((AccessibilitySemanticEvent) -> Unit)? = null
+
+        /**
+         * 仅在用户明确开始语义事件录制时设置；传 null 立即停止分发。
+         * 事件不包含控件文本、contentDescription 或输入框内容。
+         */
+        fun setSemanticEventListener(listener: ((AccessibilitySemanticEvent) -> Unit)?) {
+            semanticEventListener = listener
+        }
 
         fun current(): MobibotAccessibilityService =
             instance ?: throw IllegalStateException("请先在系统设置中启用 Mobibot 无障碍服务")
