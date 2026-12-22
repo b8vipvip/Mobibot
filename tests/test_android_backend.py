@@ -43,7 +43,7 @@ def test_android_backend_adapts_phone_operations_without_adb():
 
 
 def test_android_backend_rejects_empty_serial():
-    with pytest.raises(ValueError, match="设备标识"):
+    with unittest.TestCase().assertRaisesRegex(ValueError, "设备标识"):
         AndroidRuntimeBackend(ready_bridge(), serial=" ")
 
 
@@ -52,7 +52,7 @@ def test_android_backend_validates_screen_dimensions_shape():
     bridge.screen_size.return_value = [1080, 2400]
     backend = AndroidRuntimeBackend(bridge)
 
-    with pytest.raises(TypeError, match="整数元组"):
+    with unittest.TestCase().assertRaisesRegex(TypeError, "整数元组"):
         backend.screen_size()
 
 
@@ -61,7 +61,7 @@ def test_android_backend_rejects_non_bytes_screenshot():
     bridge.screenshot.return_value = "not bytes"
     backend = AndroidRuntimeBackend(bridge)
 
-    with pytest.raises(TypeError, match="PNG 字节"):
+    with unittest.TestCase().assertRaisesRegex(TypeError, "PNG 字节"):
         backend.screenshot()
 
 
@@ -70,5 +70,5 @@ def test_android_backend_propagates_permission_and_bridge_errors():
     bridge.ensure_ready.side_effect = RuntimeError("无障碍服务尚未授权")
     backend = AndroidRuntimeBackend(bridge)
 
-    with pytest.raises(RuntimeError, match="尚未授权"):
+    with unittest.TestCase().assertRaisesRegex(RuntimeError, "尚未授权"):
         Phone.from_backend(backend)
