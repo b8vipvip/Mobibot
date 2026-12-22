@@ -16,6 +16,10 @@ class AccessibilitySemanticEventBufferTest {
         maxScrollX = null,
         maxScrollY = null,
         elapsedRealtimeNanos = index.toLong() + 100,
+        deviceSerial = "test-device",
+        screenWidth = 1080,
+        screenHeight = 2400,
+        orientation = "portrait",
     )
 
     @Test
@@ -55,6 +59,10 @@ class AccessibilitySemanticEventBufferTest {
         assertEquals("view_bounds", row.getString("coordinate_kind"))
         assertEquals("estimated", row.getString("confidence"))
         assertTrue(row.has("view_bounds"))
+        assertEquals("test-device", row.getString("device_serial"))
+        assertEquals(1080, row.getInt("screen_width"))
+        assertEquals(2400, row.getInt("screen_height"))
+        assertEquals("portrait", row.getString("orientation"))
         assertFalse(row.has("text"))
         assertFalse(row.has("content_description"))
     }
