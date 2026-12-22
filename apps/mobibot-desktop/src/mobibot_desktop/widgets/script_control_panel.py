@@ -966,6 +966,8 @@ class ScriptControlPanel(QGroupBox):
         self._script = script
         self._steps = list(script.steps)
         self._breakpoints.clear()
+        # 断点按步号绑定到旧脚本，载入后不能沿用旧脚本的调试状态。
+        self._conditional_breakpoints.clear()
         self.variable_table.setRowCount(0)
         self._recorder = None
         self._operation_recorder.clear()
