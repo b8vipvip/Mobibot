@@ -61,6 +61,11 @@ class AndroidNativeDeviceBridge {
         return MediaProjectionCaptureService.current().capturePng()
     }
 
+    fun screenshot_jpeg(serial: String, quality: Int): ByteArray {
+        require(serial.isNotBlank()) { "设备标识不能为空" }
+        return MediaProjectionCaptureService.current().captureJpeg(quality = quality)
+    }
+
     fun stop_app(serial: String, package_name: String) {
         ensure_ready(serial)
         throw UnsupportedOperationException("Android 普通应用不能通过无障碍服务强制停止其他应用")

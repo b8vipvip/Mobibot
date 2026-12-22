@@ -9,6 +9,10 @@ interface PythonProgressSink {
     fun onProgress(payload: String)
 }
 
+interface PythonFrameSink {
+    fun onFrame(base64Jpeg: String)
+}
+
 class PythonCancellationToken {
     private val cancelled = AtomicBoolean(false)
 
@@ -89,6 +93,48 @@ class PythonTaskCoordinator(context: Context) {
                 }
             }
         } catch (error: RejectedExecutionException) {
+            onError(error)
+        }
+    }
+
+    @Synchronized
+    fun runScreenStream(
+        fps: Int,
+        onFrame: (String) -> Unit,
+        onCompleted: (String) -> Unit,
+        onError: (Throwable) -> Unit,
+    ) {
+        if (closed.get()) {
+            onError(IllegalStateException("Python 任务协调器已关闭"))
+            return
+        }
+        require(fps in 1..5) { "实时预览帧率必须在 1 到 5 FPS 之间" }
+        if (activeToken != null) {
+            onError(IllegalStateException("已有 Python 任务正在运行，请先停止当前任务"))
+            return
+        }
+        val token = PythonCancellationToken()
+        activeToken = token
+        try {
+            executor.execute {
+                try {
+                    val sink = object : PythonFrameSink {
+                        override fun onFrame(base64Jpeg: String) {
+                            onFrame(base64Jpeg)
+                        }
+                    }
+                    val result = runtime.streamScreen(token, sink, fps)
+                    onCompleted(result)
+                } catch (error: Throwable) {
+                    onError(error)
+                } finally {
+                    synchronized(this) {
+                        if (activeToken === token) activeToken = null
+                    }
+                }
+            }
+        } catch (error: RejectedExecutionException) {
+            if (activeToken === token) activeToken = null
             onError(error)
         }
     }

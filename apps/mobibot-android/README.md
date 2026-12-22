@@ -32,6 +32,7 @@ gradle -p apps/mobibot-android assembleProductionRelease
 4. **屏幕采集**：用户点击“申请屏幕采集授权”，并在 Android 系统投屏确认界面同意后，启动 MediaProjection 前台服务。ImageReader 捕获屏幕帧并转换为 PNG，Python 可通过 `Phone.screenshot()` 读取。
 5. **屏幕方向变化**：显示尺寸变化时重建 ImageReader 和 VirtualDisplay surface。
 6. **停止采集**：可通过应用内“停止屏幕采集”按钮停止服务并释放采集资源，也可通过 Android 系统投屏控件停止。
+7. **实时预览**：应用可通过 JPEG 帧按需采集并在本地 ImageView 预览；Python 任务支持协作式停止，预览帧率限制为 1～5 FPS，默认 3 FPS，JPEG 质量默认 65，并在显示端缩小解码尺寸以降低内存占用。
 
 ## 首次真机验收步骤
 
@@ -41,8 +42,9 @@ gradle -p apps/mobibot-android assembleProductionRelease
 4. 点击“申请屏幕采集授权”，在 Android 系统弹出的投屏授权界面确认。
 5. 点击“测试屏幕截图”，确认返回状态为 captured，且 PNG 字节数、宽度和高度有效。
 6. 旋转设备，再次截图，检查返回图像宽高是否随方向变化。
-7. 点击“停止屏幕采集”，再次测试截图应明确失败；也要验证通过系统投屏控件撤销授权后的失败状态。
-8. 分别验证拒绝投屏授权、锁屏/熄屏、恢复前台和应用重启场景。
+7. 点击“开始实时屏幕预览”，确认画面持续刷新；点击“停止实时屏幕预览”，确认 Python 任务退出且画面不再更新。
+8. 点击“停止屏幕采集”，再次测试截图应明确失败；也要验证通过系统投屏控件撤销授权后的失败状态。
+9. 分别验证拒绝投屏授权、锁屏/熄屏、恢复前台和应用重启场景。
 
 ## 隐私和安全边界
 
@@ -57,7 +59,7 @@ gradle -p apps/mobibot-android assembleProductionRelease
 
 - 真机触控、长按、输入文本、应用启动的完整回归。
 - MediaProjection 不同厂商 ROM、Android 版本、锁屏/熄屏兼容性验收。
-- 连续帧流的性能优化、帧率控制和实时投屏 UI。
+- 连续帧流的长期稳定性、不同设备的性能基准、动态帧率/分辨率自适应和远程投屏传输。
 - OCR、找图找色、操作录制器与回放器的完整 Android 联动。
 - 后台任务持久化、进程重启后的任务恢复和设备断连恢复。
 
