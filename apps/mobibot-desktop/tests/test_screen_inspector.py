@@ -303,3 +303,84 @@ def test_region_change_drops_visual_search_results_and_preserves_region_copy(
     assert bool(statuses) != region_changed
     panel.close()
     app.processEvents()
+
+
+def test_device_switch_clears_old_screenshot_and_visual_results() -> None:
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    from mobibot import DeviceInfo, DeviceState
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    image = QImage(4, 4, QImage.Format.Format_RGB32)
+    image.fill(0xFF112233)
+    buffer = QBuffer()
+    assert buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, "PNG")
+    payload = bytes(buffer.data())
+
+    phone_a = DeviceInfo(serial="phone-A", state=DeviceState.DEVICE)
+    phone_b = DeviceInfo(serial="phone-B", state=DeviceState.DEVICE)
+    panel.set_device(phone_a)
+    panel._apply_capture(payload, "")
+    panel._select_pixel(1, 1, image.pixelColor(1, 1))
+    panel._select_region(0, 0, 2, 2)
+    panel._apply_color_results(
+        [type("Color", (), {"x": 1, "y": 1, "rgb": (17, 34, 51)})()],
+        "",
+    )
+    panel._apply_image_results(
+        [type("Match", (), {"x": 0, "y": 0, "width": 2, "height": 2, "score": 0.99})()],
+        "",
+    )
+    assert panel._png_payload == payload
+    assert panel.color_results.count() == 1
+    assert panel.image_results.count() == 1
+
+    panel.set_device(phone_b)
+
+    assert panel._png_payload is None
+    assert panel.image_view.image.isNull()
+    assert panel.image_size_label.text() == "尚无截图"
+    assert panel.color_results.count() == 0
+    assert panel.image_results.count() == 0
+    assert not panel.copy_button.isEnabled()
+    assert not panel.copy_region_button.isEnabled()
+    assert not panel.copy_image_result_button.isEnabled()
+    assert not panel.find_color_button.isEnabled()
+    assert not panel.find_image_button.isEnabled()
+    assert panel._selected_pixel is None
+    assert panel._region_bounds is None
+    panel.close()
+    app.processEvents()
+
+
+def test_offline_transition_invalidates_pending_visual_search_results() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from mobibot import DeviceInfo, DeviceState
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    phone = DeviceInfo(serial="phone-A", state=DeviceState.DEVICE)
+    panel.set_device(phone)
+    panel._png_payload = b"old screenshot"
+    panel._screenshot_revision = 4
+    panel._color_search_revision = 4
+    panel._image_search_revision = 4
+    statuses: list[str] = []
+    panel.status_changed.connect(statuses.append)
+
+    panel.set_device(DeviceInfo(serial="phone-A", state=DeviceState.OFFLINE))
+    statuses.clear()
+    panel._apply_color_results([], "旧设备找色失败")
+    panel._apply_image_results([], "旧设备找图失败")
+
+    assert not statuses
+    assert panel._png_payload is None
+    assert panel._color_search_revision == -1
+    assert panel._image_search_revision == -1
+    panel.close()
+    app.processEvents()
