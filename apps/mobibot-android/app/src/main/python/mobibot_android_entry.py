@@ -137,6 +137,41 @@ def recognize_screen_text(
     return json.dumps(payload, ensure_ascii=False)
 
 
+def locate_screen_text(
+    bridge: Any,
+    target: str,
+    serial: str = "android-local",
+    exact: bool = True,
+) -> str:
+    """Locate a unique visible text line without injecting input."""
+    if not isinstance(target, str) or not target.strip():
+        raise ValueError("目标文字不能为空")
+    payload = json.loads(recognize_screen_text(bridge, serial=serial))
+    width, height = payload.get("width"), payload.get("height")
+    if any(type(v) is not int or v <= 0 for v in (width, height)):
+        raise ValueError("OCR 图像尺寸无效")
+    matches = []
+    for item in payload["items"]:
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+            raise ValueError("OCR 文字记录无效")
+        label = item["text"].strip()
+        if not (label == target.strip() if exact else target.strip() in label):
+            continue
+        x, y, w, h = (item.get(k) for k in ("x", "y", "width", "height"))
+        if (
+            any(type(v) is not int for v in (x, y, w, h))
+            or x < 0 or y < 0 or w <= 0 or h <= 0
+            or x + w > width or y + h > height
+        ):
+            raise ValueError("OCR 坐标超出屏幕范围")
+        matches.append({"text": label, "x": x + w // 2, "y": y + h // 2})
+    status = "found" if len(matches) == 1 else "ambiguous" if matches else "not_found"
+    return json.dumps(
+        {"status": status, "matches": matches, "width": width, "height": height},
+        ensure_ascii=False,
+    )
+
+
 def run_probe(
     steps: int,
     cancellation: Any,
