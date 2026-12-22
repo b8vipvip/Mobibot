@@ -68,10 +68,21 @@ class AndroidNativeDeviceBridge {
         return MediaProjectionCaptureService.current().captureJpeg(quality = quality)
     }
 
-    fun recognize_text(serial: String, language: String, max_results: Int): String {
+    fun recognize_text(
+        serial: String,
+        language: String,
+        max_results: Int,
+        region_x: Int,
+        region_y: Int,
+        region_width: Int,
+        region_height: Int,
+    ): String {
         require(serial.isNotBlank()) { "设备标识不能为空" }
         val png = MediaProjectionCaptureService.current().capturePng()
-        return AndroidTextRecognition.recognize(png, language, max_results)
+        return AndroidTextRecognition.recognize(
+            png, language, max_results,
+            region_x, region_y, region_width, region_height
+        )
     }
 
     fun find_color(

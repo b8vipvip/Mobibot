@@ -5,6 +5,7 @@ from unittest.mock import Mock
 from mobibot.android_backend import AndroidRuntimeBackend
 from mobibot.device import Phone
 from mobibot.models import ScreenSize
+from mobibot.ocr import TextMatch
 from mobibot.vision import ColorMatch, ImageMatch
 
 
@@ -159,3 +160,115 @@ def test_android_backend_rejects_out_of_bounds_region_before_native_call():
     with unittest.TestCase().assertRaisesRegex(ValueError, "搜索区域"):
         backend.find_color((255, 0, 0), region=(1070, 0, 20, 10))
     bridge.find_color.assert_not_called()
+
+
+def test_android_backend_exposes_native_ocr_with_source_frame_fingerprint():
+    bridge = ready_bridge()
+    fingerprint = "c" * 64
+    bridge.recognize_text.return_value = json.dumps(
+        {
+            "status": "recognized",
+            "language": "zh",
+            "width": 1080,
+            "height": 2400,
+            "count": 1,
+            "image_sha256": fingerprint,
+            "items": [
+                {"text": "登录", "x": 20, "y": 30, "width": 80, "height": 40}
+            ],
+        },
+        ensure_ascii=False,
+    )
+    backend = AndroidRuntimeBackend(bridge)
+
+    matches = backend.recognize_text(language="zh", region=(0, 0, 200, 200))
+
+    assert matches == [TextMatch("登录", 20, 30, 80, 40, None, fingerprint)]
+    bridge.recognize_text.assert_called_once_with(
+        "android-local", "zh", 100, 0, 0, 200, 200
+    )
+
+
+def test_android_backend_filters_native_ocr_by_region_center():
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = json.dumps(
+        {
+            "status": "recognized",
+            "language": "zh",
+            "width": 1080,
+            "height": 2400,
+            "count": 2,
+            "image_sha256": "d" * 64,
+            "items": [
+                {"text": "区域内", "x": 30, "y": 40, "width": 20, "height": 20},
+                {"text": "区域外", "x": 500, "y": 500, "width": 20, "height": 20},
+            ],
+        },
+        ensure_ascii=False,
+    )
+    backend = AndroidRuntimeBackend(bridge)
+
+    matches = backend.recognize_text(region=(0, 0, 100, 100))
+
+    assert [match.text for match in matches] == ["区域内"]
+
+
+def test_android_backend_rejects_ocr_confidence_filter_not_supported_by_mlkit():
+    backend = AndroidRuntimeBackend(ready_bridge())
+    with unittest.TestCase().assertRaisesRegex(ValueError, "不提供置信度"):
+        backend.recognize_text(min_confidence=40)
+
+
+def test_android_backend_rejects_ocr_response_without_valid_fingerprint():
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = json.dumps(
+        {
+            "status": "recognized",
+            "language": "zh",
+            "width": 1080,
+            "height": 2400,
+            "count": 0,
+            "items": [],
+        }
+    )
+    backend = AndroidRuntimeBackend(bridge)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "截图指纹"):
+        backend.recognize_text()
+
+
+def test_android_backend_rejects_ocr_count_mismatch():
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = json.dumps(
+        {
+            "status": "recognized",
+            "language": "zh",
+            "width": 1080,
+            "height": 2400,
+            "count": 2,
+            "image_sha256": "e" * 64,
+            "items": [
+                {"text": "登录", "x": 20, "y": 30, "width": 80, "height": 40}
+            ],
+        }
+    )
+    backend = AndroidRuntimeBackend(bridge)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "无效识别结果"):
+        backend.recognize_text()
+
+
+def test_android_backend_rejects_ocr_dimensions_that_differ_from_device():
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = json.dumps(
+        {
+            "status": "recognized",
+            "language": "zh",
+            "width": 2400,
+            "height": 1080,
+            "count": 0,
+            "image_sha256": "f" * 64,
+            "items": [],
+        }
+    )
+    backend = AndroidRuntimeBackend(bridge)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "尺寸与设备"):
+        backend.recognize_text()

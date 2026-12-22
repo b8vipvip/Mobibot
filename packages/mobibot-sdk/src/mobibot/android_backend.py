@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 from collections.abc import Iterable
 from typing import Protocol
 
 from .models import ScreenSize
+from .ocr import TextMatch
 from .vision import ColorMatch, ImageMatch
 
 
@@ -21,6 +24,10 @@ class AndroidDeviceBridge(Protocol):
     def press(self, serial: str, keycode: str) -> None: ...
     def text(self, serial: str, value: str) -> None: ...
     def screenshot(self, serial: str) -> bytes: ...
+    def recognize_text(
+        self, serial: str, language: str, max_results: int,
+        region_x: int, region_y: int, region_width: int, region_height: int,
+    ) -> str: ...
     def find_color(
         self, serial: str, red: int, green: int, blue: int, tolerance: int,
         max_results: int, region_x: int, region_y: int, region_width: int,
@@ -72,6 +79,103 @@ class AndroidRuntimeBackend:
         if not isinstance(image, bytes):
             raise TypeError("Android 屏幕桥接必须返回 PNG 字节")
         return image
+
+    def recognize_text(
+        self,
+        *,
+        language: str = "zh",
+        region: tuple[int, int, int, int] | None = None,
+        min_confidence: float = 0.0,
+        max_results: int = 100,
+    ) -> list[TextMatch]:
+        if language not in {"zh", "zh-CN", "chi_sim", "chi_sim+eng", "eng"}:
+            raise ValueError("Android 内置 OCR 当前支持中文和拉丁文字")
+        if (
+            isinstance(min_confidence, bool)
+            or not isinstance(min_confidence, (int, float))
+            or not math.isfinite(min_confidence)
+            or not 0 <= min_confidence <= 100
+        ):
+            raise ValueError("OCR 最低置信度必须在 0～100 之间")
+        if (
+            isinstance(max_results, bool)
+            or not isinstance(max_results, int)
+            or not 1 <= max_results <= 500
+        ):
+            raise ValueError("OCR 最大结果数必须在 1 到 500 之间")
+        if min_confidence != 0:
+            raise ValueError("Android ML Kit 当前不提供置信度，min_confidence 必须为 0")
+        bounds = self._region_args(region)
+        result = self.bridge.recognize_text(
+            self.serial, language, max_results, *bounds
+        )
+        try:
+            payload = json.loads(result)
+        except (TypeError, json.JSONDecodeError) as error:
+            raise ValueError("Android OCR 返回了无效 JSON") from error
+        if (
+            not isinstance(payload, dict)
+            or payload.get("status") != "recognized"
+            or not isinstance(payload.get("items"), list)
+            or type(payload.get("width")) is not int
+            or type(payload.get("height")) is not int
+            or payload["width"] <= 0
+            or payload["height"] <= 0
+            or payload.get("language") != language
+            or type(payload.get("count")) is not int
+            or payload["count"] != len(payload["items"])
+            or payload["count"] > max_results
+        ):
+            raise ValueError("Android OCR 返回了无效识别结果")
+        fingerprint = payload.get("image_sha256")
+        if (
+            not isinstance(fingerprint, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", fingerprint)
+        ):
+            raise ValueError("Android OCR 缺少有效截图指纹")
+        width, height = payload["width"], payload["height"]
+        screen = self.screen_size()
+        if (width, height) != (screen.width, screen.height):
+            raise ValueError("Android OCR 截图尺寸与设备逻辑屏幕尺寸不一致")
+        if region is not None:
+            x0, y0, rw, rh = bounds
+        else:
+            x0, y0, rw, rh = 0, 0, width, height
+        output: list[TextMatch] = []
+        for item in payload["items"]:
+            if (
+                not isinstance(item, dict)
+                or not isinstance(item.get("text"), str)
+                or not item["text"].strip()
+                or any(
+                    type(item.get(key)) is not int
+                    for key in ("x", "y", "width", "height")
+                )
+            ):
+                raise ValueError("Android OCR 文字记录无效")
+            x, y, box_width, box_height = (
+                item["x"], item["y"], item["width"], item["height"]
+            )
+            if (
+                x < 0 or y < 0 or box_width <= 0 or box_height <= 0
+                or x > width or y > height
+                or box_width > width - x or box_height > height - y
+            ):
+                raise ValueError("Android OCR 坐标超出截图范围")
+            if not (
+                x0 <= x + box_width // 2 < x0 + rw
+                and y0 <= y + box_height // 2 < y0 + rh
+            ):
+                continue
+            # ML Kit bridge currently provides no per-line confidence.
+            output.append(
+                TextMatch(
+                    item["text"], x, y, box_width, box_height, None, fingerprint
+                )
+            )
+            if len(output) >= max_results:
+                break
+        return output
 
     def _region_args(
         self, region: tuple[int, int, int, int] | None

@@ -22,7 +22,8 @@ class TextMatch:
     y: int
     width: int
     height: int
-    confidence: float
+    confidence: float | None
+    frame_sha256: str | None = None
 
 
 def find_text(

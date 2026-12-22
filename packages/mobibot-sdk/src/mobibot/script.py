@@ -29,6 +29,8 @@ _ACTION_FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "wait_image": ({"template"}, {"threshold", "timeout", "interval", "region"}),
     "tap_color": ({"rgb"}, {"tolerance", "region"}),
     "wait_color": ({"rgb"}, {"tolerance", "timeout", "interval", "region"}),
+    "tap_text": ({"target"}, {"exact", "language", "region"}),
+    "wait_text": ({"target"}, {"exact", "language", "timeout", "interval", "region"}),
     "set_variable": ({"name", "value"}, set()),
     "repeat": ({"count"}, set()),
     "end_repeat": (set(), set()),
@@ -135,6 +137,22 @@ def _validate_step(action: str, params: Mapping[str, Any]) -> None:
         ):
             raise ValueError("tolerance 必须是 0～255 的整数")
         if action == "wait_color":
+            _positive_number(params.get("timeout", 10), "timeout")
+            _positive_number(params.get("interval", 0.5), "interval")
+
+    if action in {"tap_text", "wait_text"}:
+        if not isinstance(params["target"], str) or not params["target"].strip():
+            raise ValueError("target 必须是非空文字")
+        if "exact" in params and not isinstance(params["exact"], bool):
+            raise ValueError("exact 必须是布尔值")
+        if "language" in params and (
+            not isinstance(params["language"], str)
+            or params["language"] not in {
+                "zh", "zh-CN", "chi_sim", "chi_sim+eng", "eng"
+            }
+        ):
+            raise ValueError("Android OCR language 不受支持")
+        if action == "wait_text":
             _positive_number(params.get("timeout", 10), "timeout")
             _positive_number(params.get("interval", 0.5), "interval")
 
@@ -661,6 +679,45 @@ class ScriptRunner:
             if match is None:
                 raise TimeoutError("未找到模板图片")
             return match
+
+        if action == "tap_text":
+            text_match = self.automation.tap_text(
+                params["target"],
+                exact=params.get("exact", True),
+                language=params.get("language", "zh"),
+                region=params.get("region"),
+            )
+            if text_match is None:
+                raise TimeoutError(f"未找到文字：{params['target']}")
+            return text_match
+
+        if action == "wait_text":
+            deadline = time.monotonic() + params.get("timeout", 10)
+            while True:
+                if should_cancel is not None and should_cancel():
+                    raise ScriptCancelledError("等待屏幕文字期间被取消")
+                text_matches = self.automation.find_text(
+                    language=params.get("language", "zh"),
+                    region=params.get("region"),
+                    min_confidence=0,
+                )
+                target = params["target"].strip()
+                text_found = [
+                    item for item in text_matches
+                    if (
+                        item.text.strip() == target
+                        if params.get("exact", True)
+                        else target in item.text
+                    )
+                ]
+                if len(text_found) == 1:
+                    return text_found[0]
+                if len(text_found) > 1:
+                    raise RuntimeError(f"OCR 目标文字存在多个匹配项：{target}")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"等待屏幕文字超时：{target}")
+                self._wait(min(params.get("interval", 0.5), remaining), should_cancel)
 
         if action in {"tap_color", "wait_color"}:
             rgb = tuple(params["rgb"])

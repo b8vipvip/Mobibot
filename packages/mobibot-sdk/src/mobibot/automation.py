@@ -11,6 +11,7 @@ from typing import cast
 
 from .device import Phone
 from .models import ScreenSize
+from .ocr import TextMatch, find_text
 from .vision import ColorMatch, ImageMatch, find_color, find_image
 
 
@@ -71,6 +72,111 @@ class AutomationSession:
             region=region,
             max_results=max_results,
         )
+
+    def find_text(
+        self,
+        target: str | None = None,
+        *,
+        language: str = "zh",
+        region: tuple[int, int, int, int] | None = None,
+        min_confidence: float = 0.0,
+        max_results: int = 100,
+    ) -> list[TextMatch]:
+        if not isinstance(target, (str, type(None))):
+            raise TypeError("OCR 目标文字必须是字符串或 None")
+        native_ocr = cast(
+            Callable[..., list[TextMatch]] | None,
+            getattr(getattr(self.phone, "backend", None), "recognize_text", None),
+        )
+        if callable(native_ocr):
+            matches = native_ocr(
+                language=language,
+                region=region,
+                min_confidence=min_confidence,
+                max_results=max_results,
+            )
+        else:
+            matches = find_text(
+                self.phone.screenshot(),
+                language=language,
+                region=region,
+                min_confidence=min_confidence,
+                max_results=max_results,
+            )
+        if target is None:
+            return matches
+        needle = target.strip()
+        if not needle:
+            raise ValueError("目标文字不能为空")
+        return [item for item in matches if needle in item.text]
+
+    def wait_for_text(
+        self,
+        target: str,
+        *,
+        timeout: float = 10.0,
+        interval: float = 0.5,
+        exact: bool = True,
+        language: str = "zh",
+        region: tuple[int, int, int, int] | None = None,
+    ) -> TextMatch | None:
+        if not isinstance(target, str) or not target.strip():
+            raise ValueError("目标文字不能为空")
+        self._validate_polling(timeout, interval)
+        needle = target.strip()
+        deadline = time.monotonic() + timeout
+        while True:
+            matches = self.find_text(
+                language=language, region=region, min_confidence=0
+            )
+            found = [
+                item for item in matches
+                if (item.text.strip() == needle if exact else needle in item.text)
+            ]
+            if len(found) == 1:
+                return found[0]
+            if len(found) > 1:
+                raise RuntimeError(f"OCR 目标文字存在多个匹配项：{needle}")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            time.sleep(min(interval, remaining))
+
+    def tap_text(
+        self,
+        target: str,
+        *,
+        exact: bool = True,
+        language: str = "zh",
+        region: tuple[int, int, int, int] | None = None,
+    ) -> TextMatch | None:
+        if not isinstance(target, str) or not target.strip():
+            raise ValueError("目标文字不能为空")
+        matches = self.find_text(
+            language=language, region=region, min_confidence=0
+        )
+        needle = target.strip()
+        found = [
+            item for item in matches
+            if (item.text.strip() == needle if exact else needle in item.text)
+        ]
+        if not found:
+            return None
+        if len(found) > 1:
+            raise RuntimeError(f"OCR 目标文字存在多个匹配项，拒绝点击：{needle}")
+        match = found[0]
+        payload = self.phone.screenshot()
+        if (
+            not match.frame_sha256
+            or hashlib.sha256(payload).hexdigest() != match.frame_sha256
+        ):
+            raise RuntimeError("OCR 识别后屏幕内容已变化，已阻止使用陈旧坐标点击")
+        self._tap_screenshot_point(
+            match.x + match.width // 2,
+            match.y + match.height // 2,
+            payload,
+        )
+        return match
 
     def wait_for_image(
         self,
