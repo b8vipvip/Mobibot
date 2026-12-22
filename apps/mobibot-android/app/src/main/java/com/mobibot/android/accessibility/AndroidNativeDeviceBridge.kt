@@ -89,6 +89,19 @@ class AndroidNativeDeviceBridge {
         )
     }
 
+    fun find_image(
+        serial: String,
+        template_png: ByteArray,
+        threshold: Double,
+        max_results: Int,
+    ): String {
+        require(serial.isNotBlank()) { "设备标识不能为空" }
+        val screenshot = MediaProjectionCaptureService.current().capturePng()
+        return AndroidScreenVision.findImage(
+            screenshot, template_png, threshold, max_results
+        )
+    }
+
     fun stop_app(serial: String, package_name: String) {
         ensure_ready(serial)
         throw UnsupportedOperationException("Android 普通应用不能通过无障碍服务强制停止其他应用")

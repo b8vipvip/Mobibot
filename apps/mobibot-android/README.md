@@ -35,6 +35,7 @@ gradle -p apps/mobibot-android assembleProductionRelease
 7. **实时预览**：应用可通过 JPEG 帧按需采集并在本地 ImageView 预览；Python 任务支持协作式停止，预览帧率限制为 1～5 FPS，默认 3 FPS，JPEG 质量默认 65，并在显示端缩小解码尺寸以降低内存占用。
 8. **设备端 OCR**：集成 ML Kit 中文识别模型（同时识别拉丁文字），直接对 MediaProjection 授权截图执行本地文字识别，返回文字内容和原始屏幕像素坐标框；不依赖 Tesseract 可执行文件，不上传截图。
 9. **原生找色**：通过 Android Bitmap API 在授权截图中逐像素扫描 RGB 颜色，支持逐通道容差与结果数量限制，返回原始屏幕坐标；不依赖 Pillow/OpenCV。
+10. **原生模板找图（实验性）**：在授权截图中使用采样像素模板匹配，支持相似度阈值和多目标结果；不依赖 OpenCV。当前使用固定像素容差和 2 像素扫描步长，不支持缩放/旋转/主题变化，需真机验证准确率和耗时。
 
 ## 首次真机验收步骤
 
