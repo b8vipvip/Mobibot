@@ -455,6 +455,8 @@ def test_ocr_results_are_drawn_and_generate_python_text_locator() -> None:
     panel = ScreenInspectorPanel()
     emitted: list[str] = []
     panel.code_generated.connect(emitted.append)
+    panel.ocr_confidence_input.setValue(55)
+    panel._region_bounds = (1, 2, 30, 40)
     panel._apply_text_results(
         [TextMatch("登录", 12, 34, 40, 18, 96.5)], ""
     )
@@ -471,6 +473,8 @@ def test_ocr_results_are_drawn_and_generate_python_text_locator() -> None:
     assert len(emitted) == 1
     assert "find_text(phone.screenshot()" in emitted[0]
     assert "item.text == '登录'" in emitted[0]
+    assert "min_confidence=55" in emitted[0]
+    assert "region=(1, 2, 30, 40)" in emitted[0]
     assert "phone.tap(target.x + target.width // 2" in emitted[0]
     panel.close()
     app.processEvents()
