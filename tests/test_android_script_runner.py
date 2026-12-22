@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import runpy
+import threading
 from pathlib import Path
 
 import pytest
@@ -220,3 +221,51 @@ def test_recording_pause_and_resume_entrypoints_share_phone_instance():
         "press"
     ]
 
+
+
+def test_run_script_supports_live_breakpoints_and_resume():
+    bridge = FakeBridge()
+    cancellation = FakeCancellation()
+
+    class BreakpointProgress(FakeProgress):
+        def onProgress(self, payload: str) -> None:
+            super().onProgress(payload)
+            event = json.loads(payload)
+            if event.get("type") == "step" and event.get("index") == 1:
+                updated = json.loads(ANDROID_ENTRY["control_script"]("toggle_breakpoint", 1))
+                assert updated["enabled"] is True
+                timer = threading.Timer(
+                    0.05,
+                    lambda: ANDROID_ENTRY["control_script"]("resume"),
+                )
+                timer.start()
+
+    progress = BreakpointProgress(cancellation)
+    source = json.dumps(
+        {
+            "version": 1,
+            "name": "断点调试",
+            "steps": [
+                {"action": "tap", "params": {"x": 10, "y": 20}},
+                {"action": "tap", "params": {"x": 30, "y": 40}},
+            ],
+        }
+    )
+
+    result = json.loads(
+        ANDROID_ENTRY["run_script"](bridge, source, cancellation, progress)
+    )
+
+    assert result["status"] == "completed"
+    assert [event["type"] for event in progress.events] == [
+        "step", "breakpoint", "step"
+    ]
+    assert bridge.actions == [
+        ("tap", "android-local", 10, 20),
+        ("tap", "android-local", 30, 40),
+    ]
+
+
+def test_script_control_rejects_when_no_script_is_running():
+    with pytest.raises(RuntimeError, match="没有可控制的脚本"):
+        ANDROID_ENTRY["control_script"]("pause")
