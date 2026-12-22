@@ -40,6 +40,8 @@ class MediaProjectionCaptureService : Service() {
     private var worker: HandlerThread? = null
     private var workerHandler: Handler? = null
     private val stopped = AtomicBoolean(false)
+    private val captureRequested = AtomicBoolean(false)
+    private val captureMutex = Any()
     private val frameLock = java.lang.Object()
 
     @Volatile
@@ -186,10 +188,13 @@ class MediaProjectionCaptureService : Service() {
         reader.setOnImageAvailableListener({ source ->
             val frame = source.acquireLatestImage() ?: return@setOnImageAvailableListener
             frame.use { image ->
+                if (!captureRequested.get()) return@use
                 val png = imageToPng(image) ?: return@use
                 synchronized(frameLock) {
-                    latestPng = png
-                    frameLock.notifyAll()
+                    if (captureRequested.compareAndSet(true, false)) {
+                        latestPng = png
+                        frameLock.notifyAll()
+                    }
                 }
             }
         }, workerHandler)
@@ -252,18 +257,24 @@ class MediaProjectionCaptureService : Service() {
         }
     }
 
-    fun capturePng(timeoutMs: Long = 2_000): ByteArray {
+    fun capturePng(timeoutMs: Long = 2_000): ByteArray = synchronized(captureMutex) {
         check(!stopped.get() && projection != null) { "屏幕采集未启动或授权已撤销" }
         synchronized(frameLock) {
-            val deadline = SystemClock.elapsedRealtime() + timeoutMs
-            while (latestPng == null && !stopped.get()) {
-                val remaining = deadline - SystemClock.elapsedRealtime()
-                if (remaining <= 0) break
-                frameLock.wait(remaining)
+            latestPng = null
+            captureRequested.set(true)
+            try {
+                val deadline = SystemClock.elapsedRealtime() + timeoutMs
+                while (latestPng == null && !stopped.get()) {
+                    val remaining = deadline - SystemClock.elapsedRealtime()
+                    if (remaining <= 0) break
+                    frameLock.wait(remaining)
+                }
+                check(!stopped.get()) { "屏幕采集已停止或授权已撤销" }
+                return@synchronized latestPng?.copyOf()
+                    ?: throw IllegalStateException("等待屏幕帧超时，请确认设备屏幕处于唤醒状态")
+            } finally {
+                captureRequested.set(false)
             }
-            check(!stopped.get()) { "屏幕采集已停止或授权已撤销" }
-            return latestPng?.copyOf()
-                ?: throw IllegalStateException("等待屏幕帧超时，请确认设备屏幕处于唤醒状态")
         }
     }
 
@@ -281,6 +292,7 @@ class MediaProjectionCaptureService : Service() {
         imageReader = null
         projection?.stop()
         projection = null
+        captureRequested.set(false)
         synchronized(frameLock) {
             latestPng = null
             frameLock.notifyAll()
