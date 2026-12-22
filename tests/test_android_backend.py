@@ -112,7 +112,7 @@ def test_android_backend_exposes_native_region_color_search_with_fingerprint():
 def test_android_backend_exposes_native_template_search_with_fingerprint():
     bridge = ready_bridge()
     fingerprint = "b" * 64
-    template = b"\\x89PNG\\r\\n\\x1a\\nfixture"
+    template = b"\x89PNG\r\n\x1a\nfixture"
     bridge.find_image.return_value = json.dumps(
         {
             "status": "completed",
