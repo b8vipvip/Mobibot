@@ -19,7 +19,15 @@ object AndroidTextRecognition {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
 
-    fun recognize(png: ByteArray, language: String, maxResults: Int): String {
+    fun recognize(
+        png: ByteArray,
+        language: String,
+        maxResults: Int,
+        regionX: Int = -1,
+        regionY: Int = -1,
+        regionWidth: Int = -1,
+        regionHeight: Int = -1,
+    ): String {
         require(language in setOf("zh", "zh-CN", "chi_sim", "chi_sim+eng", "eng")) {
             "Android 内置 OCR 当前支持中文和拉丁文字，language 请使用 zh 或 eng"
         }
@@ -32,9 +40,23 @@ object AndroidTextRecognition {
 
         val bitmap = BitmapFactory.decodeByteArray(png, 0, png.size)
             ?: throw IllegalArgumentException("无法解码 OCR 输入图片")
+        var cropped: android.graphics.Bitmap? = null
         try {
+            val (left, top, width, height) = resolveRegion(
+                bitmap.width, bitmap.height, regionX, regionY, regionWidth, regionHeight
+            )
+            val inputBitmap = if (left == 0 && top == 0 &&
+                width == bitmap.width && height == bitmap.height
+            ) {
+                bitmap
+            } else {
+                BitmapFactory.decodeByteArray(png, 0, png.size)?.let {
+                    android.graphics.Bitmap.createBitmap(it, left, top, width, height)
+                        .also { crop -> cropped = crop; it.recycle() }
+                } ?: throw IllegalArgumentException("无法裁剪 OCR 搜索区域")
+            }
             val result = Tasks.await(
-                recognizer.process(InputImage.fromBitmap(bitmap, 0)),
+                recognizer.process(InputImage.fromBitmap(inputBitmap, 0)),
                 15,
                 TimeUnit.SECONDS,
             )
@@ -47,8 +69,8 @@ object AndroidTextRecognition {
                     items.put(
                         JSONObject()
                             .put("text", line.text)
-                            .put("x", bounds.left)
-                            .put("y", bounds.top)
+                            .put("x", bounds.left + left)
+                            .put("y", bounds.top + top)
                             .put("width", bounds.width())
                             .put("height", bounds.height()),
                     )
@@ -71,7 +93,29 @@ object AndroidTextRecognition {
                 .put("items", items)
                 .toString()
         } finally {
+            cropped?.recycle()
             bitmap.recycle()
         }
+    }
+
+    private fun resolveRegion(
+        imageWidth: Int,
+        imageHeight: Int,
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+    ): IntArray {
+        if (x == -1 && y == -1 && width == -1 && height == -1) {
+            return intArrayOf(0, 0, imageWidth, imageHeight)
+        }
+        require(x >= 0 && y >= 0 && width > 0 && height > 0) {
+            "OCR 搜索区域必须是有效的 x、y、width、height"
+        }
+        require(
+            x <= imageWidth && y <= imageHeight &&
+                width <= imageWidth - x && height <= imageHeight - y
+        ) { "OCR 搜索区域超出截图范围" }
+        return intArrayOf(x, y, width, height)
     }
 }
