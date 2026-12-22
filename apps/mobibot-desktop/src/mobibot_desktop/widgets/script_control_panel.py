@@ -586,6 +586,7 @@ class ScriptControlPanel(QGroupBox):
                 screen_height=height,
                 orientation=orientation,
                 timestamp_ns=dispatched_at_ns,
+                source="desktop_injected",
             )
             wait_step = (
                 ScriptStep("wait", {"seconds": event.elapsed_ms / 1000})

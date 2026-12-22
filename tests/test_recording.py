@@ -303,3 +303,42 @@ def test_script_json_export_requires_stopped_recording() -> None:
     with pytest.raises(RuntimeError):
         recorder.to_script_json()
 
+
+
+def test_recorded_event_defaults_to_phone_api_source() -> None:
+    recorder, _ = make_recorder()
+    event = recorder.record(
+        "tap", {"x": 10, "y": 20},
+        device_serial="device-1", screen_width=1080, screen_height=2400,
+        orientation="portrait",
+    )
+    assert event.source == "mobibot_api"
+
+
+def test_desktop_injected_source_is_preserved_when_removing_neighbor() -> None:
+    recorder, clock = make_recorder()
+    clock.advance(100)
+    recorder.record(
+        "tap", {"x": 10, "y": 20},
+        device_serial="device-1", screen_width=1080, screen_height=2400,
+        orientation="portrait", source="desktop_injected",
+    )
+    clock.advance(200)
+    recorder.record(
+        "tap", {"x": 30, "y": 40},
+        device_serial="device-1", screen_width=1080, screen_height=2400,
+        orientation="portrait", source="desktop_injected",
+    )
+    recorder.stop()
+    recorder.remove_event(0)
+    assert recorder.snapshot().events[0].source == "desktop_injected"
+
+
+def test_rejects_unknown_recording_event_source() -> None:
+    recorder, _ = make_recorder()
+    with pytest.raises(ValueError, match="事件来源"):
+        recorder.record(
+            "tap", {"x": 10, "y": 20},
+            device_serial="device-1", screen_width=1080, screen_height=2400,
+            orientation="portrait", source="raw_touch",
+        )
