@@ -2,6 +2,7 @@ package com.mobibot.android.accessibility
 
 import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.vision.AndroidTextRecognition
+import com.mobibot.android.vision.AndroidScreenVision
 
 /**
  * 提供给 Chaquopy/Python 的窄桥接接口。
@@ -71,6 +72,21 @@ class AndroidNativeDeviceBridge {
         require(serial.isNotBlank()) { "设备标识不能为空" }
         val png = MediaProjectionCaptureService.current().capturePng()
         return AndroidTextRecognition.recognize(png, language, max_results)
+    }
+
+    fun find_color(
+        serial: String,
+        red: Int,
+        green: Int,
+        blue: Int,
+        tolerance: Int,
+        max_results: Int,
+    ): String {
+        require(serial.isNotBlank()) { "设备标识不能为空" }
+        val png = MediaProjectionCaptureService.current().capturePng()
+        return AndroidScreenVision.findColor(
+            png, red, green, blue, tolerance, max_results
+        )
     }
 
     fun stop_app(serial: String, package_name: String) {
