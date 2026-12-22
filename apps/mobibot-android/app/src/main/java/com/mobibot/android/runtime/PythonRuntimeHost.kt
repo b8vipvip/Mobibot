@@ -37,4 +37,8 @@ class PythonRuntimeHost(context: Context) {
     ): String = module()
         .callAttr("stream_screen", deviceBridge, cancellation, progress, fps)
         .toString()
+
+    fun recognizeScreenText(language: String, maxResults: Int): String =
+        module().callAttr("recognize_screen_text", deviceBridge, "android-local", language, maxResults)
+            .toString()
 }

@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var deviceButton: Button
     private lateinit var capturePermissionButton: Button
     private lateinit var screenshotTestButton: Button
+    private lateinit var ocrButton: Button
     private lateinit var captureStopButton: Button
     private lateinit var streamButton: Button
     private lateinit var previewImage: ImageView
@@ -162,6 +163,33 @@ class MainActivity : Activity() {
                 )
             }
         }
+        ocrButton = Button(this).apply {
+            text = "识别屏幕文字（中文/英文）"
+            setOnClickListener {
+                if (!MediaProjectionCaptureService.isRunning()) {
+                    status.text = "请先申请并确认 Android 系统屏幕采集授权"
+                    return@setOnClickListener
+                }
+                isEnabled = false
+                status.text = "正在使用设备端 ML Kit 识别屏幕文字……"
+                coordinator.recognizeScreenText(
+                    language = "zh",
+                    maxResults = 100,
+                    onResult = { result ->
+                        postUi {
+                            status.text = "屏幕文字识别完成：\n$result"
+                            ocrButton.isEnabled = true
+                        }
+                    },
+                    onError = { error ->
+                        postUi {
+                            status.text = "屏幕文字识别失败：${error.message}"
+                            ocrButton.isEnabled = true
+                        }
+                    },
+                )
+            }
+        }
         captureStopButton = Button(this).apply {
             text = "停止屏幕采集"
             setOnClickListener {
@@ -273,6 +301,7 @@ class MainActivity : Activity() {
         content.addView(deviceButton)
         content.addView(capturePermissionButton)
         content.addView(screenshotTestButton)
+        content.addView(ocrButton)
         content.addView(captureStopButton)
         content.addView(streamButton)
         content.addView(previewImage)
