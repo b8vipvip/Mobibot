@@ -340,7 +340,7 @@ def test_mirroring_controls_reject_selected_but_not_ready_device() -> None:
     app.quit()
 
 
-def test_selected_device_rotation_updates_overlay_without_restarting_scrcpy() -> None:
+def test_selected_device_rotation_stops_scrcpy_and_disables_touch_until_reembedded() -> None:
     from types import SimpleNamespace
 
     from mobibot import ScreenSize
@@ -350,13 +350,25 @@ def test_selected_device_rotation_updates_overlay_without_restarting_scrcpy() ->
     class OverlayStub:
         def __init__(self) -> None:
             self.device_size = None
+            self.enabled = True
+            self.hidden = False
 
         def set_device_size(self, size) -> None:
             self.device_size = size
+            self.enabled = size is not None
+
+        def setEnabled(self, enabled: bool) -> None:
+            self.enabled = enabled
+
+        def hide(self) -> None:
+            self.hidden = True
 
     class ControlsStub:
+        def __init__(self, device=None) -> None:
+            self._device = device
+
         def set_device(self, device) -> None:
-            self.device = device
+            self._device = device
 
     class ScrcpyStub:
         is_running = True
@@ -368,35 +380,91 @@ def test_selected_device_rotation_updates_overlay_without_restarting_scrcpy() ->
     class DevicePanelStub:
         selected_device = None
 
+    class HostStub:
+        detached = False
+
+        def detach(self) -> None:
+            self.detached = True
+
+    portrait_size = ScreenSize(1080, 2400)
+    landscape_size = ScreenSize(2400, 1080)
+    portrait = SimpleNamespace(
+        serial="phone-rotation", is_ready=True, screen_size=portrait_size
+    )
+    landscape = SimpleNamespace(
+        serial="phone-rotation", is_ready=True, screen_size=landscape_size
+    )
     window = MainWindow.__new__(MainWindow)
     QMainWindow.__init__(window)
     window._mirroring_serial = "phone-rotation"
+    window._pending_mirroring_restart = False
     window.device_panel = DevicePanelStub()
+    window.device_panel.selected_device = landscape
     window.touch_overlay = OverlayStub()
-    window.touch_controls = ControlsStub()
+    window.touch_controls = ControlsStub(portrait)
     window.screen_inspector = ControlsStub()
     window.script_panel = ControlsStub()
     window.scrcpy = ScrcpyStub()
-    window._window_host = None
+    window._window_host = HostStub()
     window.start_mirroring_button = QPushButton()
     window.stop_mirroring_button = QPushButton()
-
-    landscape_size = ScreenSize(2400, 1080)
-    landscape = SimpleNamespace(
-        serial="phone-rotation",
-        is_ready=True,
-        screen_size=landscape_size,
-    )
-    window.device_panel.selected_device = landscape
+    window.start_mirroring_button.setEnabled(False)
+    window.stop_mirroring_button.setEnabled(True)
 
     window._on_device_selected(landscape)
 
-    assert window.touch_overlay.device_size == landscape_size
-    assert not window.scrcpy.stopped
-    assert window._mirroring_serial == "phone-rotation"
-    assert not window.start_mirroring_button.isEnabled()
-    assert window.stop_mirroring_button.isEnabled()
+    assert window.scrcpy.stopped
+    assert window._pending_mirroring_restart
+    assert window._mirroring_serial is None
+    assert window.touch_overlay.hidden
+    assert not window.touch_overlay.enabled
+    assert window._window_host.detached
+    assert window.touch_controls._device is landscape
 
+    window.deleteLater()
+    app.processEvents()
+    app.quit()
+
+
+def test_scrcpy_finished_restarts_pending_rotation_and_waits_for_embed(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QProcess, QTimer
+
+    app = QApplication.instance() or QApplication([])
+    actions: list[str] = []
+
+    class OverlayStub:
+        def hide(self) -> None:
+            actions.append("hide")
+
+    class ScrcpyStub:
+        is_running = False
+
+    class DevicePanelStub:
+        selected_device = SimpleNamespace(is_ready=True)
+
+    class HostStub:
+        def detach(self) -> None:
+            actions.append("detach")
+
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window._mirroring_serial = None
+    window._pending_mirroring_restart = True
+    window.device_panel = DevicePanelStub()
+    window.touch_overlay = OverlayStub()
+    window.scrcpy = ScrcpyStub()
+    window._window_host = HostStub()
+    window.start_mirroring_button = QPushButton()
+    window.stop_mirroring_button = QPushButton()
+    monkeypatch.setattr(QTimer, "singleShot", lambda delay, callback: actions.append("restart"))
+    window.start_mirroring = lambda: actions.append("start-mirroring")
+
+    window._on_scrcpy_finished(0, QProcess.ExitStatus.NormalExit)
+
+    assert actions == ["hide", "detach", "restart"]
+    assert not window._pending_mirroring_restart
     window.deleteLater()
     app.processEvents()
     app.quit()
