@@ -46,6 +46,11 @@ class MobibotAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        try {
+            serviceLifecycleListener?.invoke(true)
+        } catch (_: RuntimeException) {
+            // 生命周期回调异常不能影响无障碍服务连接。
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -90,12 +95,26 @@ class MobibotAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    override fun onUnbind(intent: Intent): Boolean {
+        deactivate()
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        deactivate()
+        super.onDestroy()
+    }
+
+    private fun deactivate() {
         if (instance === this) {
             instance = null
+            semanticEventListener = null
+            try {
+                serviceLifecycleListener?.invoke(false)
+            } catch (_: RuntimeException) {
+                // 生命周期回调异常不能阻止系统撤销服务。
+            }
         }
-        semanticEventListener = null
-        super.onDestroy()
     }
 
     fun tap(x: Int, y: Int) {
@@ -201,12 +220,28 @@ class MobibotAccessibilityService : AccessibilityService() {
         @Volatile
         private var semanticEventListener: ((AccessibilitySemanticEvent) -> Unit)? = null
 
+        @Volatile
+        private var serviceLifecycleListener: ((Boolean) -> Unit)? = null
+
         /**
          * 仅在用户明确开始语义事件录制时设置；传 null 立即停止分发。
          * 事件不包含控件文本、contentDescription 或输入框内容。
          */
         fun setSemanticEventListener(listener: ((AccessibilitySemanticEvent) -> Unit)?) {
             semanticEventListener = listener
+        }
+
+        /**
+         * Registers the active recording source for service disconnect/revocation.
+         * The current state is delivered immediately to close the registration race.
+         */
+        fun setServiceLifecycleListener(listener: ((Boolean) -> Unit)?) {
+            serviceLifecycleListener = listener
+            try {
+                listener?.invoke(instance != null)
+            } catch (_: RuntimeException) {
+                // A client callback must not break service lifecycle handling.
+            }
         }
 
         fun current(): MobibotAccessibilityService =
