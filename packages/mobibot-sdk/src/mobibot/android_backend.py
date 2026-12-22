@@ -24,7 +24,10 @@ class AndroidDeviceBridge(Protocol):
     def press(self, serial: str, keycode: str) -> None: ...
     def text(self, serial: str, value: str) -> None: ...
     def screenshot(self, serial: str) -> bytes: ...
-    def recognize_text(self, serial: str, language: str, max_results: int) -> str: ...
+    def recognize_text(
+        self, serial: str, language: str, max_results: int,
+        region_x: int, region_y: int, region_width: int, region_height: int,
+    ) -> str: ...
     def find_color(
         self, serial: str, red: int, green: int, blue: int, tolerance: int,
         max_results: int, region_x: int, region_y: int, region_width: int,
@@ -103,7 +106,9 @@ class AndroidRuntimeBackend:
         if min_confidence != 0:
             raise ValueError("Android ML Kit 当前不提供置信度，min_confidence 必须为 0")
         bounds = self._region_args(region)
-        result = self.bridge.recognize_text(self.serial, language, max_results)
+        result = self.bridge.recognize_text(
+            self.serial, language, max_results, *bounds
+        )
         try:
             payload = json.loads(result)
         except (TypeError, json.JSONDecodeError) as error:
