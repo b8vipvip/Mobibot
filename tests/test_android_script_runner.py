@@ -269,3 +269,56 @@ def test_run_script_supports_live_breakpoints_and_resume():
 def test_script_control_rejects_when_no_script_is_running():
     with pytest.raises(RuntimeError, match="没有可控制的脚本"):
         ANDROID_ENTRY["control_script"]("pause")
+
+
+def test_run_script_supports_pause_and_single_step_controls():
+    bridge = FakeBridge()
+    cancellation = FakeCancellation()
+
+    class StepProgress(FakeProgress):
+        def onProgress(self, payload: str) -> None:
+            super().onProgress(payload)
+            event = json.loads(payload)
+            if event.get("type") == "step" and event.get("index") == 1:
+                paused = json.loads(ANDROID_ENTRY["control_script"]("pause"))
+                assert paused["status"] == "pause"
+
+                def release_two_steps() -> None:
+                    ANDROID_ENTRY["control_script"]("step")
+                    threading.Timer(
+                        0.05,
+                        lambda: ANDROID_ENTRY["control_script"]("step"),
+                    ).start()
+
+                threading.Timer(0.05, release_two_steps).start()
+
+    progress = StepProgress(cancellation)
+    source = json.dumps(
+        {
+            "version": 1,
+            "name": "单步调试",
+            "steps": [
+                {"action": "tap", "params": {"x": 10, "y": 20}},
+                {"action": "tap", "params": {"x": 30, "y": 40}},
+                {"action": "tap", "params": {"x": 50, "y": 60}},
+            ],
+        }
+    )
+
+    result = json.loads(
+        ANDROID_ENTRY["run_script"](bridge, source, cancellation, progress)
+    )
+
+    assert result["status"] == "completed"
+    assert [event["index"] for event in progress.events] == [1, 2, 3]
+    assert len(bridge.actions) == 3
+
+
+def test_pending_breakpoint_can_be_toggled_before_script_starts():
+    enabled = json.loads(ANDROID_ENTRY["control_script"]("toggle_breakpoint", 0))
+    assert enabled["enabled"] is True
+    assert enabled["pending"] is True
+
+    disabled = json.loads(ANDROID_ENTRY["control_script"]("toggle_breakpoint", 0))
+    assert disabled["enabled"] is False
+    assert disabled["pending"] is True
