@@ -126,6 +126,8 @@ def find_text(
         raise TimeoutError(f"OCR 识别超过 {timeout:g} 秒，已终止本次识别") from exc
     except Exception as exc:
         message = str(exc)
+        if "timeout" in message.lower():
+            raise TimeoutError(f"OCR 识别超过 {timeout:g} 秒，已终止本次识别") from exc
         if "not installed" in message.lower() or "not found" in message.lower():
             raise RuntimeError(
                 "未检测到 Tesseract OCR 引擎，请安装 Tesseract 并配置 PATH"
