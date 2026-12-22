@@ -66,6 +66,7 @@ class MediaProjectionCaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (projection != null) return START_NOT_STICKY
         if (intent == null) {
             stopSelf(startId)
             return START_NOT_STICKY
