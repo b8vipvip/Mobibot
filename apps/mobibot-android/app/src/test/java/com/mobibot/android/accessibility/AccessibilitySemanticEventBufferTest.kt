@@ -26,9 +26,8 @@ class AccessibilitySemanticEventBufferTest {
     fun recordsOnlyWhileExplicitSessionIsActive() {
         val buffer = AccessibilitySemanticEventBuffer()
         assertFalse(buffer.append(event(0)))
-        buffer.start()
-        assertTrue(buffer.append(event(1)))
         val sessionId = buffer.start()
+        assertTrue(buffer.append(event(1)))
         assertTrue(sessionId.isNotBlank())
         val snapshot = buffer.stop()
         assertEquals(sessionId, snapshot.sessionId)
