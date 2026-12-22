@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 
 /** Pixel-based screen color search. Coordinates are in original screenshot pixels. */
 object AndroidScreenVision {
@@ -70,6 +71,7 @@ object AndroidScreenVision {
                 .put("width", width)
                 .put("height", height)
                 .put("count", count)
+                .put("image_sha256", sha256(png))
                 .put("matches", matches)
                 .toString()
         } finally {
@@ -178,6 +180,7 @@ object AndroidScreenVision {
                 .put("width", sw)
                 .put("height", sh)
                 .put("count", best.size)
+                .put("image_sha256", sha256(screenshotPng))
                 .put("matches", matches)
                 .toString()
         } finally {
@@ -185,6 +188,11 @@ object AndroidScreenVision {
             template.recycle()
         }
     }
+    fun sha256(png: ByteArray): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(png)
+            .joinToString("") { "%02x".format(it) }
+
     private fun resolveRegion(
         imageWidth: Int,
         imageHeight: Int,
