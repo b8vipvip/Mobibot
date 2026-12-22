@@ -21,8 +21,9 @@ interface RecordingEventSource {
 /**
  * Accessibility semantic source.
  *
- * It emits semantic click/scroll events only. View bounds are estimates, not
- * finger contact coordinates, and this source is deliberately non-replayable.
+ * It emits click/scroll semantics and touch-interaction lifecycle markers only.
+ * View bounds are estimates, touch lifecycle events have no coordinates, and
+ * this source is deliberately non-replayable. The session stops on service revocation.
  */
 class AccessibilitySemanticEventSource(
     private val ensureReady: (String) -> Unit = { serial ->
