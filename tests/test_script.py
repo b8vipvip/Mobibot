@@ -777,3 +777,54 @@ def test_runner_emits_each_repeat_iteration_step_event() -> None:
         (1, "tap"), (2, "end_repeat"),
     ]
     assert phone.calls == [("tap", 5, 6), ("tap", 5, 6)]
+
+
+def test_script_runner_supports_ocr_text_tap_and_wait():
+    phone = FakePhone()
+    runner = ScriptRunner(phone)  # type: ignore[arg-type]
+    runner.automation.tap_text = lambda target, **kwargs: {"text": target}
+    runner.automation.find_text = lambda **kwargs: [
+        type("Match", (), {"text": "登录"})()
+    ]
+    script = AutomationScript(
+        "OCR 登录",
+        [
+            ScriptStep("wait_text", {"target": "登录", "timeout": 1}),
+            ScriptStep("tap_text", {"target": "登录"}),
+        ],
+    )
+    results = runner.run(script)
+    assert results[0].text == "登录"
+    assert results[1] == {"text": "登录"}
+
+
+def test_script_runner_can_cancel_while_waiting_for_ocr_text():
+    runner = ScriptRunner(FakePhone())  # type: ignore[arg-type]
+    runner.automation.find_text = lambda **kwargs: []
+    checks = 0
+
+    def should_cancel():
+        nonlocal checks
+        checks += 1
+        return checks > 1
+
+    script = AutomationScript(
+        "等待文字取消",
+        [ScriptStep("wait_text", {"target": "继续", "timeout": 10})],
+    )
+    with pytest.raises(ScriptCancelledError):
+        runner.run(script, should_cancel=should_cancel)
+
+
+@pytest.mark.parametrize(
+    "action, params",
+    [
+        ("tap_text", {"target": ""}),
+        ("wait_text", {"target": "登录", "exact": "yes"}),
+        ("tap_text", {"target": "登录", "language": "ja"}),
+        ("wait_text", {"target": "登录", "timeout": 0}),
+    ],
+)
+def test_script_rejects_invalid_ocr_text_steps(action, params):
+    with pytest.raises(ValueError):
+        ScriptStep(action, params)
