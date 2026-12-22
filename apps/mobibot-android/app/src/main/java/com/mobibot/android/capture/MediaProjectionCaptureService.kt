@@ -43,6 +43,7 @@ class MediaProjectionCaptureService : Service() {
     private val stopped = AtomicBoolean(false)
     private val captureRequested = AtomicBoolean(false)
     private val captureFormat = AtomicInteger(FORMAT_PNG)
+    private val captureQuality = AtomicInteger(72)
     private val captureMutex = Any()
     private val frameLock = java.lang.Object()
 
@@ -194,8 +195,11 @@ class MediaProjectionCaptureService : Service() {
             frame.use { image ->
                 if (!captureRequested.get()) return@use
                 val format = captureFormat.get()
-                val frameBytes = if (format == FORMAT_JPEG) imageToJpeg(image) else imageToPng(image)
-                    ?: return@use
+                val frameBytes = (if (format == FORMAT_JPEG) {
+                    imageToJpeg(image, captureQuality.get())
+                } else {
+                    imageToPng(image)
+                }) ?: return@use
                 synchronized(frameLock) {
                     if (captureRequested.compareAndSet(true, false)) {
                         if (format == FORMAT_JPEG) latestJpeg = frameBytes else latestPng = frameBytes
@@ -281,6 +285,7 @@ class MediaProjectionCaptureService : Service() {
             latestPng = null
             latestJpeg = null
             captureFormat.set(format)
+            captureQuality.set(jpegQuality)
             captureRequested.set(true)
             try {
                 val deadline = SystemClock.elapsedRealtime() + timeoutMs
@@ -302,7 +307,7 @@ class MediaProjectionCaptureService : Service() {
         }
     }
 
-    private fun imageToJpeg(image: Image): ByteArray? {
+    private fun imageToJpeg(image: Image, quality: Int): ByteArray? {
         val plane = image.planes.firstOrNull() ?: return null
         val pixelStride = plane.pixelStride
         val rowStride = plane.rowStride
@@ -315,7 +320,7 @@ class MediaProjectionCaptureService : Service() {
             val cropped = if (paddedWidth == image.width) bitmap
                 else Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
             ByteArrayOutputStream().use { output ->
-                check(cropped.compress(Bitmap.CompressFormat.JPEG, 72, output)) {
+                check(cropped.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
                     "屏幕帧 JPEG 编码失败"
                 }
                 if (cropped !== bitmap) cropped.recycle()
