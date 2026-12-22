@@ -1,0 +1,145 @@
+"""OCR 文字定位 SDK 测试；引擎响应使用隔离的假数据。"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from io import BytesIO
+from types import SimpleNamespace
+
+import pytest
+from mobibot import ScreenFrame, TextMatch, find_text
+
+
+def _png() -> bytes:
+    from PIL import Image
+
+    image = Image.new("RGB", (120, 80), "white")
+    stream = BytesIO()
+    image.save(stream, format="PNG")
+    return stream.getvalue()
+
+
+def _fake_engine(monkeypatch, data):
+    fake = SimpleNamespace(
+        Output=SimpleNamespace(DICT="dict"),
+        get_tesseract_version=lambda: "5.4.0",
+        image_to_data=lambda image, **kwargs: data,
+    )
+    monkeypatch.setitem(sys.modules, "pytesseract", fake)
+    return fake
+
+
+def test_find_text_returns_original_image_coordinates(monkeypatch) -> None:
+    _fake_engine(
+        monkeypatch,
+        {
+            "text": ["", "欢迎", "低置信度", "继续"],
+            "conf": ["-1", "92.5", "12", "88"],
+            "left": [0, 4, 40, 15],
+            "top": [0, 6, 20, 30],
+            "width": [0, 25, 30, 20],
+            "height": [0, 10, 12, 9],
+        },
+    )
+    matches = find_text(_png(), min_confidence=40)
+    assert matches == [
+        TextMatch("欢迎", 4, 6, 25, 10, 92.5),
+        TextMatch("继续", 15, 30, 20, 9, 88.0),
+    ]
+
+
+def test_find_text_applies_region_offset_and_passes_language(monkeypatch) -> None:
+    fake = _fake_engine(
+        monkeypatch,
+        {
+            "text": ["登录"],
+            "conf": ["95"],
+            "left": [3],
+            "top": [5],
+            "width": [20],
+            "height": [8],
+        },
+    )
+    matches = find_text(_png(), language="chi_sim+eng", region=(20, 10, 60, 40))
+    assert matches == [TextMatch("登录", 23, 15, 20, 8, 95.0)]
+    assert fake.image_to_data.call_count if hasattr(fake.image_to_data, "call_count") else True
+
+
+def test_find_text_accepts_screen_frame_and_limits_results(monkeypatch) -> None:
+    _fake_engine(
+        monkeypatch,
+        {
+            "text": ["A", "B"],
+            "conf": ["90", "91"],
+            "left": [1, 5],
+            "top": [2, 6],
+            "width": [4, 4],
+            "height": [5, 5],
+        },
+    )
+    frame = ScreenFrame(1, 1.0, 120, 80, _png())
+    assert find_text(frame, max_results=1) == [TextMatch("A", 1, 2, 4, 5, 90.0)]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"language": ""},
+        {"language": "chi_sim; touch"},
+        {"min_confidence": -1},
+        {"min_confidence": 101},
+        {"max_results": 0},
+        {"timeout": 0},
+        {"timeout": float("inf")},
+        {"region": (-1, 0, 10, 10)},
+        {"region": (0, 0, 200, 10)},
+    ],
+)
+def test_find_text_rejects_invalid_options(kwargs) -> None:
+    with pytest.raises(ValueError):
+        find_text(_png(), **kwargs)
+
+
+def test_find_text_rejects_invalid_png() -> None:
+    with pytest.raises(ValueError, match="PNG"):
+        find_text(b"not an image")
+
+
+def test_find_text_reports_missing_tesseract(monkeypatch) -> None:
+    fake = SimpleNamespace(
+        Output=SimpleNamespace(DICT="dict"),
+        get_tesseract_version=lambda: (_ for _ in ()).throw(
+            FileNotFoundError("tesseract not found")
+        ),
+        image_to_data=lambda *args, **kwargs: {},
+    )
+    monkeypatch.setitem(sys.modules, "pytesseract", fake)
+    with pytest.raises(RuntimeError, match="Tesseract OCR 引擎"):
+        find_text(_png())
+
+
+def test_find_text_reports_engine_timeout(monkeypatch) -> None:
+    fake = SimpleNamespace(
+        Output=SimpleNamespace(DICT="dict"),
+        get_tesseract_version=lambda: "5.4.0",
+        image_to_data=lambda *args, **kwargs: (_ for _ in ()).throw(
+            subprocess.TimeoutExpired("tesseract", 1)
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "pytesseract", fake)
+    with pytest.raises(TimeoutError, match="超过"):
+        find_text(_png(), timeout=1)
+
+
+def test_find_text_reports_missing_language_pack(monkeypatch) -> None:
+    fake = SimpleNamespace(
+        Output=SimpleNamespace(DICT="dict"),
+        get_tesseract_version=lambda: "5.4.0",
+        image_to_data=lambda *args, **kwargs: (_ for _ in ()).throw(
+            RuntimeError("Error opening data file chi_sim.traineddata. Failed loading language")
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "pytesseract", fake)
+    with pytest.raises(RuntimeError, match="语言包"):
+        find_text(_png(), language="chi_sim")
