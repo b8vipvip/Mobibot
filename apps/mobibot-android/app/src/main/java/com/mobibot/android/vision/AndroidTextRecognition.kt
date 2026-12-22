@@ -96,7 +96,7 @@ object AndroidTextRecognition {
         }
     }
 
-    private fun resolveRegion(
+    internal fun resolveRegion(
         imageWidth: Int,
         imageHeight: Int,
         x: Int,
