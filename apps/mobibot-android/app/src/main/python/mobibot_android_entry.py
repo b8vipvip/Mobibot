@@ -267,8 +267,21 @@ def find_screen_color(
         or not isinstance(payload.get("matches"), list)
         or type(payload.get("count")) is not int
         or payload["count"] != len(payload["matches"])
+        or type(payload.get("width")) is not int
+        or type(payload.get("height")) is not int
+        or payload["width"] <= 0
+        or payload["height"] <= 0
     ):
         raise ValueError("Android 找色返回了无效结果")
+    for item in payload["matches"]:
+        if (
+            not isinstance(item, dict)
+            or any(type(item.get(key)) is not int for key in ("x", "y", "r", "g", "b"))
+            or not all(0 <= item[key] <= 255 for key in ("r", "g", "b"))
+            or item["x"] < 0 or item["y"] < 0
+            or item["x"] >= payload["width"] or item["y"] >= payload["height"]
+        ):
+            raise ValueError("Android 找色坐标或颜色值无效")
     return json.dumps(payload, ensure_ascii=False)
 
 
