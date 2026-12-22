@@ -22,6 +22,8 @@ def _create_overlay(parent: QWidget):
     )
     overlay.setGeometry(parent.rect())
     overlay.set_device_size(ScreenSize(width=1080, height=2400))
+    # 单元测试中的正常交互场景模拟原生 scrcpy 宿主已确认视口就绪。
+    overlay.set_viewport_ready(True)
     return overlay, taps, long_presses, swipes, rejected
 
 
