@@ -242,7 +242,7 @@ class OperationRecorder:
             raise ValueError("屏幕方向发生变化，请先结束当前录制并重新开始")
         allowed_metadata = {
             "package_name", "view_bounds", "scroll_x", "scroll_y",
-            "max_scroll_x", "max_scroll_y",
+            "max_scroll_x", "max_scroll_y", "source_elapsed_realtime_ns",
         }
         if set(metadata) - allowed_metadata:
             raise ValueError("语义事件包含不允许保存的字段")
@@ -265,6 +265,11 @@ class OperationRecorder:
             if right > screen_width or bottom > screen_height:
                 raise ValueError("控件边界超出当前手机屏幕范围")
             params["view_bounds"] = dict(bounds)
+        source_timestamp = metadata.get("source_elapsed_realtime_ns")
+        if source_timestamp is not None:
+            if type(source_timestamp) is not int or source_timestamp < 0:
+                raise ValueError("Android 来源时间戳必须是非负整数")
+            params["source_elapsed_realtime_ns"] = source_timestamp
         for key in ("scroll_x", "scroll_y", "max_scroll_x", "max_scroll_y"):
             value = metadata.get(key)
             if value is not None:
