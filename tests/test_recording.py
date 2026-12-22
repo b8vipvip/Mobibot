@@ -248,3 +248,58 @@ def test_recorded_event_parameters_are_isolated_and_read_only() -> None:
     with pytest.raises(TypeError):
         event.params["x"] = 999  # type: ignore[index]
     assert recorder.snapshot().events[0].params["x"] == 120
+
+def test_generates_valid_editable_script_json_with_timing_and_all_actions() -> None:
+    recorder, clock = make_recorder()
+    clock.advance(100)
+    recorder.record(
+        "tap", {"x": 12, "y": 34}, device_serial="device-1",
+        screen_width=1080, screen_height=2400, orientation="portrait",
+    )
+    clock.advance(250)
+    recorder.record(
+        "long_press", {"x": 40, "y": 50, "duration": 1.2},
+        device_serial="device-1", screen_width=1080, screen_height=2400,
+        orientation="portrait",
+    )
+    clock.advance(300)
+    recorder.record(
+        "swipe", {"x1": 1, "y1": 2, "x2": 30, "y2": 40, "duration": 0.3},
+        device_serial="device-1", screen_width=1080, screen_height=2400,
+        orientation="portrait",
+    )
+    clock.advance(400)
+    recorder.record(
+        "press", {"keycode": "BACK"}, device_serial="device-1",
+        screen_width=1080, screen_height=2400, orientation="portrait",
+    )
+    clock.advance(500)
+    recorder.record(
+        "text", {"value": "你好"}, device_serial="device-1",
+        screen_width=1080, screen_height=2400, orientation="portrait",
+    )
+    recorder.stop()
+
+    from mobibot.script import AutomationScript
+
+    script = AutomationScript.from_json(recorder.to_script_json("录制流程"))
+    assert script.name == "录制流程"
+    assert [(step.action, step.params) for step in script.steps] == [
+        ("wait", {"seconds": 0.1}),
+        ("tap", {"x": 12, "y": 34}),
+        ("wait", {"seconds": 0.25}),
+        ("long_press", {"x": 40, "y": 50, "duration": 1.2}),
+        ("wait", {"seconds": 0.3}),
+        ("swipe", {"x1": 1, "y1": 2, "x2": 30, "y2": 40, "duration": 0.3}),
+        ("wait", {"seconds": 0.4}),
+        ("press", {"keycode": "BACK"}),
+        ("wait", {"seconds": 0.5}),
+        ("text", {"value": "你好"}),
+    ]
+
+
+def test_script_json_export_requires_stopped_recording() -> None:
+    recorder, _ = make_recorder()
+    with pytest.raises(RuntimeError):
+        recorder.to_script_json()
+
