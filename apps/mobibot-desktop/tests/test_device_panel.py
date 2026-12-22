@@ -226,3 +226,33 @@ def test_device_refresh_does_not_publish_intermediate_row_selection(monkeypatch)
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_device_loss_requires_explicit_selection_of_another_phone() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = DevicePanel()
+    first = DeviceInfo(serial="phone-original", state=DeviceState.DEVICE)
+    other = DeviceInfo(serial="phone-other", state=DeviceState.DEVICE)
+    emitted = []
+    statuses = []
+    panel.selected_device_changed.connect(emitted.append)
+    panel.status_changed.connect(statuses.append)
+    try:
+        panel._apply_scan_result([first, other], "")
+        assert panel.selected_device == first
+
+        panel._apply_scan_result([other], "")
+        assert panel.selected_device is None
+        assert "请重新选择" in statuses[-1]
+        panel._apply_scan_result([other], "")
+        panel._apply_scan_result([first, other], "")
+        assert panel.selected_device is None
+        assert emitted == [first, None]
+
+        panel.device_table.selectRow(1)
+        panel._apply_scan_result([other, first], "")
+        assert panel.selected_device == other
+        assert emitted == [first, None, other]
+    finally:
+        panel.close()
+        app.processEvents()
