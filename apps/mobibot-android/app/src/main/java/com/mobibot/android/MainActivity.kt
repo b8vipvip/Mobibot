@@ -195,7 +195,7 @@ class MainActivity : Activity() {
         }
         ocrTapInput = EditText(this).apply {
             hint = "输入要点击的屏幕文字（必须唯一）"
-            singleLine = true
+            setSingleLine(true)
             textSize = 16f
         }
         ocrTapButton = Button(this).apply {
