@@ -19,10 +19,12 @@ from .geometry import ViewportTransform
 from .models import DeviceInfo, DeviceState, ScreenFrame, ScreenSize
 from .ocr import TextMatch, find_text
 from .recording import (
+    CoordinatePrecision,
     OperationRecorder,
     RecordedAction,
     RecordingEvent,
     RecordingSnapshot,
+    RecordingSource,
 )
 from .script import (
     AutomationScript,
@@ -46,6 +48,8 @@ __all__ = [
     "ScriptRunner",
     "OperationRecorder",
     "RecordedAction",
+    "RecordingSource",
+    "CoordinatePrecision",
     "RecordingEvent",
     "RecordingSnapshot",
     "Phone",

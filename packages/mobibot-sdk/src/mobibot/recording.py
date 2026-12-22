@@ -19,6 +19,18 @@ class RecordedAction(str, Enum):
     TEXT = "text"
 
 
+class RecordingSource(str, Enum):
+    """事件来源；desktop_injected 表示桌面端映射坐标后经 ADB 注入。"""
+
+    MOBIBOT_API = "mobibot_api"
+    DESKTOP_INJECTED = "desktop_injected"
+
+
+class CoordinatePrecision(str, Enum):
+    DEVICE_LOGICAL_EXACT = "device_logical_exact"
+    NOT_APPLICABLE = "not_applicable"
+
+
 @dataclass(frozen=True, slots=True)
 class RecordingEvent:
     """一次已成功执行的手机操作及其设备坐标上下文。"""
@@ -31,7 +43,9 @@ class RecordingEvent:
     screen_width: int
     screen_height: int
     orientation: str
-    source: str = "mobibot_api"
+    source: str = RecordingSource.MOBIBOT_API.value
+    coordinate_precision: str = CoordinatePrecision.NOT_APPLICABLE.value
+    replayable: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,8 +146,12 @@ class OperationRecorder:
         source: str = "mobibot_api",
     ) -> RecordingEvent:
         self._require_state("recording")
-        if source not in {"mobibot_api", "desktop_injected"}:
-            raise ValueError("录制事件来源必须是 mobibot_api 或 desktop_injected")
+        try:
+            source_kind = RecordingSource(source)
+        except ValueError as exc:
+            raise ValueError(
+                "录制事件来源必须是 mobibot_api 或 desktop_injected"
+            ) from exc
         if device_serial != self._device_serial:
             raise ValueError("操作设备与当前录制设备不一致")
         if (screen_width, screen_height) != (self._screen_width, self._screen_height):
@@ -178,7 +196,13 @@ class OperationRecorder:
             screen_width=screen_width,
             screen_height=screen_height,
             orientation=orientation,
-            source=source,
+            source=source_kind.value,
+            coordinate_precision=(
+                CoordinatePrecision.DEVICE_LOGICAL_EXACT.value
+                if coordinate_pairs
+                else CoordinatePrecision.NOT_APPLICABLE.value
+            ),
+            replayable=True,
         )
         self._events.append(event)
         self._last_timestamp_ns = event_time
@@ -213,6 +237,8 @@ class OperationRecorder:
                 screen_height=following.screen_height,
                 orientation=following.orientation,
                 source=following.source,
+                coordinate_precision=following.coordinate_precision,
+                replayable=following.replayable,
             )
         return removed
 

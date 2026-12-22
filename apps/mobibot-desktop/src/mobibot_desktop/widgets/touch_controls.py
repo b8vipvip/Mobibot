@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QFormLayout,
     QGridLayout,
     QGroupBox,
@@ -54,6 +55,7 @@ class TouchControlPanel(QGroupBox):
         self._thread: _ActionThread | None = None
         self._script_run_pending = False
         self._pending_record: tuple[str, dict[str, object], str, int, int, int] | None = None
+        self._pending_text_redacted = False
 
         layout = QVBoxLayout(self)
         self.device_label = QLabel("尚未选择设备")
@@ -96,6 +98,12 @@ class TouchControlPanel(QGroupBox):
         self.text_button.clicked.connect(self.send_text)
         text_row.addWidget(self.text_input, 1)
         text_row.addWidget(self.text_button)
+        self.record_text_content_checkbox = QCheckBox("将文本内容写入录制脚本")
+        self.record_text_content_checkbox.setChecked(False)
+        self.record_text_content_checkbox.setToolTip(
+            "默认关闭：只执行文本输入，不保存文本内容。勾选后，输入内容会明文写入本地录制脚本。"
+        )
+        layout.addWidget(self.record_text_content_checkbox)
         layout.addLayout(text_row)
         self.setEnabled(False)
 
@@ -147,6 +155,7 @@ class TouchControlPanel(QGroupBox):
         action: Callable[[Phone], None],
         *,
         record: tuple[str, dict[str, object]] | None = None,
+        text_redacted: bool = False,
     ) -> None:
         if (
             self._device is None
@@ -172,7 +181,11 @@ class TouchControlPanel(QGroupBox):
             phone = Phone(AdbClient(), serial)
             action(phone)
 
-        self._pending_record = (record[0], record[1], serial, width, height, dispatched_at_ns) if record else None
+        self._pending_record = (
+            (record[0], record[1], serial, width, height, dispatched_at_ns)
+            if record else None
+        )
+        self._pending_text_redacted = text_redacted
         thread = _ActionThread(execute, self)
         self._thread = thread
         thread.completed.connect(self._on_completed)
@@ -207,11 +220,19 @@ class TouchControlPanel(QGroupBox):
             self.action_recorded.emit(
                 action, params, serial, width, height, dispatched_at_ns
             )
+        redacted_text = success and self._pending_text_redacted
         self._pending_record = None
-        self.status_changed.emit(message if success else f"手机操作失败：{message}")
+        self._pending_text_redacted = False
+        if redacted_text:
+            self.status_changed.emit(
+                "手机操作已执行；文本内容未写入录制脚本（默认隐私保护）。"
+            )
+        else:
+            self.status_changed.emit(message if success else f"手机操作失败：{message}")
 
     def _on_finished(self) -> None:
         self._pending_record = None
+        self._pending_text_redacted = False
         self._thread = None
         self._set_buttons_enabled(True)
         self.action_pending_changed.emit(False)
@@ -266,7 +287,9 @@ class TouchControlPanel(QGroupBox):
         if not value:
             self.status_changed.emit("请输入要发送的文本。")
             return
+        include_text = self.record_text_content_checkbox.isChecked()
         self._run_action(
             lambda phone: phone.text(value),
-            record=("text", {"value": value}),
+            record=("text", {"value": value}) if include_text else None,
+            text_redacted=not include_text,
         )
