@@ -24,6 +24,7 @@ import android.view.WindowManager
 import android.view.Display
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 用户在系统投屏授权界面明确同意后启动的屏幕采集前台服务。
@@ -41,11 +42,14 @@ class MediaProjectionCaptureService : Service() {
     private var workerHandler: Handler? = null
     private val stopped = AtomicBoolean(false)
     private val captureRequested = AtomicBoolean(false)
+    private val captureFormat = AtomicInteger(FORMAT_PNG)
     private val captureMutex = Any()
     private val frameLock = java.lang.Object()
 
     @Volatile
     private var latestPng: ByteArray? = null
+    @Volatile
+    private var latestJpeg: ByteArray? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
@@ -189,10 +193,12 @@ class MediaProjectionCaptureService : Service() {
             val frame = source.acquireLatestImage() ?: return@setOnImageAvailableListener
             frame.use { image ->
                 if (!captureRequested.get()) return@use
-                val png = imageToPng(image) ?: return@use
+                val format = captureFormat.get()
+                val frameBytes = if (format == FORMAT_JPEG) imageToJpeg(image) else imageToPng(image)
+                    ?: return@use
                 synchronized(frameLock) {
                     if (captureRequested.compareAndSet(true, false)) {
-                        latestPng = png
+                        if (format == FORMAT_JPEG) latestJpeg = frameBytes else latestPng = frameBytes
                         frameLock.notifyAll()
                     }
                 }
@@ -257,24 +263,66 @@ class MediaProjectionCaptureService : Service() {
         }
     }
 
-    fun capturePng(timeoutMs: Long = 2_000): ByteArray = synchronized(captureMutex) {
+    fun capturePng(timeoutMs: Long = 2_000): ByteArray =
+        captureFrame(FORMAT_PNG, timeoutMs)
+
+    fun captureJpeg(timeoutMs: Long = 2_000, quality: Int = 72): ByteArray {
+        require(quality in 30..95) { "JPEG quality 必须在 30 到 95 之间" }
+        return captureFrame(FORMAT_JPEG, timeoutMs, quality)
+    }
+
+    private fun captureFrame(
+        format: Int,
+        timeoutMs: Long,
+        jpegQuality: Int = 72,
+    ): ByteArray = synchronized(captureMutex) {
         check(!stopped.get() && projection != null) { "屏幕采集未启动或授权已撤销" }
         synchronized(frameLock) {
             latestPng = null
+            latestJpeg = null
+            captureFormat.set(format)
             captureRequested.set(true)
             try {
                 val deadline = SystemClock.elapsedRealtime() + timeoutMs
-                while (latestPng == null && !stopped.get()) {
+                while (
+                    (if (format == FORMAT_JPEG) latestJpeg else latestPng) == null &&
+                    !stopped.get()
+                ) {
                     val remaining = deadline - SystemClock.elapsedRealtime()
                     if (remaining <= 0) break
                     frameLock.wait(remaining)
                 }
                 check(!stopped.get()) { "屏幕采集已停止或授权已撤销" }
-                return@synchronized latestPng?.copyOf()
+                val frame = if (format == FORMAT_JPEG) latestJpeg else latestPng
+                return@synchronized frame?.copyOf()
                     ?: throw IllegalStateException("等待屏幕帧超时，请确认设备屏幕处于唤醒状态")
             } finally {
                 captureRequested.set(false)
             }
+        }
+    }
+
+    private fun imageToJpeg(image: Image): ByteArray? {
+        val plane = image.planes.firstOrNull() ?: return null
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        if (pixelStride <= 0 || rowStride <= 0) return null
+        val paddedWidth = rowStride / pixelStride
+        if (paddedWidth < image.width) return null
+        val bitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
+        return try {
+            bitmap.copyPixelsFromBuffer(plane.buffer)
+            val cropped = if (paddedWidth == image.width) bitmap
+                else Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
+            ByteArrayOutputStream().use { output ->
+                check(cropped.compress(Bitmap.CompressFormat.JPEG, 72, output)) {
+                    "屏幕帧 JPEG 编码失败"
+                }
+                if (cropped !== bitmap) cropped.recycle()
+                output.toByteArray()
+            }
+        } finally {
+            bitmap.recycle()
         }
     }
 
@@ -295,6 +343,7 @@ class MediaProjectionCaptureService : Service() {
         captureRequested.set(false)
         synchronized(frameLock) {
             latestPng = null
+            latestJpeg = null
             frameLock.notifyAll()
         }
         worker?.quitSafely()
@@ -313,6 +362,8 @@ class MediaProjectionCaptureService : Service() {
     companion object {
         private const val CHANNEL_ID = "mobibot_screen_capture"
         private const val NOTIFICATION_ID = 7301
+        private const val FORMAT_PNG = 0
+        private const val FORMAT_JPEG = 1
         const val EXTRA_RESULT_CODE = "mobibot.media_projection.result_code"
         const val EXTRA_RESULT_DATA = "mobibot.media_projection.result_data"
 
