@@ -49,6 +49,18 @@ def inspect_android_device(bridge: Any, serial: str = "android-local") -> str:
     )
 
 
+def capture_screen(bridge: Any, serial: str = "android-local") -> str:
+    """Capture one user-authorized screen frame through the public Phone API."""
+    phone = create_phone(bridge, serial=serial)
+    png = phone.screenshot()
+    if not png.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+        raise ValueError("Android 屏幕采集没有返回有效 PNG")
+    return json.dumps(
+        {"status": "captured", "serial": phone.serial, "bytes": len(png)},
+        ensure_ascii=False,
+    )
+
+
 def run_probe(
     steps: int,
     cancellation: Any,
