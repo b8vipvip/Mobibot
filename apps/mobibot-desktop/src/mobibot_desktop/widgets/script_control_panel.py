@@ -154,6 +154,7 @@ class ScriptControlPanel(QGroupBox):
         self._recording_paused = False
         self._action_pending = False
         self._recording_started_ns = 0
+        self._pending_observation_elapsed_ms = 0
         self._script: AutomationScript | None = None
         self._saved_script_snapshot: tuple[str, str] | None = None
         self._steps: list[ScriptStep] = []
@@ -267,6 +268,23 @@ class ScriptControlPanel(QGroupBox):
         variable_layout.addWidget(self.variable_table)
         step_workspace.addWidget(variable_group, 2)
         layout.addLayout(step_workspace, 1)
+
+        timeline_group = QGroupBox("录制事件时间线（包含不可回放观察事件）")
+        timeline_layout = QVBoxLayout(timeline_group)
+        self.event_timeline_table = QTableWidget(0, 5)
+        self.event_timeline_table.setHorizontalHeaderLabels(
+            ["序号", "事件", "来源", "坐标精度", "可回放"]
+        )
+        self.event_timeline_table.horizontalHeader().setStretchLastSection(True)
+        self.event_timeline_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.event_timeline_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self.event_timeline_table.setMaximumHeight(150)
+        timeline_layout.addWidget(self.event_timeline_table)
+        layout.addWidget(timeline_group)
 
         log_group = QGroupBox("步骤执行记录")
         log_layout = QVBoxLayout(log_group)
@@ -391,6 +409,8 @@ class ScriptControlPanel(QGroupBox):
             return
         self._recorder = ScriptRecorder(name)
         self._recorder.start()
+        self._pending_observation_elapsed_ms = 0
+        self.event_timeline_table.setRowCount(0)
         self._recording_paused = False
         self._recording_started_ns = time.monotonic_ns()
         self._script = None
@@ -439,9 +459,12 @@ class ScriptControlPanel(QGroupBox):
             and self._script is None
         ):
             self._operation_recorder.clear()
+            self.event_timeline_table.setRowCount(0)
             self.status_changed.emit("当前没有可清空的录制记录。")
             return
         self._operation_recorder.clear()
+        self._pending_observation_elapsed_ms = 0
+        self.event_timeline_table.setRowCount(0)
         self._recorder = None
         self._recording_paused = False
         self._script = None
@@ -588,9 +611,10 @@ class ScriptControlPanel(QGroupBox):
                 timestamp_ns=dispatched_at_ns,
                 source="desktop_injected",
             )
+            replay_elapsed_ms = event.elapsed_ms + self._pending_observation_elapsed_ms
             wait_step = (
-                ScriptStep("wait", {"seconds": event.elapsed_ms / 1000})
-                if event.elapsed_ms > 0
+                ScriptStep("wait", {"seconds": replay_elapsed_ms / 1000})
+                if replay_elapsed_ms > 0
                 else None
             )
             if wait_step is not None:
@@ -599,17 +623,90 @@ class ScriptControlPanel(QGroupBox):
         except (TypeError, ValueError, RuntimeError) as exc:
             self.status_changed.emit(f"录制动作失败：{exc}")
             return
+        self._pending_observation_elapsed_ms = 0
         if wait_step is not None:
             self._steps.append(wait_step)
             self._append_step(len(self._steps) - 1, wait_step)
         self._steps.append(step)
         self._append_step(len(self._steps) - 1, step)
+        self._append_event_timeline_row(
+            step.action.value if hasattr(step.action, "value") else str(step.action),
+            event.source,
+            event.coordinate_precision,
+            event.replayable,
+        )
         self.status_changed.emit(
             f"已记录动作：{step.action}；来源：{event.source}；"
             f"坐标精度：{event.coordinate_precision}；"
             f"可回放：{'是' if event.replayable else '否'}。"
         )
         self._update_controls()
+
+    def record_semantic_observation(
+        self,
+        semantic_action: str,
+        metadata: object,
+        *,
+        device_serial: str,
+        screen_width: int,
+        screen_height: int,
+        orientation: str,
+        timestamp_ns: int | None = None,
+    ) -> None:
+        """接收 Android 无障碍语义观察；只进入时间线，不生成可回放脚本步骤。"""
+        if not self.is_recording:
+            return
+        if not isinstance(metadata, dict):
+            self.status_changed.emit("语义事件未记录：事件元数据格式不正确。")
+            return
+        if self._device is None or device_serial != self._device.serial:
+            self.status_changed.emit("语义事件未记录：设备与当前录制设备不一致。")
+            return
+        try:
+            event = self._operation_recorder.record_observation(
+                semantic_action,
+                metadata,
+                device_serial=device_serial,
+                screen_width=screen_width,
+                screen_height=screen_height,
+                orientation=orientation,
+                timestamp_ns=timestamp_ns,
+            )
+        except (RuntimeError, ValueError, TypeError) as exc:
+            self.status_changed.emit(f"语义事件未记录：{exc}")
+            return
+        self._pending_observation_elapsed_ms += event.elapsed_ms
+        self._append_event_timeline_row(
+            semantic_action,
+            event.source,
+            event.coordinate_precision,
+            event.replayable,
+        )
+        self.status_changed.emit(
+            f"已接收语义观察：{semantic_action}；来源：{event.source}；"
+            f"坐标精度：{event.coordinate_precision}；不可直接回放。"
+        )
+
+    def _append_event_timeline_row(
+        self,
+        action: str,
+        source: str,
+        precision: str,
+        replayable: bool,
+    ) -> None:
+        table = self.event_timeline_table
+        row = table.rowCount()
+        table.insertRow(row)
+        values = (
+            str(row + 1),
+            action,
+            source,
+            precision,
+            "是" if replayable else "否",
+        )
+        for column, value in enumerate(values):
+            table.setItem(row, column, QTableWidgetItem(value))
+        table.scrollToBottom()
 
     def stop_recording(self) -> None:
         if not self.has_recording_session or self._recorder is None:

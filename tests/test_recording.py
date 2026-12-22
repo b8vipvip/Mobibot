@@ -390,3 +390,117 @@ def test_source_and_precision_metadata_survive_event_removal() -> None:
     assert remaining.source == "mobibot_api"
     assert remaining.coordinate_precision == "device_logical_exact"
     assert remaining.replayable is True
+
+
+def test_records_accessibility_semantic_observation_without_claiming_replayability() -> None:
+    recorder, clock = make_recorder()
+    clock.advance(120)
+    event = recorder.record_observation(
+        "view_clicked",
+        {
+            "package_name": "com.example.app",
+            "view_bounds": {"left": 10, "top": 20, "right": 110, "bottom": 70},
+            "source_elapsed_realtime_ns": 987654321,
+        },
+        device_serial="device-1",
+        screen_width=1080,
+        screen_height=2400,
+        orientation="portrait",
+    )
+    assert event.action is RecordedAction.OBSERVATION
+    assert event.source == "accessibility_semantic"
+    assert event.coordinate_precision == "estimated_view_bounds"
+    assert event.replayable is False
+    assert event.params["semantic_action"] == "view_clicked"
+    assert event.params["package_name"] == "com.example.app"
+    assert event.params["source_elapsed_realtime_ns"] == 987654321
+    assert event.elapsed_ms == 120
+
+
+def test_semantic_only_observation_has_no_fake_coordinates() -> None:
+    recorder, _ = make_recorder()
+    event = recorder.record_observation(
+        "touch_interaction_start",
+        {"package_name": "com.example.app"},
+        device_serial="device-1",
+        screen_width=1080,
+        screen_height=2400,
+        orientation="portrait",
+    )
+    assert event.coordinate_precision == "semantic_only"
+    assert "view_bounds" not in event.params
+    assert event.replayable is False
+
+
+def test_semantic_observations_are_excluded_from_generated_scripts_but_keep_elapsed_time() -> None:
+    recorder, clock = make_recorder()
+    clock.advance(100)
+    record_tap(recorder)
+    clock.advance(250)
+    recorder.record_observation(
+        "view_scrolled",
+        {"package_name": "com.example.app"},
+        device_serial="device-1",
+        screen_width=1080,
+        screen_height=2400,
+        orientation="portrait",
+    )
+    clock.advance(150)
+    recorder.record(
+        "press", {"keycode": "BACK"},
+        device_serial="device-1", screen_width=1080, screen_height=2400,
+        orientation="portrait",
+    )
+    recorder.stop()
+
+    from mobibot.script import AutomationScript
+
+    script = AutomationScript.from_json(recorder.to_script_json())
+    assert [step.action for step in script.steps] == ["wait", "tap", "wait", "press"]
+    assert script.steps[2].params == {"seconds": 0.4}
+    code = recorder.to_python()
+    assert "phone.tap(120, 300)" in code
+    assert "phone.press('BACK')" in code
+    assert "view_scrolled" not in code
+    assert "time.sleep(0.400)" in code
+
+
+@pytest.mark.parametrize(
+    "semantic_action, metadata",
+    [
+        ("window_content_changed", {"package_name": "com.example.app"}),
+        ("view_clicked", {"package_name": "com.example.app", "text": "secret"}),
+        ("view_clicked", {"package_name": "com.example.app", "content_description": "secret"}),
+    ],
+)
+def test_semantic_observations_reject_unknown_actions_and_sensitive_fields(
+    semantic_action, metadata
+) -> None:
+    recorder, _ = make_recorder()
+    with pytest.raises(ValueError):
+        recorder.record_observation(
+            semantic_action, metadata,
+            device_serial="device-1", screen_width=1080, screen_height=2400,
+            orientation="portrait",
+        )
+
+
+def test_semantic_observation_metadata_survives_neighbor_removal() -> None:
+    recorder, clock = make_recorder()
+    clock.advance(100)
+    record_tap(recorder)
+    clock.advance(200)
+    recorder.record_observation(
+        "view_clicked", {"package_name": "com.example.app"},
+        device_serial="device-1", screen_width=1080, screen_height=2400,
+        orientation="portrait",
+    )
+    clock.advance(300)
+    record_tap(recorder)
+    recorder.stop()
+    recorder.remove_event(0)
+    remaining = recorder.snapshot().events[0]
+    assert remaining.action is RecordedAction.OBSERVATION
+    assert remaining.source == "accessibility_semantic"
+    assert remaining.replayable is False
+    assert remaining.elapsed_ms == 300

@@ -17,6 +17,7 @@ class RecordedAction(str, Enum):
     SWIPE = "swipe"
     PRESS = "press"
     TEXT = "text"
+    OBSERVATION = "observation"
 
 
 class RecordingSource(str, Enum):
@@ -29,6 +30,8 @@ class RecordingSource(str, Enum):
 class CoordinatePrecision(str, Enum):
     DEVICE_LOGICAL_EXACT = "device_logical_exact"
     NOT_APPLICABLE = "not_applicable"
+    ESTIMATED_VIEW_BOUNDS = "estimated_view_bounds"
+    SEMANTIC_ONLY = "semantic_only"
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,6 +212,102 @@ class OperationRecorder:
         self._paused_total_ns = 0
         return event
 
+    def record_observation(
+        self,
+        semantic_action: str,
+        metadata: dict[str, object],
+        *,
+        device_serial: str,
+        screen_width: int,
+        screen_height: int,
+        orientation: str = "unknown",
+        timestamp_ns: int | None = None,
+        source: str = "accessibility_semantic",
+    ) -> RecordingEvent:
+        """记录不可回放的观察事件；只允许明确白名单元数据，不保存文本内容。"""
+        self._require_state("recording")
+        if source != "accessibility_semantic":
+            raise ValueError("观察事件来源必须是 accessibility_semantic")
+        allowed_actions = {
+            "view_clicked", "view_scrolled",
+            "touch_interaction_start", "touch_interaction_end",
+        }
+        if semantic_action not in allowed_actions:
+            raise ValueError("不支持的无障碍语义事件类型")
+        if device_serial != self._device_serial:
+            raise ValueError("操作设备与当前录制设备不一致")
+        if (screen_width, screen_height) != (self._screen_width, self._screen_height):
+            raise ValueError("屏幕尺寸发生变化，请先结束当前录制并重新开始")
+        if orientation != self._orientation:
+            raise ValueError("屏幕方向发生变化，请先结束当前录制并重新开始")
+        allowed_metadata = {
+            "package_name", "view_bounds", "scroll_x", "scroll_y",
+            "max_scroll_x", "max_scroll_y", "source_elapsed_realtime_ns",
+        }
+        if set(metadata) - allowed_metadata:
+            raise ValueError("语义事件包含不允许保存的字段")
+        package_name = metadata.get("package_name")
+        if not isinstance(package_name, str) or not package_name.strip():
+            raise ValueError("语义事件缺少应用包名")
+        params: dict[str, object] = {
+            "semantic_action": semantic_action,
+            "package_name": package_name,
+        }
+        bounds = metadata.get("view_bounds")
+        if bounds is not None:
+            if not isinstance(bounds, dict) or set(bounds) != {"left", "top", "right", "bottom"}:
+                raise ValueError("控件边界格式不正确")
+            if any(type(value) is not int for value in bounds.values()):
+                raise ValueError("控件边界必须是整数")
+            left, top, right, bottom = (bounds[key] for key in ("left", "top", "right", "bottom"))
+            if left < 0 or top < 0 or right < left or bottom < top:
+                raise ValueError("控件边界超出有效范围")
+            if right > screen_width or bottom > screen_height:
+                raise ValueError("控件边界超出当前手机屏幕范围")
+            params["view_bounds"] = dict(bounds)
+        source_timestamp = metadata.get("source_elapsed_realtime_ns")
+        if source_timestamp is not None:
+            if type(source_timestamp) is not int or source_timestamp < 0:
+                raise ValueError("Android 来源时间戳必须是非负整数")
+            params["source_elapsed_realtime_ns"] = source_timestamp
+        for key in ("scroll_x", "scroll_y", "max_scroll_x", "max_scroll_y"):
+            value = metadata.get(key)
+            if value is not None:
+                if type(value) is not int or value < 0:
+                    raise ValueError("滚动元数据必须是非负整数")
+                params[key] = value
+
+        now = self._clock()
+        event_time = now if timestamp_ns is None else timestamp_ns
+        if isinstance(event_time, bool) or not isinstance(event_time, int) or event_time < 0:
+            raise ValueError("操作时间戳必须是非负单调时钟整数")
+        previous = self._last_timestamp_ns if self._last_timestamp_ns is not None else event_time
+        if event_time < previous or event_time > now:
+            raise ValueError("操作时间戳超出当前录制时间线")
+        elapsed_ms = max(0, (event_time - previous - self._paused_total_ns) // 1_000_000)
+        precision = (
+            CoordinatePrecision.ESTIMATED_VIEW_BOUNDS.value
+            if "view_bounds" in params
+            else CoordinatePrecision.SEMANTIC_ONLY.value
+        )
+        event = RecordingEvent(
+            action=RecordedAction.OBSERVATION,
+            params=MappingProxyType(params),
+            elapsed_ms=int(elapsed_ms),
+            timestamp_ns=event_time,
+            device_serial=device_serial,
+            screen_width=screen_width,
+            screen_height=screen_height,
+            orientation=orientation,
+            source=source,
+            coordinate_precision=precision,
+            replayable=False,
+        )
+        self._events.append(event)
+        self._last_timestamp_ns = event_time
+        self._paused_total_ns = 0
+        return event
+
     def snapshot(self) -> RecordingSnapshot:
         if self._session_id is None:
             raise RuntimeError("当前没有录制会话")
@@ -248,9 +347,14 @@ class OperationRecorder:
         from .script import AutomationScript, ScriptStep
 
         steps: list[ScriptStep] = []
+        pending_wait_ms = 0
         for event in self.snapshot().events:
-            if event.elapsed_ms > 0:
-                steps.append(ScriptStep("wait", {"seconds": event.elapsed_ms / 1000}))
+            pending_wait_ms += event.elapsed_ms
+            if not event.replayable:
+                continue
+            if pending_wait_ms > 0:
+                steps.append(ScriptStep("wait", {"seconds": pending_wait_ms / 1000}))
+            pending_wait_ms = 0
             params = dict(event.params)
             if event.action is RecordedAction.TAP:
                 steps.append(ScriptStep("tap", params))
@@ -286,9 +390,14 @@ class OperationRecorder:
             "",
             f"phone = Phone(AdbClient(), {snapshot.device_serial!r})",
         ]
+        pending_wait_ms = 0
         for event in snapshot.events:
-            if event.elapsed_ms > 0:
-                lines.append(f"time.sleep({event.elapsed_ms / 1000:.3f})")
+            pending_wait_ms += event.elapsed_ms
+            if not event.replayable:
+                continue
+            if pending_wait_ms > 0:
+                lines.append(f"time.sleep({pending_wait_ms / 1000:.3f})")
+            pending_wait_ms = 0
             p = event.params
             if event.action is RecordedAction.TAP:
                 lines.append(f"phone.tap({p['x']}, {p['y']})")
