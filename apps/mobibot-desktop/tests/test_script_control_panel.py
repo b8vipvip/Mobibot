@@ -1078,3 +1078,57 @@ def test_start_recording_preserves_draft_on_cancel_or_device_switch(monkeypatch)
             panel.stop_recording()
         panel.deleteLater()
         app.processEvents()
+
+
+def test_semantic_observations_appear_in_timeline_but_not_replayable_steps() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone("phone-semantic"))
+    panel.start_recording()
+    panel.record_semantic_observation(
+        "view_clicked",
+        {
+            "package_name": "com.example.app",
+            "view_bounds": {"left": 10, "top": 20, "right": 110, "bottom": 70},
+        },
+        device_serial="phone-semantic",
+        screen_width=1080,
+        screen_height=2400,
+        orientation="portrait",
+    )
+
+    assert panel.event_timeline_table.rowCount() == 1
+    assert [
+        panel.event_timeline_table.item(0, column).text()
+        for column in range(5)
+    ] == [
+        "1", "view_clicked", "accessibility_semantic",
+        "estimated_view_bounds", "否",
+    ]
+    assert panel.step_list.count() == 0
+    assert panel._steps == []
+
+    panel.stop_recording()
+    assert panel.current_script is not None
+    assert panel.current_script.steps == []
+    panel.close()
+    app.quit()
+
+
+def test_semantic_observation_rejects_cross_device_and_does_not_mutate_timeline() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone("phone-current"))
+    panel.start_recording()
+    panel.record_semantic_observation(
+        "view_clicked",
+        {"package_name": "com.example.app"},
+        device_serial="phone-other",
+        screen_width=1080,
+        screen_height=2400,
+        orientation="portrait",
+    )
+    assert panel.event_timeline_table.rowCount() == 0
+    assert len(panel._operation_recorder.snapshot().events) == 0
+    panel.close()
+    app.quit()
