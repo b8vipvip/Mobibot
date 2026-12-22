@@ -13,8 +13,8 @@ data class RecordingStepSummary(
 object RecordingScriptEditor {
     private val REQUIRED_PARAMS = mapOf(
         "tap" to setOf("x", "y"),
-        "long_press" to setOf("x", "y"),
-        "swipe" to setOf("x1", "y1", "x2", "y2"),
+        "long_press" to setOf("x", "y", "duration"),
+        "swipe" to setOf("x1", "y1", "x2", "y2", "duration"),
         "text" to setOf("value"),
         "press" to setOf("keycode"),
         "wait" to setOf("seconds"),
@@ -32,8 +32,6 @@ object RecordingScriptEditor {
         "end_if" to emptySet(),
     )
     private val OPTIONAL_PARAMS = mapOf(
-        "long_press" to setOf("duration"),
-        "swipe" to setOf("duration"),
         "tap_image" to setOf("threshold", "region"),
         "wait_image" to setOf("threshold", "timeout", "interval", "region"),
         "tap_color" to setOf("tolerance", "region"),
