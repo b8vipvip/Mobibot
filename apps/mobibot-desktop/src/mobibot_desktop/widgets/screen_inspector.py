@@ -156,6 +156,13 @@ class ScreenImageView(QLabel):
         self._current_point = None
         self._selected_region = None
         self._image_matches = []
+        # QLabel.setPixmap 不会在后续 QImage 变为空时自动清除旧 pixmap。
+        # 设备切换时必须先清空控件，避免界面仍显示上一台手机的截图。
+        self.clear()
+        if self._image.isNull():
+            self.setText("请先选择已连接设备并获取截图。")
+            self._display_rect = QRectF()
+            return
         self._render_image()
 
     def set_image_matches(self, matches: list[ImageMatch]) -> None:
