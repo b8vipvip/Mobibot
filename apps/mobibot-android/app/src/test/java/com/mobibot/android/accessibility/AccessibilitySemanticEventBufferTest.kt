@@ -54,6 +54,8 @@ class AccessibilitySemanticEventBufferTest {
         buffer.append(event(7))
         val json = JSONObject(AccessibilitySemanticEventBuffer.toJson(buffer.stop()))
         assertEquals("accessibility_semantic", json.getString("source"))
+        assertEquals("estimated_view_bounds_or_semantic_only", json.getString("coordinate_precision"))
+        assertFalse(json.getBoolean("replayable"))
         val row = json.getJSONArray("events").getJSONObject(0)
         assertEquals("view_clicked", row.getString("action"))
         assertEquals("view_bounds", row.getString("coordinate_kind"))
