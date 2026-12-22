@@ -26,6 +26,7 @@ class AccessibilitySemanticEventSourceTest {
             ensureReady = {},
             screenSize = { intArrayOf(1080, 2400) },
             setListener = {},
+            setServiceLifecycleListener = {},
         )
         assertEquals("accessibility_semantic", source.descriptor.id)
         assertEquals(
@@ -42,6 +43,7 @@ class AccessibilitySemanticEventSourceTest {
             ensureReady = { assertEquals("android-local", it) },
             screenSize = { intArrayOf(1080, 2400) },
             setListener = { listener = it },
+            setServiceLifecycleListener = {},
         )
 
         source.start("android-local")
@@ -69,6 +71,7 @@ class AccessibilitySemanticEventSourceTest {
             ensureReady = {},
             screenSize = { intArrayOf(2400, 1080) },
             setListener = { listener = it },
+            setServiceLifecycleListener = {},
         )
         source.start("device-2")
         listener?.invoke(event())
@@ -86,6 +89,7 @@ class AccessibilitySemanticEventSourceTest {
             ensureReady = {},
             screenSize = { intArrayOf(1080, 2400) },
             setListener = {},
+            setServiceLifecycleListener = {},
         )
         source.start(" ")
     }
@@ -97,6 +101,7 @@ class AccessibilitySemanticEventSourceTest {
             ensureReady = {},
             screenSize = { intArrayOf(1080, 2400) },
             setListener = { listener = it },
+            setServiceLifecycleListener = {},
         )
         source.start("device-3")
         listener?.invoke(event().copy(viewBounds = null))
@@ -106,4 +111,29 @@ class AccessibilitySemanticEventSourceTest {
         assertEquals("semantic_only", row.getString("confidence"))
         assertFalse(row.has("view_bounds"))
     }
+
+    @Test
+    fun serviceRevocationStopsRecordingAndDetachesEventListener() {
+        var listener: ((AccessibilitySemanticEvent) -> Unit)? = null
+        var lifecycleListener: ((Boolean) -> Unit)? = null
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = { listener = it },
+            setServiceLifecycleListener = { lifecycleListener = it },
+        )
+
+        source.start("device-revoked")
+        assertTrue(source.isRecording())
+        listener?.invoke(event())
+
+        lifecycleListener?.invoke(false)
+
+        assertFalse(source.isRecording())
+        assertNull(listener)
+        val payload = JSONObject(source.stop())
+        assertEquals(1, payload.getJSONArray("events").length())
+        assertNull(lifecycleListener)
+    }
+
 }
