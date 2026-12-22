@@ -109,7 +109,7 @@ def test_copy_python_snippet_emits_code_for_editor_insertion() -> None:
 def test_capture_result_only_applies_to_original_device_selection(
     monkeypatch: pytest.MonkeyPatch, selection: str
 ) -> None:
-    from PySide6.QtCore import QObject, Signal
+    from PySide6.QtCore import QCoreApplication, QEvent, QObject, Signal
     from PySide6.QtWidgets import QApplication
 
     from mobibot import DeviceInfo, DeviceState
@@ -156,6 +156,8 @@ def test_capture_result_only_applies_to_original_device_selection(
     assert panel._thread is thread
     thread.finished.emit()
     assert panel.capture_button.isEnabled() == (selection != "offline")
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not any(isinstance(child, FakeScreenshot) for child in panel.children())
     panel.close()
     app.processEvents()
 
@@ -164,7 +166,7 @@ def test_capture_result_only_applies_to_original_device_selection(
 def test_visual_search_drops_result_from_replaced_screenshot(
     monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    from PySide6.QtCore import QBuffer, QIODevice, QObject, Signal
+    from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QIODevice, QObject, Signal
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QApplication
 
@@ -231,6 +233,8 @@ def test_visual_search_drops_result_from_replaced_screenshot(
     new_thread.completed.emit([], "")
     assert "完成" in statuses[-1]
     new_thread.finished.emit()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not any(isinstance(child, FakeSearch) for child in panel.children())
     panel.close()
     app.processEvents()
 
@@ -332,8 +336,15 @@ def test_device_switch_clears_old_screenshot_and_visual_results(monkeypatch) -> 
     panel._select_region(0, 0, 2, 2)
     # 通过正常入口登记当前截图版本；同步桩只替代工作线程。
     class SignalStub:
+        def __init__(self):
+            self.callbacks = []
+
         def connect(self, callback):
-            self.callback = callback
+            self.callbacks.append(callback)
+
+        def emit(self, *args):
+            for callback in self.callbacks:
+                callback(*args)
 
     class SearchStub:
         def __init__(self, result):
@@ -342,8 +353,11 @@ def test_device_switch_clears_old_screenshot_and_visual_results(monkeypatch) -> 
             self.result = result
 
         def start(self):
-            self.completed.callback([self.result], "")
-            self.finished.callback()
+            self.completed.emit([self.result], "")
+            self.finished.emit()
+
+        def deleteLater(self):
+            pass
 
     monkeypatch.setattr(
         screen_inspector,
