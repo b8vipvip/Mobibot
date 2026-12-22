@@ -50,7 +50,7 @@ def test_find_text_returns_original_image_coordinates(monkeypatch) -> None:
 
 
 def test_find_text_applies_region_offset_and_passes_language(monkeypatch) -> None:
-    fake = _fake_engine(
+    _fake_engine(
         monkeypatch,
         {
             "text": ["登录"],
@@ -63,7 +63,6 @@ def test_find_text_applies_region_offset_and_passes_language(monkeypatch) -> Non
     )
     matches = find_text(_png(), language="chi_sim+eng", region=(20, 10, 60, 40))
     assert matches == [TextMatch("登录", 23, 15, 20, 8, 95.0)]
-    assert fake.image_to_data.call_count if hasattr(fake.image_to_data, "call_count") else True
 
 
 def test_find_text_accepts_screen_frame_and_limits_results(monkeypatch) -> None:
