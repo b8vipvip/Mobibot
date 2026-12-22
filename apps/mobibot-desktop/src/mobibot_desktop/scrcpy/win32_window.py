@@ -18,6 +18,7 @@ class Win32WindowHost(QObject):
     """通过 Win32 SetParent 托管 scrcpy 原生窗口，不触碰 scrcpy 私有协议。"""
 
     embedded = Signal()
+    viewport_resized = Signal()
     failed = Signal(str)
 
     POLL_INTERVAL_MS = 150
@@ -92,10 +93,16 @@ class Win32WindowHost(QObject):
         self._hwnd = None
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        # Qt 对象销毁/延迟删除时，原生事件队列可能晚于 Python 属性清理；
+        # 防御性读取，避免析构阶段的 resize 事件抛出异常。
+        container = getattr(self, "container", None)
+        top_level = getattr(self, "_top_level", None)
+        if container is None:
+            return super().eventFilter(watched, event)
         event_type = event.type()
-        if watched is self.container and event_type == QEvent.Type.Resize:
+        if watched is container and event_type == QEvent.Type.Resize:
             self._resize_child()
-        elif watched is self._top_level:
+        elif watched is top_level:
             screen_change_types = {QEvent.Type.ScreenChangeInternal}
             dpr_change = getattr(QEvent.Type, "DevicePixelRatioChange", None)
             if dpr_change is not None:
@@ -199,4 +206,7 @@ class Win32WindowHost(QObject):
                 f"调整 scrcpy 投屏窗口尺寸失败，Win32 错误码：{error}"
             )
             return False
+        # 延迟到所有 Qt resize/screen-change 事件过滤器执行完毕后再确认。
+        # 否则宿主先发出 ready，覆盖层随后处理同一事件又会立即锁住输入。
+        QTimer.singleShot(0, self.viewport_resized.emit)
         return True
