@@ -678,38 +678,38 @@ class ScriptRunner:
             return match
 
         if action == "tap_text":
-            match = self.automation.tap_text(
+            text_match = self.automation.tap_text(
                 params["target"],
                 exact=params.get("exact", True),
                 language=params.get("language", "zh"),
                 region=params.get("region"),
             )
-            if match is None:
+            if text_match is None:
                 raise TimeoutError(f"未找到文字：{params['target']}")
-            return match
+            return text_match
 
         if action == "wait_text":
             deadline = time.monotonic() + params.get("timeout", 10)
             while True:
                 if should_cancel is not None and should_cancel():
                     raise ScriptCancelledError("等待屏幕文字期间被取消")
-                matches = self.automation.find_text(
+                text_matches = self.automation.find_text(
                     language=params.get("language", "zh"),
                     region=params.get("region"),
                     min_confidence=0,
                 )
                 target = params["target"].strip()
-                found = [
-                    item for item in matches
+                text_found = [
+                    item for item in text_matches
                     if (
                         item.text.strip() == target
                         if params.get("exact", True)
                         else target in item.text
                     )
                 ]
-                if len(found) == 1:
-                    return found[0]
-                if len(found) > 1:
+                if len(text_found) == 1:
+                    return text_found[0]
+                if len(text_found) > 1:
                     raise RuntimeError(f"OCR 目标文字存在多个匹配项：{target}")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
