@@ -45,6 +45,10 @@ class ScreenTouchOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setStyleSheet("background: transparent;")
         parent.installEventFilter(self)
+        # ScreenChangeInternal 通常投递给顶层窗口，而不是嵌入容器本身。
+        self._top_level = parent.window()
+        if self._top_level is not parent:
+            self._top_level.installEventFilter(self)
         self.hide()
 
     def set_script_run_pending(self, pending: bool) -> None:
@@ -63,24 +67,27 @@ class ScreenTouchOverlay(QWidget):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         parent = self.parentWidget()
-        if watched is parent and parent is not None:
+        if parent is not None:
             event_type = event.type()
             screen_change_types = {QEvent.Type.ScreenChangeInternal}
             # DevicePixelRatioChange 仅在较新的 Qt 6 版本提供，保持旧版兼容。
             dpr_change = getattr(QEvent.Type, "DevicePixelRatioChange", None)
             if dpr_change is not None:
                 screen_change_types.add(dpr_change)
-            if event_type == QEvent.Type.Resize or event_type in screen_change_types:
+            is_container_resize = (
+                watched is parent and event_type == QEvent.Type.Resize
+            )
+            is_screen_change = (
+                watched is self._top_level and event_type in screen_change_types
+            )
+            if is_container_resize or is_screen_change:
                 new_size = parent.size()
-                if (
-                    event_type in screen_change_types
-                    or new_size != self._last_viewport_size
-                ):
+                if is_screen_change or new_size != self._last_viewport_size:
                     # 显示器/DPI 改变时，即使逻辑尺寸未变化，原生 scrcpy 子窗口
                     # 也可能正在重新布局；丢弃进行中的手势，禁止跨坐标系派发。
                     self._cancel_gesture()
                     self._last_viewport_size = new_size
-                    if event_type in screen_change_types:
+                    if is_screen_change:
                         self._on_rejected("显示器或缩放比例发生变化，已取消当前触控手势。")
                 self.setGeometry(parent.rect())
                 self.raise_()
