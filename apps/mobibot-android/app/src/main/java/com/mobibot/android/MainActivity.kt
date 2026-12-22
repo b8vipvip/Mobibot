@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     private lateinit var previewImage: ImageView
     @Volatile
     private var screenStreaming = false
+    private lateinit var scriptInput: EditText
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
 
@@ -296,31 +297,53 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val scriptLabel = TextView(this).apply {
+            text = "Python 自动化脚本（JSON）"
+            textSize = 16f
+            setPadding(0, 20, 0, 8)
+        }
+        scriptInput = EditText(this).apply {
+            hint = "在此编辑 Mobibot JSON 脚本"
+            setText(
+                """{
+  "version": 1,
+  "name": "我的第一个脚本",
+  "steps": [
+    {"action": "wait", "params": {"seconds": 0.5}}
+  ]
+}""".trimIndent()
+            )
+            minLines = 7
+            maxLines = 14
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            textSize = 14f
+        }
         runButton = Button(this).apply {
-            text = "运行 10 步任务"
+            text = "运行当前 Python 脚本"
             setOnClickListener {
+                val source = scriptInput.text.toString()
                 isEnabled = false
-                runtimeButton.isEnabled = false
                 cancelButton.isEnabled = true
-                status.text = "正在执行 Python 任务……"
-                coordinator.runProbe(
-                    steps = 10,
+                status.text = "正在校验并执行本机 Python 脚本……"
+                coordinator.runScript(
+                    scriptJson = source,
                     onProgress = { event ->
-                        postUi { status.text = "Python 任务进度：\n$event" }
+                        postUi { status.text = "脚本执行进度：\\n$event" }
                     },
                     onCompleted = { result ->
                         postUi {
-                            status.text = "Python 任务结束：\n$result"
+                            status.text = "脚本执行结束：\\n$result"
                             runButton.isEnabled = true
-                            runtimeButton.isEnabled = true
                             cancelButton.isEnabled = false
                         }
                     },
                     onError = { error ->
                         postUi {
-                            status.text = "Python 任务失败：${error.message}"
+                            status.text = "脚本执行失败：${error.message}"
                             runButton.isEnabled = true
-                            runtimeButton.isEnabled = true
                             cancelButton.isEnabled = false
                         }
                     },
@@ -351,6 +374,8 @@ class MainActivity : Activity() {
         content.addView(captureStopButton)
         content.addView(streamButton)
         content.addView(previewImage)
+        content.addView(scriptLabel)
+        content.addView(scriptInput)
         content.addView(runButton)
         content.addView(cancelButton)
         val scroll = ScrollView(this).apply {
