@@ -3,7 +3,6 @@ import json
 import runpy
 import time
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -23,7 +22,7 @@ ANDROID_ENTRY = runpy.run_path(str(ENTRYPOINT))
 
 
 class FakeBridge:
-    def __init__(self, frame=b"\\xff\\xd8jpeg-frame"):
+    def __init__(self, frame=b"\xff\xd8jpeg-frame"):
         self.frame = frame
         self.serials = []
 
