@@ -30,6 +30,10 @@ data class AccessibilitySemanticEvent(
     val maxScrollX: Int?,
     val maxScrollY: Int?,
     val elapsedRealtimeNanos: Long,
+    val deviceSerial: String? = null,
+    val screenWidth: Int? = null,
+    val screenHeight: Int? = null,
+    val orientation: String? = null,
 )
 
 /**
