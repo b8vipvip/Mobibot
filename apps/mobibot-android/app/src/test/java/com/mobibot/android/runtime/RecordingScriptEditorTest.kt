@@ -99,4 +99,66 @@ class RecordingScriptEditorTest {
     fun refusesMissingRequiredParametersWhenEditingAction() {
         RecordingScriptEditor.updateStepParams(source, 1, """{"x":40}""")
     }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun refusesLongPressWithoutRequiredDuration() {
+        val longPressSource = """
+            {"version":1,"name":"长按","steps":[
+              {"action":"long_press","params":{"x":10,"y":20,"duration":1.2}}
+            ]}
+        """.trimIndent()
+        RecordingScriptEditor.updateStepParams(
+            longPressSource, 0, """{"x":40,"y":50}""",
+        )
+    }
+
+    @Test
+    fun acceptsLongPressWithRequiredDuration() {
+        val longPressSource = """
+            {"version":1,"name":"长按","steps":[
+              {"action":"long_press","params":{"x":10,"y":20,"duration":1.2}}
+            ]}
+        """.trimIndent()
+        val edited = JSONObject(
+            RecordingScriptEditor.updateStepParams(
+                longPressSource, 0, """{"x":11,"y":21,"duration":1.5}""",
+            ),
+        )
+        val params = edited.getJSONArray("steps").getJSONObject(0).getJSONObject("params")
+        assertEquals(1.5, params.getDouble("duration"), 0.0001)
+    }
+
+
+    @Test
+    fun insertsNewStepAtRequestedPositionWithoutReplacingNeighbors() {
+        val edited = JSONObject(
+            RecordingScriptEditor.insertStep(
+                source, 1, "press", """{"keycode":"BACK"}""",
+            ),
+        )
+        val steps = edited.getJSONArray("steps")
+        assertEquals(4, steps.length())
+        assertEquals("wait", steps.getJSONObject(0).getString("action"))
+        assertEquals("press", steps.getJSONObject(1).getString("action"))
+        assertEquals("tap", steps.getJSONObject(2).getString("action"))
+        assertEquals("text", steps.getJSONObject(3).getString("action"))
+    }
+
+    @Test
+    fun insertsStepAtBeginningAndAtEnd() {
+        val atStart = JSONObject(
+            RecordingScriptEditor.insertStep(source, 0, "press", """{"keycode":"HOME"}"""),
+        ).getJSONArray("steps")
+        assertEquals("press", atStart.getJSONObject(0).getString("action"))
+
+        val atEnd = JSONObject(
+            RecordingScriptEditor.insertStep(source, 3, "press", """{"keycode":"BACK"}"""),
+        ).getJSONArray("steps")
+        assertEquals("press", atEnd.getJSONObject(3).getString("action"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun refusesInsertWithInvalidActionParameters() {
+        RecordingScriptEditor.insertStep(source, 1, "tap", """{"x":10}""")
+    }
 }
