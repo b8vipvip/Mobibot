@@ -242,3 +242,33 @@ def test_script_run_discards_gestures_that_cross_its_boundary() -> None:
     finally:
         parent.close()
         app.processEvents()
+
+
+def test_screen_change_cancels_gesture_and_resynchronizes_overlay_geometry() -> None:
+    from PySide6.QtCore import QEvent
+
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, long_presses, swipes, rejected = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+    try:
+        QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+        assert overlay._long_press_timer.isActive()
+
+        # 模拟窗口跨显示器或 DPI 环境变化；即使逻辑尺寸未变化，也必须取消旧手势。
+        QEventType = QEvent.Type.ScreenChangeInternal
+        app.sendEvent(parent.window(), QEvent(QEventType))
+
+        assert not overlay._long_press_timer.isActive()
+        assert overlay.geometry() == parent.rect()
+        assert rejected == ["显示器或缩放比例发生变化，已取消当前触控手势。"]
+
+        QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+        assert not (taps or long_presses or swipes)
+        QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+        assert taps == [(540, 1200)]
+    finally:
+        parent.close()
+        app.processEvents()
