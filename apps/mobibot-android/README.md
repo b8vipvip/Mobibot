@@ -75,3 +75,22 @@ gradle -p apps/mobibot-android assembleProductionRelease
 真实设备测试应记录 APK 版本与 SHA-256、设备型号、Android 版本/API Level、屏幕分辨率、Python 冷启动时间、截图尺寸与耗时、运行内存、CPU、任务取消延迟及授权撤销结果。
 
 13. **统一 SDK 原生 OCR**：AndroidRuntimeBackend 将 ML Kit 识别接入 AutomationSession，支持 find_text、wait_for_text、tap_text；唯一文字点击前校验来源截图 SHA-256，拒绝陈旧坐标。ML Kit 不提供置信度时明确返回 None，不伪造置信度。
+
+## 本机 Python 自动化脚本
+
+Android 首页提供 JSON 脚本编辑框，可直接运行 Mobibot SDK 的脚本文件格式。脚本在设备本机 Chaquopy Python Runtime 中解析并由 `ScriptRunner` 执行，不需要连接电脑或启动 ADB 服务。示例：
+
+```json
+{
+  "version": 1,
+  "name": "我的脚本",
+  "steps": [
+    {"action": "tap", "params": {"x": 120, "y": 300}},
+    {"action": "wait", "params": {"seconds": 0.5}},
+    {"action": "text", "params": {"value": "你好"}},
+    {"action": "press", "params": {"keycode": "BACK"}}
+  ]
+}
+```
+
+运行前需由用户主动开启 Mobibot 无障碍服务；涉及截图、OCR、找色或找图的步骤还需用户主动授予 MediaProjection 屏幕采集权限。脚本严格使用 SDK JSON 校验，非法脚本不会开始执行。运行进度按步骤回报，取消在脚本安全检查点生效；取消不会回滚已经执行的设备操作。脚本动作失败会停止本次运行并显示错误，不会伪报成功。当前 Android 首页编辑器不提供文件管理/持久保存，离开页面后需自行保存脚本文本。
