@@ -156,6 +156,13 @@ class ScreenImageView(QLabel):
         self._current_point = None
         self._selected_region = None
         self._image_matches = []
+        # QLabel.setPixmap 不会在后续 QImage 变为空时自动清除旧 pixmap。
+        # 设备切换时必须先清空控件，避免界面仍显示上一台手机的截图。
+        self.clear()
+        if self._image.isNull():
+            self.setText("请先选择已连接设备并获取截图。")
+            self._display_rect = QRectF()
+            return
         self._render_image()
 
     def set_image_matches(self, matches: list[ImageMatch]) -> None:
@@ -485,13 +492,50 @@ class ScreenInspectorPanel(QGroupBox):
             self._device.serial if self._device is not None and self._device.is_ready else None
         )
         ready_serial = device.serial if device is not None and device.is_ready else None
-        if self._thread is not None and ready_serial != previous_serial:
-            # 设备切换或离线后，即使又选回原设备，也不能接收旧截图。
-            self._capture_invalidated = True
+        if ready_serial != previous_serial:
+            # 截图、坐标和视觉匹配都属于具体设备；切换设备或离线后必须整体失效，
+            # 防止把旧手机的找色/找图结果复制成新手机的自动化坐标。
+            self._clear_device_capture()
+            if self._thread is not None:
+                self._capture_invalidated = True
         self._device = device
         self.capture_button.setEnabled(ready_serial is not None and self._thread is None)
         if device is None:
             self.status_changed.emit("抓抓工具：请先选择已连接并授权的手机。")
+
+    def _clear_device_capture(self) -> None:
+        """设备身份变化时清除旧截图及其所有派生坐标/匹配结果。"""
+        self._screenshot_revision += 1
+        self._color_search_revision = -1
+        self._image_search_revision = -1
+        self._png_payload = None
+        self.image_view.set_image(QImage())
+        self.image_size_label.setText("尚无截图")
+        self.coordinate_value.setText("—")
+        self.color_value.setText("—")
+        self.hex_value.setText("—")
+        self.region_value.setText("未框选")
+        self.magnifier.clear()
+        self.magnifier.setPixmap(QPixmap())
+        self.magnifier.setStyleSheet(
+            "background: #20242a; border: 1px solid #555;"
+        )
+        self._last_selection = ""
+        self._last_region = ""
+        self._region_bounds = None
+        self._selected_pixel = None
+        self._selected_image_match = None
+        self._image_matches = []
+        self.color_results.clear()
+        self.image_results.clear()
+        self.image_view.set_image_matches([])
+        self.copy_button.setEnabled(False)
+        self.copy_region_button.setEnabled(False)
+        self.copy_python_button.setEnabled(False)
+        self.copy_image_result_button.setEnabled(False)
+        self.find_color_button.setEnabled(False)
+        self.find_image_button.setEnabled(False)
+        self.status_changed.emit("设备已变化，旧截图和视觉识别结果已清除，请重新获取截图。")
 
     def capture(self) -> None:
         if self._device is None or not self._device.is_ready:

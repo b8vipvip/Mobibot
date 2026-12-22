@@ -303,3 +303,130 @@ def test_region_change_drops_visual_search_results_and_preserves_region_copy(
     assert bool(statuses) != region_changed
     panel.close()
     app.processEvents()
+
+
+def test_device_switch_clears_old_screenshot_and_visual_results(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    from mobibot import DeviceInfo, DeviceState
+    from mobibot_desktop.widgets import screen_inspector
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    image = QImage(4, 4, QImage.Format.Format_RGB32)
+    image.fill(0xFF112233)
+    buffer = QBuffer()
+    assert buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, "PNG")
+    payload = bytes(buffer.data())
+
+    phone_a = DeviceInfo(serial="phone-A", state=DeviceState.DEVICE)
+    phone_b = DeviceInfo(serial="phone-B", state=DeviceState.DEVICE)
+    panel.set_device(phone_a)
+    panel._apply_capture(payload, "")
+    panel._select_pixel(1, 1, image.pixelColor(1, 1))
+    panel._select_region(0, 0, 2, 2)
+    # 通过正常入口登记当前截图版本；同步桩只替代工作线程。
+    class SignalStub:
+        def connect(self, callback):
+            self.callback = callback
+
+    class SearchStub:
+        def __init__(self, result):
+            self.completed = SignalStub()
+            self.finished = SignalStub()
+            self.result = result
+
+        def start(self):
+            self.completed.callback([self.result], "")
+            self.finished.callback()
+
+    monkeypatch.setattr(
+        screen_inspector,
+        "_ColorSearchThread",
+        lambda *args: SearchStub(SimpleNamespace(x=1, y=1, rgb=(17, 34, 51))),
+    )
+    monkeypatch.setattr(
+        screen_inspector,
+        "_ImageSearchThread",
+        lambda *args: SearchStub(SimpleNamespace(x=0, y=0, width=2, height=2, score=0.99)),
+    )
+    panel.target_color_input.setText("#112233")
+    panel._set_template(payload, "test-template.png")
+    panel._start_color_search()
+    panel._start_image_search()
+    assert panel._png_payload == payload
+    assert panel.color_results.count() == 1
+    assert panel.image_results.count() == 1
+
+    panel.set_device(phone_b)
+
+    assert panel._png_payload is None
+    assert panel.image_view.image.isNull()
+    assert panel.image_size_label.text() == "尚无截图"
+    assert panel.color_results.count() == 0
+    assert panel.image_results.count() == 0
+    assert not panel.copy_button.isEnabled()
+    assert not panel.copy_region_button.isEnabled()
+    assert not panel.copy_image_result_button.isEnabled()
+    assert not panel.find_color_button.isEnabled()
+    assert not panel.find_image_button.isEnabled()
+    assert panel._selected_pixel is None
+    assert panel._region_bounds is None
+    panel.close()
+    app.processEvents()
+
+
+def test_offline_transition_invalidates_pending_visual_search_results() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from mobibot import DeviceInfo, DeviceState
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    phone = DeviceInfo(serial="phone-A", state=DeviceState.DEVICE)
+    panel.set_device(phone)
+    panel._png_payload = b"old screenshot"
+    panel._screenshot_revision = 4
+    panel._color_search_revision = 4
+    panel._image_search_revision = 4
+    statuses: list[str] = []
+    panel.status_changed.connect(statuses.append)
+
+    panel.set_device(DeviceInfo(serial="phone-A", state=DeviceState.OFFLINE))
+    statuses.clear()
+    panel._apply_color_results([], "旧设备找色失败")
+    panel._apply_image_results([], "旧设备找图失败")
+
+    assert not statuses
+    assert panel._png_payload is None
+    assert panel._color_search_revision == -1
+    assert panel._image_search_revision == -1
+    panel.close()
+    app.processEvents()
+
+
+def test_set_empty_image_clears_previous_pixmap_and_display_mapping() -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    view = ScreenImageView()
+    image = QImage(20, 10, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    view.resize(400, 200)
+    view.set_image(image)
+    assert not view.pixmap().isNull()
+
+    view.set_image(QImage())
+
+    assert view.image.isNull()
+    assert view.pixmap().isNull()
+    assert view._display_rect.isEmpty()
+    assert "获取截图" in view.text()
+    view.close()
+    app.processEvents()
