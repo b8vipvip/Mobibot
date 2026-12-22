@@ -553,6 +553,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._capture_invalidated = False
         thread.completed.connect(self._apply_capture)
         thread.finished.connect(self._capture_finished)
+        thread.finished.connect(thread.deleteLater)
         thread.start()
 
     def _capture_finished(self) -> None:
@@ -704,6 +705,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._color_search_revision = self._screenshot_revision
         thread.completed.connect(self._apply_color_results)
         thread.finished.connect(self._color_search_finished)
+        thread.finished.connect(thread.deleteLater)
         thread.start()
 
     def _color_search_finished(self) -> None:
@@ -827,6 +829,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._image_search_revision = self._screenshot_revision
         thread.completed.connect(self._apply_image_results)
         thread.finished.connect(self._image_search_finished)
+        thread.finished.connect(thread.deleteLater)
         thread.start()
 
     def _image_search_finished(self) -> None:
