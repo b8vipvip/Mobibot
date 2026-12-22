@@ -46,6 +46,18 @@ class PythonRuntimeHost(context: Context) {
         module().callAttr("tap_screen_text", deviceBridge, target, "android-local", exact)
             .toString()
 
+    fun startRecording(): String =
+        module().callAttr("start_recording", deviceBridge).toString()
+
+    fun pauseRecording(): String =
+        module().callAttr("pause_recording", deviceBridge).toString()
+
+    fun resumeRecording(): String =
+        module().callAttr("resume_recording", deviceBridge).toString()
+
+    fun stopRecording(name: String): String =
+        module().callAttr("stop_recording", deviceBridge, name).toString()
+
     fun runScript(
         scriptJson: String,
         cancellation: PythonCancellationToken,
