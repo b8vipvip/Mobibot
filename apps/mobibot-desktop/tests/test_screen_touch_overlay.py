@@ -259,7 +259,7 @@ def test_screen_change_cancels_gesture_and_resynchronizes_overlay_geometry() -> 
 
         # 模拟窗口跨显示器或 DPI 环境变化；即使逻辑尺寸未变化，也必须取消旧手势。
         QEventType = QEvent.Type.ScreenChangeInternal
-        app.sendEvent(parent, QEvent(QEventType))
+        app.sendEvent(parent.window(), QEvent(QEventType))
 
         assert not overlay._long_press_timer.isActive()
         assert overlay.geometry() == parent.rect()
