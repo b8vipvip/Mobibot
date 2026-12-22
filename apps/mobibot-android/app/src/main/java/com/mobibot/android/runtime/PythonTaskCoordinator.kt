@@ -196,6 +196,16 @@ class PythonTaskCoordinator(context: Context) {
     }
 
     @Synchronized
+    fun startSemanticEventRecording(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
+        enqueueRecordingCommand(onResult, onError) { runtime.startSemanticEventRecording() }
+    }
+
+    @Synchronized
+    fun stopSemanticEventRecording(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
+        enqueueRecordingCommand(onResult, onError) { runtime.stopSemanticEventRecording() }
+    }
+
+    @Synchronized
     fun startRecording(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
         enqueueRecordingCommand(onResult, onError) { runtime.startRecording() }
     }
