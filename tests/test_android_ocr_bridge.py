@@ -105,3 +105,43 @@ def test_locate_screen_text_rejects_out_of_bounds():
     payload["items"][0]["x"] = 1080
     with pytest.raises(ValueError, match="超出屏幕范围"):
         ANDROID_ENTRY["locate_screen_text"](FakeBridge(json.dumps(payload)), "登录")
+
+
+class TapBridge(FakeBridge):
+    def __init__(self, result=None, dimensions=(1080, 2400)):
+        super().__init__(result)
+        self.dimensions = dimensions
+        self.taps = []
+
+    def screen_size(self, serial):
+        return self.dimensions
+
+    def tap(self, serial, x, y):
+        self.taps.append((serial, x, y))
+
+
+def test_tap_screen_text_unique():
+    bridge = TapBridge()
+    result = json.loads(ANDROID_ENTRY["tap_screen_text"](bridge, "登录"))
+    assert result["status"] == "tapped"
+    assert bridge.taps == [("android-local", 75, 78)]
+
+
+@pytest.mark.parametrize("target, dimensions, status", [
+    ("不存在", (1080, 2400), "not_found"),
+    ("登录", (2400, 1080), "screen_changed"),
+])
+def test_tap_screen_text_skips_invalid_target(target, dimensions, status):
+    bridge = TapBridge(dimensions=dimensions)
+    result = json.loads(ANDROID_ENTRY["tap_screen_text"](bridge, target))
+    assert result["status"] == status
+    assert bridge.taps == []
+
+
+def test_tap_screen_text_skips_ambiguous_target():
+    payload = json.loads(FakeBridge().result)
+    payload["items"] *= 2
+    bridge = TapBridge(json.dumps(payload))
+    result = json.loads(ANDROID_ENTRY["tap_screen_text"](bridge, "登录"))
+    assert result["status"] == "ambiguous"
+    assert bridge.taps == []
