@@ -73,9 +73,14 @@ def test_resize_uses_native_client_rect_pixels_not_qt_logical_size(
     container = QWidget()
     container.resize(800, 600)  # Qt logical pixels at 200% DPI.
     host = Win32WindowHost(container, "Mobibot")
+    resized_events: list[str] = []
+    host.viewport_resized.connect(lambda: resized_events.append("ready"))
     host._hwnd = 123
     host._resize_child()
     assert fake.position == (0, 0, 1600, 1200)
+    assert not resized_events
+    app.processEvents()
+    assert resized_events == ["ready"]
     host._hwnd = None
     container.close()
     app.quit()
@@ -214,7 +219,9 @@ def test_initial_resize_controls_embedded_signal(
     host = Win32WindowHost(container, "Mobibot")
     monkeypatch.setattr(host, "_set_parent", lambda hwnd: True)
     events: list[str] = []
+    viewport_events: list[str] = []
     host.embedded.connect(lambda: events.append("embedded"))
+    host.viewport_resized.connect(lambda: viewport_events.append("ready"))
     host.failed.connect(events.append)
 
     host.start()
@@ -222,8 +229,13 @@ def test_initial_resize_controls_embedded_signal(
 
     if resize_succeeds:
         assert events == ["embedded"]
+        assert not viewport_events
+        app.processEvents()
+        assert viewport_events == ["ready"]
     else:
+        app.processEvents()
         assert events == ["调整 scrcpy 投屏窗口尺寸失败，Win32 错误码：1400"]
+        assert not viewport_events
     assert not host._timer.isActive()
     host._hwnd = None
     container.close()
