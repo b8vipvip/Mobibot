@@ -426,7 +426,7 @@ def test_selected_device_rotation_stops_scrcpy_and_disables_touch_until_reembedd
     app.quit()
 
 
-def test_rotation_restart_uses_latest_device_if_selection_changes_while_stopping(monkeypatch) -> None:
+def test_rotation_restart_uses_latest_device(monkeypatch) -> None:
     from types import SimpleNamespace
 
     from mobibot import ScreenSize
