@@ -2,6 +2,7 @@
 
 from .adb import AdbClient
 from .adb_backend import AdbBackend
+from .android_backend import AndroidDeviceBridge, AndroidRuntimeBackend
 from .automation import AutomationSession
 from .backend import DeviceBackend
 from .device import Phone
@@ -34,6 +35,8 @@ from .script import (
 __all__ = [
     "AdbClient",
     "AdbBackend",
+    "AndroidDeviceBridge",
+    "AndroidRuntimeBackend",
     "DeviceBackend",
     "AutomationSession",
     "AutomationScript",

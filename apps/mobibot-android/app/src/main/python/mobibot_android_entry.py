@@ -23,6 +23,12 @@ def runtime_info() -> str:
     )
 
 
+def create_phone(bridge: Any, serial: str = "android-local") -> mobibot.Phone:
+    """Create a Phone backed by the Kotlin-provided Android device bridge."""
+    backend = mobibot.AndroidRuntimeBackend(bridge, serial=serial)
+    return mobibot.Phone.from_backend(backend)
+
+
 def run_probe(
     steps: int,
     cancellation: Any,
