@@ -784,6 +784,40 @@ class MainActivity : Activity() {
                 )
             }
         }
+        val breakpointButton = Button(this).apply {
+            text = "设置脚本断点"
+            setOnClickListener {
+                val steps = try {
+                    RecordingScriptEditor.describe(scriptInput.text.toString())
+                } catch (error: Throwable) {
+                    status.text = "无法读取脚本步骤：${error.message}"
+                    return@setOnClickListener
+                }
+                if (steps.isEmpty()) {
+                    status.text = "当前脚本没有可设置断点的步骤"
+                    return@setOnClickListener
+                }
+                val labels = steps.map {
+                    "${it.index + 1}. ${it.action}  ${it.description}"
+                }.toTypedArray()
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("选择要切换断点的步骤")
+                    .setItems(labels) { _, index ->
+                        coordinator.controlScript(
+                            action = "toggle_breakpoint",
+                            stepIndex = index,
+                            onResult = { result ->
+                                postUi { status.text = "断点设置结果：\\n$result" }
+                            },
+                            onError = { error ->
+                                postUi { status.text = "设置断点失败：${error.message}" }
+                            },
+                        )
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+        }
         pauseScriptButton = Button(this).apply {
             text = "暂停脚本"
             isEnabled = false
@@ -897,6 +931,7 @@ class MainActivity : Activity() {
         content.addView(importScriptButton)
         content.addView(exportScriptButton)
         content.addView(runButton)
+        content.addView(breakpointButton)
         content.addView(pauseScriptButton)
         content.addView(resumeScriptButton)
         content.addView(stepScriptButton)
