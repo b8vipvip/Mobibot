@@ -244,7 +244,7 @@ class MainWindow(QMainWindow):
         self.touch_overlay.set_device_size(
             device.screen_size if device is not None and device.is_ready else None
         )
-        if self._pending_mirroring_restart:
+        if getattr(self, "_pending_mirroring_restart", False):
             self.touch_overlay.setEnabled(False)
         self._update_mirroring_controls()
 
@@ -286,7 +286,7 @@ class MainWindow(QMainWindow):
         if self._window_host is not None:
             self._window_host.detach()
         self._update_mirroring_controls()
-        if self._pending_mirroring_restart:
+        if getattr(self, "_pending_mirroring_restart", False):
             self._pending_mirroring_restart = False
             device = self.device_panel.selected_device
             if device is not None and device.is_ready:
