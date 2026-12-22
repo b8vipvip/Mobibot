@@ -81,7 +81,12 @@ def test_run_script_executes_native_phone_actions_and_reports_progress():
             "steps": [
                 {"action": "tap", "params": {"x": 120, "y": 300}},
                 {"action": "long_press", "params": {"x": 200, "y": 400, "duration": 1.2}},
-                {"action": "swipe", "params": {"x1": 10, "y1": 20, "x2": 30, "y2": 40, "duration": 0.4}},
+                {
+                    "action": "swipe",
+                    "params": {
+                        "x1": 10, "y1": 20, "x2": 30, "y2": 40, "duration": 0.4
+                    },
+                },
                 {"action": "wait", "params": {"seconds": 0}},
                 {"action": "text", "params": {"value": "你好"}},
                 {"action": "press", "params": {"keycode": "BACK"}},
