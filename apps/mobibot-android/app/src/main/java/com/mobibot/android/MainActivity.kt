@@ -112,8 +112,12 @@ class MainActivity : Activity() {
         capturePermissionButton = Button(this).apply {
             text = "申请屏幕采集授权"
             setOnClickListener {
-                val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_SCREEN_CAPTURE)
+                if (MediaProjectionCaptureService.isRunning()) {
+                    status.text = "屏幕采集已经运行，无需重复授权"
+                } else {
+                    val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_SCREEN_CAPTURE)
+                }
             }
         }
         screenshotTestButton = Button(this).apply {
@@ -231,6 +235,11 @@ class MainActivity : Activity() {
                 "无障碍服务：已连接"
             } else {
                 "无障碍服务：未连接，请在系统设置中主动授权"
+            }
+            capturePermissionButton.text = if (MediaProjectionCaptureService.isRunning()) {
+                "屏幕采集已授权"
+            } else {
+                "申请屏幕采集授权"
             }
         }
     }
