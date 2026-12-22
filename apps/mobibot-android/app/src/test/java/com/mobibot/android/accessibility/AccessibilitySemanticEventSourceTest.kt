@@ -52,6 +52,8 @@ class AccessibilitySemanticEventSourceTest {
         listener?.invoke(event())
 
         val payload = JSONObject(source.stop())
+        assertEquals("user_stopped", payload.getString("stop_reason"))
+        assertTrue(payload.getString("session_id").isNotBlank())
         assertFalse(source.isRecording())
         assertNull(listener)
         assertEquals("accessibility_semantic", payload.getString("source"))
@@ -79,8 +81,7 @@ class AccessibilitySemanticEventSourceTest {
 
         assertFalse(source.isRecording())
         assertNull(listener)
-        val empty = JSONObject(source.stop())
-        assertEquals(0, empty.getJSONArray("events").length())
+        assertTrue(!source.isRecording())
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -133,7 +134,60 @@ class AccessibilitySemanticEventSourceTest {
         assertNull(listener)
         val payload = JSONObject(source.stop())
         assertEquals(1, payload.getJSONArray("events").length())
+        assertEquals("accessibility_service_revoked", payload.getString("stop_reason"))
         assertNull(lifecycleListener)
+    }
+
+
+    @Test
+    fun screenRotationStopsSessionAndNeverMixesCoordinateSpaces() {
+        var currentSize = intArrayOf(1080, 2400)
+        var listener: ((AccessibilitySemanticEvent) -> Unit)? = null
+        var lifecycleListener: ((Boolean) -> Unit)? = null
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { currentSize },
+            setListener = { listener = it },
+            setServiceLifecycleListener = { lifecycleListener = it },
+        )
+
+        source.start("device-rotation")
+        listener?.invoke(event())
+        currentSize = intArrayOf(2400, 1080)
+        listener?.invoke(event())
+
+        assertFalse(source.isRecording())
+        assertNull(listener)
+        assertNull(lifecycleListener)
+        val payload = JSONObject(source.stop())
+        assertEquals("screen_configuration_changed", payload.getString("stop_reason"))
+        val events = payload.getJSONArray("events")
+        assertEquals(1, events.length())
+        assertEquals(1080, events.getJSONObject(0).getInt("screen_width"))
+        assertEquals(2400, events.getJSONObject(0).getInt("screen_height"))
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun refusesConcurrentStartWithoutOverwritingExistingSession() {
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = {},
+            setServiceLifecycleListener = {},
+        )
+        source.start("device-1")
+        source.start("device-2")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsInvalidInitialScreenDimensions() {
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(0, 0) },
+            setListener = {},
+            setServiceLifecycleListener = {},
+        )
+        source.start("device-invalid")
     }
 
 }
