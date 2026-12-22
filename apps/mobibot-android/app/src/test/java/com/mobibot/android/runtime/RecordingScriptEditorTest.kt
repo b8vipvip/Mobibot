@@ -59,8 +59,6 @@ class RecordingScriptEditorTest {
     fun refusesOutOfRangeStepDeletion() {
         RecordingScriptEditor.deleteStep(source, 9)
     }
-}
-
 
     @Test
     fun duplicatesStepImmediatelyAfterOriginal() {
@@ -101,3 +99,4 @@ class RecordingScriptEditorTest {
     fun refusesMissingRequiredParametersWhenEditingAction() {
         RecordingScriptEditor.updateStepParams(source, 1, """{"x":40}""")
     }
+}
