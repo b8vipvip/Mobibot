@@ -52,4 +52,9 @@ chaquopy {
     defaultConfig {
         version = "3.13"
     }
+    sourceSets {
+        getByName("main") {
+            srcDir(rootProject.projectDir.resolve("../../packages/mobibot-sdk/src"))
+        }
+    }
 }
