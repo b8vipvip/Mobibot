@@ -472,7 +472,6 @@ def test_ocr_results_are_drawn_and_generate_python_text_locator() -> None:
     assert "find_text(phone.screenshot()" in emitted[0]
     assert "item.text == '登录'" in emitted[0]
     assert "phone.tap(target.x + target.width // 2" in emitted[0]
-    assert not panel.code_generated.receivers if False else True
     panel.close()
     app.processEvents()
 
@@ -555,6 +554,7 @@ def test_ocr_results_are_invalidated_when_device_screen_size_changes() -> None:
     assert buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     assert image.save(buffer, "PNG")
     panel._apply_capture(bytes(buffer.data()), "")
+    panel._ocr_search_revision = panel._screenshot_revision
     panel._apply_text_results([TextMatch("确认", 1, 1, 2, 2, 95.0)], "")
     assert panel.text_results.count() == 1
 
