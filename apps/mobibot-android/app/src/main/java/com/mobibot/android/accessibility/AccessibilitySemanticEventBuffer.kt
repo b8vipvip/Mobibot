@@ -3,10 +3,13 @@ package com.mobibot.android.accessibility
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.ArrayDeque
+import java.util.UUID
 
 data class AccessibilitySemanticRecordingSnapshot(
+    val sessionId: String,
     val events: List<AccessibilitySemanticEvent>,
     val droppedEvents: Int,
+    val stopReason: String?,
 )
 
 class AccessibilitySemanticEventBuffer(
@@ -15,16 +18,22 @@ class AccessibilitySemanticEventBuffer(
     private val events = ArrayDeque<AccessibilitySemanticEvent>()
     private var recording = false
     private var droppedEvents = 0
+    private var sessionId: String? = null
+    private var stopReason: String? = null
 
     init {
         require(maxEvents > 0) { "事件缓冲区容量必须大于零" }
     }
 
     @Synchronized
-    fun start() {
+    fun start(): String {
+        check(!recording) { "当前语义录制会话尚未结束" }
         events.clear()
         droppedEvents = 0
+        stopReason = null
+        sessionId = UUID.randomUUID().toString()
         recording = true
+        return sessionId!!
     }
 
     @Synchronized
@@ -39,9 +48,10 @@ class AccessibilitySemanticEventBuffer(
     }
 
     @Synchronized
-    fun stop(): AccessibilitySemanticRecordingSnapshot {
+    fun stop(reason: String? = "user_stopped"): AccessibilitySemanticRecordingSnapshot {
         recording = false
-        return AccessibilitySemanticRecordingSnapshot(events.toList(), droppedEvents)
+        if (stopReason == null) stopReason = reason
+        return snapshot()
     }
 
     @Synchronized
@@ -49,10 +59,21 @@ class AccessibilitySemanticEventBuffer(
         recording = false
         events.clear()
         droppedEvents = 0
+        sessionId = null
+        stopReason = null
     }
 
     @Synchronized
     fun isRecording(): Boolean = recording
+
+    @Synchronized
+    private fun snapshot(): AccessibilitySemanticRecordingSnapshot =
+        AccessibilitySemanticRecordingSnapshot(
+            sessionId = sessionId ?: throw IllegalStateException("当前没有语义录制会话"),
+            events = events.toList(),
+            droppedEvents = droppedEvents,
+            stopReason = stopReason,
+        )
 
     companion object {
         fun toJson(snapshot: AccessibilitySemanticRecordingSnapshot): String {
@@ -90,10 +111,12 @@ class AccessibilitySemanticEventBuffer(
             }
             return JSONObject()
                 .put("source", "accessibility_semantic")
+                .put("session_id", snapshot.sessionId)
                 .put("coordinate_precision", "estimated_view_bounds_or_semantic_only")
                 .put("replayable", false)
                 .put("events", rows)
                 .put("dropped_events", snapshot.droppedEvents)
+                .put("stop_reason", snapshot.stopReason)
                 .toString()
         }
     }

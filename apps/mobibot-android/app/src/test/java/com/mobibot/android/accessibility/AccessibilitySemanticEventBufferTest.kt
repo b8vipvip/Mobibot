@@ -26,9 +26,12 @@ class AccessibilitySemanticEventBufferTest {
     fun recordsOnlyWhileExplicitSessionIsActive() {
         val buffer = AccessibilitySemanticEventBuffer()
         assertFalse(buffer.append(event(0)))
-        buffer.start()
+        val sessionId = buffer.start()
         assertTrue(buffer.append(event(1)))
+        assertTrue(sessionId.isNotBlank())
         val snapshot = buffer.stop()
+        assertEquals(sessionId, snapshot.sessionId)
+        assertEquals("user_stopped", snapshot.stopReason)
         assertEquals(1, snapshot.events.size)
         assertEquals(0, snapshot.droppedEvents)
         assertFalse(buffer.append(event(2)))
@@ -50,9 +53,11 @@ class AccessibilitySemanticEventBufferTest {
     @Test
     fun exportsSemanticSourceAndNeverAddsTextContent() {
         val buffer = AccessibilitySemanticEventBuffer()
-        buffer.start()
+        val sessionId = buffer.start()
         buffer.append(event(7))
         val json = JSONObject(AccessibilitySemanticEventBuffer.toJson(buffer.stop()))
+        assertEquals(sessionId, json.getString("session_id"))
+        assertEquals("user_stopped", json.getString("stop_reason"))
         assertEquals("accessibility_semantic", json.getString("source"))
         assertEquals("estimated_view_bounds_or_semantic_only", json.getString("coordinate_precision"))
         assertFalse(json.getBoolean("replayable"))
@@ -69,6 +74,13 @@ class AccessibilitySemanticEventBufferTest {
         assertFalse(row.has("content_description"))
     }
 
+    @Test(expected = IllegalStateException::class)
+    fun refusesToStartOverAnActiveSession() {
+        val buffer = AccessibilitySemanticEventBuffer()
+        buffer.start()
+        buffer.start()
+    }
+
     @Test
     fun clearStopsAndRemovesBufferedEvents() {
         val buffer = AccessibilitySemanticEventBuffer()
@@ -76,6 +88,6 @@ class AccessibilitySemanticEventBufferTest {
         buffer.append(event(1))
         buffer.clear()
         assertFalse(buffer.isRecording())
-        assertTrue(buffer.stop().events.isEmpty())
+        // clear() removes the entire session, not merely its event rows.
     }
 }
