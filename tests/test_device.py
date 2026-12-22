@@ -228,3 +228,79 @@ def test_phone_long_press_rejects_invalid_duration(duration):
     phone = Phone(ready_adb(), "phone-1")
     with pytest.raises((TypeError, ValueError)):
         phone.long_press(1, 2, duration=duration)
+
+
+def test_phone_from_backend_uses_platform_backend_without_adb() -> None:
+    from mobibot.device import Phone
+    from mobibot.models import ScreenSize
+
+    class NativeBackend:
+        serial = "android-local"
+
+        def __init__(self):
+            self.calls = []
+
+        def ensure_ready(self):
+            self.calls.append(("ready",))
+
+        def tap(self, x, y):
+            self.calls.append(("tap", x, y))
+
+        def swipe(self, x1, y1, x2, y2, duration_ms):
+            self.calls.append(("swipe", x1, y1, x2, y2, duration_ms))
+
+        def press(self, keycode):
+            self.calls.append(("press", keycode))
+
+        def text(self, value):
+            self.calls.append(("text", value))
+
+        def screenshot(self):
+            self.calls.append(("screenshot",))
+            return b"png"
+
+        def screen_size(self):
+            self.calls.append(("screen_size",))
+            return ScreenSize(1080, 2400)
+
+        def is_app_installed(self, package_name):
+            self.calls.append(("is_app_installed", package_name))
+            return True
+
+        def launch_app(self, package_name):
+            self.calls.append(("launch_app", package_name))
+            return "launched"
+
+        def stop_app(self, package_name):
+            self.calls.append(("stop_app", package_name))
+
+    backend = NativeBackend()
+    phone = Phone.from_backend(backend)
+
+    phone.tap(12, 34)
+    phone.swipe(1, 2, 3, 4, duration=0.25)
+    phone.long_press(10, 20, duration=1.2)
+    phone.press("KEYCODE_HOME")
+    phone.text("你好 世界")
+    assert phone.screenshot() == b"png"
+    assert phone.screen_size() == ScreenSize(1080, 2400)
+    assert phone.is_app_installed("com.example.demo")
+    assert phone.launch_app("com.example.demo") == "launched"
+    phone.stop_app("com.example.demo")
+
+    assert phone.adb is None
+    assert backend.calls == [
+        ("ready",),
+        ("tap", 12, 34),
+        ("swipe", 1, 2, 3, 4, 250),
+        ("swipe", 10, 20, 10, 20, 1200),
+        ("press", "KEYCODE_HOME"),
+        ("text", "你好 世界"),
+        ("screenshot",),
+        ("screen_size",),
+        ("is_app_installed", "com.example.demo"),
+        ("is_app_installed", "com.example.demo"),
+        ("launch_app", "com.example.demo"),
+        ("is_app_installed", "com.example.demo"),
+        ("stop_app", "com.example.demo"),
+    ]

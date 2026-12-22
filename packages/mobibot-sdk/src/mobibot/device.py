@@ -1,37 +1,46 @@
 """面向脚本作者的手机自动化高层接口。"""
 
+from __future__ import annotations
+
 import math
 import re
 import struct
 import time
 from collections.abc import Iterator
-from urllib.parse import quote
 
 from .adb import AdbClient
+from .adb_backend import AdbBackend
+from .backend import DeviceBackend
 from .errors import (
     AppNotFoundError,
-    DeviceNotFoundError,
     ScreenCaptureError,
 )
-from .models import DeviceState, ScreenFrame, ScreenSize
+from .models import ScreenFrame, ScreenSize
 
 
 class Phone:
     def __init__(self, adb: AdbClient, serial: str) -> None:
-        self.adb = adb
+        self.adb: AdbClient | None = adb
+        self.backend: DeviceBackend = AdbBackend(adb, serial)
         self.serial = serial
         self._ensure_ready()
 
+    @classmethod
+    def from_backend(cls, backend: DeviceBackend) -> Phone:
+        """从平台原生后端创建 Phone，例如 Android Kotlin/Python 桥接后端。"""
+        instance = cls.__new__(cls)
+        instance.adb = None
+        instance.backend = backend
+        instance.serial = backend.serial
+        instance._ensure_ready()
+        return instance
+
     def _ensure_ready(self) -> None:
-        devices = {item.serial: item for item in self.adb.list_devices()}
-        info = devices.get(self.serial)
-        if info is None or info.state is not DeviceState.DEVICE:
-            state = info.state.value if info else "未发现"
-            raise DeviceNotFoundError(f"设备 {self.serial} 当前不可操作，状态：{state}")
+        self.backend.ensure_ready()
 
     def tap(self, x: int, y: int) -> None:
         self._validate_point(x, y)
-        self.adb.shell(self.serial, "input", "tap", str(x), str(y))
+        self.backend.tap(x, y)
 
     def swipe(
         self, x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.3
@@ -39,31 +48,13 @@ class Phone:
         self._validate_point(x1, y1)
         self._validate_point(x2, y2)
         duration_ms = self._duration_ms(duration, "滑动时长")
-        self.adb.shell(
-            self.serial,
-            "input",
-            "swipe",
-            str(x1),
-            str(y1),
-            str(x2),
-            str(y2),
-            str(duration_ms),
-        )
+        self.backend.swipe(x1, y1, x2, y2, duration_ms)
 
     def long_press(self, x: int, y: int, *, duration: float = 1.0) -> None:
         """在指定屏幕坐标长按；时长由 Android input swipe 模拟。"""
         self._validate_point(x, y)
         duration_ms = self._duration_ms(duration, "长按时长")
-        self.adb.shell(
-            self.serial,
-            "input",
-            "swipe",
-            str(x),
-            str(y),
-            str(x),
-            str(y),
-            str(duration_ms),
-        )
+        self.backend.swipe(x, y, x, y, duration_ms)
 
     def drag(
         self,
@@ -80,16 +71,15 @@ class Phone:
     def press(self, keycode: str) -> None:
         if not keycode or not keycode.replace("_", "").isalnum():
             raise ValueError("按键名称格式不正确")
-        self.adb.shell(self.serial, "input", "keyevent", keycode)
+        self.backend.press(keycode)
 
     def text(self, value: str) -> None:
         if not isinstance(value, str):
             raise TypeError("输入内容必须是字符串")
-        encoded = quote(value, safe="-_.~").replace("%20", "%s")
-        self.adb.shell(self.serial, "input", "text", encoded)
+        self.backend.text(value)
 
     def screenshot(self) -> bytes:
-        return self.adb.screenshot(self.serial)
+        return self.backend.screenshot()
 
     def iter_screenshots(
         self, *, fps: float = 5.0, max_frames: int | None = None
@@ -137,35 +127,26 @@ class Phone:
 
     def screen_size(self) -> ScreenSize:
         """读取 Android 当前方向的逻辑显示尺寸。"""
-        return self.adb.get_screen_size(self.serial)
+        return self.backend.screen_size()
 
     def is_app_installed(self, package_name: str) -> bool:
         """检查应用包是否安装；不会启动或修改目标应用。"""
         self._validate_package_name(package_name)
-        output = self.adb.shell(self.serial, "pm", "path", package_name)
-        return any(line.strip().startswith("package:") for line in output.splitlines())
+        return self.backend.is_app_installed(package_name)
 
     def launch_app(self, package_name: str) -> str:
         """启动应用的 Launcher 入口，返回 Android monkey 命令输出。"""
         self._validate_package_name(package_name)
         if not self.is_app_installed(package_name):
             raise AppNotFoundError(f"设备 {self.serial} 未安装应用：{package_name}")
-        return self.adb.shell(
-            self.serial,
-            "monkey",
-            "-p",
-            package_name,
-            "-c",
-            "android.intent.category.LAUNCHER",
-            "1",
-        )
+        return self.backend.launch_app(package_name)
 
     def stop_app(self, package_name: str) -> None:
         """强制停止指定应用；不会清除应用数据。"""
         self._validate_package_name(package_name)
         if not self.is_app_installed(package_name):
             raise AppNotFoundError(f"设备 {self.serial} 未安装应用：{package_name}")
-        self.adb.shell(self.serial, "am", "force-stop", package_name)
+        self.backend.stop_app(package_name)
 
     @staticmethod
     def _validate_package_name(package_name: str) -> None:
