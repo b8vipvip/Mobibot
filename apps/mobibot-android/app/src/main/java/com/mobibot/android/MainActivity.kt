@@ -621,7 +621,15 @@ class MainActivity : Activity() {
                                     }
                                     "${index + 1}. ${event.optString("action")} · ${event.optString("package_name")} · $location"
                                 }.toTypedArray()
-                                semanticRecordingStatus.text = "语义录制已停止：${events.length()} 条事件，丢弃 ${dropped} 条"
+                                val sessionId = document.optString("session_id", "未知")
+                                val stopReason = when (document.optString("stop_reason")) {
+                                    "screen_configuration_changed" -> "屏幕方向/尺寸变化，已自动停止以防坐标混用"
+                                    "accessibility_service_revoked" -> "无障碍服务已断开或授权已撤销"
+                                    "screen_size_unavailable" -> "无法继续获取屏幕尺寸"
+                                    else -> "用户停止"
+                                }
+                                semanticRecordingStatus.text =
+                                    "语义录制已停止：${events.length()} 条，丢弃 ${dropped} 条；${stopReason}；会话 ${sessionId.take(8)}"
                                 AlertDialog.Builder(this@MainActivity)
                                     .setTitle("无障碍语义事件（${events.length()} 条）")
                                     .setItems(labels) { _, index ->
