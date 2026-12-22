@@ -156,7 +156,8 @@ def test_capture_result_only_applies_to_original_device_selection(
     assert panel._thread is thread
     thread.finished.emit()
     assert panel.capture_button.isEnabled() == (selection != "offline")
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    # 只处理本用例的对象，避免刷新其他测试留下的延迟销毁事件。
+    QCoreApplication.sendPostedEvents(thread, QEvent.Type.DeferredDelete)
     assert not any(isinstance(child, FakeScreenshot) for child in panel.children())
     panel.close()
     app.processEvents()
@@ -233,7 +234,8 @@ def test_visual_search_drops_result_from_replaced_screenshot(
     new_thread.completed.emit([], "")
     assert "完成" in statuses[-1]
     new_thread.finished.emit()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    for finished_worker in (old_thread, new_thread):
+        QCoreApplication.sendPostedEvents(finished_worker, QEvent.Type.DeferredDelete)
     assert not any(isinstance(child, FakeSearch) for child in panel.children())
     panel.close()
     app.processEvents()
