@@ -248,6 +248,59 @@ def find_screen_color(
     return json.dumps(payload, ensure_ascii=False)
 
 
+def find_screen_image(
+    bridge: Any,
+    template_png: bytes,
+    serial: str = "android-local",
+    threshold: float = 0.90,
+    max_results: int = 5,
+) -> str:
+    """Find a PNG template on the authorized Android screen using native bitmap matching."""
+    if not isinstance(template_png, bytes) or not template_png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("找图模板必须是有效 PNG 图片字节")
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0.0 <= threshold <= 1.0:
+        raise ValueError("模板相似度阈值必须在 0 到 1 之间")
+    if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 10:
+        raise ValueError("找图结果数量必须在 1 到 10 之间")
+    phone = create_phone(bridge, serial=serial)
+    find_image = getattr(bridge, "find_image", None)
+    if not callable(find_image):
+        raise RuntimeError("Android 原生桥接尚未提供找图能力")
+    result = find_image(phone.serial, template_png, float(threshold), max_results)
+    payload = json.loads(result)
+    if (
+        payload.get("status") != "completed"
+        or not isinstance(payload.get("matches"), list)
+        or type(payload.get("count")) is not int
+        or payload["count"] != len(payload["matches"])
+    ):
+        raise ValueError("Android 找图返回了无效结果")
+    screen_width, screen_height = payload.get("width"), payload.get("height")
+    if (
+        type(screen_width) is not int
+        or type(screen_height) is not int
+        or screen_width <= 0
+        or screen_height <= 0
+    ):
+        raise ValueError("Android 找图屏幕尺寸无效")
+    for item in payload["matches"]:
+        if (
+            not isinstance(item, dict)
+            or any(type(item.get(key)) is not int for key in ("x", "y", "width", "height"))
+            or item["x"] < 0
+            or item["y"] < 0
+            or item["width"] <= 0
+            or item["height"] <= 0
+            or item["x"] + item["width"] > screen_width
+            or item["y"] + item["height"] > screen_height
+            or not isinstance(item.get("score"), (int, float))
+            or isinstance(item.get("score"), bool)
+            or not 0.0 <= item["score"] <= 1.0
+        ):
+            raise ValueError("Android 找图坐标或相似度无效")
+    return json.dumps(payload, ensure_ascii=False)
+
+
 def run_probe(
     steps: int,
     cancellation: Any,
