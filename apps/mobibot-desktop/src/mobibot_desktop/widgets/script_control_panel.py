@@ -154,6 +154,7 @@ class ScriptControlPanel(QGroupBox):
         self._recording_paused = False
         self._action_pending = False
         self._recording_started_ns = 0
+        self._pending_observation_elapsed_ms = 0
         self._script: AutomationScript | None = None
         self._saved_script_snapshot: tuple[str, str] | None = None
         self._steps: list[ScriptStep] = []
@@ -408,6 +409,7 @@ class ScriptControlPanel(QGroupBox):
             return
         self._recorder = ScriptRecorder(name)
         self._recorder.start()
+        self._pending_observation_elapsed_ms = 0
         self.event_timeline_table.setRowCount(0)
         self._recording_paused = False
         self._recording_started_ns = time.monotonic_ns()
@@ -461,6 +463,7 @@ class ScriptControlPanel(QGroupBox):
             self.status_changed.emit("当前没有可清空的录制记录。")
             return
         self._operation_recorder.clear()
+        self._pending_observation_elapsed_ms = 0
         self.event_timeline_table.setRowCount(0)
         self._recorder = None
         self._recording_paused = False
@@ -608,9 +611,10 @@ class ScriptControlPanel(QGroupBox):
                 timestamp_ns=dispatched_at_ns,
                 source="desktop_injected",
             )
+            replay_elapsed_ms = event.elapsed_ms + self._pending_observation_elapsed_ms
             wait_step = (
-                ScriptStep("wait", {"seconds": event.elapsed_ms / 1000})
-                if event.elapsed_ms > 0
+                ScriptStep("wait", {"seconds": replay_elapsed_ms / 1000})
+                if replay_elapsed_ms > 0
                 else None
             )
             if wait_step is not None:
@@ -619,6 +623,7 @@ class ScriptControlPanel(QGroupBox):
         except (TypeError, ValueError, RuntimeError) as exc:
             self.status_changed.emit(f"录制动作失败：{exc}")
             return
+        self._pending_observation_elapsed_ms = 0
         if wait_step is not None:
             self._steps.append(wait_step)
             self._append_step(len(self._steps) - 1, wait_step)
@@ -670,6 +675,7 @@ class ScriptControlPanel(QGroupBox):
         except (RuntimeError, ValueError, TypeError) as exc:
             self.status_changed.emit(f"语义事件未记录：{exc}")
             return
+        self._pending_observation_elapsed_ms += event.elapsed_ms
         self._append_event_timeline_row(
             semantic_action,
             event.source,
