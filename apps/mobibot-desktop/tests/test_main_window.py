@@ -419,6 +419,7 @@ def test_close_defers_teardown_until_script_finished() -> None:
     window.touch_controls = SimpleNamespace(has_pending_action=False)
     window.python_editor = SimpleNamespace(confirm_replace_document=lambda: True)
     window.device_panel = SimpleNamespace(has_pending_scan=False)
+    window.screen_inspector = SimpleNamespace(has_pending_work=False)
     window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
     window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
     window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
@@ -535,6 +536,7 @@ def test_close_waits_for_manual_input_before_stopping_recording() -> None:
     window.touch_controls._thread = SimpleNamespace(isRunning=lambda: False)
     window.python_editor = SimpleNamespace(confirm_replace_document=lambda: True)
     window.device_panel = SimpleNamespace(has_pending_scan=False)
+    window.screen_inspector = SimpleNamespace(has_pending_work=False)
     window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
     window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
     window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
@@ -576,6 +578,7 @@ def test_close_keeps_unsaved_python_draft_until_confirmed(monkeypatch) -> None:
     window.python_editor = PythonEditorPanel(window)
     window.python_editor.insert_code("# 未保存草稿")
     window.device_panel = SimpleNamespace(has_pending_scan=False)
+    window.screen_inspector = SimpleNamespace(has_pending_work=False)
     window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
     window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
     window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
@@ -625,6 +628,7 @@ def test_close_waits_for_device_scan_including_one_started_during_confirmation()
     )
     window.touch_controls = SimpleNamespace(has_pending_action=False)
     window.device_panel = DevicePanel()
+    window.screen_inspector = SimpleNamespace(has_pending_work=False)
     window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
     window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
     window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
@@ -658,5 +662,63 @@ def test_close_waits_for_device_scan_including_one_started_during_confirmation()
         assert actions == ["confirm", "stop-recording", "stop-refresh", "detach", "stop-scrcpy"]
     finally:
         window.device_panel.deleteLater()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_close_waits_for_screenshot_and_both_search_workers() -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QCloseEvent
+
+    from mobibot_desktop.widgets.screen_inspector import ScreenInspectorPanel
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    actions: list[str] = []
+    window.script_panel = SimpleNamespace(
+        has_pending_run=False,
+        has_recording_session=False,
+    )
+    window.touch_controls = SimpleNamespace(has_pending_action=False)
+    window.device_panel = SimpleNamespace(has_pending_scan=False)
+    window.screen_inspector = ScreenInspectorPanel(window)
+    window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
+    window._window_host = None
+    window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
+    window.python_editor = SimpleNamespace(
+        confirm_replace_document=lambda: actions.append("confirm") or True
+    )
+
+    inspector = window.screen_inspector
+    try:
+        for name in ("_thread", "_color_thread", "_image_thread"):
+            # 线程已退出，但结束回调仍排队；不能只查询 isRunning()。
+            setattr(inspector, name, SimpleNamespace(isRunning=lambda: False))
+            pending = QCloseEvent()
+            window.closeEvent(pending)
+            assert not pending.isAccepted()
+            assert actions == []
+            assert "分析图像" in window.statusBar().currentMessage()
+            setattr(inspector, name, None)
+
+        def confirm() -> bool:
+            inspector._thread = SimpleNamespace(isRunning=lambda: False)
+            return True
+
+        window.python_editor.confirm_replace_document = confirm
+        nested = QCloseEvent()
+        window.closeEvent(nested)
+        assert not nested.isAccepted()
+        assert actions == []
+
+        inspector._thread = None
+        window.python_editor.confirm_replace_document = lambda: True
+        final = QCloseEvent()
+        window.closeEvent(final)
+        assert final.isAccepted()
+        assert actions == ["stop-refresh", "stop-scrcpy"]
+    finally:
         window.deleteLater()
         app.processEvents()
