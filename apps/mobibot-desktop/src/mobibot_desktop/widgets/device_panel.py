@@ -114,6 +114,11 @@ class DevicePanel(QWidget):
         device = self.devices[row]
         return device if device.is_ready else None
 
+    @property
+    def has_pending_scan(self) -> bool:
+        """扫描结束回调处理前，面板仍持有线程。"""
+        return self._scan_thread is not None
+
     def refresh_devices(self) -> None:
         # 扫描线程退出后，旧结果/结束信号仍可能在界面队列中。
         if self._scan_thread is not None:

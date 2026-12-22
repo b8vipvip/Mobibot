@@ -418,6 +418,7 @@ def test_close_defers_teardown_until_script_finished() -> None:
     )
     window.touch_controls = SimpleNamespace(has_pending_action=False)
     window.python_editor = SimpleNamespace(confirm_replace_document=lambda: True)
+    window.device_panel = SimpleNamespace(has_pending_scan=False)
     window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
     window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
     window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
@@ -533,6 +534,7 @@ def test_close_waits_for_manual_input_before_stopping_recording() -> None:
     window.touch_controls = TouchControlPanel(window)
     window.touch_controls._thread = SimpleNamespace(isRunning=lambda: False)
     window.python_editor = SimpleNamespace(confirm_replace_document=lambda: True)
+    window.device_panel = SimpleNamespace(has_pending_scan=False)
     window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
     window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
     window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
@@ -573,6 +575,7 @@ def test_close_keeps_unsaved_python_draft_until_confirmed(monkeypatch) -> None:
     window.touch_controls = SimpleNamespace(has_pending_action=False)
     window.python_editor = PythonEditorPanel(window)
     window.python_editor.insert_code("# 未保存草稿")
+    window.device_panel = SimpleNamespace(has_pending_scan=False)
     window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
     window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
     window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
@@ -600,5 +603,60 @@ def test_close_keeps_unsaved_python_draft_until_confirmed(monkeypatch) -> None:
         assert confirmed.isAccepted()
         assert actions == ["stop-recording", "stop-refresh", "detach", "stop-scrcpy"]
     finally:
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_close_waits_for_device_scan_including_one_started_during_confirmation() -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QCloseEvent
+
+    from mobibot_desktop.widgets.device_panel import DevicePanel
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    actions: list[str] = []
+    window.script_panel = SimpleNamespace(
+        has_pending_run=False,
+        has_recording_session=True,
+        stop_recording=lambda: actions.append("stop-recording"),
+    )
+    window.touch_controls = SimpleNamespace(has_pending_action=False)
+    window.device_panel = DevicePanel()
+    window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
+    window._window_host = SimpleNamespace(detach=lambda: actions.append("detach"))
+    window.scrcpy = SimpleNamespace(stop=lambda _: actions.append("stop-scrcpy"))
+
+    def confirm() -> bool:
+        actions.append("confirm")
+        # 模拟确认对话框嵌套事件循环触发设备扫描。
+        window.device_panel._scan_thread = SimpleNamespace(isRunning=lambda: False)
+        return True
+
+    window.python_editor = SimpleNamespace(confirm_replace_document=confirm)
+    try:
+        window.device_panel._scan_thread = SimpleNamespace(isRunning=lambda: False)
+        pending = QCloseEvent()
+        window.closeEvent(pending)
+        assert not pending.isAccepted()
+        assert actions == []
+        assert "正在扫描" in window.statusBar().currentMessage()
+
+        window.device_panel._scan_finished()
+        nested = QCloseEvent()
+        window.closeEvent(nested)
+        assert not nested.isAccepted()
+        assert actions == ["confirm"]
+
+        window.device_panel._scan_finished()
+        window.python_editor.confirm_replace_document = lambda: True
+        final = QCloseEvent()
+        window.closeEvent(final)
+        assert final.isAccepted()
+        assert actions == ["confirm", "stop-recording", "stop-refresh", "detach", "stop-scrcpy"]
+    finally:
+        window.device_panel.deleteLater()
         window.deleteLater()
         app.processEvents()
