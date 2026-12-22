@@ -133,7 +133,7 @@ def test_android_backend_exposes_native_template_search_with_fingerprint():
 
     assert matches == [ImageMatch(30, 40, 20, 12, 0.98, fingerprint)]
     bridge.find_image.assert_called_once_with(
-        "android-local", template, 0.95, 5, 10, 20, 200, 300
+        "android-local", template, 0.95, 20, 10, 20, 200, 300
     )
 
 
