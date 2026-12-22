@@ -155,6 +155,5 @@ class RecordingScriptEditorTest {
     @Test(expected = IllegalArgumentException::class)
     fun refusesInsertWithInvalidActionParameters() {
         RecordingScriptEditor.insertStep(source, 1, "tap", """{"x":10}""")
-}
     }
 }
