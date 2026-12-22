@@ -36,6 +36,7 @@ class MediaProjectionCaptureService : Service() {
     private var captureWidth = 0
     private var captureHeight = 0
     private var captureDensityDpi = 0
+    private var displayListenerRegistered = false
     private var worker: HandlerThread? = null
     private var workerHandler: Handler? = null
     private val stopped = AtomicBoolean(false)
@@ -171,6 +172,7 @@ class MediaProjectionCaptureService : Service() {
         ) ?: throw IllegalStateException("无法创建屏幕虚拟显示")
         (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
             .registerDisplayListener(displayListener, workerHandler)
+        displayListenerRegistered = true
     }
 
     private fun createImageReader(width: Int, height: Int): ImageReader {
@@ -266,8 +268,11 @@ class MediaProjectionCaptureService : Service() {
 
     private fun stopCapture() {
         if (!stopped.compareAndSet(false, true)) return
-        (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
-            .unregisterDisplayListener(displayListener)
+        if (displayListenerRegistered) {
+            (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
+                .unregisterDisplayListener(displayListener)
+            displayListenerRegistered = false
+        }
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.setOnImageAvailableListener(null, null)
