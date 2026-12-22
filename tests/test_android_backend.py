@@ -184,7 +184,9 @@ def test_android_backend_exposes_native_ocr_with_source_frame_fingerprint():
     matches = backend.recognize_text(language="zh", region=(0, 0, 200, 200))
 
     assert matches == [TextMatch("登录", 20, 30, 80, 40, None, fingerprint)]
-    bridge.recognize_text.assert_called_once_with("android-local", "zh", 100)
+    bridge.recognize_text.assert_called_once_with(
+        "android-local", "zh", 100, 0, 0, 200, 200
+    )
 
 
 def test_android_backend_filters_native_ocr_by_region_center():
