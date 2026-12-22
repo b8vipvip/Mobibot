@@ -77,3 +77,18 @@ if match is not None:
 `min_confidence=0`，不会伪造置信度。tap_text 只在唯一匹配时点击，并在点击前重新截图
 核对 SHA-256；画面变化、缺失指纹、重复目标或截图尺寸变化均会阻止点击。
 真机仍需验证不同字体、语言、低分辨率、复杂背景及区域坐标准确率。
+
+### 脚本动作
+
+JSON 自动化脚本也支持 OCR 动作：
+
+```json
+{
+  "action": "wait_text",
+  "params": {"target": "登录", "exact": true, "timeout": 15, "interval": 0.5}
+}
+```
+
+`tap_text` 仅在目标文字唯一时点击；`wait_text` 等待唯一匹配并支持脚本取消。
+脚本参数支持 `language` 和 `region`。若目标不存在、出现多个匹配项或等待超时，
+脚本会以明确步骤错误结束，不会猜测点击位置。
