@@ -28,6 +28,7 @@ def runtime_info() -> str:
 
 
 _PHONE_CACHE: dict[tuple[str, int], tuple[Any, mobibot.Phone]] = {}
+_SCRIPT_EXECUTION_CONTROL: mobibot.ScriptExecutionControl | None = None
 
 
 def create_phone(bridge: Any, serial: str = "android-local") -> mobibot.Phone:
@@ -407,6 +408,36 @@ def run_probe(
     )
 
 
+def control_script(action: str, step_index: int | None = None) -> str:
+    """Control the currently running Android script from a separate native thread."""
+    control = _SCRIPT_EXECUTION_CONTROL
+    if control is None:
+        raise RuntimeError("当前没有可控制的脚本任务")
+    if action == "pause":
+        control.pause()
+    elif action == "resume":
+        control.resume()
+    elif action == "step":
+        control.step()
+    elif action == "toggle_breakpoint":
+        if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
+            raise ValueError("断点步骤索引必须是从 0 开始的非负整数")
+        enabled = control.toggle_breakpoint(step_index)
+        return json.dumps(
+            {"status": "breakpoint_updated", "index": step_index + 1, "enabled": enabled},
+            ensure_ascii=False,
+        )
+    else:
+        raise ValueError(f"不支持的脚本控制操作：{action}")
+    return json.dumps(
+        {
+            "status": action,
+            "breakpoints": [index + 1 for index in control.breakpoints],
+        },
+        ensure_ascii=False,
+    )
+
+
 def run_script(
     bridge: Any,
     script_json: str,
@@ -415,11 +446,14 @@ def run_script(
     serial: str = "android-local",
 ) -> str:
     """Validate and execute a user-authored Mobibot JSON script on this device."""
+    global _SCRIPT_EXECUTION_CONTROL
     if not isinstance(script_json, str) or not script_json.strip():
         raise ValueError("脚本内容不能为空")
     script = mobibot.AutomationScript.from_json(script_json)
     phone = create_phone(bridge, serial=serial)
     executed = 0
+    control = mobibot.ScriptExecutionControl()
+    _SCRIPT_EXECUTION_CONTROL = control
 
     def report_step(index: int, step: mobibot.ScriptStep) -> None:
         nonlocal executed
@@ -437,17 +471,36 @@ def run_script(
             )
         )
 
+    def report_breakpoint(index: int, step: mobibot.ScriptStep) -> None:
+        progress.onProgress(
+            json.dumps(
+                {
+                    "type": "breakpoint",
+                    "index": index + 1,
+                    "total": len(script.steps),
+                    "action": step.action,
+                    "name": script.name,
+                    "status": "paused",
+                },
+                ensure_ascii=False,
+            )
+        )
+
     try:
         results = mobibot.ScriptRunner(phone).run(
             script,
             should_cancel=cancellation.isCancelled,
             on_step=report_step,
+            execution_control=control,
+            on_breakpoint=report_breakpoint,
         )
     except ScriptCancelledError:
         return json.dumps(
             {"status": "cancelled", "name": script.name, "executed_steps": executed},
             ensure_ascii=False,
         )
+    finally:
+        _SCRIPT_EXECUTION_CONTROL = None
     return json.dumps(
         {
             "status": "completed",
