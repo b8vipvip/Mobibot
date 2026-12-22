@@ -1,14 +1,18 @@
 package com.mobibot.android
 
 import android.app.Activity
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.Base64
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -28,6 +32,10 @@ class MainActivity : Activity() {
     private lateinit var capturePermissionButton: Button
     private lateinit var screenshotTestButton: Button
     private lateinit var captureStopButton: Button
+    private lateinit var streamButton: Button
+    private lateinit var previewImage: ImageView
+    @Volatile
+    private var screenStreaming = false
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
 
@@ -148,6 +156,61 @@ class MainActivity : Activity() {
                 status.text = "已请求停止屏幕采集，系统投屏授权将随服务释放"
             }
         }
+        previewImage = ImageView(this).apply {
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.DKGRAY)
+            maxHeight = (resources.displayMetrics.density * 420).toInt()
+            contentDescription = "Android 实时屏幕预览"
+        }
+        streamButton = Button(this).apply {
+            text = "开始实时屏幕预览"
+            setOnClickListener {
+                if (screenStreaming) {
+                    coordinator.cancelActive()
+                    text = "正在停止实时预览……"
+                    status.text = "已发送实时预览停止请求"
+                } else if (!MediaProjectionCaptureService.isRunning()) {
+                    status.text = "请先申请并确认 Android 系统屏幕采集授权"
+                } else {
+                    screenStreaming = true
+                    isEnabled = false
+                    text = "正在启动实时预览……"
+                    status.text = "正在启动实时预览（最高 3 FPS）"
+                    coordinator.runScreenStream(
+                        fps = 3,
+                        onFrame = { encoded ->
+                            val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            if (bitmap != null) {
+                                postUi {
+                                    previewImage.setImageBitmap(bitmap)
+                                    streamButton.isEnabled = true
+                                    streamButton.text = "停止实时屏幕预览"
+                                    status.text = "实时预览运行中（3 FPS 上限）"
+                                }
+                            }
+                        },
+                        onCompleted = { result ->
+                            postUi {
+                                screenStreaming = false
+                                streamButton.isEnabled = true
+                                streamButton.text = "开始实时屏幕预览"
+                                status.text = "实时预览已停止：\\n$result"
+                            }
+                        },
+                        onError = { error ->
+                            postUi {
+                                screenStreaming = false
+                                streamButton.isEnabled = true
+                                streamButton.text = "开始实时屏幕预览"
+                                status.text = "实时预览失败：${error.message}"
+                            }
+                        },
+                    )
+                }
+            }
+        }
         runButton = Button(this).apply {
             text = "运行 10 步任务"
             setOnClickListener {
@@ -198,6 +261,8 @@ class MainActivity : Activity() {
         content.addView(capturePermissionButton)
         content.addView(screenshotTestButton)
         content.addView(captureStopButton)
+        content.addView(streamButton)
+        content.addView(previewImage)
         content.addView(runButton)
         content.addView(cancelButton)
         val scroll = ScrollView(this).apply {
@@ -246,6 +311,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         activityDestroyed = true
+        coordinator.cancelActive()
         coordinator.shutdown()
         super.onDestroy()
     }
