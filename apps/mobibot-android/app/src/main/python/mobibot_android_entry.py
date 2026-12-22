@@ -1,0 +1,58 @@
+"""Chaquopy runtime entry points for the Android prototype."""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from typing import Any
+
+import mobibot
+
+
+def runtime_info() -> str:
+    """Return a JSON-serializable description of the embedded Python runtime."""
+    return json.dumps(
+        {
+            "runtime": "chaquopy",
+            "python_version": sys.version.split()[0],
+            "platform": sys.platform,
+            "mobibot_sdk_import": "ok",
+        },
+        ensure_ascii=False,
+    )
+
+
+def run_probe(
+    steps: int,
+    cancellation: Any,
+    progress: Any,
+) -> str:
+    """Run a small cooperative task to verify progress and cancellation bridge."""
+    if isinstance(steps, bool) or not isinstance(steps, int) or not 1 <= steps <= 1000:
+        raise ValueError("steps 必须是 1 到 1000 之间的整数")
+
+    completed = 0
+    for index in range(steps):
+        if cancellation.isCancelled():
+            return json.dumps(
+                {"status": "cancelled", "completed": completed, "total": steps},
+                ensure_ascii=False,
+            )
+        time.sleep(0.1)
+        completed = index + 1
+        progress.onProgress(
+            json.dumps(
+                {
+                    "status": "running",
+                    "completed": completed,
+                    "total": steps,
+                },
+                ensure_ascii=False,
+            )
+        )
+
+    return json.dumps(
+        {"status": "completed", "completed": completed, "total": steps},
+        ensure_ascii=False,
+    )

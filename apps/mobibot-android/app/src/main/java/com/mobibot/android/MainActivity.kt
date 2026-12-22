@@ -1,0 +1,122 @@
+package com.mobibot.android
+
+import android.app.Activity
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.mobibot.android.runtime.PythonTaskCoordinator
+
+class MainActivity : Activity() {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private lateinit var coordinator: PythonTaskCoordinator
+    private lateinit var status: TextView
+    private lateinit var runtimeButton: Button
+    private lateinit var runButton: Button
+    private lateinit var cancelButton: Button
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        coordinator = PythonTaskCoordinator(applicationContext)
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 40, 32, 24)
+        }
+        val heading = TextView(this).apply {
+            text = "Mobibot Android Runtime"
+            textSize = 22f
+        }
+        status = TextView(this).apply {
+            text = "等待检测 Python 运行时"
+            textSize = 14f
+            setPadding(0, 24, 0, 24)
+        }
+        runtimeButton = Button(this).apply {
+            text = "检测 Python 运行时"
+            setOnClickListener {
+                isEnabled = false
+                status.text = "正在启动嵌入式 Python……"
+                coordinator.inspectRuntime(
+                    onResult = { result ->
+                        mainHandler.post {
+                            status.text = "Python 运行时正常：\n$result"
+                            runtimeButton.isEnabled = true
+                        }
+                    },
+                    onError = { error ->
+                        mainHandler.post {
+                            status.text = "Python 启动失败：${error.message}"
+                            runtimeButton.isEnabled = true
+                        }
+                    },
+                )
+            }
+        }
+        runButton = Button(this).apply {
+            text = "运行 10 步任务"
+            setOnClickListener {
+                isEnabled = false
+                runtimeButton.isEnabled = false
+                cancelButton.isEnabled = true
+                status.text = "正在执行 Python 任务……"
+                coordinator.runProbe(
+                    steps = 10,
+                    onProgress = { event ->
+                        mainHandler.post { status.text = "Python 任务进度：\n$event" }
+                    },
+                    onCompleted = { result ->
+                        mainHandler.post {
+                            status.text = "Python 任务结束：\n$result"
+                            runButton.isEnabled = true
+                            runtimeButton.isEnabled = true
+                            cancelButton.isEnabled = false
+                        }
+                    },
+                    onError = { error ->
+                        mainHandler.post {
+                            status.text = "Python 任务失败：${error.message}"
+                            runButton.isEnabled = true
+                            runtimeButton.isEnabled = true
+                            cancelButton.isEnabled = false
+                        }
+                    },
+                )
+            }
+        }
+        cancelButton = Button(this).apply {
+            text = "取消任务"
+            isEnabled = false
+            setOnClickListener {
+                coordinator.cancelActive()
+                status.text = "已发送取消请求，等待 Python 安全检查点……"
+                isEnabled = false
+            }
+        }
+
+        content.addView(heading)
+        content.addView(status)
+        content.addView(runtimeButton)
+        content.addView(runButton)
+        content.addView(cancelButton)
+        val scroll = ScrollView(this).apply {
+            addView(
+                content,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        setContentView(scroll)
+    }
+
+    override fun onDestroy() {
+        coordinator.shutdown()
+        super.onDestroy()
+    }
+}
