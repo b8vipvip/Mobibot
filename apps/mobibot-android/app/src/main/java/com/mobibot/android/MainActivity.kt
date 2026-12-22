@@ -409,6 +409,92 @@ class MainActivity : Activity() {
             textSize = 13f
             setPadding(0, 0, 0, 8)
         }
+        val semanticRecordingStatus = TextView(this).apply {
+            text = "无障碍语义录制：未开始"
+            textSize = 14f
+            setPadding(0, 8, 0, 8)
+        }
+        var semanticRecordingActive = false
+        val startSemanticRecordingButton = Button(this).apply {
+            text = "开始无障碍语义录制"
+            setOnClickListener {
+                if (!MobibotAccessibilityService.isConnected()) {
+                    semanticRecordingStatus.text = "请先在系统设置中启用 Mobibot 无障碍服务"
+                    return@setOnClickListener
+                }
+                isEnabled = false
+                semanticRecordingStatus.text = "正在开启语义事件录制……"
+                coordinator.startSemanticEventRecording(
+                    onResult = { result ->
+                        postUi {
+                            semanticRecordingActive = true
+                            semanticRecordingStatus.text = "无障碍语义录制中（仅控件点击/滚动语义，不是原始手指坐标）"
+                            startSemanticRecordingButton.isEnabled = false
+                            stopSemanticRecordingButton.isEnabled = true
+                        }
+                    },
+                    onError = { error ->
+                        postUi {
+                            semanticRecordingStatus.text = "启动语义录制失败：${error.message}"
+                            startSemanticRecordingButton.isEnabled = true
+                        }
+                    },
+                )
+            }
+        }
+        val stopSemanticRecordingButton = Button(this).apply {
+            text = "停止并查看语义事件"
+            isEnabled = false
+            setOnClickListener {
+                isEnabled = false
+                semanticRecordingStatus.text = "正在停止并整理语义事件……"
+                coordinator.stopSemanticEventRecording(
+                    onResult = { payload ->
+                        postUi {
+                            semanticRecordingActive = false
+                            startSemanticRecordingButton.isEnabled = true
+                            stopSemanticRecordingButton.isEnabled = false
+                            try {
+                                val document = JSONObject(payload)
+                                val events = document.getJSONArray("events")
+                                val dropped = document.optInt("dropped_events", 0)
+                                val labels = (0 until events.length()).map { index ->
+                                    val event = events.getJSONObject(index)
+                                    val bounds = event.optJSONObject("view_bounds")
+                                    val location = if (bounds != null) {
+                                        "边界 ${bounds.optInt("left")},${bounds.optInt("top")}–${bounds.optInt("right")},${bounds.optInt("bottom")}"
+                                    } else {
+                                        "无坐标"
+                                    }
+                                    "${index + 1}. ${event.optString("action")} · ${event.optString("package_name")} · $location"
+                                }.toTypedArray()
+                                semanticRecordingStatus.text = "语义录制已停止：${events.length()} 条事件，丢弃 ${dropped} 条"
+                                AlertDialog.Builder(this@MainActivity)
+                                    .setTitle("无障碍语义事件（${events.length()} 条）")
+                                    .setItems(labels) { _, index ->
+                                        val event = events.getJSONObject(index)
+                                        AlertDialog.Builder(this@MainActivity)
+                                            .setTitle("事件 ${index + 1}")
+                                            .setMessage(event.toString(2))
+                                            .setPositiveButton("关闭", null)
+                                            .show()
+                                    }
+                                    .setPositiveButton("关闭", null)
+                                    .show()
+                            } catch (error: Throwable) {
+                                semanticRecordingStatus.text = "语义事件解析失败：${error.message}"
+                            }
+                        }
+                    },
+                    onError = { error ->
+                        postUi {
+                            semanticRecordingStatus.text = "停止语义录制失败：${error.message}"
+                            stopSemanticRecordingButton.isEnabled = true
+                        }
+                    },
+                )
+            }
+        }
         val recordingNameInput = EditText(this).apply {
             hint = "录制脚本名称"
             setSingleLine(true)
@@ -702,6 +788,9 @@ class MainActivity : Activity() {
         content.addView(previewImage)
         content.addView(recordingLabel)
         content.addView(recordingHint)
+        content.addView(semanticRecordingStatus)
+        content.addView(startSemanticRecordingButton)
+        content.addView(stopSemanticRecordingButton)
         content.addView(recordingNameInput)
         content.addView(recordingStatus)
         content.addView(startRecordingButton!!)
