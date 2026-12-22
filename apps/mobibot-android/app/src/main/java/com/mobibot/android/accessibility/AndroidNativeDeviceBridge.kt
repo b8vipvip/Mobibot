@@ -14,7 +14,19 @@ class AndroidNativeDeviceBridge {
     fun start_semantic_event_recording(serial: String) {
         ensure_ready(serial)
         semanticEventBuffer.start()
-        MobibotAccessibilityService.setSemanticEventListener { event -> semanticEventBuffer.append(event) }
+        val service = MobibotAccessibilityService.current()
+        MobibotAccessibilityService.setSemanticEventListener { event ->
+            val size = service.screenSize()
+            val orientation = if (size[0] >= size[1]) "landscape" else "portrait"
+            semanticEventBuffer.append(
+                event.copy(
+                    deviceSerial = serial,
+                    screenWidth = size[0],
+                    screenHeight = size[1],
+                    orientation = orientation,
+                ),
+            )
+        }
     }
 
     fun stop_semantic_event_recording(serial: String): String {
