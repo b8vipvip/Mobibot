@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import java.io.ByteArrayOutputStream
@@ -173,6 +174,7 @@ class MediaProjectionCaptureService : Service() {
         val rowStride = plane.rowStride
         if (pixelStride <= 0 || rowStride <= 0) return null
         val paddedWidth = rowStride / pixelStride
+        if (paddedWidth < image.width) return null
         val bitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
         return try {
             bitmap.copyPixelsFromBuffer(plane.buffer)
@@ -182,7 +184,7 @@ class MediaProjectionCaptureService : Service() {
                 Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
             }
             ByteArrayOutputStream().use { output ->
-                cropped.compress(Bitmap.CompressFormat.PNG, 100, output)
+                check(cropped.compress(Bitmap.CompressFormat.PNG, 100, output)) { "屏幕帧 PNG 编码失败" }
                 if (cropped !== bitmap) cropped.recycle()
                 output.toByteArray()
             }
@@ -194,9 +196,13 @@ class MediaProjectionCaptureService : Service() {
     fun capturePng(timeoutMs: Long = 2_000): ByteArray {
         check(!stopped.get() && projection != null) { "屏幕采集未启动或授权已撤销" }
         synchronized(frameLock) {
-            if (latestPng == null) {
-                frameLock.wait(timeoutMs)
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
+            while (latestPng == null && !stopped.get()) {
+                val remaining = deadline - SystemClock.elapsedRealtime()
+                if (remaining <= 0) break
+                frameLock.wait(remaining)
             }
+            check(!stopped.get()) { "屏幕采集已停止或授权已撤销" }
             return latestPng?.copyOf()
                 ?: throw IllegalStateException("等待屏幕帧超时，请确认设备屏幕处于唤醒状态")
         }
