@@ -152,7 +152,7 @@ class AndroidRuntimeBackend:
         *,
         threshold: float = 0.90,
         region: tuple[int, int, int, int] | None = None,
-        max_results: int = 5,
+        max_results: int = 20,
     ) -> list[ImageMatch]:
         if not isinstance(template, bytes) or not template.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValueError("找图模板必须是有效 PNG 图片字节")
@@ -165,7 +165,7 @@ class AndroidRuntimeBackend:
         if (
             isinstance(max_results, bool)
             or not isinstance(max_results, int)
-            or not 1 <= max_results <= 10
+            or not 1 <= max_results <= 20
         ):
             raise ValueError("找图结果数量必须在 1 到 10 之间")
         bounds = self._region_args(region)
