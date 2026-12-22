@@ -741,7 +741,7 @@ class MainActivity : Activity() {
                 val source = scriptInput.text.toString()
                 isEnabled = false
                 cancelButton.isEnabled = true
-                pauseScriptButton?.isEnabled = true
+                pauseScriptButton?.isEnabled = false
                 resumeScriptButton?.isEnabled = false
                 stepScriptButton?.isEnabled = false
                 status.text = "正在校验并执行本机 Python 脚本……"
@@ -754,9 +754,14 @@ class MainActivity : Activity() {
                             } catch (_: Throwable) {
                                 null
                             }
-                            status.text = if (progress?.optString("type") == "breakpoint") {
+                            val hitBreakpoint = progress?.optString("type") == "breakpoint"
+                            status.text = if (hitBreakpoint) {
+                                resumeScriptButton?.isEnabled = true
+                                stepScriptButton?.isEnabled = true
+                                pauseScriptButton?.isEnabled = false
                                 "命中断点，脚本已暂停：第 ${progress.optInt("index")} 步 / ${progress.optInt("total")} 步（${progress.optString("action")}）"
                             } else {
+                                pauseScriptButton?.isEnabled = true
                                 "脚本执行进度：\\n$event"
                             }
                         }
