@@ -31,6 +31,7 @@ class RecordingEvent:
     screen_width: int
     screen_height: int
     orientation: str
+    source: str = "mobibot_api"
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,8 +129,11 @@ class OperationRecorder:
         screen_height: int,
         orientation: str = "unknown",
         timestamp_ns: int | None = None,
+        source: str = "mobibot_api",
     ) -> RecordingEvent:
         self._require_state("recording")
+        if source not in {"mobibot_api", "desktop_injected"}:
+            raise ValueError("录制事件来源必须是 mobibot_api 或 desktop_injected")
         if device_serial != self._device_serial:
             raise ValueError("操作设备与当前录制设备不一致")
         if (screen_width, screen_height) != (self._screen_width, self._screen_height):
@@ -174,6 +178,7 @@ class OperationRecorder:
             screen_width=screen_width,
             screen_height=screen_height,
             orientation=orientation,
+            source=source,
         )
         self._events.append(event)
         self._last_timestamp_ns = event_time
@@ -207,6 +212,7 @@ class OperationRecorder:
                 screen_width=following.screen_width,
                 screen_height=following.screen_height,
                 orientation=following.orientation,
+                source=following.source,
             )
         return removed
 
