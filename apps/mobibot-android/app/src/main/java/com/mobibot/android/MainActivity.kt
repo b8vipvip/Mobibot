@@ -25,6 +25,8 @@ import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.AndroidScriptStore
 import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
+import com.mobibot.android.runtime.RecordingScriptEditor
+import org.json.JSONObject
 
 class MainActivity : Activity() {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -51,6 +53,94 @@ class MainActivity : Activity() {
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
     private var pendingExportContent: String? = null
+
+    private fun showRecordingEventPreview(source: String, name: String) {
+        var currentScript = source
+        val summaries = try {
+            RecordingScriptEditor.describe(currentScript)
+        } catch (error: Throwable) {
+            status.text = "录制事件解析失败：${error.message}"
+            scriptNameInput.setText(name)
+            scriptInput.setText(source)
+            return
+        }
+        val labels = summaries.map { "${it.index + 1}. ${it.description}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("录制事件列表（${summaries.size} 项）")
+            .setItems(labels) { _, index ->
+                showRecordingEventActions(currentScript, index, name)
+            }
+            .setPositiveButton("载入编辑器") { _, _ ->
+                scriptNameInput.setText(name)
+                scriptInput.setText(currentScript)
+                status.text = "录制脚本已载入编辑器（${summaries.size} 项）"
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    private fun showRecordingEventActions(source: String, index: Int, name: String) {
+        val step = try {
+            RecordingScriptEditor.describe(source)[index]
+        } catch (error: Throwable) {
+            status.text = "读取录制事件失败：${error.message}"
+            return
+        }
+        val actions = if (step.isWait) {
+            arrayOf("删除此步骤", "调整等待时间")
+        } else {
+            arrayOf("删除此步骤")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("第 ${index + 1} 项：${step.action}")
+            .setItems(actions) { _, selected ->
+                if (selected == 0) {
+                    try {
+                        val edited = RecordingScriptEditor.deleteStep(source, index)
+                        status.text = "已删除第 ${index + 1} 项"
+                        showRecordingEventPreview(edited, name)
+                    } catch (error: Throwable) {
+                        status.text = "删除录制事件失败：${error.message}"
+                    }
+                } else {
+                    showRecordingWaitEditor(source, index, name)
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showRecordingWaitEditor(source: String, index: Int, name: String) {
+        val currentSeconds = try {
+            JSONObject(source).getJSONArray("steps")
+                .getJSONObject(index).getJSONObject("params").getDouble("seconds")
+        } catch (error: Throwable) {
+            status.text = "读取等待时间失败：${error.message}"
+            return
+        }
+        val input = EditText(this).apply {
+            hint = "等待秒数（0～86400）"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+            setText(currentSeconds.toString())
+        }
+        AlertDialog.Builder(this)
+            .setTitle("调整第 ${index + 1} 项等待时间")
+            .setView(input)
+            .setPositiveButton("保存") { _, _ ->
+                try {
+                    val seconds = input.text.toString().trim().toDouble()
+                    val edited = RecordingScriptEditor.updateWaitSeconds(source, index, seconds)
+                    status.text = "等待时间已更新"
+                    showRecordingEventPreview(edited, name)
+                } catch (error: Throwable) {
+                    status.text = "等待时间无效：${error.message}"
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
 
     private fun decodePreviewFrame(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -407,9 +497,8 @@ class MainActivity : Activity() {
                     name = name,
                     onResult = { script ->
                         postUi {
-                            scriptNameInput.setText(name)
-                            scriptInput.setText(script)
-                            recordingStatus.text = "录制已停止，脚本已载入编辑器"
+                            recordingStatus.text = "录制已停止，正在打开事件预览"
+                            showRecordingEventPreview(script, name)
                             startRecordingButton?.isEnabled = true
                             pauseRecordingButton?.isEnabled = false
                             resumeRecordingButton?.isEnabled = false
