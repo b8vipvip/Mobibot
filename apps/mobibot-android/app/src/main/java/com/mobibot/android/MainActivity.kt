@@ -174,7 +174,7 @@ class MainActivity : Activity() {
                     status.text = "请先申请并确认 Android 系统屏幕采集授权"
                 } else {
                     screenStreaming = true
-                    isEnabled = false
+                    isEnabled = true
                     text = "正在启动实时预览……"
                     status.text = "正在启动实时预览（最高 3 FPS）"
                     coordinator.runScreenStream(
@@ -196,7 +196,7 @@ class MainActivity : Activity() {
                                 screenStreaming = false
                                 streamButton.isEnabled = true
                                 streamButton.text = "开始实时屏幕预览"
-                                status.text = "实时预览已停止：\\n$result"
+                                status.text = "实时预览已停止：\n$result"
                             }
                         },
                         onError = { error ->
