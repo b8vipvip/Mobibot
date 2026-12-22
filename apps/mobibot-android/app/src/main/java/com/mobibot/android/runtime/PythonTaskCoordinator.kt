@@ -140,6 +140,38 @@ class PythonTaskCoordinator(context: Context) {
     }
 
     @Synchronized
+    fun tapScreenText(
+        target: String,
+        exact: Boolean = true,
+        onResult: (String) -> Unit,
+        onError: (Throwable) -> Unit,
+    ) {
+        if (closed.get()) {
+            onError(IllegalStateException("Python 任务协调器已关闭"))
+            return
+        }
+        if (activeToken != null) {
+            onError(IllegalStateException("当前有持续任务运行，请先停止后再执行文字点击"))
+            return
+        }
+        if (target.isBlank()) {
+            onError(IllegalArgumentException("请先输入要点击的屏幕文字"))
+            return
+        }
+        try {
+            executor.execute {
+                try {
+                    onResult(runtime.tapScreenText(target, exact))
+                } catch (error: Throwable) {
+                    onError(error)
+                }
+            }
+        } catch (error: RejectedExecutionException) {
+            onError(error)
+        }
+    }
+
+    @Synchronized
     fun recognizeScreenText(
         language: String,
         maxResults: Int,
