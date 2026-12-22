@@ -305,10 +305,10 @@ class MainActivity : Activity() {
                 }
             }
         }
-        lateinit var startRecordingButton: Button
-        lateinit var pauseRecordingButton: Button
-        lateinit var resumeRecordingButton: Button
-        lateinit var stopRecordingButton: Button
+        var startRecordingButton: Button? = null
+        var pauseRecordingButton: Button? = null
+        var resumeRecordingButton: Button? = null
+        var stopRecordingButton: Button? = null
         val recordingLabel = TextView(this).apply {
             text = "操作录制器"
             textSize = 18f
@@ -615,10 +615,10 @@ class MainActivity : Activity() {
         content.addView(recordingHint)
         content.addView(recordingNameInput)
         content.addView(recordingStatus)
-        content.addView(startRecordingButton)
-        content.addView(pauseRecordingButton)
-        content.addView(resumeRecordingButton)
-        content.addView(stopRecordingButton)
+        content.addView(startRecordingButton!!)
+        content.addView(pauseRecordingButton!!)
+        content.addView(resumeRecordingButton!!)
+        content.addView(stopRecordingButton!!)
         content.addView(scriptLabel)
         content.addView(scriptNameInput)
         content.addView(scriptInput)
