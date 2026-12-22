@@ -11,6 +11,7 @@ import time
 from typing import Any
 
 import mobibot
+from mobibot.errors import ScriptCancelledError
 
 
 def runtime_info() -> str:
@@ -413,7 +414,7 @@ def run_script(
             should_cancel=cancellation.isCancelled,
             on_step=report_step,
         )
-    except mobibot.errors.ScriptCancelledError:
+    except ScriptCancelledError:
         return json.dumps(
             {"status": "cancelled", "name": script.name, "executed_steps": executed},
             ensure_ascii=False,
