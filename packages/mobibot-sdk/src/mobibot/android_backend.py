@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Protocol
 
 from .models import ScreenSize
@@ -18,7 +19,7 @@ class AndroidDeviceBridge(Protocol):
     def press(self, serial: str, keycode: str) -> None: ...
     def text(self, serial: str, value: str) -> None: ...
     def screenshot(self, serial: str) -> bytes: ...
-    def screen_size(self, serial: str) -> tuple[int, int]: ...
+    def screen_size(self, serial: str) -> Iterable[int]: ...
     def is_app_installed(self, serial: str, package_name: str) -> bool: ...
     def launch_app(self, serial: str, package_name: str) -> str: ...
     def stop_app(self, serial: str, package_name: str) -> None: ...
@@ -62,13 +63,19 @@ class AndroidRuntimeBackend:
 
     def screen_size(self) -> ScreenSize:
         dimensions = self.bridge.screen_size(self.serial)
+        try:
+            values = tuple(dimensions)
+        except TypeError as error:
+            raise TypeError("Android 屏幕桥接必须返回包含宽度和高度的整数序列") from error
         if (
-            not isinstance(dimensions, tuple)
-            or len(dimensions) != 2
-            or any(isinstance(value, bool) or not isinstance(value, int) for value in dimensions)
+            len(values) != 2
+            or any(
+                isinstance(value, bool) or not isinstance(value, int)
+                for value in values
+            )
         ):
-            raise TypeError("Android 屏幕桥接必须返回 (宽度, 高度) 整数元组")
-        return ScreenSize(*dimensions)
+            raise TypeError("Android 屏幕桥接必须返回 (宽度, 高度) 整数序列")
+        return ScreenSize(*values)
 
     def is_app_installed(self, package_name: str) -> bool:
         return self.bridge.is_app_installed(self.serial, package_name)
