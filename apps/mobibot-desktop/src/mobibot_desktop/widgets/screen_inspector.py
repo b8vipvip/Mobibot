@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from mobibot import AdbClient, DeviceInfo, Phone
+from mobibot import AdbClient, DeviceInfo, Phone, TextMatch, find_text
 from mobibot.errors import MobibotError
 from mobibot.vision import ColorMatch, ImageMatch, find_color, find_image
-from mobibot import TextMatch, find_text
 from PySide6.QtCore import QPointF, QRectF, QThread, Signal, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
@@ -552,15 +551,24 @@ class ScreenInspectorPanel(QGroupBox):
         """结果和结束回调处理前，抓抓面板仍持有工作线程。"""
         return any(
             thread is not None
-            for thread in (self._thread, self._color_thread, self._image_thread, self._ocr_thread)
+            for thread in (
+                self._thread, self._color_thread, self._image_thread, self._ocr_thread
+            )
         )
 
     def set_device(self, device: DeviceInfo | None) -> None:
-        previous_serial = (
-            self._device.serial if self._device is not None and self._device.is_ready else None
+        previous_context = (
+            (self._device.serial, self._device.screen_size)
+            if self._device is not None and self._device.is_ready
+            else None
+        )
+        next_context = (
+            (device.serial, device.screen_size)
+            if device is not None and device.is_ready
+            else None
         )
         ready_serial = device.serial if device is not None and device.is_ready else None
-        if ready_serial != previous_serial:
+        if next_context != previous_context:
             # 截图、坐标和视觉匹配都属于具体设备；切换设备或离线后必须整体失效，
             # 防止把旧手机的找色/找图结果复制成新手机的自动化坐标。
             self._clear_device_capture()
@@ -725,6 +733,7 @@ class ScreenInspectorPanel(QGroupBox):
             self._color_search_revision = -1
             self.color_results.clear()
             self._invalidate_image_search()
+            self._invalidate_text_search()
         self._selected_pixel = None
         self._last_region = f"({x}, {y}, {width}, {height})"
         self.region_value.setText(self._last_region)
@@ -849,6 +858,14 @@ class ScreenInspectorPanel(QGroupBox):
         self.image_results.clear()
         self.image_view.set_image_matches([])
         self._select_image_result(-1)
+
+    def _invalidate_text_search(self) -> None:
+        self._ocr_search_revision = -1
+        self._text_matches = []
+        self._selected_text_match = None
+        self.text_results.clear()
+        self.image_view.set_text_matches([])
+        self.copy_text_result_button.setEnabled(False)
 
     def _save_region_as_template(self) -> None:
         if self.image_view.image.isNull():
