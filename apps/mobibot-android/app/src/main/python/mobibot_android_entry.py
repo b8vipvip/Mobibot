@@ -172,6 +172,27 @@ def locate_screen_text(
     )
 
 
+def tap_screen_text(
+    bridge: Any,
+    target: str,
+    serial: str = "android-local",
+    exact: bool = True,
+) -> str:
+    """Tap a uniquely matched text line after checking current screen dimensions."""
+    payload = json.loads(locate_screen_text(bridge, target, serial, exact))
+    if payload["status"] != "found":
+        return json.dumps(payload, ensure_ascii=False)
+    phone = create_phone(bridge, serial=serial)
+    size = phone.screen_size()
+    if (size.width, size.height) != (payload["width"], payload["height"]):
+        payload["status"] = "screen_changed"
+        return json.dumps(payload, ensure_ascii=False)
+    match = payload["matches"][0]
+    phone.tap(match["x"], match["y"])
+    payload["status"] = "tapped"
+    return json.dumps(payload, ensure_ascii=False)
+
+
 def run_probe(
     steps: int,
     cancellation: Any,
