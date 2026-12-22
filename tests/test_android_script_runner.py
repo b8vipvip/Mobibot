@@ -166,3 +166,57 @@ def test_run_script_rejects_invalid_action_before_device_input():
             bridge, source, FakeCancellation(), FakeProgress(FakeCancellation())
         )
     assert bridge.actions == []
+
+def test_recording_session_survives_separate_android_entrypoint_calls():
+    bridge = FakeBridge()
+    first_phone = ANDROID_ENTRY["create_phone"](bridge)
+    second_phone = ANDROID_ENTRY["create_phone"](bridge)
+    assert first_phone is second_phone
+
+    session_id = ANDROID_ENTRY["start_recording"](bridge)
+    cancellation = FakeCancellation()
+    progress = FakeProgress(cancellation)
+    source = json.dumps(
+        {
+            "version":  1,
+            "name": "录制中的脚本",
+            "steps": [
+                {"action": "tap", "params": {"x": 80, "y": 160}},
+                {"action": "text", "params": {"value": "跨入口录制"}},
+            ],
+        },
+        ensure_ascii=False,
+    )
+    result = json.loads(
+        ANDROID_ENTRY["run_script"](bridge, source, cancellation, progress)
+    )
+    generated = json.loads(ANDROID_ENTRY["stop_recording"](bridge, "持久录制"))
+
+    assert session_id
+    assert result["status"] == "completed"
+    assert [step["action"] for step in generated["steps"] if step["action"] != "wait"] == [
+        "tap", "text"
+    ]
+    assert generated["name"] == "持久录制"
+
+
+def test_recording_pause_and_resume_entrypoints_share_phone_instance():
+    bridge = FakeBridge()
+    ANDROID_ENTRY["start_recording"](bridge)
+    ANDROID_ENTRY["pause_recording"](bridge)
+    assert json.loads(ANDROID_ENTRY["resume_recording"](bridge))["status"] == "recording"
+    source = json.dumps(
+        {
+            "version": 1,
+            "name": "恢复录制",
+            "steps": [{"action": "press", "params": {"keycode": "BACK"}}],
+        }
+    )
+    ANDROID_ENTRY["run_script"](
+        bridge, source, FakeCancellation(), FakeProgress(FakeCancellation())
+    )
+    generated = json.loads(ANDROID_ENTRY["stop_recording"](bridge, "恢复录制"))
+    assert [step["action"] for step in generated["steps"] if step["action"] != "wait"] == [
+        "press"
+    ]
+
