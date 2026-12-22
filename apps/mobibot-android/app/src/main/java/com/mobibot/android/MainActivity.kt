@@ -1,6 +1,7 @@
 package com.mobibot.android
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.BitmapFactory
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -20,6 +21,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
+import com.mobibot.android.runtime.AndroidScriptStore
 import com.mobibot.android.runtime.PythonTaskCoordinator
 
 class MainActivity : Activity() {
@@ -27,6 +29,7 @@ class MainActivity : Activity() {
     @Volatile
     private var activityDestroyed = false
     private lateinit var coordinator: PythonTaskCoordinator
+    private lateinit var scriptStore: AndroidScriptStore
     private lateinit var status: TextView
     private lateinit var accessibilityStatus: TextView
     private lateinit var runtimeButton: Button
@@ -42,6 +45,7 @@ class MainActivity : Activity() {
     @Volatile
     private var screenStreaming = false
     private lateinit var scriptInput: EditText
+    private lateinit var scriptNameInput: EditText
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
 
@@ -68,6 +72,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         coordinator = PythonTaskCoordinator(applicationContext)
+        scriptStore = AndroidScriptStore(java.io.File(filesDir, "scripts"))
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -321,6 +326,84 @@ class MainActivity : Activity() {
                 android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             textSize = 14f
         }
+        scriptNameInput = EditText(this).apply {
+            hint = "脚本名称（中文、英文、数字、下划线）"
+            setSingleLine(true)
+            textSize = 16f
+        }
+        val saveScriptButton = Button(this).apply {
+            text = "保存脚本到手机"
+            setOnClickListener {
+                try {
+                    val saved = scriptStore.save(scriptNameInput.text.toString(), scriptInput.text.toString())
+                    status.text = "脚本已保存：${saved.name}"
+                } catch (error: Throwable) {
+                    status.text = "保存脚本失败：${error.message}"
+                }
+            }
+        }
+        val openScriptButton = Button(this).apply {
+            text = "打开已保存脚本"
+            setOnClickListener {
+                val scripts = scriptStore.list()
+                if (scripts.isEmpty()) {
+                    status.text = "手机中还没有已保存的脚本"
+                } else {
+                    val names = scripts.map { it.name }.toTypedArray()
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("选择要打开的脚本")
+                        .setItems(names) { _, index ->
+                            try {
+                                val selected = scripts[index]
+                                scriptInput.setText(scriptStore.load(selected.name))
+                                scriptNameInput.setText(selected.name)
+                                status.text = "已打开脚本：${selected.name}"
+                            } catch (error: Throwable) {
+                                status.text = "打开脚本失败：${error.message}"
+                            }
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                }
+            }
+        }
+        val deleteScriptButton = Button(this).apply {
+            text = "删除已保存脚本"
+            setOnClickListener {
+                val scripts = scriptStore.list()
+                if (scripts.isEmpty()) {
+                    status.text = "没有可删除的脚本"
+                } else {
+                    val names = scripts.map { it.name }.toTypedArray()
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("选择要删除的脚本")
+                        .setItems(names) { _, index ->
+                            val selected = scripts[index]
+                            AlertDialog.Builder(this@MainActivity)
+                                .setMessage("确定删除脚本“${selected.name}”吗？此操作不可撤销。")
+                                .setPositiveButton("删除") { _, _ ->
+                                    try {
+                                        if (scriptStore.delete(selected.name)) {
+                                            status.text = "已删除脚本：${selected.name}"
+                                            if (scriptNameInput.text.toString() == selected.name) {
+                                                scriptNameInput.text.clear()
+                                            }
+                                        } else {
+                                            status.text = "删除失败：无法移除脚本文件"
+                                        }
+                                    } catch (error: Throwable) {
+                                        status.text = "删除脚本失败：${error.message}"
+                                    }
+                                }
+                                .setNegativeButton("取消", null)
+                                .show()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                }
+            }
+        }
+
         runButton = Button(this).apply {
             text = "运行当前 Python 脚本"
             setOnClickListener {
@@ -375,7 +458,11 @@ class MainActivity : Activity() {
         content.addView(streamButton)
         content.addView(previewImage)
         content.addView(scriptLabel)
+        content.addView(scriptNameInput)
         content.addView(scriptInput)
+        content.addView(saveScriptButton)
+        content.addView(openScriptButton)
+        content.addView(deleteScriptButton)
         content.addView(runButton)
         content.addView(cancelButton)
         val scroll = ScrollView(this).apply {
