@@ -66,7 +66,11 @@ class MobibotAccessibilityService : AccessibilityService() {
             maxScrollY = if (action == "view_scrolled") event.maxScrollY else null,
             elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos(),
         )
-        semanticEventListener?.invoke(semanticEvent)
+        try {
+            semanticEventListener?.invoke(semanticEvent)
+        } catch (_: RuntimeException) {
+            // 录制回调异常不能中断 Android 无障碍事件分发。
+        }
     }
 
     private fun readSourceBounds(event: AccessibilityEvent): AccessibilityViewBounds? {
@@ -90,6 +94,7 @@ class MobibotAccessibilityService : AccessibilityService() {
         if (instance === this) {
             instance = null
         }
+        semanticEventListener = null
         super.onDestroy()
     }
 
