@@ -79,7 +79,7 @@ class AutomationSession:
         *,
         language: str = "zh",
         region: tuple[int, int, int, int] | None = None,
-        min_confidence: float = 40.0,
+        min_confidence: float = 0.0,
         max_results: int = 100,
     ) -> list[TextMatch]:
         if not isinstance(target, (str, type(None))):
