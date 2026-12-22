@@ -8,6 +8,7 @@ import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.security.MessageDigest
 
 /**
  * On-device OCR using the bundled ML Kit Chinese model (Chinese + Latin text).
@@ -61,6 +62,12 @@ object AndroidTextRecognition {
                 .put("width", bitmap.width)
                 .put("height", bitmap.height)
                 .put("count", count)
+                .put(
+                    "image_sha256",
+                    MessageDigest.getInstance("SHA-256")
+                        .digest(png)
+                        .joinToString("") { "%02x".format(it) },
+                )
                 .put("items", items)
                 .toString()
         } finally {

@@ -1,4 +1,5 @@
 # ruff: noqa: I001
+import hashlib
 import json
 import runpy
 from pathlib import Path
@@ -21,9 +22,11 @@ ANDROID_ENTRY = runpy.run_path(str(ENTRYPOINT))
 
 class FakeBridge:
     def __init__(self, result=None):
+        self.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
         self.result = result or json.dumps(
             {
                 "status": "recognized",
+                "image_sha256": hashlib.sha256(self.screenshot_bytes).hexdigest(),
                 "language": "zh",
                 "width": 1080,
                 "height": 2400,
@@ -36,6 +39,9 @@ class FakeBridge:
 
     def ensure_ready(self, serial):
         self.serial = serial
+
+    def screenshot(self, serial):
+        return self.screenshot_bytes
 
     def recognize_text(self, serial, language, max_results):
         assert serial == "android-local"
@@ -144,4 +150,21 @@ def test_tap_screen_text_skips_ambiguous_target():
     bridge = TapBridge(json.dumps(payload))
     result = json.loads(ANDROID_ENTRY["tap_screen_text"](bridge, "登录"))
     assert result["status"] == "ambiguous"
+    assert bridge.taps == []
+
+
+def test_tap_screen_text_rejects_same_size_changed_screen():
+    bridge = TapBridge()
+    bridge.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x01" * 16
+    result = json.loads(ANDROID_ENTRY["tap_screen_text"](bridge, "登录"))
+    assert result["status"] == "screen_changed"
+    assert bridge.taps == []
+
+
+def test_tap_screen_text_rejects_missing_fingerprint():
+    payload = json.loads(FakeBridge().result)
+    payload.pop("image_sha256")
+    bridge = TapBridge(json.dumps(payload))
+    with pytest.raises(ValueError, match="截图指纹"):
+        ANDROID_ENTRY["tap_screen_text"](bridge, "登录")
     assert bridge.taps == []
