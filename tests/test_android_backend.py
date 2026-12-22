@@ -345,3 +345,21 @@ def test_android_backend_stops_recording_when_screen_orientation_changes():
     assert "自动停止" in backend.recording_error
     assert len(backend.recorder.snapshot().events) == 0
 
+def test_phone_exposes_android_operation_recording_api():
+    bridge = ready_bridge()
+    phone = Phone.from_backend(AndroidRuntimeBackend(bridge))
+
+    session_id = phone.start_recording()
+    phone.tap(40, 50)
+    phone.pause_recording()
+    phone.text("暂停期间不记录")
+    phone.resume_recording()
+    phone.press("BACK")
+    script = json.loads(phone.stop_recording_json("手机录制"))
+
+    assert session_id
+    assert script["name"] == "手机录制"
+    assert [step["action"] for step in script["steps"] if step["action"] != "wait"] == [
+        "tap", "press"
+    ]
+
