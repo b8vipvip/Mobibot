@@ -232,3 +232,41 @@ def test_android_backend_rejects_ocr_response_without_valid_fingerprint():
     backend = AndroidRuntimeBackend(bridge)
     with unittest.TestCase().assertRaisesRegex(ValueError, "截图指纹"):
         backend.recognize_text()
+
+
+def test_android_backend_rejects_ocr_count_mismatch():
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = json.dumps(
+        {
+            "status": "recognized",
+            "language": "zh",
+            "width": 1080,
+            "height": 2400,
+            "count": 2,
+            "image_sha256": "e" * 64,
+            "items": [
+                {"text": "登录", "x": 20, "y": 30, "width": 80, "height": 40}
+            ],
+        }
+    )
+    backend = AndroidRuntimeBackend(bridge)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "无效识别结果"):
+        backend.recognize_text()
+
+
+def test_android_backend_rejects_ocr_dimensions_that_differ_from_device():
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = json.dumps(
+        {
+            "status": "recognized",
+            "language": "zh",
+            "width": 2400,
+            "height": 1080,
+            "count": 0,
+            "image_sha256": "f" * 64,
+            "items": [],
+        }
+    )
+    backend = AndroidRuntimeBackend(bridge)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "尺寸与设备"):
+        backend.recognize_text()
