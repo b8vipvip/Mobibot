@@ -14,7 +14,7 @@ class AndroidNativeDeviceBridge {
     fun start_semantic_event_recording(serial: String) {
         ensure_ready(serial)
         semanticEventBuffer.start()
-        MobibotAccessibilityService.setSemanticEventListener(semanticEventBuffer::append)
+        MobibotAccessibilityService.setSemanticEventListener { event -> semanticEventBuffer.append(event) }
     }
 
     fun stop_semantic_event_recording(serial: String): String {
