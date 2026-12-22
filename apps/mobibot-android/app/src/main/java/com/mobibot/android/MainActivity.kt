@@ -339,16 +339,16 @@ class MainActivity : Activity() {
                     onResult = { session ->
                         postUi {
                             recordingStatus.text = "录制中：$session"
-                            pauseRecordingButton.isEnabled = true
-                            resumeRecordingButton.isEnabled = false
-                            stopRecordingButton.isEnabled = true
-                            startRecordingButton.isEnabled = false
+                            pauseRecordingButton?.isEnabled = true
+                            resumeRecordingButton?.isEnabled = false
+                            stopRecordingButton?.isEnabled = true
+                            startRecordingButton?.isEnabled = false
                         }
                     },
                     onError = { error ->
                         postUi {
                             recordingStatus.text = "启动录制失败：${error.message}"
-                            startRecordingButton.isEnabled = true
+                            startRecordingButton?.isEnabled = true
                         }
                     },
                 )
@@ -363,13 +363,13 @@ class MainActivity : Activity() {
                     onResult = {
                         postUi {
                             recordingStatus.text = "录制已暂停"
-                            resumeRecordingButton.isEnabled = true
+                            resumeRecordingButton?.isEnabled = true
                         }
                     },
                     onError = { error ->
                         postUi {
                             recordingStatus.text = "暂停录制失败：${error.message}"
-                            pauseRecordingButton.isEnabled = true
+                            pauseRecordingButton?.isEnabled = true
                         }
                     },
                 )
@@ -384,13 +384,13 @@ class MainActivity : Activity() {
                     onResult = {
                         postUi {
                             recordingStatus.text = "录制中"
-                            pauseRecordingButton.isEnabled = true
+                            pauseRecordingButton?.isEnabled = true
                         }
                     },
                     onError = { error ->
                         postUi {
                             recordingStatus.text = "继续录制失败：${error.message}"
-                            resumeRecordingButton.isEnabled = true
+                            resumeRecordingButton?.isEnabled = true
                         }
                     },
                 )
@@ -410,15 +410,15 @@ class MainActivity : Activity() {
                             scriptNameInput.setText(name)
                             scriptInput.setText(script)
                             recordingStatus.text = "录制已停止，脚本已载入编辑器"
-                            startRecordingButton.isEnabled = true
-                            pauseRecordingButton.isEnabled = false
-                            resumeRecordingButton.isEnabled = false
+                            startRecordingButton?.isEnabled = true
+                            pauseRecordingButton?.isEnabled = false
+                            resumeRecordingButton?.isEnabled = false
                         }
                     },
                     onError = { error ->
                         postUi {
                             recordingStatus.text = "停止录制失败：${error.message}"
-                            stopRecordingButton.isEnabled = true
+                            stopRecordingButton?.isEnabled = true
                         }
                     },
                 )
