@@ -51,3 +51,29 @@ for item in matches:
 ## 准确率边界
 
 SDK 自动化测试使用假 OCR 引擎结果，只验证参数、坐标偏移、结果过滤和错误处理，不证明真实识别准确率。真实验收必须使用不同分辨率、字体、深浅主题、中文/英文混合、模糊与缩放截图，统计文字识别准确率、召回率、坐标框偏差和耗时。桌面抓抓工具已提供 OCR 语言和置信度设置、异步文字识别、结果列表、截图文字框叠加，以及将选中文字转换为可编辑 Python 定位代码并插入编辑器。代码插入不会自动执行。UI 自动化测试只验证状态、结果呈现和坐标/代码传递；真实 OCR 准确率仍须使用真实中文/英文截图单独评估。
+
+
+
+## Android 本机 OCR
+
+Android Runtime 已内置 ML Kit 中文/拉丁文字识别，不需要在手机 APK 内安装
+Tesseract、Pillow 或 OpenCV。通过 AndroidRuntimeBackend 创建 Phone 后，可使用统一自动化会话：
+
+```python
+from mobibot import AutomationSession, Phone, AndroidRuntimeBackend
+
+phone = Phone.from_backend(AndroidRuntimeBackend(android_bridge))
+automation = AutomationSession(phone)
+
+# Android ML Kit 当前支持 zh / zh-CN / chi_sim / chi_sim+eng / eng。
+matches = automation.find_text("登录", language="zh")
+match = automation.wait_for_text("登录", timeout=10, exact=True)
+if match is not None:
+    automation.tap_text("登录", exact=True)
+```
+
+`find_text` 可传入原始屏幕像素区域 `(x, y, width, height)`。Android ML Kit 桥接目前
+不提供逐行置信度，原生 TextMatch.confidence 为 None；Android 原生后端只接受
+`min_confidence=0`，不会伪造置信度。tap_text 只在唯一匹配时点击，并在点击前重新截图
+核对 SHA-256；画面变化、缺失指纹、重复目标或截图尺寸变化均会阻止点击。
+真机仍需验证不同字体、语言、低分辨率、复杂背景及区域坐标准确率。
