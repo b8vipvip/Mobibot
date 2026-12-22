@@ -11,6 +11,7 @@ import time
 from typing import Any
 
 import mobibot
+from mobibot.errors import ScriptCancelledError
 
 
 def runtime_info() -> str:
@@ -373,5 +374,58 @@ def run_probe(
 
     return json.dumps(
         {"status": "completed", "completed": completed, "total": steps},
+        ensure_ascii=False,
+    )
+
+
+def run_script(
+    bridge: Any,
+    script_json: str,
+    cancellation: Any,
+    progress: Any,
+    serial: str = "android-local",
+) -> str:
+    """Validate and execute a user-authored Mobibot JSON script on this device."""
+    if not isinstance(script_json, str) or not script_json.strip():
+        raise ValueError("脚本内容不能为空")
+    script = mobibot.AutomationScript.from_json(script_json)
+    phone = create_phone(bridge, serial=serial)
+    executed = 0
+
+    def report_step(index: int, step: mobibot.ScriptStep) -> None:
+        nonlocal executed
+        executed += 1
+        progress.onProgress(
+            json.dumps(
+                {
+                    "type": "step",
+                    "index": index + 1,
+                    "total": len(script.steps),
+                    "action": step.action,
+                    "name": script.name,
+                },
+                ensure_ascii=False,
+            )
+        )
+
+    try:
+        results = mobibot.ScriptRunner(phone).run(
+            script,
+            should_cancel=cancellation.isCancelled,
+            on_step=report_step,
+        )
+    except ScriptCancelledError:
+        return json.dumps(
+            {"status": "cancelled", "name": script.name, "executed_steps": executed},
+            ensure_ascii=False,
+        )
+    return json.dumps(
+        {
+            "status": "completed",
+            "name": script.name,
+            "steps": len(script.steps),
+            "executed_steps": executed,
+            "results": len(results),
+        },
         ensure_ascii=False,
     )

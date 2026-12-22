@@ -196,6 +196,51 @@ class PythonTaskCoordinator(context: Context) {
     }
 
     @Synchronized
+    fun runScript(
+        scriptJson: String,
+        onProgress: (String) -> Unit,
+        onCompleted: (String) -> Unit,
+        onError: (Throwable) -> Unit,
+    ) {
+        if (closed.get()) {
+            onError(IllegalStateException("Python 任务协调器已关闭"))
+            return
+        }
+        if (scriptJson.isBlank()) {
+            onError(IllegalArgumentException("脚本内容不能为空"))
+            return
+        }
+        if (activeToken != null) {
+            onError(IllegalStateException("已有 Python 任务正在运行，请先停止当前任务"))
+            return
+        }
+        val token = PythonCancellationToken()
+        activeToken = token
+        try {
+            executor.execute {
+                try {
+                    val sink = object : PythonProgressSink {
+                        override fun onProgress(payload: String) {
+                            onProgress(payload)
+                        }
+                    }
+                    val result = runtime.runScript(scriptJson, token, sink)
+                    onCompleted(result)
+                } catch (error: Throwable) {
+                    onError(error)
+                } finally {
+                    synchronized(this) {
+                        if (activeToken === token) activeToken = null
+                    }
+                }
+            }
+        } catch (error: RejectedExecutionException) {
+            if (activeToken === token) activeToken = null
+            onError(error)
+        }
+    }
+
+    @Synchronized
     fun runProbe(
         steps: Int,
         onProgress: (String) -> Unit,

@@ -1,0 +1,168 @@
+# ruff: noqa: I001
+from __future__ import annotations
+
+import json
+import runpy
+from pathlib import Path
+
+import pytest
+
+
+ENTRYPOINT = (
+    Path(__file__).resolve().parents[1]
+    / "apps"
+    / "mobibot-android"
+    / "app"
+    / "src"
+    / "main"
+    / "python"
+    / "mobibot_android_entry.py"
+)
+ANDROID_ENTRY = runpy.run_path(str(ENTRYPOINT))
+
+
+class FakeBridge:
+    def __init__(self) -> None:
+        self.actions: list[tuple[object, ...]] = []
+
+    def ensure_ready(self, serial: str) -> None:
+        assert serial == "android-local"
+
+    def screen_size(self, serial: str) -> tuple[int, int]:
+        assert serial == "android-local"
+        return (1080, 2400)
+
+    def tap(self, serial: str, x: int, y: int) -> None:
+        self.actions.append(("tap", serial, x, y))
+
+    def swipe(
+        self, serial: str, x1: int, y1: int, x2: int, y2: int, duration_ms: int
+    ) -> None:
+        self.actions.append(("swipe", serial, x1, y1, x2, y2, duration_ms))
+
+    def press(self, serial: str, keycode: str) -> None:
+        self.actions.append(("press", serial, keycode))
+
+    def text(self, serial: str, value: str) -> None:
+        self.actions.append(("text", serial, value))
+
+
+class FakeCancellation:
+    def __init__(self, cancel_after_progress: int | None = None) -> None:
+        self.progress_count = 0
+        self.cancel_after_progress = cancel_after_progress
+
+    def isCancelled(self) -> bool:
+        return (
+            self.cancel_after_progress is not None
+            and self.progress_count >= self.cancel_after_progress
+        )
+
+
+class FakeProgress:
+    def __init__(self, cancellation: FakeCancellation) -> None:
+        self.events: list[dict[str, object]] = []
+        self.cancellation = cancellation
+
+    def onProgress(self, payload: str) -> None:
+        event = json.loads(payload)
+        self.events.append(event)
+        self.cancellation.progress_count += 1
+
+
+def test_run_script_executes_native_phone_actions_and_reports_progress():
+    bridge = FakeBridge()
+    cancellation = FakeCancellation()
+    progress = FakeProgress(cancellation)
+    source = json.dumps(
+        {
+            "version": 1,
+            "name": "登录流程",
+            "steps": [
+                {"action": "tap", "params": {"x": 120, "y": 300}},
+                {"action": "long_press", "params": {"x": 200, "y": 400, "duration": 1.2}},
+                {
+                    "action": "swipe",
+                    "params": {
+                        "x1": 10, "y1": 20, "x2": 30, "y2": 40, "duration": 0.4
+                    },
+                },
+                {"action": "wait", "params": {"seconds": 0}},
+                {"action": "text", "params": {"value": "你好"}},
+                {"action": "press", "params": {"keycode": "BACK"}},
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+    result = json.loads(
+        ANDROID_ENTRY["run_script"](bridge, source, cancellation, progress)
+    )
+
+    assert result == {
+        "status": "completed",
+        "name": "登录流程",
+        "steps": 6,
+        "executed_steps": 6,
+        "results": 6,
+    }
+    assert bridge.actions == [
+        ("tap", "android-local", 120, 300),
+        ("swipe", "android-local", 200, 400, 200, 400, 1200),
+        ("swipe", "android-local", 10, 20, 30, 40, 400),
+        ("text", "android-local", "你好"),
+        ("press", "android-local", "BACK"),
+    ]
+    assert [event["index"] for event in progress.events] == [1, 2, 3, 4, 5, 6]
+    assert progress.events[0]["total"] == 6
+
+
+def test_run_script_cancels_at_safe_step_boundary():
+    bridge = FakeBridge()
+    cancellation = FakeCancellation(cancel_after_progress=1)
+    progress = FakeProgress(cancellation)
+    source = json.dumps(
+        {
+            "version": 1,
+            "name": "可取消脚本",
+            "steps": [
+                {"action": "tap", "params": {"x": 10, "y": 20}},
+                {"action": "tap", "params": {"x": 30, "y": 40}},
+            ],
+        }
+    )
+
+    result = json.loads(
+        ANDROID_ENTRY["run_script"](bridge, source, cancellation, progress)
+    )
+
+    assert result == {
+        "status": "cancelled",
+        "name": "可取消脚本",
+        "executed_steps": 1,
+    }
+    assert bridge.actions == [("tap", "android-local", 10, 20)]
+
+
+@pytest.mark.parametrize("source", ["", "not-json", "[]"])
+def test_run_script_rejects_invalid_script_document(source):
+    with pytest.raises(ValueError):
+        ANDROID_ENTRY["run_script"](
+            FakeBridge(), source, FakeCancellation(), FakeProgress(FakeCancellation())
+        )
+
+
+def test_run_script_rejects_invalid_action_before_device_input():
+    bridge = FakeBridge()
+    source = json.dumps(
+        {
+            "version": 1,
+            "name": "非法脚本",
+            "steps": [{"action": "tap", "params": {"x": -1, "y": 20}}],
+        }
+    )
+    with pytest.raises(ValueError, match="非负整数"):
+        ANDROID_ENTRY["run_script"](
+            bridge, source, FakeCancellation(), FakeProgress(FakeCancellation())
+        )
+    assert bridge.actions == []
