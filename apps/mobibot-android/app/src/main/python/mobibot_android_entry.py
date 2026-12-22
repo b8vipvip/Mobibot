@@ -193,6 +193,40 @@ def tap_screen_text(
     return json.dumps(payload, ensure_ascii=False)
 
 
+def find_screen_color(
+    bridge: Any,
+    target_rgb: tuple[int, int, int],
+    serial: str = "android-local",
+    tolerance: int = 0,
+    max_results: int = 100,
+) -> str:
+    """Find RGB pixels on the authorized Android screenshot using native bitmap APIs."""
+    if (
+        not isinstance(target_rgb, tuple)
+        or len(target_rgb) != 3
+        or any(type(channel) is not int or not 0 <= channel <= 255 for channel in target_rgb)
+    ):
+        raise ValueError("目标颜色必须是 0～255 整数组成的 RGB 三元组")
+    if isinstance(tolerance, bool) or not isinstance(tolerance, int) or not 0 <= tolerance <= 255:
+        raise ValueError("颜色容差必须是 0～255 的整数")
+    if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 5000:
+        raise ValueError("最大结果数必须是 1 到 5000 之间的整数")
+    phone = create_phone(bridge, serial=serial)
+    find_color = getattr(bridge, "find_color", None)
+    if not callable(find_color):
+        raise RuntimeError("Android 原生桥接尚未提供找色能力")
+    result = find_color(phone.serial, *target_rgb, tolerance, max_results)
+    payload = json.loads(result)
+    if (
+        payload.get("status") != "completed"
+        or not isinstance(payload.get("matches"), list)
+        or type(payload.get("count")) is not int
+        or payload["count"] != len(payload["matches"])
+    ):
+        raise ValueError("Android 找色返回了无效结果")
+    return json.dumps(payload, ensure_ascii=False)
+
+
 def run_probe(
     steps: int,
     cancellation: Any,
