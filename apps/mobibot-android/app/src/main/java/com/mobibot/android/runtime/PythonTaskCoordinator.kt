@@ -104,9 +104,15 @@ class PythonTaskCoordinator(context: Context) {
         onCompleted: (String) -> Unit,
         onError: (Throwable) -> Unit,
     ) {
-        check(!closed.get()) { "Python 任务协调器已关闭" }
+        if (closed.get()) {
+            onError(IllegalStateException("Python 任务协调器已关闭"))
+            return
+        }
         require(fps in 1..5) { "实时预览帧率必须在 1 到 5 FPS 之间" }
-        check(activeToken == null) { "已有 Python 任务正在运行" }
+        if (activeToken != null) {
+            onError(IllegalStateException("已有 Python 任务正在运行，请先停止当前任务"))
+            return
+        }
         val token = PythonCancellationToken()
         activeToken = token
         try {
