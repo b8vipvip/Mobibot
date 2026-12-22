@@ -174,3 +174,15 @@ def test_android_vision_rejects_invalid_regions(region):
         ENTRY["find_screen_image"](
             bridge, PNG_TEMPLATE, region=region
         )
+
+
+def test_find_screen_color_rejects_out_of_bounds_native_match():
+    payload = {
+        "status": "completed",
+        "width": 1080,
+        "height": 2400,
+        "count": 1,
+        "matches": [{"x": 1080, "y": 0, "r": 255, "g": 0, "b": 0}],
+    }
+    with pytest.raises(ValueError, match="坐标或颜色值无效"):
+        ENTRY["find_screen_color"](ColorBridge(payload), (255, 0, 0))
