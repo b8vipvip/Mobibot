@@ -96,7 +96,7 @@ object AndroidScreenVision {
         require(threshold.isFinite() && threshold in 0.0..1.0) {
             "模板相似度阈值必须在 0 到 1 之间"
         }
-        require(maxResults in 1..10) { "找图结果数量必须在 1 到 10 之间" }
+        require(maxResults in 1..20) { "找图结果数量必须在 1 到 20 之间" }
         fun decode(bytes: ByteArray, label: String) =
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 ?: throw IllegalArgumentException("无法解码" + label)
