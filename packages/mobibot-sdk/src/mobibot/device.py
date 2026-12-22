@@ -83,7 +83,10 @@ class Phone:
         start = getattr(self.backend, "start_recording", None)
         if not callable(start):
             raise RuntimeError("当前设备后端尚不支持操作录制")
-        return start()
+        session_id = start()
+        if not isinstance(session_id, str):
+            raise TypeError("录制后端必须返回字符串会话 ID")
+        return session_id
 
     def pause_recording(self) -> None:
         """暂停记录；暂停期间的设备操作不会写入录制事件。"""
@@ -104,7 +107,11 @@ class Phone:
         stop = getattr(self.backend, "stop_recording_json", None)
         if not callable(stop):
             raise RuntimeError("当前设备后端尚不支持操作录制")
-        return stop(name)
+        script_json = stop(name)
+        if not isinstance(script_json, str):
+            raise TypeError("录制后端必须返回 JSON 字符串")
+        return script_json
+
     def screenshot(self) -> bytes:
         return self.backend.screenshot()
 
