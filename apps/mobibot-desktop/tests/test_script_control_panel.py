@@ -943,6 +943,7 @@ def test_load_script_invalidates_both_breakpoint_types_only_on_success(
 
     source = tmp_path / "loaded.json"
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(source), ""))
+    monkeypatch.setattr(panel, "_confirm_discard_structured_changes", lambda: True)
     try:
         source.write_text("无效 JSON", encoding="utf-8")
         panel.load_script()
@@ -957,6 +958,80 @@ def test_load_script_invalidates_both_breakpoint_types_only_on_success(
         assert not panel._breakpoints
         assert panel.step_list.item(0).text().startswith("○ ")
         assert panel.step_list.item(1).text().startswith("○ ")
+    finally:
+        panel.deleteLater()
+        app.processEvents()
+
+
+def test_loading_script_does_not_close_dirty_document_without_consent(
+    tmp_path, monkeypatch,
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    source = tmp_path / "new.json"
+    source.write_text(
+        AutomationScript("新脚本", [ScriptStep("wait", {"seconds": 1})]).to_json(),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(source), ""))
+    from mobibot_desktop.widgets import script_control_panel
+
+    decisions = []
+    accepted = False
+    discard_button = object()
+    cancel_button = object()
+
+    class DialogStub:
+        def __init__(self, *_):
+            pass
+
+        def setWindowTitle(self, *_):
+            pass
+
+        def setText(self, *_):
+            pass
+
+        def addButton(self, text, *_):
+            return cancel_button if text == "取消" else discard_button
+
+        def setDefaultButton(self, button):
+            assert button is cancel_button
+
+        def setEscapeButton(self, button):
+            assert button is cancel_button
+
+        def exec(self):
+            decisions.append(accepted)
+
+        def clickedButton(self):
+            return discard_button if accepted else cancel_button
+
+        def deleteLater(self):
+            pass
+
+        ButtonRole = script_control_panel.QMessageBox.ButtonRole
+
+    monkeypatch.setattr(script_control_panel, "QMessageBox", DialogStub)
+    try:
+        panel.load_script()
+        assert decisions == []
+        original = panel.current_script
+        panel.script_name_input.setText("未保存的重命名")
+        panel.load_script()
+        assert panel.current_script is original
+        assert panel.script_name_input.text() == "未保存的重命名"
+        assert decisions == [False]
+
+        accepted = True
+        panel.load_script()
+        assert panel.script_name_input.text() == "新脚本"
+        assert decisions == [False, True]
+
+        assert panel._commit_step_changes([ScriptStep("wait", {"seconds": 3})], 0)
+        accepted = False
+        panel.load_script()
+        assert panel.current_script.steps[0].params == {"seconds": 3}
+        assert decisions == [False, True, False]
     finally:
         panel.deleteLater()
         app.processEvents()
