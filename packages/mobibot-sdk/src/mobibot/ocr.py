@@ -1,0 +1,173 @@
+"""可选 Tesseract OCR 适配：将截图文字转换为原始设备像素坐标框。"""
+
+from __future__ import annotations
+
+import math
+import re
+import subprocess
+from dataclasses import dataclass
+from importlib import import_module
+from io import BytesIO
+from typing import Any
+
+from .models import ScreenFrame
+
+
+@dataclass(frozen=True, slots=True)
+class TextMatch:
+    """OCR 识别出的文字、置信度及原始截图像素边界框。"""
+
+    text: str
+    x: int
+    y: int
+    width: int
+    height: int
+    confidence: float
+
+
+def find_text(
+    image: bytes | ScreenFrame,
+    *,
+    language: str = "chi_sim+eng",
+    region: tuple[int, int, int, int] | None = None,
+    min_confidence: float = 40.0,
+    max_results: int = 100,
+    timeout: float = 10.0,
+) -> list[TextMatch]:
+    """识别截图中的文字并返回原始图像像素坐标。
+
+    需要安装可选依赖 `pip install 'mobibot[ocr]'`，并单独安装 Tesseract
+    OCR 引擎及对应语言包。region 使用原始截图空间的 (x, y, width, height)。
+    """
+    if not isinstance(language, str) or not re.fullmatch(
+        r"[A-Za-z0-9_+.-]+", language
+    ):
+        raise ValueError("OCR 语言格式无效，例如 chi_sim+eng")
+    if (
+        isinstance(min_confidence, bool)
+        or not isinstance(min_confidence, (int, float))
+        or not math.isfinite(min_confidence)
+        or not 0 <= min_confidence <= 100
+    ):
+        raise ValueError("OCR 最低置信度必须在 0～100 之间")
+    if (
+        isinstance(max_results, bool)
+        or not isinstance(max_results, int)
+        or max_results < 1
+    ):
+        raise ValueError("OCR 最大结果数必须是正整数")
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or timeout <= 0
+    ):
+        raise ValueError("OCR 超时时间必须是大于零的有限数字")
+
+    payload = image.png if isinstance(image, ScreenFrame) else image
+    if not isinstance(payload, bytes) or not payload.startswith(
+        b"\x89PNG\r\n\x1a\n"
+    ):
+        raise ValueError("OCR 输入必须是有效 PNG 图片数据或 ScreenFrame")
+
+    try:
+        from PIL import Image, UnidentifiedImageError
+    except ImportError as exc:
+        raise RuntimeError(
+            "OCR 功能缺少 Pillow 依赖，请执行 pip install 'mobibot[ocr]'"
+        ) from exc
+
+    try:
+        with Image.open(BytesIO(payload)) as source:
+            source.load()
+            screenshot = source.convert("RGB")
+    except (OSError, UnidentifiedImageError) as exc:
+        raise ValueError("无法解码 OCR 输入的 PNG 图片") from exc
+
+    image_width, image_height = screenshot.size
+    left, top = 0, 0
+    if region is not None:
+        if (
+            not isinstance(region, tuple)
+            or len(region) != 4
+            or any(type(value) is not int for value in region)
+        ):
+            raise ValueError("OCR 搜索区域必须是 (x, y, width, height) 整数元组")
+        left, top, width, height = region
+        if (
+            left < 0
+            or top < 0
+            or width <= 0
+            or height <= 0
+            or left + width > image_width
+            or top + height > image_height
+        ):
+            raise ValueError("OCR 搜索区域超出截图范围或尺寸无效")
+        screenshot = screenshot.crop((left, top, left + width, top + height))
+
+    try:
+        pytesseract = import_module("pytesseract")
+    except ImportError as exc:
+        raise RuntimeError(
+            "OCR 功能缺少 pytesseract 依赖，请执行 pip install 'mobibot[ocr]'"
+        ) from exc
+
+    try:
+        # 先检测可执行文件，避免把未安装 Tesseract 的问题误报为空识别结果。
+        pytesseract.get_tesseract_version()
+        data: dict[str, Any] = pytesseract.image_to_data(
+            screenshot,
+            lang=language,
+            output_type=pytesseract.Output.DICT,
+            config="--psm 6",
+            timeout=float(timeout),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError(f"OCR 识别超过 {timeout:g} 秒，已终止本次识别") from exc
+    except Exception as exc:
+        message = str(exc)
+        if "timeout" in message.lower():
+            raise TimeoutError(f"OCR 识别超过 {timeout:g} 秒，已终止本次识别") from exc
+        if "not installed" in message.lower() or "not found" in message.lower():
+            raise RuntimeError(
+                "未检测到 Tesseract OCR 引擎，请安装 Tesseract 并配置 PATH"
+            ) from exc
+        if "failed loading language" in message.lower() or "traineddata" in message.lower():
+            raise RuntimeError(
+                f"未安装 OCR 语言包 {language}，请安装对应的 Tesseract traineddata"
+            ) from exc
+        raise RuntimeError(f"OCR 识别失败：{message}") from exc
+
+    results: list[TextMatch] = []
+    count = len(data.get("text", []))
+    for index in range(count):
+        text = str(data["text"][index]).strip()
+        if not text:
+            continue
+        try:
+            confidence = float(data["conf"][index])
+            x, y, width, height = (
+                int(data["left"][index]),
+                int(data["top"][index]),
+                int(data["width"][index]),
+                int(data["height"][index]),
+            )
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise RuntimeError("OCR 引擎返回了不完整或无效的结果数据") from exc
+        if not math.isfinite(confidence) or confidence < min_confidence:
+            continue
+        if x < 0 or y < 0 or width <= 0 or height <= 0:
+            continue
+        results.append(
+            TextMatch(
+                text=text,
+                x=left + x,
+                y=top + y,
+                width=width,
+                height=height,
+                confidence=confidence,
+            )
+        )
+        if len(results) >= max_results:
+            break
+    return results
