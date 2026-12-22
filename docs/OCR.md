@@ -33,10 +33,13 @@ matches = find_text(
 )
 
 for item in matches:
-    print(item.text, item.x, item.y, item.width, item.height, item.confidence)
+    print(
+        item.text, item.x, item.y, item.width, item.height,
+        item.confidence, item.frame_sha256,
+    )
 ```
 
-也可以传入 `ScreenFrame`。搜索区域使用原始截图像素的 `(x, y, width, height)`；返回的坐标始终加上区域偏移，仍处于整张截图的原始设备像素空间。
+也可以传入 `ScreenFrame`。SDK 会校验 ScreenFrame 声明的宽高与 PNG 实际尺寸一致；不一致时拒绝输出可能错位的坐标。搜索区域使用原始截图像素的 `(x, y, width, height)`；返回的坐标始终加上区域偏移，仍处于整张截图的原始设备像素空间。每个结果附带输入 PNG 的 SHA-256（`frame_sha256`），用于确认坐标对应的原始帧。
 
 ## 参数与错误
 
