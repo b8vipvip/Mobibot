@@ -1037,3 +1037,44 @@ def test_loading_script_does_not_close_dirty_document_without_consent(
     finally:
         panel.deleteLater()
         app.processEvents()
+
+
+def test_start_recording_preserves_draft_on_cancel_or_device_switch(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone("phone-A"))
+    assert panel._commit_step_changes([ScriptStep("wait", {"seconds": 1})], 0)
+    original = panel.current_script
+    decisions = []
+    mode = "cancel"
+
+    def confirm(*, starting_recording: bool) -> bool:
+        decisions.append(starting_recording)
+        if mode == "switch":
+            panel.set_device(_ready_phone("phone-B"))
+        return mode != "cancel"
+
+    monkeypatch.setattr(panel, "_confirm_discard_structured_changes", confirm)
+    try:
+        panel.start_recording()
+        assert not panel.has_recording_session
+        assert panel.current_script is original
+        assert panel.step_list.count() == 1
+
+        mode = "switch"
+        panel.start_recording()
+        assert not panel.has_recording_session
+        assert panel.current_script is original
+        assert panel.step_list.count() == 1
+
+        mode = "confirm"
+        panel.start_recording()
+        assert panel.has_recording_session
+        assert panel.current_script is None
+        assert panel.step_list.count() == 0
+        assert decisions == [True, True, True]
+    finally:
+        if panel.has_recording_session:
+            panel.stop_recording()
+        panel.deleteLater()
+        app.processEvents()

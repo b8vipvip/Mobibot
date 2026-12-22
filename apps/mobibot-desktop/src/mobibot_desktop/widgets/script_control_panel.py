@@ -363,12 +363,28 @@ class ScriptControlPanel(QGroupBox):
         if self._device.screen_size is None:
             self.status_changed.emit("无法开始录制：尚未获取手机逻辑屏幕分辨率。")
             return
+        device = self._device
+        size = device.screen_size
+        if self.has_recording_session or self._action_pending:
+            self.status_changed.emit("请先结束当前录制或手机操作。")
+            return
+        if not self._confirm_discard_structured_changes(starting_recording=True):
+            return
+        # 确认对话框期间轮询仍可能报告断连、切换或屏幕旋转。
+        current = self._device
+        if (
+            current is None or not current.is_ready
+            or current.serial != device.serial or current.screen_size != size
+            or self.has_recording_session or self._action_pending
+            or self._run_thread is not None
+        ):
+            self.status_changed.emit("设备或操作状态已变化，请重新确认后开始录制。")
+            return
         name = self.script_name_input.text().strip() or "未命名脚本"
-        size = self._device.screen_size
         orientation = "landscape" if size.is_landscape else "portrait"
         try:
             self._operation_recorder.start(
-                self._device.serial, size.width, size.height, orientation
+                current.serial, size.width, size.height, orientation
             )
         except (RuntimeError, ValueError) as exc:
             self.status_changed.emit(f"无法开始录制：{exc}")
@@ -955,7 +971,7 @@ class ScriptControlPanel(QGroupBox):
         self._script_directory = target.parent
         self.status_changed.emit(f"脚本已保存：{target}")
 
-    def _confirm_discard_structured_changes(self) -> bool:
+    def _confirm_discard_structured_changes(self, *, starting_recording: bool = False) -> bool:
         if self._script is None:
             return True
         name = self.script_name_input.text().strip() or self._script.name
@@ -963,8 +979,10 @@ class ScriptControlPanel(QGroupBox):
             return True
         dialog = QMessageBox(self)
         dialog.setWindowTitle("脚本有未保存的修改")
-        dialog.setText("载入其他脚本会丢弃当前修改。若要保留，请取消并先保存。")
-        discard = dialog.addButton("丢弃修改并载入", QMessageBox.ButtonRole.DestructiveRole)
+        action = "开始新录制" if starting_recording else "载入其他脚本"
+        dialog.setText(f"{action}会丢弃当前修改。若要保留，请取消并先保存。")
+        discard_label = "丢弃修改并录制" if starting_recording else "丢弃修改并载入"
+        discard = dialog.addButton(discard_label, QMessageBox.ButtonRole.DestructiveRole)
         cancel = dialog.addButton("取消", QMessageBox.ButtonRole.RejectRole)
         dialog.setDefaultButton(cancel)
         dialog.setEscapeButton(cancel)
