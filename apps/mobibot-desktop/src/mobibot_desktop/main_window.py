@@ -44,6 +44,7 @@ class MainWindow(QMainWindow):
         self.scrcpy.output_received.connect(self._on_scrcpy_output)
         self._scrcpy_window_title = ""
         self._mirroring_serial: str | None = None
+        self._closing = False
         self._pending_mirroring_restart = False
         self._window_host: Win32WindowHost | None = None
 
@@ -143,6 +144,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("抓抓代码已插入 Python 编辑器，可继续编辑和保存。", 5000)
 
     def start_mirroring(self) -> None:
+        if getattr(self, "_closing", False):
+            return
         device = self.device_panel.selected_device
         if device is None:
             QMessageBox.warning(self, "无法启动投屏", "请先选择一台已连接并完成授权的手机。")
@@ -167,6 +170,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"正在启动设备 {device.serial} 的 scrcpy 投屏……")
 
     def _on_scrcpy_started(self) -> None:
+        if getattr(self, "_closing", False):
+            return
         self.stop_mirroring_button.setEnabled(True)
         if self._window_host is not None:
             self._window_host.start()
@@ -296,6 +301,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(line[-1][:240], 5000)
 
     def _on_scrcpy_finished(self, exit_code: int, status: QProcess.ExitStatus) -> None:
+        if getattr(self, "_closing", False):
+            return
         self._mirroring_serial = None
         self.touch_overlay.hide()
         if self._window_host is not None:
@@ -335,6 +342,9 @@ class MainWindow(QMainWindow):
         # 保存确认对话框会处理定时器事件，期间可能开启了新工作。
         if self._defer_close_for_background_work(event):
             return
+        # 关闭确认后，旋转重建或已排队的启动回调不能再创建投屏进程。
+        self._closing = True
+        self._pending_mirroring_restart = False
         if self.script_panel.has_recording_session:
             self.script_panel.stop_recording()
         self.refresh_timer.stop()
