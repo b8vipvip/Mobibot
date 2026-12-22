@@ -78,3 +78,30 @@ def test_android_ocr_bridge_rejects_malformed_native_response():
         ANDROID_ENTRY["recognize_screen_text"](
             FakeBridge(result='{"status":"error","items":null}')
         )
+
+
+def test_locate_screen_text_returns_center():
+    result = json.loads(ANDROID_ENTRY["locate_screen_text"](FakeBridge(), "登录"))
+    assert result["status"] == "found"
+    assert result["matches"] == [{"text": "登录", "x": 75, "y": 78}]
+
+
+def test_locate_screen_text_missing():
+    result = json.loads(ANDROID_ENTRY["locate_screen_text"](FakeBridge(), "不存在"))
+    assert result["status"] == "not_found"
+
+
+def test_locate_screen_text_ambiguous():
+    payload = json.loads(FakeBridge().result)
+    payload["items"] *= 2
+    result = json.loads(
+        ANDROID_ENTRY["locate_screen_text"](FakeBridge(json.dumps(payload)), "登录")
+    )
+    assert result["status"] == "ambiguous"
+
+
+def test_locate_screen_text_rejects_out_of_bounds():
+    payload = json.loads(FakeBridge().result)
+    payload["items"][0]["x"] = 1080
+    with pytest.raises(ValueError, match="超出屏幕范围"):
+        ANDROID_ENTRY["locate_screen_text"](FakeBridge(json.dumps(payload)), "登录")
