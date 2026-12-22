@@ -91,7 +91,7 @@ class MainActivity : Activity() {
                 coordinator.inspectAndroidDevice(
                     onResult = { result ->
                         postUi {
-                            status.text = "Android 原生设备已连接：\\n$result"
+                            status.text = "Android 原生设备已连接：\n$result"
                             deviceButton.isEnabled = true
                         }
                     },
