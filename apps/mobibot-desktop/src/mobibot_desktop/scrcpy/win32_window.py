@@ -41,6 +41,11 @@ class Win32WindowHost(QObject):
         self._timer.setInterval(self.POLL_INTERVAL_MS)
         self._timer.timeout.connect(self._try_embed)
         self.container.installEventFilter(self)
+        # DPI/显示器变化事件通常发给顶层窗口；客户区物理像素可能改变，
+        # 即使嵌入容器的 Qt 逻辑尺寸没有变化，也必须重新调整原生子窗口。
+        self._top_level = self.container.window()
+        if self._top_level is not self.container:
+            self._top_level.installEventFilter(self)
 
     @property
     def is_embedded(self) -> bool:
@@ -87,8 +92,16 @@ class Win32WindowHost(QObject):
         self._hwnd = None
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched is self.container and event.type() == QEvent.Type.Resize:
+        event_type = event.type()
+        if watched is self.container and event_type == QEvent.Type.Resize:
             self._resize_child()
+        elif watched is self._top_level:
+            screen_change_types = {QEvent.Type.ScreenChangeInternal}
+            dpr_change = getattr(QEvent.Type, "DevicePixelRatioChange", None)
+            if dpr_change is not None:
+                screen_change_types.add(dpr_change)
+            if event_type in screen_change_types:
+                self._resize_child()
         return super().eventFilter(watched, event)
 
     def _try_embed(self) -> None:
