@@ -156,3 +156,5 @@ class RecordingScriptEditorTest {
     fun refusesInsertWithInvalidActionParameters() {
         RecordingScriptEditor.insertStep(source, 1, "tap", """{"x":10}""")
 }
+    }
+}
