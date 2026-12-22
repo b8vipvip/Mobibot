@@ -77,3 +77,13 @@ with open("手机截图.png", "wb") as image_file:
 应用启动前会先检查包是否安装；停止应用使用 Android `am force-stop`，不会清除用户数据。包名在进入 ADB 命令前进行严格校验。
 
 连续采集当前使用 ADB screencap 轮询，不是 H.264 视频流；实际帧率受设备、连接方式和主机性能影响。此阶段尚未包含桌面投屏 UI、触控反向映射、录制器或 Android 本地运行端。
+
+
+## Android 原生视觉后端
+
+当 Phone 由 AndroidRuntimeBackend 创建时，AutomationSession.find_color()、
+find_image()、wait_for_color()、wait_for_image() 会优先调用 Android
+Kotlin Bitmap 原生视觉桥接，不要求 Android APK 内安装 Pillow、OpenCV 或 Tesseract。
+Android 原生匹配结果携带来源截图 SHA-256；tap_color() / tap_image() 在点击前
+重新采集屏幕并核对指纹，画面变化或缺少指纹时拒绝使用旧坐标。桌面 ADB 后端仍使用
+SDK 可选视觉依赖。模板找图目前为实验性采样匹配，真机准确率与性能仍待验收。
