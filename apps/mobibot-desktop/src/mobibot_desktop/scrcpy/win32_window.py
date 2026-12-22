@@ -18,6 +18,7 @@ class Win32WindowHost(QObject):
     """通过 Win32 SetParent 托管 scrcpy 原生窗口，不触碰 scrcpy 私有协议。"""
 
     embedded = Signal()
+    viewport_resized = Signal()
     failed = Signal(str)
 
     POLL_INTERVAL_MS = 150
@@ -199,4 +200,7 @@ class Win32WindowHost(QObject):
                 f"调整 scrcpy 投屏窗口尺寸失败，Win32 错误码：{error}"
             )
             return False
+        # 延迟到所有 Qt resize/screen-change 事件过滤器执行完毕后再确认。
+        # 否则宿主先发出 ready，覆盖层随后处理同一事件又会立即锁住输入。
+        QTimer.singleShot(0, self.viewport_resized.emit)
         return True
