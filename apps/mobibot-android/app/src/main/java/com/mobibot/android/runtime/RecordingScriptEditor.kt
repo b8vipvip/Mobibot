@@ -122,6 +122,7 @@ object RecordingScriptEditor {
     fun insertStep(source: String, index: Int, action: String, paramsSource: String): String {
         val document = JSONObject(source)
         val steps = document.getJSONArray("steps")
+        require(steps.length() < 10000) { "单个脚本最多允许 10000 个步骤" }
         require(index in 0..steps.length()) { "插入位置超出范围" }
         val step = JSONObject()
             .put("action", action)
