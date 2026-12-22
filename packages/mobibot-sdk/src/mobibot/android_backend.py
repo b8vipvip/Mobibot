@@ -100,6 +100,8 @@ class AndroidRuntimeBackend:
             or not 1 <= max_results <= 500
         ):
             raise ValueError("OCR 最大结果数必须在 1 到 500 之间")
+        if min_confidence != 0:
+            raise ValueError("Android ML Kit 当前不提供置信度，min_confidence 必须为 0")
         bounds = self._region_args(region)
         result = self.bridge.recognize_text(self.serial, language, max_results)
         try:
@@ -154,18 +156,14 @@ class AndroidRuntimeBackend:
                 and y0 <= y + box_height // 2 < y0 + rh
             ):
                 continue
-            # ML Kit does not expose per-line confidence in this bridge.
-            # Do not fabricate a confidence value; min_confidence is therefore
-            # only accepted at its neutral default for the native backend.
+            # ML Kit bridge currently provides no per-line confidence.
             output.append(
                 TextMatch(
-                    item["text"], x, y, box_width, box_height, 0.0, fingerprint
+                    item["text"], x, y, box_width, box_height, None, fingerprint
                 )
             )
             if len(output) >= max_results:
                 break
-        if min_confidence > 0:
-            raise ValueError("Android ML Kit 当前不提供置信度，不能应用 min_confidence")
         return output
 
     def _region_args(
