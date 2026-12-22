@@ -426,6 +426,86 @@ def test_selected_device_rotation_stops_scrcpy_and_disables_touch_until_reembedd
     app.quit()
 
 
+def test_rotation_restart_uses_latest_device_if_selection_changes_while_stopping(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from mobibot import ScreenSize
+    from PySide6.QtCore import QProcess, QTimer
+
+    app = QApplication.instance() or QApplication([])
+
+    class OverlayStub:
+        def __init__(self) -> None:
+            self.enabled = True
+
+        def hide(self) -> None:
+            pass
+
+        def setEnabled(self, enabled: bool) -> None:
+            self.enabled = enabled
+
+        def set_device_size(self, size) -> None:
+            self.enabled = size is not None
+
+    class ControlsStub:
+        def __init__(self, device=None) -> None:
+            self._device = device
+
+        def set_device(self, device) -> None:
+            self._device = device
+
+    class ScrcpyStub:
+        is_running = True
+
+        def stop(self) -> None:
+            pass
+
+    portrait = SimpleNamespace(
+        serial="phone-A", is_ready=True, screen_size=ScreenSize(1080, 2400)
+    )
+    rotated = SimpleNamespace(
+        serial="phone-A", is_ready=True, screen_size=ScreenSize(2400, 1080)
+    )
+    phone_b = SimpleNamespace(
+        serial="phone-B", is_ready=True, screen_size=ScreenSize(1080, 2400)
+    )
+    class DevicePanelStub:
+        selected_device = rotated
+
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window._mirroring_serial = "phone-A"
+    window._pending_mirroring_restart = False
+    window.device_panel = DevicePanelStub()
+    window.touch_overlay = OverlayStub()
+    window.touch_controls = ControlsStub(portrait)
+    window.screen_inspector = ControlsStub()
+    window.script_panel = ControlsStub()
+    window.scrcpy = ScrcpyStub()
+    window._window_host = None
+    window.start_mirroring_button = QPushButton()
+    window.stop_mirroring_button = QPushButton()
+
+    window._on_device_selected(rotated)
+    assert window._pending_mirroring_restart
+    window.device_panel.selected_device = phone_b
+    window._on_device_selected(phone_b)
+    assert not window.touch_overlay.enabled
+
+    restarted: list[str] = []
+    window.start_mirroring = lambda: restarted.append(
+        window.device_panel.selected_device.serial
+    )
+    monkeypatch.setattr(QTimer, "singleShot", lambda delay, callback: callback())
+    window._on_scrcpy_finished(0, QProcess.ExitStatus.NormalExit)
+
+    assert restarted == ["phone-B"]
+    assert not window._pending_mirroring_restart
+    window.deleteLater()
+    app.processEvents()
+    app.quit()
+
+
 def test_scrcpy_finished_restarts_pending_rotation_and_waits_for_embed(monkeypatch) -> None:
     from types import SimpleNamespace
 
