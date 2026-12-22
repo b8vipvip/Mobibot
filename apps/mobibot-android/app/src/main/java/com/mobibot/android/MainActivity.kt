@@ -13,7 +13,6 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Base64
 import android.net.Uri
-import java.io.ByteArrayOutputStream
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
@@ -24,6 +23,7 @@ import android.widget.TextView
 import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.AndroidScriptStore
+import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
 
 class MainActivity : Activity() {
@@ -523,23 +523,9 @@ class MainActivity : Activity() {
             }
             try {
                 val uri = data.data!!
-                val bytes = contentResolver.openInputStream(uri)?.use { input ->
-                    val output = ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    var total = 0
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > AndroidScriptStore.MAX_SCRIPT_BYTES) {
-                            throw IllegalArgumentException("脚本文件超过 1 MiB 限制")
-                        }
-                        output.write(buffer, 0, count)
-                    }
-                    output.toByteArray()
+                val source = contentResolver.openInputStream(uri)?.use { input ->
+                    AndroidScriptTransfer.readUtf8(input)
                 } ?: throw IllegalStateException("无法读取所选文件")
-                if (bytes.isEmpty()) throw IllegalArgumentException("脚本文件为空")
-                val source = bytes.toString(Charsets.UTF_8)
                 val displayName = queryDisplayName(uri)
                 val proposedName = displayName.substringBeforeLast(".", displayName)
                     .replace(Regex("[^\\u4e00-\\u9fffA-Za-z0-9_-]"), "_")
@@ -563,8 +549,7 @@ class MainActivity : Activity() {
             }
             try {
                 contentResolver.openOutputStream(data.data!!, "wt")?.use { output ->
-                    output.write(source.toByteArray(Charsets.UTF_8))
-                    output.flush()
+                    AndroidScriptTransfer.writeUtf8(output, source)
                 } ?: throw IllegalStateException("无法写入目标文件")
                 status.text = "脚本导出成功"
             } catch (error: Throwable) {
