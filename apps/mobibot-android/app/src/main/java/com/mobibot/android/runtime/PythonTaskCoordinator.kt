@@ -196,6 +196,56 @@ class PythonTaskCoordinator(context: Context) {
     }
 
     @Synchronized
+    fun startRecording(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
+        enqueueRecordingCommand(onResult, onError) { runtime.startRecording() }
+    }
+
+    @Synchronized
+    fun pauseRecording(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
+        enqueueRecordingCommand(onResult, onError) { runtime.pauseRecording() }
+    }
+
+    @Synchronized
+    fun resumeRecording(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
+        enqueueRecordingCommand(onResult, onError) { runtime.resumeRecording() }
+    }
+
+    @Synchronized
+    fun stopRecording(
+        name: String,
+        onResult: (String) -> Unit,
+        onError: (Throwable) -> Unit,
+    ) {
+        enqueueRecordingCommand(onResult, onError) { runtime.stopRecording(name) }
+    }
+
+    private fun enqueueRecordingCommand(
+        onResult: (String) -> Unit,
+        onError: (Throwable) -> Unit,
+        command: () -> String,
+    ) {
+        if (closed.get()) {
+            onError(IllegalStateException("Python 任务协调器已关闭"))
+            return
+        }
+        if (activeToken != null) {
+            onError(IllegalStateException("当前有 Python 持续任务运行，请先结束后再操作录制器"))
+            return
+        }
+        try {
+            executor.execute {
+                try {
+                    onResult(command())
+                } catch (error: Throwable) {
+                    onError(error)
+                }
+            }
+        } catch (error: RejectedExecutionException) {
+            onError(error)
+        }
+    }
+
+    @Synchronized
     fun runScript(
         scriptJson: String,
         onProgress: (String) -> Unit,
