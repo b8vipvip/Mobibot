@@ -1013,12 +1013,6 @@ class ScreenInspectorPanel(QGroupBox):
         ]
         if self._region_bounds is not None:
             options.append(f"region={self._region_bounds!r}")
-        options = [
-            f"language={language!r}",
-            f"min_confidence={self.ocr_confidence_input.value()}",
-        ]
-        if self._region_bounds is not None:
-            options.append(f"region={self._region_bounds!r}")
         snippet = (
             "from mobibot import find_text\n"
             "matches = find_text(phone.screenshot(), "
