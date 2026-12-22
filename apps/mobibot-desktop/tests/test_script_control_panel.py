@@ -1169,5 +1169,52 @@ def test_semantic_observation_time_is_carried_into_next_replayable_action() -> N
     panel.stop_recording()
     assert panel.current_script is not None
     assert [step.action for step in panel.current_script.steps] == ["tap", "wait", "tap"]
+    assert panel.current_script.steps[1].params == {"seconds": 0.3}
+    panel.close()
+    app.quit()
+
+
+def test_phone_pairing_lifecycle(monkeypatch) -> None:
+    from queue import Queue
+    from threading import Event
+    from types import SimpleNamespace
+
+    from mobibot_desktop.widgets import script_control_panel as module
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone("phone"))
+    panel.start_recording()
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("0" * 16, True))
+    monkeypatch.setattr(module, "PhoneLink", lambda snapshot, code: SimpleNamespace(
+        desktop=snapshot.session_id, cancel=Event(), pages=Queue(), acks=Queue(), receiver=None,
+    ))
+    panel.phone_button.click()
+    link = panel._link
+    page = dict(version=1, source="accessibility_semantic", session_id="android",
+                coordinate_precision="estimated_view_bounds_or_semantic_only",
+                replayable=False, dropped_events=0, lost_since_cursor=0,
+                next_cursor=1, has_more=False,
+                events=[dict(sequence=1, source="accessibility_semantic",
+                             action="view_clicked", package_name="app",
+                             device_serial="phone", screen_width=1080,
+                             screen_height=2400, orientation="portrait",
+                             coordinate_kind="none", confidence="semantic_only",
+                             elapsed_realtime_ns=99)])
+    link.pages.put(("android", page))
+    panel._receive_phone()
+    assert link.acks.get_nowait() == 1
+    assert panel.event_timeline_table.rowCount() == 1
+    assert panel.step_list.count() == 0
+    panel.pause_recording()
+    assert link.cancel.is_set() and not panel._phone_timer.isActive()
+    link.pages.put(("android", page))
+    panel.resume_recording()
+    panel.phone_button.click()
+    second = panel._link
+    panel._receive_phone()
+    assert panel.event_timeline_table.rowCount() == 1
+    panel.set_device(_ready_phone("new"))
+    assert second.cancel.is_set() and panel._link is None
     panel.close()
     app.quit()

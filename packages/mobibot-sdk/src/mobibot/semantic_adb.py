@@ -3,6 +3,7 @@
 import json
 import re
 import socket
+from typing import Any
 from uuid import UUID
 
 from mobibot.recording import OperationRecorder, RecordingEvent
@@ -42,6 +43,7 @@ class AdbSemanticSession:
             _service(self._sock, "localabstract:mobibot.semantic." + code[:8])
             self._sock.sendall(int(code[8:]).to_bytes(4, "big"))
             android = str(UUID(_read(self._sock, 36).decode("ascii")))
+            self.android_session = android
             self.receiver = SemanticReceiver(recorder, android)
         except Exception:
             self._sock.close()
@@ -51,8 +53,17 @@ class AdbSemanticSession:
         try:
             if self._recorder.state != "recording" or self._recorder._session_id != self._desktop:
                 raise RuntimeError("桌面录制已停止或切换")
+            page = self.read_page(self.receiver.cursor)
+            return self.receiver.accept(page, desktop_session=self._desktop)
+        except Exception:
+            self.close()
+            raise
+
+    def read_page(self, cursor: int) -> dict[str, Any]:
+        """仅执行传输，调用方须在录制器线程通过 SemanticReceiver 验证后提交。"""
+        try:
             sock = self._sock
-            sock.sendall(self.receiver.cursor.to_bytes(8, "big"))
+            sock.sendall(cursor.to_bytes(8, "big"))
             size = int.from_bytes(_read(sock, 4), "big")
             if not 0 < size <= 262144:
                 raise ValueError("语义事件帧长度无效")
@@ -61,11 +72,16 @@ class AdbSemanticSession:
                 if row["device_serial"] != "android-local":
                     raise ValueError("手机事件来源不匹配")
                 row["device_serial"] = self._serial
-            return self.receiver.accept(page, desktop_session=self._desktop)
+            if not isinstance(page, dict):
+                raise ValueError("语义事件批次格式错误")
+            return page
         except Exception:
             self.close()
             raise
 
     def close(self) -> None:
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
         self.receiver.close()
         self._sock.close()
