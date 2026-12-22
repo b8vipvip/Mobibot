@@ -342,3 +342,51 @@ def test_rejects_unknown_recording_event_source() -> None:
             device_serial="device-1", screen_width=1080, screen_height=2400,
             orientation="portrait", source="raw_touch",
         )
+
+
+def test_coordinate_events_expose_exact_device_logical_precision_and_replayability() -> None:
+    recorder, _ = make_recorder()
+    api_event = recorder.record(
+        "tap", {"x": 10, "y": 20},
+        device_serial="device-1", screen_width=1080, screen_height=2400,
+        orientation="portrait",
+    )
+    desktop_event = recorder.record(
+        "swipe", {"x1": 10, "y1": 20, "x2": 30, "y2": 40, "duration": 0.3},
+        device_serial="device-1", screen_width=1080, screen_height=2400,
+        orientation="portrait", source="desktop_injected",
+    )
+    text_event = recorder.record(
+        "press", {"keycode": "BACK"},
+        device_serial="device-1", screen_width=1080, screen_height=2400,
+        orientation="portrait",
+    )
+
+    assert api_event.source == "mobibot_api"
+    assert desktop_event.source == "desktop_injected"
+    assert api_event.coordinate_precision == "device_logical_exact"
+    assert desktop_event.coordinate_precision == "device_logical_exact"
+    assert text_event.coordinate_precision == "not_applicable"
+    assert all(event.replayable for event in (api_event, desktop_event, text_event))
+
+
+def test_source_and_precision_metadata_survive_event_removal() -> None:
+    recorder, clock = make_recorder()
+    clock.advance(100)
+    recorder.record(
+        "tap", {"x": 10, "y": 20},
+        device_serial="device-1", screen_width=1080, screen_height=2400,
+        orientation="portrait", source="desktop_injected",
+    )
+    clock.advance(200)
+    recorder.record(
+        "tap", {"x": 30, "y": 40},
+        device_serial="device-1", screen_width=1080, screen_height=2400,
+        orientation="portrait", source="mobibot_api",
+    )
+    recorder.stop()
+    recorder.remove_event(0)
+    remaining = recorder.snapshot().events[0]
+    assert remaining.source == "mobibot_api"
+    assert remaining.coordinate_precision == "device_logical_exact"
+    assert remaining.replayable is True
