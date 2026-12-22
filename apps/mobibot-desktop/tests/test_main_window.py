@@ -970,3 +970,50 @@ def test_close_waits_for_screenshot_and_both_search_workers() -> None:
     finally:
         window.deleteLater()
         app.processEvents()
+
+
+def test_close_disarms_pending_and_queued_mirroring_restarts() -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QCloseEvent
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    actions: list[str] = []
+    window.script_panel = SimpleNamespace(
+        has_pending_run=False, has_recording_session=False
+    )
+    window.touch_controls = SimpleNamespace(has_pending_action=False)
+    window.device_panel = SimpleNamespace(
+        has_pending_scan=False, selected_device=SimpleNamespace(serial="authorized-phone")
+    )
+    window.screen_inspector = SimpleNamespace(has_pending_work=False)
+    window.refresh_timer = SimpleNamespace(stop=lambda: actions.append("stop-refresh"))
+    window._window_host = None
+    window._pending_mirroring_restart = True
+    window.scrcpy = SimpleNamespace(
+        stop=lambda _: actions.append("stop-scrcpy"),
+        start=lambda _config: actions.append("start-scrcpy"),
+    )
+    window.python_editor = SimpleNamespace(confirm_replace_document=lambda: False)
+    queued_restart = window.start_mirroring
+    try:
+        cancelled = QCloseEvent()
+        window.closeEvent(cancelled)
+        assert not cancelled.isAccepted()
+        assert window._pending_mirroring_restart
+        assert not actions
+
+        window.python_editor.confirm_replace_document = lambda: True
+        accepted = QCloseEvent()
+        window.closeEvent(accepted)
+        assert accepted.isAccepted()
+        assert not window._pending_mirroring_restart
+
+        queued_restart()
+        window._on_scrcpy_started()
+        assert actions == ["stop-refresh", "stop-scrcpy"]
+    finally:
+        window.deleteLater()
+        app.processEvents()
