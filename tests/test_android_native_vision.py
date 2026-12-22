@@ -33,8 +33,14 @@ class ColorBridge:
     def ensure_ready(self, serial):
         self.serial = serial
 
-    def find_color(self, serial, red, green, blue, tolerance, max_results, region_x, region_y, region_width, region_height):
-        self.calls.append((serial, red, green, blue, tolerance, max_results, region_x, region_y, region_width, region_height))
+    def find_color(
+        self, serial, red, green, blue, tolerance, max_results,
+        region_x, region_y, region_width, region_height,
+    ):
+        self.calls.append(
+            (serial, red, green, blue, tolerance, max_results,
+             region_x, region_y, region_width, region_height)
+        )
         return json.dumps(self.payload)
 
 
@@ -83,8 +89,14 @@ class ImageBridge:
     def ensure_ready(self, serial):
         self.serial = serial
 
-    def find_image(self, serial, template_png, threshold, max_results, region_x, region_y, region_width, region_height):
-        self.calls.append((serial, template_png, threshold, max_results, region_x, region_y, region_width, region_height))
+    def find_image(
+        self, serial, template_png, threshold, max_results,
+        region_x, region_y, region_width, region_height,
+    ):
+        self.calls.append(
+            (serial, template_png, threshold, max_results,
+             region_x, region_y, region_width, region_height)
+        )
         return json.dumps(self.payload)
 
 
