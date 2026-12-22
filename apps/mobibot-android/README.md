@@ -73,3 +73,5 @@ gradle -p apps/mobibot-android assembleProductionRelease
 - 后台任务持久化、进程重启后的任务恢复和设备断连恢复。
 
 真实设备测试应记录 APK 版本与 SHA-256、设备型号、Android 版本/API Level、屏幕分辨率、Python 冷启动时间、截图尺寸与耗时、运行内存、CPU、任务取消延迟及授权撤销结果。
+
+13. **统一 SDK 原生 OCR**：AndroidRuntimeBackend 将 ML Kit 识别接入 AutomationSession，支持 find_text、wait_for_text、tap_text；唯一文字点击前校验来源截图 SHA-256，拒绝陈旧坐标。ML Kit 不提供置信度时明确返回 None，不伪造置信度。
