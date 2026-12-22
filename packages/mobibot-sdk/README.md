@@ -87,3 +87,13 @@ Kotlin Bitmap 原生视觉桥接，不要求 Android APK 内安装 Pillow、Open
 Android 原生匹配结果携带来源截图 SHA-256；tap_color() / tap_image() 在点击前
 重新采集屏幕并核对指纹，画面变化或缺少指纹时拒绝使用旧坐标。桌面 ADB 后端仍使用
 SDK 可选视觉依赖。模板找图目前为实验性采样匹配，真机准确率与性能仍待验收。
+
+
+## Android 原生 OCR 自动化
+
+AndroidRuntimeBackend 可将设备内 ML Kit OCR 接入 AutomationSession：
+`find_text`、`wait_for_text`、`tap_text` 支持文字定位、等待和唯一目标点击。
+识别结果携带来源截图 SHA-256，点击前重新采集并校验，屏幕变化时拒绝使用旧坐标。
+ML Kit 当前不提供逐行置信度，Android 原生 TextMatch.confidence 为 None，
+因此 Android 原生 OCR 不支持 min_confidence 过滤（必须为 0）。区域筛选使用
+原始截图像素坐标。桌面 ADB 后端仍使用可选 Tesseract OCR。
