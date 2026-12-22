@@ -415,6 +415,7 @@ class MainActivity : Activity() {
             setPadding(0, 8, 0, 8)
         }
         var semanticRecordingActive = false
+        var stopSemanticRecordingButton: Button? = null
         val startSemanticRecordingButton = Button(this).apply {
             text = "开始无障碍语义录制"
             setOnClickListener {
@@ -430,7 +431,7 @@ class MainActivity : Activity() {
                             semanticRecordingActive = true
                             semanticRecordingStatus.text = "无障碍语义录制中（仅控件点击/滚动语义，不是原始手指坐标）"
                             startSemanticRecordingButton.isEnabled = false
-                            stopSemanticRecordingButton.isEnabled = true
+                            stopSemanticRecordingButton?.isEnabled = true
                         }
                     },
                     onError = { error ->
@@ -442,7 +443,7 @@ class MainActivity : Activity() {
                 )
             }
         }
-        val stopSemanticRecordingButton = Button(this).apply {
+        stopSemanticRecordingButton = Button(this).apply {
             text = "停止并查看语义事件"
             isEnabled = false
             setOnClickListener {
@@ -453,7 +454,7 @@ class MainActivity : Activity() {
                         postUi {
                             semanticRecordingActive = false
                             startSemanticRecordingButton.isEnabled = true
-                            stopSemanticRecordingButton.isEnabled = false
+                            stopSemanticRecordingButton?.isEnabled = false
                             try {
                                 val document = JSONObject(payload)
                                 val events = document.getJSONArray("events")
@@ -489,7 +490,7 @@ class MainActivity : Activity() {
                     onError = { error ->
                         postUi {
                             semanticRecordingStatus.text = "停止语义录制失败：${error.message}"
-                            stopSemanticRecordingButton.isEnabled = true
+                            stopSemanticRecordingButton?.isEnabled = true
                         }
                     },
                 )
