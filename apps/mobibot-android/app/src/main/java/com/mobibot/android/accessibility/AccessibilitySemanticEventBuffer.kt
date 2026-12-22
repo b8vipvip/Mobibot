@@ -63,6 +63,10 @@ class AccessibilitySemanticEventBuffer(
                     .put("action", event.action)
                     .put("package_name", event.packageName)
                     .put("elapsed_realtime_ns", event.elapsedRealtimeNanos)
+                event.deviceSerial?.let { row.put("device_serial", it) }
+                event.screenWidth?.let { row.put("screen_width", it) }
+                event.screenHeight?.let { row.put("screen_height", it) }
+                event.orientation?.let { row.put("orientation", it) }
                 event.viewBounds?.let { bounds ->
                     row.put(
                         "view_bounds",
