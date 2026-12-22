@@ -10,9 +10,13 @@ def test_scrcpy_embedding_failure_stops_process_and_detaches_window() -> None:
 
     class OverlayStub:
         hidden = False
+        enabled = True
 
         def hide(self) -> None:
             self.hidden = True
+
+        def setEnabled(self, enabled: bool) -> None:
+            self.enabled = enabled
 
     class ScrcpyStub:
         stopped = False
