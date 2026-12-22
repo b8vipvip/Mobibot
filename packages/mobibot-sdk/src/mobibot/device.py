@@ -5,6 +5,7 @@ import re
 import struct
 import time
 from collections.abc import Iterator
+
 from .adb import AdbClient
 from .adb_backend import AdbBackend
 from .backend import DeviceBackend
