@@ -50,10 +50,8 @@ object AndroidTextRecognition {
             ) {
                 bitmap
             } else {
-                BitmapFactory.decodeByteArray(png, 0, png.size)?.let {
-                    android.graphics.Bitmap.createBitmap(it, left, top, width, height)
-                        .also { crop -> cropped = crop; it.recycle() }
-                } ?: throw IllegalArgumentException("无法裁剪 OCR 搜索区域")
+                android.graphics.Bitmap.createBitmap(bitmap, left, top, width, height)
+                    .also { cropped = it }
             }
             val result = Tasks.await(
                 recognizer.process(InputImage.fromBitmap(inputBitmap, 0)),
