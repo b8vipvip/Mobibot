@@ -214,12 +214,35 @@ def tap_screen_text(
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _android_region_bounds(
+    phone: mobibot.Phone,
+    region: tuple[int, int, int, int] | None,
+) -> tuple[int, int, int, int]:
+    if region is None:
+        return (-1, -1, -1, -1)
+    if (
+        not isinstance(region, tuple)
+        or len(region) != 4
+        or any(type(value) is not int for value in region)
+    ):
+        raise ValueError("搜索区域必须是 (x, y, width, height) 整数元组")
+    x, y, width, height = region
+    size = phone.screen_size()
+    if (
+        x < 0 or y < 0 or width <= 0 or height <= 0
+        or x + width > size.width or y + height > size.height
+    ):
+        raise ValueError("搜索区域超出屏幕范围或尺寸无效")
+    return region
+
+
 def find_screen_color(
     bridge: Any,
     target_rgb: tuple[int, int, int],
     serial: str = "android-local",
     tolerance: int = 0,
     max_results: int = 100,
+    region: tuple[int, int, int, int] | None = None,
 ) -> str:
     """Find RGB pixels on the authorized Android screenshot using native bitmap APIs."""
     if (
@@ -236,15 +259,29 @@ def find_screen_color(
     find_color = getattr(bridge, "find_color", None)
     if not callable(find_color):
         raise RuntimeError("Android 原生桥接尚未提供找色能力")
-    result = find_color(phone.serial, *target_rgb, tolerance, max_results)
+    region_bounds = _android_region_bounds(phone, region)
+    result = find_color(phone.serial, *target_rgb, tolerance, max_results, *region_bounds)
     payload = json.loads(result)
     if (
         payload.get("status") != "completed"
         or not isinstance(payload.get("matches"), list)
         or type(payload.get("count")) is not int
         or payload["count"] != len(payload["matches"])
+        or type(payload.get("width")) is not int
+        or type(payload.get("height")) is not int
+        or payload["width"] <= 0
+        or payload["height"] <= 0
     ):
         raise ValueError("Android 找色返回了无效结果")
+    for item in payload["matches"]:
+        if (
+            not isinstance(item, dict)
+            or any(type(item.get(key)) is not int for key in ("x", "y", "r", "g", "b"))
+            or not all(0 <= item[key] <= 255 for key in ("r", "g", "b"))
+            or item["x"] < 0 or item["y"] < 0
+            or item["x"] >= payload["width"] or item["y"] >= payload["height"]
+        ):
+            raise ValueError("Android 找色坐标或颜色值无效")
     return json.dumps(payload, ensure_ascii=False)
 
 
@@ -254,6 +291,7 @@ def find_screen_image(
     serial: str = "android-local",
     threshold: float = 0.90,
     max_results: int = 5,
+    region: tuple[int, int, int, int] | None = None,
 ) -> str:
     """Find a PNG template on the authorized Android screen using native bitmap matching."""
     if not isinstance(template_png, bytes) or not template_png.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -266,7 +304,10 @@ def find_screen_image(
     find_image = getattr(bridge, "find_image", None)
     if not callable(find_image):
         raise RuntimeError("Android 原生桥接尚未提供找图能力")
-    result = find_image(phone.serial, template_png, float(threshold), max_results)
+    region_bounds = _android_region_bounds(phone, region)
+    result = find_image(
+        phone.serial, template_png, float(threshold), max_results, *region_bounds
+    )
     payload = json.loads(result)
     if (
         payload.get("status") != "completed"
