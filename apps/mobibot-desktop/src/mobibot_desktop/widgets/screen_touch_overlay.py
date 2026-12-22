@@ -33,7 +33,7 @@ class ScreenTouchOverlay(QWidget):
         self._device_size: ScreenSize | None = None
         self._script_run_pending = False
         # 原生 scrcpy 子窗口完成当前容器/DPI 尺寸同步前，禁止派发输入。
-        self._viewport_ready = True
+        self._viewport_ready = False
         self._last_viewport_size = parent.size()
         self._press_position: QPoint | None = None
         self._long_press_triggered = False
