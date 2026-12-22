@@ -1017,3 +1017,95 @@ def test_close_disarms_pending_and_queued_mirroring_restarts() -> None:
     finally:
         window.deleteLater()
         app.processEvents()
+
+
+def test_viewport_resize_reopens_touch_only_for_current_embedded_device() -> None:
+    from types import SimpleNamespace
+
+    from mobibot import ScreenSize
+
+    app = QApplication.instance() or QApplication([])
+    actions: list[object] = []
+
+    class OverlayStub:
+        def setGeometry(self, rect) -> None:
+            actions.append("geometry")
+
+        def set_device_size(self, size) -> None:
+            actions.append(("device-size", size))
+
+        def set_viewport_ready(self, ready: bool) -> None:
+            actions.append(("ready", ready))
+
+        def raise_(self) -> None:
+            actions.append("raise")
+
+    class HostStub:
+        is_embedded = True
+
+    class ScrcpyStub:
+        is_running = True
+
+    device = SimpleNamespace(
+        serial="phone-current",
+        is_ready=True,
+        screen_size=ScreenSize(1080, 2400),
+    )
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window._closing = False
+    window.device_panel = SimpleNamespace(selected_device=device)
+    window._window_host = HostStub()
+    window.scrcpy = ScrcpyStub()
+    window._mirroring_serial = "phone-current"
+    window.screen_placeholder = QWidget()
+    window.touch_overlay = OverlayStub()
+
+    window._on_scrcpy_viewport_resized()
+
+    assert actions == [
+        "geometry",
+        ("device-size", device.screen_size),
+        ("ready", True),
+        "raise",
+    ]
+    window.deleteLater()
+    app.processEvents()
+    app.quit()
+
+
+def test_viewport_resize_does_not_reopen_touch_for_stale_device() -> None:
+    from types import SimpleNamespace
+
+    app = QApplication.instance() or QApplication([])
+    actions: list[object] = []
+
+    class OverlayStub:
+        def set_viewport_ready(self, ready: bool) -> None:
+            actions.append(ready)
+
+    class HostStub:
+        is_embedded = True
+
+    class ScrcpyStub:
+        is_running = True
+
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window._closing = False
+    window.device_panel = SimpleNamespace(
+        selected_device=SimpleNamespace(
+            serial="phone-new", is_ready=True, screen_size=object()
+        )
+    )
+    window._window_host = HostStub()
+    window.scrcpy = ScrcpyStub()
+    window._mirroring_serial = "phone-old"
+    window.touch_overlay = OverlayStub()
+
+    window._on_scrcpy_viewport_resized()
+
+    assert actions == []
+    window.deleteLater()
+    app.processEvents()
+    app.quit()
