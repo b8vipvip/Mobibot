@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import struct
 import time
@@ -29,6 +30,11 @@ class AutomationSession:
         region: tuple[int, int, int, int] | None = None,
         max_results: int = 20,
     ) -> list[ImageMatch]:
+        native_find = getattr(getattr(self.phone, "backend", None), "find_image", None)
+        if callable(native_find):
+            return native_find(
+                template, threshold=threshold, region=region, max_results=max_results
+            )
         return find_image(
             self.phone.screenshot(),
             template,
@@ -45,6 +51,11 @@ class AutomationSession:
         region: tuple[int, int, int, int] | None = None,
         max_results: int = 100,
     ) -> list[ColorMatch]:
+        native_find = getattr(getattr(self.phone, "backend", None), "find_color", None)
+        if callable(native_find):
+            return native_find(
+                target_rgb, tolerance=tolerance, region=region, max_results=max_results
+            )
         return find_color(
             self.phone.screenshot(),
             target_rgb,
@@ -110,13 +121,28 @@ class AutomationSession:
         region: tuple[int, int, int, int] | None = None,
     ) -> ImageMatch | None:
         """找到模板后点击匹配框中心；未找到返回 None。"""
-        payload = self.phone.screenshot()
-        matches = find_image(
-            payload, template, threshold=threshold, region=region, max_results=1
-        )
-        if not matches:
-            return None
-        match = matches[0]
+        native_find = getattr(getattr(self.phone, "backend", None), "find_image", None)
+        if callable(native_find):
+            matches = self.find_image(
+                template, threshold=threshold, region=region, max_results=1
+            )
+            if not matches:
+                return None
+            match = matches[0]
+            payload = self.phone.screenshot()
+            if (
+                not match.frame_sha256
+                or hashlib.sha256(payload).hexdigest() != match.frame_sha256
+            ):
+                raise RuntimeError("找图后屏幕内容已变化，已阻止使用陈旧坐标点击")
+        else:
+            payload = self.phone.screenshot()
+            matches = find_image(
+                payload, template, threshold=threshold, region=region, max_results=1
+            )
+            if not matches:
+                return None
+            match = matches[0]
         self._tap_screenshot_point(
             match.x + match.width // 2,
             match.y + match.height // 2,
