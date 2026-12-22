@@ -80,30 +80,97 @@ class MainActivity : Activity() {
     }
 
     private fun showRecordingEventActions(source: String, index: Int, name: String) {
-        val step = try {
-            RecordingScriptEditor.describe(source)[index]
+        val steps = try {
+            RecordingScriptEditor.describe(source)
         } catch (error: Throwable) {
             status.text = "读取录制事件失败：${error.message}"
             return
         }
-        val actions = if (step.isWait) {
-            arrayOf("删除此步骤", "调整等待时间")
-        } else {
-            arrayOf("删除此步骤")
+        if (index !in steps.indices) {
+            status.text = "录制步骤已变化，请重新打开列表"
+            return
         }
+        val step = steps[index]
+        val actions = mutableListOf<String>()
+        actions += "复制步骤"
+        if (index > 0) actions += "上移一步"
+        if (index < steps.lastIndex) actions += "下移一步"
+        actions += "编辑动作参数"
+        actions += "删除此步骤"
+        if (step.isWait) actions += "调整等待时间"
+
         AlertDialog.Builder(this)
             .setTitle("第 ${index + 1} 项：${step.action}")
-            .setItems(actions) { _, selected ->
-                if (selected == 0) {
-                    try {
-                        val edited = RecordingScriptEditor.deleteStep(source, index)
-                        status.text = "已删除第 ${index + 1} 项"
-                        showRecordingEventPreview(edited, name)
-                    } catch (error: Throwable) {
-                        status.text = "删除录制事件失败：${error.message}"
+            .setItems(actions.toTypedArray()) { _, selected ->
+                try {
+                    val edited = when (actions[selected]) {
+                        "复制步骤" -> RecordingScriptEditor.duplicateStep(source, index)
+                        "上移一步" -> RecordingScriptEditor.moveStep(source, index, index - 1)
+                        "下移一步" -> RecordingScriptEditor.moveStep(source, index, index + 1)
+                        "编辑动作参数" -> {
+                            showRecordingParamsEditor(source, index, name)
+                            return@setItems
+                        }
+                        "删除此步骤" -> RecordingScriptEditor.deleteStep(source, index)
+                        "调整等待时间" -> {
+                            showRecordingWaitEditor(source, index, name)
+                            return@setItems
+                        }
+                        else -> return@setItems
                     }
-                } else {
-                    showRecordingWaitEditor(source, index, name)
+                    status.text = when (actions[selected]) {
+                        "复制步骤" -> "已复制第 ${index + 1} 项"
+                        "上移一步" -> "已将第 ${index + 1} 项上移"
+                        "下移一步" -> "已将第 ${index + 1} 项下移"
+                        else -> "已删除第 ${index + 1} 项"
+                    }
+                    showRecordingEventPreview(edited, name)
+                } catch (error: Throwable) {
+                    status.text = "编辑录制事件失败：${error.message}"
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showRecordingParamsEditor(source: String, index: Int, name: String) {
+        val paramsInput = try {
+            val step = JSONObject(source).getJSONArray("steps").getJSONObject(index)
+            (step.optJSONObject("params") ?: JSONObject()).toString(2)
+        } catch (error: Throwable) {
+            status.text = "读取动作参数失败：${error.message}"
+            return
+        }
+        val input = EditText(this).apply {
+            hint = "JSON 动作参数"
+            minLines = 5
+            maxLines = 12
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            textSize = 14f
+            setText(paramsInput)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("编辑第 ${index + 1} 项动作参数（JSON）")
+            .setMessage("仅允许修改当前动作支持的参数；必填参数和未知参数会自动校验。")
+            .setView(input)
+            .setPositiveButton("校验并应用") { _, _ ->
+                try {
+                    val edited = RecordingScriptEditor.updateStepParams(source, index, input.text.toString())
+                    status.text = "第 ${index + 1} 项参数已更新"
+                    showRecordingEventPreview(edited, name)
+                } catch (error: Throwable) {
+                    status.text = "动作参数无效：${error.message}"
+                    AlertDialog.Builder(this)
+                        .setTitle("参数校验失败")
+                        .setMessage(error.message ?: "参数不符合动作要求")
+                        .setPositiveButton("返回修改") { _, _ ->
+                            showRecordingParamsEditor(source, index, name)
+                        }
+                        .setNegativeButton("关闭", null)
+                        .show()
                 }
             }
             .setNegativeButton("取消", null)
