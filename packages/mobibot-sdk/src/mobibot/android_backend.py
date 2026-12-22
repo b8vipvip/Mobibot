@@ -108,9 +108,17 @@ class AndroidRuntimeBackend:
             or any(type(channel) is not int or not 0 <= channel <= 255 for channel in target_rgb)
         ):
             raise ValueError("目标颜色必须是 0～255 整数组成的 RGB 三元组")
-        if isinstance(tolerance, bool) or not isinstance(tolerance, int) or not 0 <= tolerance <= 255:
+        if (
+            isinstance(tolerance, bool)
+            or not isinstance(tolerance, int)
+            or not 0 <= tolerance <= 255
+        ):
             raise ValueError("颜色容差必须是 0～255 的整数")
-        if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 5000:
+        if (
+            isinstance(max_results, bool)
+            or not isinstance(max_results, int)
+            or not 1 <= max_results <= 5000
+        ):
             raise ValueError("最大结果数必须是 1 到 5000 之间的整数")
         bounds = self._region_args(region)
         result = self.bridge.find_color(
@@ -148,9 +156,17 @@ class AndroidRuntimeBackend:
     ) -> list[ImageMatch]:
         if not isinstance(template, bytes) or not template.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValueError("找图模板必须是有效 PNG 图片字节")
-        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0.0 <= threshold <= 1.0:
+        if (
+            isinstance(threshold, bool)
+            or not isinstance(threshold, (int, float))
+            or not 0.0 <= threshold <= 1.0
+        ):
             raise ValueError("模板相似度阈值必须在 0 到 1 之间")
-        if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 10:
+        if (
+            isinstance(max_results, bool)
+            or not isinstance(max_results, int)
+            or not 1 <= max_results <= 10
+        ):
             raise ValueError("找图结果数量必须在 1 到 10 之间")
         bounds = self._region_args(region)
         payload = json.loads(
