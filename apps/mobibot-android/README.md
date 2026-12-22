@@ -1,8 +1,8 @@
-# Mobibot Android Runtime 原型
+# Mobibot Android Runtime
 
-本目录是 Android 本机运行 Python 的最小原型，使用 Kotlin 原生 Activity + Chaquopy 嵌入式 Python。
+本目录提供 Android 本机运行 Python 自动化脚本的原型，使用 Kotlin 原生 Activity、Chaquopy 嵌入式 Python，以及共享的 `mobibot-sdk`。
 
-## 环境
+## 环境要求
 
 - JDK 17
 - Python 3.13（与 Chaquopy 运行时主次版本一致）
@@ -15,6 +15,7 @@
 在仓库根目录执行：
 
 ```bash
+gradle -p apps/mobibot-android testDevelopmentDebugUnitTest
 gradle -p apps/mobibot-android assembleDevelopmentDebug
 gradle -p apps/mobibot-android assembleProductionRelease
 ```
@@ -23,17 +24,41 @@ gradle -p apps/mobibot-android assembleProductionRelease
 - Production：arm64-v8a。
 - APK 输出位于 `apps/mobibot-android/app/build/outputs/apk/`。
 
-## 原型验证
+## 当前已接入能力
 
-安装开发版后：
-1. 点击“检测 Python 运行时”，验证 Chaquopy 初始化和共享 `mobibot-sdk` 导入。
-2. 点击“运行 10 步任务”，观察 Python 进度事件回传。
-3. 点击“取消任务”，验证 Python 在下一个安全检查点协作式取消。
+1. **嵌入式 Python**：初始化 Chaquopy，导入共享 SDK；Python 任务在单线程执行器运行，支持进度回传和协作式取消。
+2. **原生设备桥接**：`PythonRuntimeHost` 将 Kotlin `AndroidNativeDeviceBridge` 注入 Python；通过公开 `mobibot.Phone` API 读取设备屏幕尺寸。
+3. **无障碍控制**：用户必须在 Android 系统设置中主动启用 Mobibot 无障碍服务。当前桥接包含点击、滑动、系统导航按键、输入焦点文本、应用安装检查和启动；坐标会按当前屏幕尺寸校验。
+4. **屏幕采集**：用户点击“申请屏幕采集授权”，并在 Android 系统投屏确认界面同意后，启动 MediaProjection 前台服务。ImageReader 捕获屏幕帧并转换为 PNG，Python 可通过 `Phone.screenshot()` 读取。
+5. **屏幕方向变化**：显示尺寸变化时重建 ImageReader 和 VirtualDisplay surface。
+6. **停止采集**：可通过应用内“停止屏幕采集”按钮停止服务并释放采集资源，也可通过 Android 系统投屏控件停止。
 
-Python 调用使用单线程执行器，不在 Android UI 主线程运行。
+## 首次真机验收步骤
 
-## 当前限制
+1. 安装 Development Debug APK。
+2. 打开应用，点击“开启无障碍服务”，在系统设置中主动启用 Mobibot。
+3. 返回应用，点击“连接 Android 原生设备”，检查 Python Phone 是否返回设备标识和屏幕尺寸。
+4. 点击“申请屏幕采集授权”，在 Android 系统弹出的投屏授权界面确认。
+5. 点击“测试屏幕截图”，确认返回状态为 captured，且 PNG 字节数、宽度和高度有效。
+6. 旋转设备，再次截图，检查返回图像宽高是否随方向变化。
+7. 点击“停止屏幕采集”，再次测试截图应明确失败；也要验证通过系统投屏控件撤销授权后的失败状态。
+8. 分别验证拒绝投屏授权、锁屏/熄屏、恢复前台和应用重启场景。
 
-此原型尚未接入 AccessibilityService、MediaProjection、AndroidRuntimeBackend 或实际手机触控/截图。它只验证嵌入式 Python、SDK sourceSet、Kotlin/Python 调用、进度和取消桥接。不能将此 APK 描述为完整手机自动化工具，也不能把模拟器构建通过视为真机验收。
+## 隐私和安全边界
 
-真实设备测试必须记录 APK 大小、Python 冷启动时间、运行内存、CPU、任务取消延迟和设备型号/API Level。
+- 无障碍服务与屏幕采集均需用户在 Android 系统界面主动授权；应用不绕过授权。
+- 屏幕采集运行时显示前台通知，用户可主动停止。
+- 当前截图仅在设备内存中处理，不上传服务器、不持久化到磁盘。
+- 未授权、授权撤销或采集服务停止时，截图接口必须返回明确错误，不能伪造成功。
+- 普通应用不能通过无障碍服务强制停止其他应用；该接口明确报告不支持。
+- 不能把 CI 构建成功视为真机验收通过。必须在真实 Android 设备上验证不同系统版本、屏幕方向和授权撤销行为。
+
+## 当前仍未完成
+
+- 真机触控、长按、输入文本、应用启动的完整回归。
+- MediaProjection 不同厂商 ROM、Android 版本、锁屏/熄屏兼容性验收。
+- 连续帧流的性能优化、帧率控制和实时投屏 UI。
+- OCR、找图找色、操作录制器与回放器的完整 Android 联动。
+- 后台任务持久化、进程重启后的任务恢复和设备断连恢复。
+
+真实设备测试应记录 APK 版本与 SHA-256、设备型号、Android 版本/API Level、屏幕分辨率、Python 冷启动时间、截图尺寸与耗时、运行内存、CPU、任务取消延迟及授权撤销结果。
