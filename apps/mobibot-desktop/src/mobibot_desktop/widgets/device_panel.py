@@ -63,6 +63,7 @@ class DevicePanel(QWidget):
         self._scan_thread: DeviceScanThread | None = None
         self._last_emitted_device: DeviceInfo | None = None
         self._has_emitted_device_selection = False
+        self._has_selected_device = False
         self.setMinimumWidth(300)
         layout = QVBoxLayout(self)
 
@@ -151,6 +152,13 @@ class DevicePanel(QWidget):
             if 0 <= previous_row < len(self.devices)
             else None
         )
+        selected_row = next(
+            (index for index, device in enumerate(devices) if device.serial == previous_serial),
+            None,
+        )
+        # 仅首次发现设备时自动选中；原设备消失后必须由用户重新选择。
+        if selected_row is None and devices and not self._has_selected_device:
+            selected_row = 0
         # 更新行数、内容和最终选中行是同一次刷新，不能向工作区发布中间行。
         previous_block = self.device_table.blockSignals(True)
         try:
@@ -162,21 +170,18 @@ class DevicePanel(QWidget):
                 for column, value in enumerate(values):
                     self.device_table.setItem(row, column, QTableWidgetItem(value))
 
-            if devices:
-                selected_row = next(
-                    (
-                        index
-                        for index, device in enumerate(devices)
-                        if device.serial == previous_serial
-                    ),
-                    0,
-                )
+            if selected_row is not None:
                 self.device_table.selectRow(selected_row)
+            else:
+                self.device_table.selectionModel().clear()
         finally:
             self.device_table.blockSignals(previous_block)
 
-        self.status_changed.emit(f"已发现 {len(devices)} 台设备")
-        if devices:
+        status = f"已发现 {len(devices)} 台设备"
+        if devices and selected_row is None:
+            status += "，请重新选择要操作的设备"
+        self.status_changed.emit(status)
+        if selected_row is not None:
             # 即使选中行未变化，也要检查最终设备的最新信息。
             self._show_selected_device()
         else:
@@ -187,6 +192,7 @@ class DevicePanel(QWidget):
         if row < 0 or row >= len(self.devices):
             return
         device = self.devices[row]
+        self._has_selected_device = True
         self._emit_selection_if_changed(device if device.is_ready else None)
         self.serial_value.setText(device.serial)
         self.state_value.setText(device_state_label(device.state.value))
