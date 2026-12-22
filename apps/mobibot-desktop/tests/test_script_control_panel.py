@@ -1132,3 +1132,42 @@ def test_semantic_observation_rejects_cross_device_and_does_not_mutate_timeline(
     assert len(panel._operation_recorder.snapshot().events) == 0
     panel.close()
     app.quit()
+
+
+def test_semantic_observation_time_is_carried_into_next_replayable_action() -> None:
+    class FakeClock:
+        now = 1_000_000_000
+
+        def __call__(self) -> int:
+            return self.now
+
+        def advance(self, milliseconds: int) -> None:
+            self.now += milliseconds * 1_000_000
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    clock = FakeClock()
+    panel._operation_recorder = OperationRecorder(clock)
+    panel.set_device(_ready_phone("phone-timeline"))
+    panel.start_recording()
+
+    panel.record_action("tap", {"x": 10, "y": 20})
+    clock.advance(100)
+    panel.record_semantic_observation(
+        "view_scrolled",
+        {"package_name": "com.example.app"},
+        device_serial="phone-timeline",
+        screen_width=1080,
+        screen_height=2400,
+        orientation="portrait",
+    )
+    clock.advance(200)
+    panel.record_action("tap", {"x": 30, "y": 40})
+
+    assert [step.action for step in panel._steps] == ["tap", "wait", "tap"]
+    assert panel._steps[1].params == {"seconds": 0.3}
+    panel.stop_recording()
+    assert panel.current_script is not None
+    assert [step.action for step in panel.current_script.steps] == ["tap", "wait", "tap"]
+    panel.close()
+    app.quit()
