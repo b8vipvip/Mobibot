@@ -1,0 +1,71 @@
+package com.mobibot.android.accessibility
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AccessibilitySemanticEventBufferTest {
+    private fun event(index: Int) = AccessibilitySemanticEvent(
+        action = "view_clicked",
+        packageName = "example.app",
+        viewBounds = AccessibilityViewBounds(index, 2, index + 10, 12),
+        scrollX = null,
+        scrollY = null,
+        maxScrollX = null,
+        maxScrollY = null,
+        elapsedRealtimeNanos = index.toLong() + 100,
+    )
+
+    @Test
+    fun recordsOnlyWhileExplicitSessionIsActive() {
+        val buffer = AccessibilitySemanticEventBuffer()
+        assertFalse(buffer.append(event(0)))
+        buffer.start()
+        assertTrue(buffer.append(event(1)))
+        val snapshot = buffer.stop()
+        assertEquals(1, snapshot.events.size)
+        assertEquals(0, snapshot.droppedEvents)
+        assertFalse(buffer.append(event(2)))
+    }
+
+    @Test
+    fun dropsOldestEventWhenCapacityIsReached() {
+        val buffer = AccessibilitySemanticEventBuffer(maxEvents = 2)
+        buffer.start()
+        buffer.append(event(1))
+        buffer.append(event(2))
+        buffer.append(event(3))
+        val snapshot = buffer.stop()
+        assertEquals(2, snapshot.events.size)
+        assertEquals(1, snapshot.droppedEvents)
+        assertEquals(2, snapshot.events.first().viewBounds?.left)
+    }
+
+    @Test
+    fun exportsSemanticSourceAndNeverAddsTextContent() {
+        val buffer = AccessibilitySemanticEventBuffer()
+        buffer.start()
+        buffer.append(event(7))
+        val json = JSONObject(AccessibilitySemanticEventBuffer.toJson(buffer.stop()))
+        assertEquals("accessibility_semantic", json.getString("source"))
+        val row = json.getJSONArray("events").getJSONObject(0)
+        assertEquals("view_clicked", row.getString("action"))
+        assertEquals("view_bounds", row.getString("coordinate_kind"))
+        assertEquals("estimated", row.getString("confidence"))
+        assertTrue(row.has("view_bounds"))
+        assertFalse(row.has("text"))
+        assertFalse(row.has("content_description"))
+    }
+
+    @Test
+    fun clearStopsAndRemovesBufferedEvents() {
+        val buffer = AccessibilitySemanticEventBuffer()
+        buffer.start()
+        buffer.append(event(1))
+        buffer.clear()
+        assertFalse(buffer.isRecording())
+        assertTrue(buffer.stop().events.isEmpty())
+    }
+}
