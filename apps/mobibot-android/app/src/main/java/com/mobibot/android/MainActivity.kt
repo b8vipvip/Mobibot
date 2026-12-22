@@ -305,6 +305,10 @@ class MainActivity : Activity() {
                 }
             }
         }
+        lateinit var startRecordingButton: Button
+        lateinit var pauseRecordingButton: Button
+        lateinit var resumeRecordingButton: Button
+        lateinit var stopRecordingButton: Button
         val recordingLabel = TextView(this).apply {
             text = "操作录制器"
             textSize = 18f
@@ -326,7 +330,7 @@ class MainActivity : Activity() {
             textSize = 14f
             setPadding(0, 8, 0, 8)
         }
-        val startRecordingButton = Button(this).apply {
+        startRecordingButton = Button(this).apply {
             text = "开始录制"
             setOnClickListener {
                 isEnabled = false
@@ -350,7 +354,7 @@ class MainActivity : Activity() {
                 )
             }
         }
-        val pauseRecordingButton = Button(this).apply {
+        pauseRecordingButton = Button(this).apply {
             text = "暂停录制"
             isEnabled = false
             setOnClickListener {
@@ -371,7 +375,7 @@ class MainActivity : Activity() {
                 )
             }
         }
-        val resumeRecordingButton = Button(this).apply {
+        resumeRecordingButton = Button(this).apply {
             text = "继续录制"
             isEnabled = false
             setOnClickListener {
@@ -392,7 +396,7 @@ class MainActivity : Activity() {
                 )
             }
         }
-        val stopRecordingButton = Button(this).apply {
+        stopRecordingButton = Button(this).apply {
             text = "停止并载入脚本"
             isEnabled = false
             setOnClickListener {
