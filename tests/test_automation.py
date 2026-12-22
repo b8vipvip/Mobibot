@@ -6,6 +6,7 @@ from io import BytesIO
 import pytest
 from mobibot.automation import AutomationSession
 from mobibot.models import ScreenSize
+from mobibot.ocr import TextMatch
 from mobibot.vision import ColorMatch, ImageMatch
 from PIL import Image, ImageDraw
 
@@ -129,3 +130,61 @@ def test_automation_blocks_native_color_tap_when_frame_changed():
     with pytest.raises(RuntimeError, match="屏幕内容已变化"):
         AutomationSession(phone).tap_color((0, 0, 255))
     assert phone.taps == []
+
+
+class NativeOcrPhone(FakePhone):
+    def __init__(self, payload: bytes, *, stale: bool = False, matches=None):
+        super().__init__(payload)
+        fingerprint = hashlib.sha256(payload).hexdigest()
+        self.backend = type(
+            "NativeOcrBackend",
+            (),
+            {
+                "recognize_text": lambda _self, **kwargs: matches or [
+                    TextMatch("登录", 10, 8, 12, 6, None, fingerprint)
+                ],
+            },
+        )()
+        if stale:
+            self.payload = payload + b"changed"
+
+
+def test_android_automation_taps_unique_ocr_text_with_frame_fingerprint():
+    screenshot, _ = _sample()
+    phone = NativeOcrPhone(screenshot)
+    match = AutomationSession(phone).tap_text("登录")
+    assert match == TextMatch(
+        "登录", 10, 8, 12, 6, None, hashlib.sha256(screenshot).hexdigest()
+    )
+    assert phone.taps == [(16, 11)]
+
+
+def test_android_automation_blocks_ocr_tap_when_frame_changed():
+    screenshot, _ = _sample()
+    phone = NativeOcrPhone(screenshot, stale=True)
+    with pytest.raises(RuntimeError, match="OCR 识别后屏幕内容已变化"):
+        AutomationSession(phone).tap_text("登录")
+    assert phone.taps == []
+
+
+def test_android_automation_rejects_ambiguous_ocr_text():
+    screenshot, _ = _sample()
+    fingerprint = hashlib.sha256(screenshot).hexdigest()
+    phone = NativeOcrPhone(
+        screenshot,
+        matches=[
+            TextMatch("登录", 2, 2, 8, 6, None, fingerprint),
+            TextMatch("登录", 20, 2, 8, 6, None, fingerprint),
+        ],
+    )
+    with pytest.raises(RuntimeError, match="存在多个匹配项"):
+        AutomationSession(phone).tap_text("登录")
+    assert phone.taps == []
+
+
+def test_android_automation_waits_for_native_ocr_text():
+    screenshot, _ = _sample()
+    phone = NativeOcrPhone(screenshot)
+    match = AutomationSession(phone).wait_for_text("登录", timeout=0.1)
+    assert match is not None
+    assert match.text == "登录"
