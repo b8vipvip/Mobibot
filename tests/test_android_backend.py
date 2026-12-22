@@ -272,3 +272,76 @@ def test_android_backend_rejects_ocr_dimensions_that_differ_from_device():
     backend = AndroidRuntimeBackend(bridge)
     with unittest.TestCase().assertRaisesRegex(ValueError, "尺寸与设备"):
         backend.recognize_text()
+
+def test_android_backend_records_only_successful_actions_as_script_json():
+    bridge = ready_bridge()
+    backend = AndroidRuntimeBackend(bridge)
+    phone = Phone.from_backend(backend)
+
+    session_id = backend.start_recording()
+    phone.tap(12, 34)
+    phone.long_press(10, 20, duration=1.2)
+    phone.swipe(1, 2, 30, 40, duration=0.25)
+    phone.press("KEYCODE_BACK")
+    phone.text("你好")
+    snapshot = backend.stop_recording()
+
+    assert snapshot.session_id == session_id
+    assert snapshot.device_serial == "android-local"
+    assert [event.action.value for event in snapshot.events] == [
+        "tap", "long_press", "swipe", "press", "text"
+    ]
+    payload = json.loads(backend.recorder.to_script_json("Android录制"))
+    actions = [step["action"] for step in payload["steps"]]
+    assert actions.count("tap") == 1
+    assert actions.count("long_press") == 1
+    assert actions.count("swipe") == 1
+    assert actions.count("press") == 1
+    assert actions.count("text") == 1
+
+
+def test_android_backend_does_not_record_failed_native_actions():
+    bridge = ready_bridge()
+    bridge.tap.side_effect = RuntimeError("设备断开")
+    backend = AndroidRuntimeBackend(bridge)
+    phone = Phone.from_backend(backend)
+    backend.start_recording()
+
+    with unittest.TestCase().assertRaisesRegex(RuntimeError, "设备断开"):
+        phone.tap(10, 20)
+
+    snapshot = backend.stop_recording()
+    assert snapshot.events == ()
+
+
+def test_android_backend_pauses_recording_and_excludes_paused_actions():
+    bridge = ready_bridge()
+    backend = AndroidRuntimeBackend(bridge)
+    phone = Phone.from_backend(backend)
+    backend.start_recording()
+    phone.tap(1, 2)
+    backend.pause_recording()
+    phone.tap(3, 4)
+    backend.resume_recording()
+    phone.tap(5, 6)
+
+    events = backend.stop_recording().events
+    assert [dict(event.params) for event in events] == [
+        {"x": 1, "y": 2}, {"x": 5, "y": 6}
+    ]
+
+
+def test_android_backend_stops_recording_when_screen_orientation_changes():
+    bridge = ready_bridge()
+    bridge.screen_size.side_effect = [(1080, 2400), (2400, 1080)]
+    backend = AndroidRuntimeBackend(bridge)
+    phone = Phone.from_backend(backend)
+    backend.start_recording()
+
+    phone.tap(10, 20)
+
+    assert backend.recorder.state == "stopped"
+    assert backend.recording_error is not None
+    assert "自动停止" in backend.recording_error
+    assert len(backend.recorder.snapshot().events) == 0
+
