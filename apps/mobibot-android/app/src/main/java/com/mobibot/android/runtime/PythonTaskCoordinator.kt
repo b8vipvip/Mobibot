@@ -140,6 +140,30 @@ class PythonTaskCoordinator(context: Context) {
     }
 
     @Synchronized
+    fun recognizeScreenText(
+        language: String,
+        maxResults: Int,
+        onResult: (String) -> Unit,
+        onError: (Throwable) -> Unit,
+    ) {
+        if (closed.get()) {
+            onError(IllegalStateException("Python 任务协调器已关闭"))
+            return
+        }
+        try {
+            executor.execute {
+                try {
+                    onResult(runtime.recognizeScreenText(language, maxResults))
+                } catch (error: Throwable) {
+                    onError(error)
+                }
+            }
+        } catch (error: RejectedExecutionException) {
+            onError(error)
+        }
+    }
+
+    @Synchronized
     fun runProbe(
         steps: Int,
         onProgress: (String) -> Unit,
