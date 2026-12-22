@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import struct
 import sys
@@ -67,6 +68,47 @@ def capture_screen(bridge: Any, serial: str = "android-local") -> str:
             "width": width,
             "height": height,
         },
+        ensure_ascii=False,
+    )
+
+
+def stream_screen(
+    bridge: Any,
+    cancellation: Any,
+    progress: Any,
+    fps: int = 3,
+    jpeg_quality: int = 65,
+) -> str:
+    """Stream user-authorized JPEG frames to the native preview until cancelled."""
+    if isinstance(fps, bool) or not isinstance(fps, int) or not 1 <= fps <= 5:
+        raise ValueError("实时预览帧率必须在 1 到 5 FPS 之间")
+    if (
+        isinstance(jpeg_quality, bool)
+        or not isinstance(jpeg_quality, int)
+        or not 30 <= jpeg_quality <= 85
+    ):
+        raise ValueError("实时预览 JPEG 质量必须在 30 到 85 之间")
+    phone = create_phone(bridge)
+    capture = getattr(bridge, "screenshot_jpeg", None)
+    if not callable(capture):
+        raise RuntimeError("Android 原生桥接尚未提供 JPEG 屏幕采集")
+    interval = 1.0 / fps
+    frames = 0
+    next_frame_at = time.monotonic()
+    while not cancellation.isCancelled():
+        frame = capture(phone.serial, jpeg_quality)
+        if not isinstance(frame, bytes) or not frame.startswith(b"\xff\xd8"):
+            raise ValueError("Android 实时预览返回了无效 JPEG 帧")
+        progress.onFrame(base64.b64encode(frame).decode("ascii"))
+        frames += 1
+        next_frame_at += interval
+        delay = next_frame_at - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        else:
+            next_frame_at = time.monotonic()
+    return json.dumps(
+        {"status": "cancelled", "frames": frames, "fps_limit": fps},
         ensure_ascii=False,
     )
 
