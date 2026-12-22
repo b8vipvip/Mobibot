@@ -384,3 +384,25 @@ def test_offline_transition_invalidates_pending_visual_search_results() -> None:
     assert panel._image_search_revision == -1
     panel.close()
     app.processEvents()
+
+
+def test_set_empty_image_clears_previous_pixmap_and_display_mapping() -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    view = ScreenImageView()
+    image = QImage(20, 10, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    view.resize(400, 200)
+    view.set_image(image)
+    assert not view.pixmap().isNull()
+
+    view.set_image(QImage())
+
+    assert view.image.isNull()
+    assert view.pixmap().isNull()
+    assert view._display_rect.isEmpty()
+    assert "获取截图" in view.text()
+    view.close()
+    app.processEvents()
