@@ -1,0 +1,66 @@
+package com.mobibot.android.accessibility
+
+/**
+ * 提供给 Chaquopy/Python 的窄桥接接口。
+ *
+ * 方法名使用 snake_case，与 mobibot.AndroidDeviceBridge 协议一致。
+ * 未实现的能力明确抛出异常，避免向 Python 端伪报成功。
+ */
+class AndroidNativeDeviceBridge {
+    fun ensure_ready(serial: String) {
+        require(serial.isNotBlank()) { "设备标识不能为空" }
+        MobibotAccessibilityService.current()
+    }
+
+    fun tap(serial: String, x: Int, y: Int) {
+        ensure_ready(serial)
+        MobibotAccessibilityService.current().tap(x, y)
+    }
+
+    fun swipe(
+        serial: String,
+        x1: Int,
+        y1: Int,
+        x2: Int,
+        y2: Int,
+        duration_ms: Int,
+    ) {
+        ensure_ready(serial)
+        MobibotAccessibilityService.current().swipe(x1, y1, x2, y2, duration_ms)
+    }
+
+    fun press(serial: String, keycode: String) {
+        ensure_ready(serial)
+        MobibotAccessibilityService.current().press(keycode)
+    }
+
+    fun text(serial: String, value: String) {
+        ensure_ready(serial)
+        MobibotAccessibilityService.current().inputText(value)
+    }
+
+    fun screen_size(serial: String): IntArray {
+        ensure_ready(serial)
+        return MobibotAccessibilityService.current().screenSize()
+    }
+
+    fun is_app_installed(serial: String, package_name: String): Boolean {
+        ensure_ready(serial)
+        return MobibotAccessibilityService.current().isAppInstalled(package_name)
+    }
+
+    fun launch_app(serial: String, package_name: String): String {
+        ensure_ready(serial)
+        return MobibotAccessibilityService.current().launchApp(package_name)
+    }
+
+    fun screenshot(serial: String): ByteArray {
+        ensure_ready(serial)
+        throw UnsupportedOperationException("屏幕截图将在 MediaProjection 专项中接入")
+    }
+
+    fun stop_app(serial: String, package_name: String) {
+        ensure_ready(serial)
+        throw UnsupportedOperationException("Android 普通应用不能通过无障碍服务强制停止其他应用")
+    }
+}
