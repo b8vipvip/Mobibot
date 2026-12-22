@@ -400,6 +400,7 @@ def test_records_accessibility_semantic_observation_without_claiming_replayabili
         {
             "package_name": "com.example.app",
             "view_bounds": {"left": 10, "top": 20, "right": 110, "bottom": 70},
+            "source_elapsed_realtime_ns": 987654321,
         },
         device_serial="device-1",
         screen_width=1080,
@@ -412,6 +413,7 @@ def test_records_accessibility_semantic_observation_without_claiming_replayabili
     assert event.replayable is False
     assert event.params["semantic_action"] == "view_clicked"
     assert event.params["package_name"] == "com.example.app"
+    assert event.params["source_elapsed_realtime_ns"] == 987654321
     assert event.elapsed_ms == 120
 
 
