@@ -112,6 +112,15 @@ def test_viewport_resize_cancels_in_flight_gesture_and_updates_mapping() -> None
     QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
     assert not taps
     assert not swipes
+    assert not overlay.isEnabled()
+    try:
+        overlay._map(QPoint(400, 200))
+    except ValueError as exc:
+        assert "尚未同步" in str(exc)
+    else:
+        raise AssertionError("视口重排完成确认前不能计算触控坐标")
+    # 模拟 Win32WindowHost 在原生 SetWindowPos 成功后确认视口就绪。
+    overlay.set_viewport_ready(True)
     assert overlay._map(QPoint(400, 200)) == (540, 1200)
     parent.close()
     app.quit()
@@ -263,12 +272,47 @@ def test_screen_change_cancels_gesture_and_resynchronizes_overlay_geometry() -> 
 
         assert not overlay._long_press_timer.isActive()
         assert overlay.geometry() == parent.rect()
-        assert rejected == ["显示器或缩放比例发生变化，已取消当前触控手势。"]
+        assert rejected == ["投屏画面正在重新布局，触控已暂时暂停。",
+                            "显示器或缩放比例发生变化，正在同步投屏视口。"]
+        assert not overlay.isEnabled()
 
         QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
         assert not (taps or long_presses or swipes)
+        try:
+            overlay._map(QPoint(200, 400))
+        except ValueError as exc:
+            assert "尚未同步" in str(exc)
+        else:
+            raise AssertionError("DPI 同步完成前不能计算触控坐标")
+        overlay.set_viewport_ready(True)
         QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
         assert taps == [(540, 1200)]
     finally:
         parent.close()
         app.processEvents()
+
+
+def test_viewport_readiness_gate_cancels_gesture_and_blocks_new_input() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, long_presses, swipes, _ = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+    center = QPoint(200, 400)
+
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=center)
+    assert overlay._long_press_timer.isActive()
+    overlay.set_viewport_ready(False)
+
+    assert not overlay.isEnabled()
+    assert not overlay._long_press_timer.isActive()
+    QTest.qWait(ScreenTouchOverlay.LONG_PRESS_MS + 30)
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=center)
+    assert not (taps or long_presses or swipes)
+
+    overlay.set_viewport_ready(True)
+    QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=center)
+    assert taps == [(540, 1200)]
+    parent.close()
+    app.quit()
