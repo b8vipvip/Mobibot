@@ -237,6 +237,7 @@ class MediaProjectionCaptureService : Service() {
         captureDensityDpi = metrics.densityDpi
         synchronized(frameLock) {
             latestPng = null
+            latestJpeg = null
         }
         previous?.setOnImageAvailableListener(null, null)
         previous?.close()
