@@ -90,3 +90,21 @@ class AccessibilitySemanticEventSourceTest {
         source.start(" ")
     }
 }
+
+
+    @Test
+    fun exportsSemanticOnlyEventWithoutInventingCoordinates() {
+        var listener: ((AccessibilitySemanticEvent) -> Unit)? = null
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = { listener = it },
+        )
+        source.start("device-3")
+        listener?.invoke(event().copy(viewBounds = null))
+        val payload = JSONObject(source.stop())
+        val row = payload.getJSONArray("events").getJSONObject(0)
+        assertEquals("none", row.getString("coordinate_kind"))
+        assertEquals("semantic_only", row.getString("confidence"))
+        assertFalse(row.has("view_bounds"))
+    }
