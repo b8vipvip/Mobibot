@@ -16,6 +16,7 @@ class ColorMatch:
     x: int
     y: int
     rgb: tuple[int, int, int]
+    frame_sha256: str | None = None
 
 
 def _load_rgb(image: bytes | ScreenFrame) -> Any:
@@ -120,6 +121,7 @@ class ImageMatch:
     width: int
     height: int
     score: float
+    frame_sha256: str | None = None
 
 
 def _decode_bgr(payload: bytes, *, label: str) -> tuple[Any, Any]:

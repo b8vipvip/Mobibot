@@ -1,9 +1,11 @@
+import json
 import unittest
 from unittest.mock import Mock
 
 from mobibot.android_backend import AndroidRuntimeBackend
 from mobibot.device import Phone
 from mobibot.models import ScreenSize
+from mobibot.vision import ColorMatch, ImageMatch
 
 
 def ready_bridge():
@@ -80,3 +82,80 @@ def test_android_backend_propagates_permission_and_bridge_errors():
 
     with unittest.TestCase().assertRaisesRegex(RuntimeError, "尚未授权"):
         Phone.from_backend(backend)
+
+
+def test_android_backend_exposes_native_region_color_search_with_fingerprint():
+    bridge = ready_bridge()
+    fingerprint = "a" * 64
+    bridge.find_color.return_value = json.dumps(
+        {
+            "status": "completed",
+            "width": 1080,
+            "height": 2400,
+            "count": 1,
+            "image_sha256": fingerprint,
+            "matches": [{"x": 12, "y": 34, "r": 255, "g": 0, "b": 0}],
+        }
+    )
+    backend = AndroidRuntimeBackend(bridge)
+
+    matches = backend.find_color(
+        (255, 0, 0), tolerance=5, region=(10, 20, 100, 200)
+    )
+
+    assert matches == [ColorMatch(12, 34, (255, 0, 0), fingerprint)]
+    bridge.find_color.assert_called_once_with(
+        "android-local", 255, 0, 0, 5, 100, 10, 20, 100, 200
+    )
+
+
+def test_android_backend_exposes_native_template_search_with_fingerprint():
+    bridge = ready_bridge()
+    fingerprint = "b" * 64
+    template = b"\x89PNG\r\n\x1a\nfixture"
+    bridge.find_image.return_value = json.dumps(
+        {
+            "status": "completed",
+            "width": 1080,
+            "height": 2400,
+            "count": 1,
+            "image_sha256": fingerprint,
+            "matches": [
+                {"x": 30, "y": 40, "width": 20, "height": 12, "score": 0.98}
+            ],
+        }
+    )
+    backend = AndroidRuntimeBackend(bridge)
+
+    matches = backend.find_image(
+        template, threshold=0.95, region=(10, 20, 200, 300)
+    )
+
+    assert matches == [ImageMatch(30, 40, 20, 12, 0.98, fingerprint)]
+    bridge.find_image.assert_called_once_with(
+        "android-local", template, 0.95, 20, 10, 20, 200, 300
+    )
+
+
+def test_android_backend_rejects_native_vision_results_without_fingerprint():
+    bridge = ready_bridge()
+    bridge.find_color.return_value = json.dumps(
+        {
+            "status": "completed",
+            "width": 1080,
+            "height": 2400,
+            "count": 0,
+            "matches": [],
+        }
+    )
+    backend = AndroidRuntimeBackend(bridge)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "截图指纹"):
+        backend.find_color((0, 0, 0))
+
+
+def test_android_backend_rejects_out_of_bounds_region_before_native_call():
+    bridge = ready_bridge()
+    backend = AndroidRuntimeBackend(bridge)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "搜索区域"):
+        backend.find_color((255, 0, 0), region=(1070, 0, 20, 10))
+    bridge.find_color.assert_not_called()
