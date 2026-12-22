@@ -920,3 +920,36 @@ def test_json_script_save_failure_keeps_previous_file_and_state(tmp_path, monkey
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_load_script_invalidates_both_breakpoint_types_only_on_success(
+    tmp_path, monkeypatch,
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = [ScriptStep("wait", {"seconds": 1}), ScriptStep("wait", {"seconds": 2})]
+    assert panel._commit_step_changes(steps, 0)
+    original = panel.current_script
+    panel._conditional_breakpoints[0] = ({"$var": "old_ready"}, "truthy", None)
+    panel._breakpoints.add(1)
+    panel._refresh_step_list(0)
+
+    source = tmp_path / "loaded.json"
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(source), ""))
+    try:
+        source.write_text("无效 JSON", encoding="utf-8")
+        panel.load_script()
+        assert panel.current_script is original
+        assert set(panel._conditional_breakpoints) == {0}
+        assert panel._breakpoints == {1}
+
+        source.write_text(AutomationScript("独立脚本", steps).to_json(), encoding="utf-8")
+        panel.load_script()
+        assert panel.current_script.name == "独立脚本"
+        assert not panel._conditional_breakpoints
+        assert not panel._breakpoints
+        assert panel.step_list.item(0).text().startswith("○ ")
+        assert panel.step_list.item(1).text().startswith("○ ")
+    finally:
+        panel.deleteLater()
+        app.processEvents()
