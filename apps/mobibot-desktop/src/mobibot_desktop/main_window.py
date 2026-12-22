@@ -270,13 +270,13 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("正在完成手机操作。操作结束后请再次关闭窗口。", 10000)
             event.ignore()
             return
-        if self._defer_close_for_device_scan(event):
+        if self._defer_close_for_background_work(event):
             return
         if not self.python_editor.confirm_replace_document():
             event.ignore()
             return
-        # 保存确认对话框会处理定时器事件，期间可能开启了新扫描。
-        if self._defer_close_for_device_scan(event):
+        # 保存确认对话框会处理定时器事件，期间可能开启了新工作。
+        if self._defer_close_for_background_work(event):
             return
         if self.script_panel.has_recording_session:
             self.script_panel.stop_recording()
@@ -286,9 +286,13 @@ class MainWindow(QMainWindow):
         self.scrcpy.stop(0)
         super().closeEvent(event)
 
-    def _defer_close_for_device_scan(self, event: QCloseEvent) -> bool:
-        if not self.device_panel.has_pending_scan:
+    def _defer_close_for_background_work(self, event: QCloseEvent) -> bool:
+        if self.device_panel.has_pending_scan:
+            message = "正在扫描 Android 设备。扫描结束后请再次关闭窗口。"
+        elif self.screen_inspector.has_pending_work:
+            message = "正在获取截图或分析图像。任务结束后请再次关闭窗口。"
+        else:
             return False
-        self.statusBar().showMessage("正在扫描 Android 设备。扫描结束后请再次关闭窗口。", 10000)
+        self.statusBar().showMessage(message, 10000)
         event.ignore()
         return True
