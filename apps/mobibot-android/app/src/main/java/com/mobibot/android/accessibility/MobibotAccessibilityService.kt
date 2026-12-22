@@ -109,8 +109,10 @@ class MobibotAccessibilityService : AccessibilityService() {
         if (instance === this) {
             instance = null
             semanticEventListener = null
+            val lifecycleListener = serviceLifecycleListener
+            serviceLifecycleListener = null
             try {
-                serviceLifecycleListener?.invoke(false)
+                lifecycleListener?.invoke(false)
             } catch (_: RuntimeException) {
                 // 生命周期回调异常不能阻止系统撤销服务。
             }
