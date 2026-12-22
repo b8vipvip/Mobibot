@@ -331,11 +331,11 @@ class MainActivity : Activity() {
                 coordinator.runScript(
                     scriptJson = source,
                     onProgress = { event ->
-                        postUi { status.text = "脚本执行进度：\\n$event" }
+                        postUi { status.text = "脚本执行进度：\n$event" }
                     },
                     onCompleted = { result ->
                         postUi {
-                            status.text = "脚本执行结束：\\n$result"
+                            status.text = "脚本执行结束：\n$result"
                             runButton.isEnabled = true
                             cancelButton.isEnabled = false
                         }
