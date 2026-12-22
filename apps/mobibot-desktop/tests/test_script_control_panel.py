@@ -1202,6 +1202,10 @@ def test_phone_pairing_lifecycle(monkeypatch) -> None:
                              coordinate_kind="none", confidence="semantic_only",
                              elapsed_realtime_ns=99)])
     link.pages.put(("android", page))
+    panel.set_action_pending(True)
+    panel._receive_phone()
+    assert panel.event_timeline_table.rowCount() == 0
+    panel.set_action_pending(False)
     panel._receive_phone()
     assert link.acks.get_nowait() == 1
     assert panel.event_timeline_table.rowCount() == 1

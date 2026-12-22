@@ -728,6 +728,9 @@ class ScriptControlPanel(QGroupBox):
         self.phone_button.setText("连接手机语义录制")
 
     def _receive_phone(self) -> None:
+        # 等待更早派发的桌面操作完成，避免其时间戳落后于手机观察。
+        if self._action_pending:
+            return
         link = self._link
         if link is None:
             return
