@@ -142,3 +142,16 @@ def test_find_text_reports_missing_language_pack(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "pytesseract", fake)
     with pytest.raises(RuntimeError, match="语言包"):
         find_text(_png(), language="chi_sim")
+
+
+def test_find_text_maps_pytesseract_runtime_timeout(monkeypatch) -> None:
+    fake = SimpleNamespace(
+        Output=SimpleNamespace(DICT="dict"),
+        get_tesseract_version=lambda: "5.4.0",
+        image_to_data=lambda *args, **kwargs: (_ for _ in ()).throw(
+            RuntimeError("Tesseract process timeout")
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "pytesseract", fake)
+    with pytest.raises(TimeoutError, match="超过"):
+        find_text(_png(), timeout=1)
