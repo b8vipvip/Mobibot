@@ -4,9 +4,11 @@ import android.content.Context
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import com.mobibot.android.accessibility.AndroidNativeDeviceBridge
 
 class PythonRuntimeHost(context: Context) {
     private val applicationContext = context.applicationContext
+    private val deviceBridge = AndroidNativeDeviceBridge()
 
     @Synchronized
     fun module(): PyObject {
@@ -17,4 +19,11 @@ class PythonRuntimeHost(context: Context) {
     }
 
     fun runtimeInfo(): String = module().callAttr("runtime_info").toString()
+
+    /**
+     * Inject the app-owned Kotlin bridge into the embedded Python SDK.
+     * The Python Phone constructor performs the authorization/readiness check.
+     */
+    fun inspectAndroidDevice(): String =
+        module().callAttr("inspect_android_device", deviceBridge).toString()
 }
