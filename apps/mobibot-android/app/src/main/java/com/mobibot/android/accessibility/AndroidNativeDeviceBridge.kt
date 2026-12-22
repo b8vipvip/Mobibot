@@ -1,5 +1,7 @@
 package com.mobibot.android.accessibility
 
+import com.mobibot.android.capture.MediaProjectionCaptureService
+
 /**
  * 提供给 Chaquopy/Python 的窄桥接接口。
  *
@@ -55,8 +57,8 @@ class AndroidNativeDeviceBridge {
     }
 
     fun screenshot(serial: String): ByteArray {
-        ensure_ready(serial)
-        throw UnsupportedOperationException("屏幕截图将在 MediaProjection 专项中接入")
+        require(serial.isNotBlank()) { "设备标识不能为空" }
+        return MediaProjectionCaptureService.current().capturePng()
     }
 
     fun stop_app(serial: String, package_name: String) {

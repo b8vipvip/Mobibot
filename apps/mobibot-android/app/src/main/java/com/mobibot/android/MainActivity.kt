@@ -1,6 +1,7 @@
 package com.mobibot.android
 
 import android.app.Activity
+import android.media.projection.MediaProjectionManager
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -12,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.mobibot.android.accessibility.MobibotAccessibilityService
+import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.PythonTaskCoordinator
 
 class MainActivity : Activity() {
@@ -23,6 +25,9 @@ class MainActivity : Activity() {
     private lateinit var accessibilityStatus: TextView
     private lateinit var runtimeButton: Button
     private lateinit var deviceButton: Button
+    private lateinit var capturePermissionButton: Button
+    private lateinit var screenshotTestButton: Button
+    private lateinit var captureStopButton: Button
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
 
@@ -104,6 +109,45 @@ class MainActivity : Activity() {
                 )
             }
         }
+        capturePermissionButton = Button(this).apply {
+            text = "申请屏幕采集授权"
+            setOnClickListener {
+                if (MediaProjectionCaptureService.isRunning()) {
+                    status.text = "屏幕采集已经运行，无需重复授权"
+                } else {
+                    val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_SCREEN_CAPTURE)
+                }
+            }
+        }
+        screenshotTestButton = Button(this).apply {
+            text = "测试屏幕截图"
+            setOnClickListener {
+                isEnabled = false
+                status.text = "正在通过 Python Phone 获取屏幕 PNG……"
+                coordinator.captureScreen(
+                    onResult = { result ->
+                        postUi {
+                            status.text = "屏幕截图成功：\n$result"
+                            screenshotTestButton.isEnabled = true
+                        }
+                    },
+                    onError = { error ->
+                        postUi {
+                            status.text = "屏幕截图失败：${error.message}"
+                            screenshotTestButton.isEnabled = true
+                        }
+                    },
+                )
+            }
+        }
+        captureStopButton = Button(this).apply {
+            text = "停止屏幕采集"
+            setOnClickListener {
+                MediaProjectionCaptureService.stop(applicationContext)
+                status.text = "已请求停止屏幕采集，系统投屏授权将随服务释放"
+            }
+        }
         runButton = Button(this).apply {
             text = "运行 10 步任务"
             setOnClickListener {
@@ -151,6 +195,9 @@ class MainActivity : Activity() {
         content.addView(accessibilityButton)
         content.addView(runtimeButton)
         content.addView(deviceButton)
+        content.addView(capturePermissionButton)
+        content.addView(screenshotTestButton)
+        content.addView(captureStopButton)
         content.addView(runButton)
         content.addView(cancelButton)
         val scroll = ScrollView(this).apply {
@@ -165,6 +212,22 @@ class MainActivity : Activity() {
         setContentView(scroll)
     }
 
+    @Deprecated("使用系统 MediaProjection 授权流程")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_SCREEN_CAPTURE) return
+        if (resultCode == RESULT_OK && data != null) {
+            try {
+                MediaProjectionCaptureService.start(applicationContext, resultCode, data)
+                status.text = "屏幕采集已授权，正在启动前台采集服务……"
+            } catch (error: Throwable) {
+                status.text = "启动屏幕采集失败：${error.message}"
+            }
+        } else {
+            status.text = "用户取消了屏幕采集授权"
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (::accessibilityStatus.isInitialized) {
@@ -173,6 +236,11 @@ class MainActivity : Activity() {
             } else {
                 "无障碍服务：未连接，请在系统设置中主动授权"
             }
+            capturePermissionButton.text = if (MediaProjectionCaptureService.isRunning()) {
+                "屏幕采集已授权"
+            } else {
+                "申请屏幕采集授权"
+            }
         }
     }
 
@@ -180,5 +248,9 @@ class MainActivity : Activity() {
         activityDestroyed = true
         coordinator.shutdown()
         super.onDestroy()
+    }
+
+    companion object {
+        private const val REQUEST_SCREEN_CAPTURE = 7402
     }
 }

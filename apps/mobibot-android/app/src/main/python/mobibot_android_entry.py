@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import struct
 import sys
 import time
 from typing import Any
@@ -44,6 +45,27 @@ def inspect_android_device(bridge: Any, serial: str = "android-local") -> str:
             "screen": {"width": size.width, "height": size.height},
             "portrait": size.is_portrait,
             "landscape": size.is_landscape,
+        },
+        ensure_ascii=False,
+    )
+
+
+def capture_screen(bridge: Any, serial: str = "android-local") -> str:
+    """Capture one user-authorized screen frame through the public Phone API."""
+    phone = create_phone(bridge, serial=serial)
+    png = phone.screenshot()
+    if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("Android 屏幕采集没有返回有效 PNG")
+    width, height = struct.unpack(">II", png[16:24])
+    if width <= 0 or height <= 0:
+        raise ValueError("Android 屏幕采集返回了无效图像尺寸")
+    return json.dumps(
+        {
+            "status": "captured",
+            "serial": phone.serial,
+            "bytes": len(png),
+            "width": width,
+            "height": height,
         },
         ensure_ascii=False,
     )

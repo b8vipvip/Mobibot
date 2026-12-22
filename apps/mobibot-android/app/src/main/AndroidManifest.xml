@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -31,5 +33,9 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/mobibot_accessibility_service" />
         </service>
+        <service
+            android:name=".capture.MediaProjectionCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>

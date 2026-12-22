@@ -26,4 +26,7 @@ class PythonRuntimeHost(context: Context) {
      */
     fun inspectAndroidDevice(): String =
         module().callAttr("inspect_android_device", deviceBridge).toString()
+
+    fun captureScreen(): String =
+        module().callAttr("capture_screen", deviceBridge).toString()
 }
