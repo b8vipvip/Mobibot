@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mobibot import AdbClient, DeviceInfo, Phone
+from mobibot import AdbClient, DeviceInfo, Phone, TextMatch, find_text
 from mobibot.errors import MobibotError
 from mobibot.vision import ColorMatch, ImageMatch, find_color, find_image
 from PySide6.QtCore import QPointF, QRectF, QThread, Signal, Qt
@@ -90,6 +90,32 @@ class _ImageSearchThread(QThread):
             self.completed.emit(matches, "")
 
 
+class _OCRSearchThread(QThread):
+    completed = Signal(object, str)
+
+    def __init__(self, payload, language, min_confidence, region, parent):
+        super().__init__(parent)
+        self.payload = payload
+        self.language = language
+        self.min_confidence = min_confidence
+        self.region = region
+
+    def run(self) -> None:
+        try:
+            matches = find_text(
+                self.payload,
+                language=self.language,
+                min_confidence=self.min_confidence,
+                region=self.region,
+                max_results=100,
+                timeout=10.0,
+            )
+        except (RuntimeError, TimeoutError, ValueError, OSError) as exc:
+            self.completed.emit([], str(exc))
+        else:
+            self.completed.emit(matches, "")
+
+
 class ScreenImageView(QLabel):
     """按比例显示截图，支持像素拾取和矩形区域选择。"""
 
@@ -105,6 +131,7 @@ class ScreenImageView(QLabel):
         self._current_point: QPointF | None = None
         self._selected_region: tuple[int, int, int, int] | None = None
         self._image_matches: list[ImageMatch] = []
+        self._text_matches: list[TextMatch] = []
         self.setMinimumSize(360, 260)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMouseTracking(True)
@@ -156,6 +183,7 @@ class ScreenImageView(QLabel):
         self._current_point = None
         self._selected_region = None
         self._image_matches = []
+        self._text_matches = []
         # QLabel.setPixmap 不会在后续 QImage 变为空时自动清除旧 pixmap。
         # 设备切换时必须先清空控件，避免界面仍显示上一台手机的截图。
         self.clear()
@@ -167,6 +195,10 @@ class ScreenImageView(QLabel):
 
     def set_image_matches(self, matches: list[ImageMatch]) -> None:
         self._image_matches = matches
+        self.update()
+
+    def set_text_matches(self, matches: list[TextMatch]) -> None:
+        self._text_matches = matches
         self.update()
 
     def _render_image(self) -> None:
@@ -285,6 +317,15 @@ class ScreenImageView(QLabel):
                 match.height * scale_y,
             )
             painter.drawRect(match_rect)
+        painter.setPen(QPen(Qt.GlobalColor.cyan, 2))
+        for match in self._text_matches:
+            text_rect = QRectF(
+                self._display_rect.x() + match.x * scale_x,
+                self._display_rect.y() + match.y * scale_y,
+                match.width * scale_x,
+                match.height * scale_y,
+            )
+            painter.drawRect(text_rect)
         painter.end()
 
 
@@ -310,6 +351,10 @@ class ScreenInspectorPanel(QGroupBox):
         self._template_payload: bytes | None = None
         self._template_path = ""
         self._image_thread: _ImageSearchThread | None = None
+        self._ocr_thread: _OCRSearchThread | None = None
+        self._ocr_search_revision = 0
+        self._text_matches: list[TextMatch] = []
+        self._selected_text_match: TextMatch | None = None
         self._image_matches: list[ImageMatch] = []
         self._selected_image_match: ImageMatch | None = None
         self._selected_pixel: tuple[int, int] | None = None
@@ -378,6 +423,28 @@ class ScreenInspectorPanel(QGroupBox):
         self.color_results = QListWidget()
         self.color_results.setMaximumHeight(150)
         side.addWidget(self.color_results)
+
+        ocr_form = QFormLayout()
+        self.ocr_language_input = QLineEdit("chi_sim+eng")
+        self.ocr_language_input.setPlaceholderText("例如 chi_sim+eng")
+        self.ocr_confidence_input = QSpinBox()
+        self.ocr_confidence_input.setRange(0, 100)
+        self.ocr_confidence_input.setValue(40)
+        ocr_form.addRow("OCR 语言：", self.ocr_language_input)
+        ocr_form.addRow("最低置信度：", self.ocr_confidence_input)
+        side.addLayout(ocr_form)
+        self.find_text_button = QPushButton("识别截图文字")
+        self.find_text_button.clicked.connect(self._start_text_search)
+        self.find_text_button.setEnabled(False)
+        side.addWidget(self.find_text_button)
+        self.text_results = QListWidget()
+        self.text_results.setMaximumHeight(150)
+        self.text_results.currentRowChanged.connect(self._select_text_result)
+        side.addWidget(self.text_results)
+        self.copy_text_result_button = QPushButton("生成并插入文字定位代码")
+        self.copy_text_result_button.clicked.connect(self._copy_text_result)
+        self.copy_text_result_button.setEnabled(False)
+        side.addWidget(self.copy_text_result_button)
 
         image_form = QFormLayout()
         self.template_path_label = QLabel("未选择模板图片")
@@ -484,15 +551,24 @@ class ScreenInspectorPanel(QGroupBox):
         """结果和结束回调处理前，抓抓面板仍持有工作线程。"""
         return any(
             thread is not None
-            for thread in (self._thread, self._color_thread, self._image_thread)
+            for thread in (
+                self._thread, self._color_thread, self._image_thread, self._ocr_thread
+            )
         )
 
     def set_device(self, device: DeviceInfo | None) -> None:
-        previous_serial = (
-            self._device.serial if self._device is not None and self._device.is_ready else None
+        previous_context = (
+            (self._device.serial, self._device.screen_size)
+            if self._device is not None and self._device.is_ready
+            else None
+        )
+        next_context = (
+            (device.serial, device.screen_size)
+            if device is not None and device.is_ready
+            else None
         )
         ready_serial = device.serial if device is not None and device.is_ready else None
-        if ready_serial != previous_serial:
+        if next_context != previous_context:
             # 截图、坐标和视觉匹配都属于具体设备；切换设备或离线后必须整体失效，
             # 防止把旧手机的找色/找图结果复制成新手机的自动化坐标。
             self._clear_device_capture()
@@ -508,6 +584,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._screenshot_revision += 1
         self._color_search_revision = -1
         self._image_search_revision = -1
+        self._ocr_search_revision = -1
         self._png_payload = None
         self.image_view.set_image(QImage())
         self.image_size_label.setText("尚无截图")
@@ -526,15 +603,21 @@ class ScreenInspectorPanel(QGroupBox):
         self._selected_pixel = None
         self._selected_image_match = None
         self._image_matches = []
+        self._text_matches = []
+        self._selected_text_match = None
         self.color_results.clear()
         self.image_results.clear()
+        self.text_results.clear()
         self.image_view.set_image_matches([])
+        self.image_view.set_text_matches([])
         self.copy_button.setEnabled(False)
         self.copy_region_button.setEnabled(False)
         self.copy_python_button.setEnabled(False)
         self.copy_image_result_button.setEnabled(False)
+        self.copy_text_result_button.setEnabled(False)
         self.find_color_button.setEnabled(False)
         self.find_image_button.setEnabled(False)
+        self.find_text_button.setEnabled(False)
         self.status_changed.emit("设备已变化，旧截图和视觉识别结果已清除，请重新获取截图。")
 
     def capture(self) -> None:
@@ -579,6 +662,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.find_image_button.setEnabled(
             self._template_payload is not None and self._image_thread is None
         )
+        self.find_text_button.setEnabled(self._ocr_thread is None)
         self.image_view.set_image(image)
         self.image_size_label.setText(f"{image.width()} × {image.height()}")
         self.region_value.setText("未框选")
@@ -587,10 +671,15 @@ class ScreenInspectorPanel(QGroupBox):
         self._region_bounds = None
         self.color_results.clear()
         self.image_results.clear()
+        self.text_results.clear()
         self._image_matches = []
         self._selected_image_match = None
+        self._text_matches = []
+        self._selected_text_match = None
         self.image_view.set_image_matches([])
+        self.image_view.set_text_matches([])
         self.copy_image_result_button.setEnabled(False)
+        self.copy_text_result_button.setEnabled(False)
         self.copy_python_button.setEnabled(False)
         self.status_changed.emit("截图已更新，可拾取像素或拖动框选区域。")
 
@@ -644,6 +733,7 @@ class ScreenInspectorPanel(QGroupBox):
             self._color_search_revision = -1
             self.color_results.clear()
             self._invalidate_image_search()
+            self._invalidate_text_search()
         self._selected_pixel = None
         self._last_region = f"({x}, {y}, {width}, {height})"
         self.region_value.setText(self._last_region)
@@ -769,6 +859,14 @@ class ScreenInspectorPanel(QGroupBox):
         self.image_view.set_image_matches([])
         self._select_image_result(-1)
 
+    def _invalidate_text_search(self) -> None:
+        self._ocr_search_revision = -1
+        self._text_matches = []
+        self._selected_text_match = None
+        self.text_results.clear()
+        self.image_view.set_text_matches([])
+        self.copy_text_result_button.setEnabled(False)
+
     def _save_region_as_template(self) -> None:
         if self.image_view.image.isNull():
             self.status_changed.emit("请先获取手机截图。")
@@ -831,6 +929,103 @@ class ScreenInspectorPanel(QGroupBox):
         thread.finished.connect(self._image_search_finished)
         thread.finished.connect(thread.deleteLater)
         thread.start()
+
+    def _start_text_search(self) -> None:
+        if not self._png_payload:
+            self.status_changed.emit("请先获取手机截图，再执行文字识别。")
+            return
+        if self._ocr_thread is not None:
+            self.status_changed.emit("正在识别截图文字，请稍候。")
+            return
+        language = self.ocr_language_input.text().strip()
+        if not language:
+            self.status_changed.emit("请填写 OCR 语言，例如 chi_sim+eng。")
+            return
+        self.find_text_button.setEnabled(False)
+        self.text_results.clear()
+        self._text_matches = []
+        self._selected_text_match = None
+        self.image_view.set_text_matches([])
+        self.copy_text_result_button.setEnabled(False)
+        scope = "当前框选区域" if self._region_bounds else "整张截图"
+        self.status_changed.emit(f"正在{scope}中识别文字……")
+        thread = _OCRSearchThread(
+            self._png_payload,
+            language,
+            self.ocr_confidence_input.value(),
+            self._region_bounds,
+            self,
+        )
+        self._ocr_thread = thread
+        self._ocr_search_revision = self._screenshot_revision
+        thread.completed.connect(self._apply_text_results)
+        thread.finished.connect(self._text_search_finished)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _text_search_finished(self) -> None:
+        self._ocr_thread = None
+        self.find_text_button.setEnabled(self._png_payload is not None)
+
+    def _apply_text_results(self, matches: list[TextMatch], error: str) -> None:
+        if self._ocr_search_revision != self._screenshot_revision:
+            return
+        if error:
+            self.status_changed.emit(f"文字识别失败：{error}")
+            return
+        self._text_matches = matches
+        self._selected_text_match = None
+        self.image_view.set_text_matches(matches)
+        for index, match in enumerate(matches, start=1):
+            self.text_results.addItem(
+                f"#{index} {match.text}  ({match.x}, {match.y}, "
+                f"{match.width}×{match.height}) 置信度 {match.confidence:.1f}"
+            )
+        if matches:
+            self.text_results.setCurrentRow(0)
+            self.status_changed.emit(f"文字识别完成：找到 {len(matches)} 个文字区域。")
+        else:
+            self.status_changed.emit("文字识别完成：没有达到最低置信度的文字区域。")
+
+    def _select_text_result(self, row: int) -> None:
+        if row < 0 or row >= len(self._text_matches):
+            self._selected_text_match = None
+            self.copy_text_result_button.setEnabled(False)
+            return
+        self._selected_text_match = self._text_matches[row]
+        self.copy_text_result_button.setEnabled(True)
+        match = self._selected_text_match
+        self.status_changed.emit(
+            f"选中文字：{match.text}，坐标框 "
+            f"({match.x}, {match.y}, {match.width}, {match.height})"
+        )
+
+    def _copy_text_result(self) -> None:
+        if self._selected_text_match is None:
+            return
+        from PySide6.QtWidgets import QApplication
+
+        match = self._selected_text_match
+        language = self.ocr_language_input.text().strip() or "chi_sim+eng"
+        options = [
+            f"language={language!r}",
+            f"min_confidence={self.ocr_confidence_input.value()}",
+        ]
+        if self._region_bounds is not None:
+            options.append(f"region={self._region_bounds!r}")
+        snippet = (
+            "from mobibot import find_text\n"
+            "matches = find_text(phone.screenshot(), "
+            + ", ".join(options)
+            + ")\n"
+            + f"target = next((item for item in matches if item.text == {match.text!r}), None)\n"
+            + "if target is not None:\n"
+            + "    phone.tap(target.x + target.width // 2, "
+            + "target.y + target.height // 2)\n"
+        )
+        QApplication.clipboard().setText(snippet)
+        self.code_generated.emit(snippet)
+        self.status_changed.emit("文字定位代码已复制并插入 Python 编辑器；未自动执行。")
 
     def _image_search_finished(self) -> None:
         self._image_thread = None

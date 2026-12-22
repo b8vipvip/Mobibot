@@ -444,3 +444,129 @@ def test_set_empty_image_clears_previous_pixmap_and_display_mapping() -> None:
     assert "获取截图" in view.text()
     view.close()
     app.processEvents()
+
+
+def test_ocr_results_are_drawn_and_generate_python_text_locator() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from mobibot import TextMatch
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    emitted: list[str] = []
+    panel.code_generated.connect(emitted.append)
+    panel.ocr_confidence_input.setValue(55)
+    panel._region_bounds = (1, 2, 30, 40)
+    panel._apply_text_results(
+        [TextMatch("登录", 12, 34, 40, 18, 96.5)], ""
+    )
+
+    assert panel.text_results.count() == 1
+    assert "登录" in panel.text_results.item(0).text()
+    assert panel.image_view._text_matches == [
+        TextMatch("登录", 12, 34, 40, 18, 96.5)
+    ]
+    assert panel.copy_text_result_button.isEnabled()
+
+    panel._copy_text_result()
+
+    assert len(emitted) == 1
+    assert "find_text(phone.screenshot()" in emitted[0]
+    assert "item.text == '登录'" in emitted[0]
+    assert "min_confidence=55" in emitted[0]
+    assert "region=(1, 2, 30, 40)" in emitted[0]
+    assert "phone.tap(target.x + target.width // 2" in emitted[0]
+    panel.close()
+    app.processEvents()
+
+
+def test_ocr_search_drops_result_from_replaced_screenshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtCore import QBuffer, QObject, QIODevice, Signal
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    from mobibot import TextMatch
+    from mobibot_desktop.widgets import screen_inspector
+
+    class FakeOCRSearch(QObject):
+        completed = Signal(object, str)
+        finished = Signal()
+
+        def __init__(self, *args):
+            super().__init__(args[-1])
+
+        def start(self):
+            pass
+
+    def png(color: int) -> bytes:
+        image = QImage(8, 8, QImage.Format.Format_RGB32)
+        image.fill(color)
+        buffer = QBuffer()
+        assert buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        assert image.save(buffer, "PNG")
+        return bytes(buffer.data())
+
+    monkeypatch.setattr(screen_inspector, "_OCRSearchThread", FakeOCRSearch)
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    first, second = png(0xFF112233), png(0xFF445566)
+    panel._apply_capture(first, "")
+    panel._start_text_search()
+    old_thread = panel._ocr_thread
+    assert old_thread is not None
+
+    panel._apply_capture(second, "")
+    old_thread.completed.emit([TextMatch("旧截图", 1, 1, 2, 2, 99.0)], "")
+
+    assert panel.text_results.count() == 0
+    assert panel._text_matches == []
+    assert panel._ocr_search_revision != panel._screenshot_revision
+    old_thread.finished.emit()
+    assert panel.find_text_button.isEnabled()
+    panel.close()
+    app.processEvents()
+
+
+def test_ocr_results_are_invalidated_when_device_screen_size_changes() -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    from mobibot import DeviceInfo, DeviceState, ScreenSize, TextMatch
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    portrait = DeviceInfo(
+        serial="phone-rotate",
+        state=DeviceState.DEVICE,
+        model="测试手机",
+        screen_size=ScreenSize(1080, 2400),
+    )
+    landscape = DeviceInfo(
+        serial="phone-rotate",
+        state=DeviceState.DEVICE,
+        model="测试手机",
+        screen_size=ScreenSize(2400, 1080),
+    )
+    panel.set_device(portrait)
+    image = QImage(8, 8, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    from PySide6.QtCore import QBuffer, QIODevice
+
+    buffer = QBuffer()
+    assert buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, "PNG")
+    panel._apply_capture(bytes(buffer.data()), "")
+    panel._ocr_search_revision = panel._screenshot_revision
+    panel._apply_text_results([TextMatch("确认", 1, 1, 2, 2, 95.0)], "")
+    assert panel.text_results.count() == 1
+
+    panel.set_device(landscape)
+
+    assert panel._png_payload is None
+    assert panel.text_results.count() == 0
+    assert panel.image_view._text_matches == []
+    assert not panel.copy_text_result_button.isEnabled()
+    panel.close()
+    app.processEvents()
