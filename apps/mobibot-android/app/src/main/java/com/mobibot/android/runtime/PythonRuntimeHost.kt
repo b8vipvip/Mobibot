@@ -45,4 +45,12 @@ class PythonRuntimeHost(context: Context) {
     fun tapScreenText(target: String, exact: Boolean = true): String =
         module().callAttr("tap_screen_text", deviceBridge, target, "android-local", exact)
             .toString()
+
+    fun runScript(
+        scriptJson: String,
+        cancellation: PythonCancellationToken,
+        progress: PythonProgressSink,
+    ): String = module()
+        .callAttr("run_script", deviceBridge, scriptJson, cancellation, progress)
+        .toString()
 }
