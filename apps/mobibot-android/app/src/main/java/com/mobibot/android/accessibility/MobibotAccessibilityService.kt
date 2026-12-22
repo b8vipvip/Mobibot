@@ -50,11 +50,7 @@ class MobibotAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || semanticEventListener == null) return
-        val action = when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_CLICKED -> "view_clicked"
-            AccessibilityEvent.TYPE_VIEW_SCROLLED -> "view_scrolled"
-            else -> return
-        }
+        val action = semanticActionFor(event.eventType) ?: return
         val bounds = if (action == "view_clicked" || action == "view_scrolled") {
             readSourceBounds(event)
         } else {
@@ -217,5 +213,18 @@ class MobibotAccessibilityService : AccessibilityService() {
             instance ?: throw IllegalStateException("请先在系统设置中启用 Mobibot 无障碍服务")
 
         fun isConnected(): Boolean = instance != null
+
+        /**
+         * Touch interaction events are lifecycle signals only; Android does not
+         * provide raw finger coordinates through these events. We deliberately
+         * do not request touch-exploration mode, which could change user input.
+         */
+        internal fun semanticActionFor(eventType: Int): String? = when (eventType) {
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> "view_clicked"
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> "view_scrolled"
+            AccessibilityEvent.TYPE_TOUCH_INTERACTION_START -> "touch_interaction_start"
+            AccessibilityEvent.TYPE_TOUCH_INTERACTION_END -> "touch_interaction_end"
+            else -> null
+        }
     }
 }
