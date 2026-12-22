@@ -115,6 +115,7 @@ class ScrcpyController(QObject):
         super().__init__(parent)
         self._configured_executable = executable
         self._generation = 0
+        self._stopping = False
         self._process = QProcess(self)
         self._process.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
         self._process.started.connect(self.started)
@@ -136,6 +137,7 @@ class ScrcpyController(QObject):
         environment = QProcessEnvironment.systemEnvironment()
         self._process.setProcessEnvironment(environment)
         self._generation += 1
+        self._stopping = False
         self._process.start()
 
     def stop(self, terminate_timeout_ms: int = 1500) -> None:
@@ -143,6 +145,9 @@ class ScrcpyController(QObject):
             raise ValueError("停止等待时间不能为负数")
         if self._process.state() == QProcess.ProcessState.NotRunning:
             return
+        if self._stopping:
+            return
+        self._stopping = True
         generation = self._generation
         self._process.terminate()
         QTimer.singleShot(
