@@ -113,6 +113,30 @@ def stream_screen(
     )
 
 
+def recognize_screen_text(
+    bridge: Any,
+    serial: str = "android-local",
+    language: str = "zh",
+    max_results: int = 100,
+) -> str:
+    """Recognize visible screen text using the Android bundled ML Kit model."""
+    if language not in {"zh", "zh-CN", "chi_sim", "chi_sim+eng", "eng"}:
+        raise ValueError("Android 内置 OCR 当前支持中文和拉丁文字")
+    if isinstance(max_results, bool) or not isinstance(max_results, int):
+        raise TypeError("OCR 最大结果数必须是整数")
+    if not 1 <= max_results <= 500:
+        raise ValueError("OCR 最大结果数必须在 1 到 500 之间")
+    phone = create_phone(bridge, serial=serial)
+    recognize = getattr(bridge, "recognize_text", None)
+    if not callable(recognize):
+        raise RuntimeError("Android 原生桥接尚未提供内置 OCR")
+    result = recognize(phone.serial, language, max_results)
+    payload = json.loads(result)
+    if payload.get("status") != "recognized" or not isinstance(payload.get("items"), list):
+        raise ValueError("Android OCR 返回了无效识别结果")
+    return json.dumps(payload, ensure_ascii=False)
+
+
 def run_probe(
     steps: int,
     cancellation: Any,
