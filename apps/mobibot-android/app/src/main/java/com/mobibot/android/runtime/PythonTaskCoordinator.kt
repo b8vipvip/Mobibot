@@ -353,7 +353,7 @@ class PythonTaskCoordinator(context: Context) {
             onError(IllegalStateException("Python 任务协调器已关闭"))
             return
         }
-        if (activeToken == null) {
+        if (activeToken == null && action != "toggle_breakpoint") {
             onError(IllegalStateException("当前没有正在运行的脚本"))
             return
         }
