@@ -1024,6 +1024,7 @@ def test_viewport_resize_reopens_touch_only_for_current_embedded_device() -> Non
     from types import SimpleNamespace
 
     from mobibot import ScreenSize
+    from PySide6.QtWidgets import QWidget
 
     app = QApplication.instance() or QApplication([])
     actions: list[object] = []
