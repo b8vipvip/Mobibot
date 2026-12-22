@@ -22,6 +22,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var accessibilityStatus: TextView
     private lateinit var runtimeButton: Button
+    private lateinit var deviceButton: Button
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
 
@@ -82,6 +83,27 @@ class MainActivity : Activity() {
                 )
             }
         }
+        deviceButton = Button(this).apply {
+            text = "连接 Android 原生设备"
+            setOnClickListener {
+                isEnabled = false
+                status.text = "正在通过 Python Phone 检查 Android 原生设备……"
+                coordinator.inspectAndroidDevice(
+                    onResult = { result ->
+                        postUi {
+                            status.text = "Android 原生设备已连接：\\n$result"
+                            deviceButton.isEnabled = true
+                        }
+                    },
+                    onError = { error ->
+                        postUi {
+                            status.text = "Android 设备连接失败：${error.message}"
+                            deviceButton.isEnabled = true
+                        }
+                    },
+                )
+            }
+        }
         runButton = Button(this).apply {
             text = "运行 10 步任务"
             setOnClickListener {
@@ -128,6 +150,7 @@ class MainActivity : Activity() {
         content.addView(accessibilityStatus)
         content.addView(accessibilityButton)
         content.addView(runtimeButton)
+        content.addView(deviceButton)
         content.addView(runButton)
         content.addView(cancelButton)
         val scroll = ScrollView(this).apply {
