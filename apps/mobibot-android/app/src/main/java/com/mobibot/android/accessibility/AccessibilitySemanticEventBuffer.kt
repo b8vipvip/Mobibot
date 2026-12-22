@@ -90,6 +90,8 @@ class AccessibilitySemanticEventBuffer(
             }
             return JSONObject()
                 .put("source", "accessibility_semantic")
+                .put("coordinate_precision", "estimated_view_bounds_or_semantic_only")
+                .put("replayable", false)
                 .put("events", rows)
                 .put("dropped_events", snapshot.droppedEvents)
                 .toString()
