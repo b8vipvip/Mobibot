@@ -117,6 +117,9 @@ class AndroidRuntimeBackend:
             or payload["width"] <= 0
             or payload["height"] <= 0
             or payload.get("language") != language
+            or type(payload.get("count")) is not int
+            or payload["count"] != len(payload["items"])
+            or payload["count"] > max_results
         ):
             raise ValueError("Android OCR 返回了无效识别结果")
         fingerprint = payload.get("image_sha256")
@@ -126,6 +129,9 @@ class AndroidRuntimeBackend:
         ):
             raise ValueError("Android OCR 缺少有效截图指纹")
         width, height = payload["width"], payload["height"]
+        screen = self.screen_size()
+        if (width, height) != (screen.width, screen.height):
+            raise ValueError("Android OCR 截图尺寸与设备逻辑屏幕尺寸不一致")
         if region is not None:
             x0, y0, rw, rh = bounds
         else:
