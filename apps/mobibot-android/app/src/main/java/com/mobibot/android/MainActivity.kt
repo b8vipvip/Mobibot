@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var deviceButton: Button
     private lateinit var capturePermissionButton: Button
     private lateinit var screenshotTestButton: Button
+    private lateinit var captureStopButton: Button
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
 
@@ -123,7 +124,7 @@ class MainActivity : Activity() {
                 coordinator.captureScreen(
                     onResult = { result ->
                         postUi {
-                            status.text = "屏幕截图成功：\\n$result"
+                            status.text = "屏幕截图成功：\n$result"
                             screenshotTestButton.isEnabled = true
                         }
                     },
@@ -134,6 +135,13 @@ class MainActivity : Activity() {
                         }
                     },
                 )
+            }
+        }
+        captureStopButton = Button(this).apply {
+            text = "停止屏幕采集"
+            setOnClickListener {
+                MediaProjectionCaptureService.stop(applicationContext)
+                status.text = "已请求停止屏幕采集，系统投屏授权将随服务释放"
             }
         }
         runButton = Button(this).apply {
@@ -185,6 +193,7 @@ class MainActivity : Activity() {
         content.addView(deviceButton)
         content.addView(capturePermissionButton)
         content.addView(screenshotTestButton)
+        content.addView(captureStopButton)
         content.addView(runButton)
         content.addView(cancelButton)
         val scroll = ScrollView(this).apply {
