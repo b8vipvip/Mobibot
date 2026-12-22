@@ -32,6 +32,8 @@ class ScreenTouchOverlay(QWidget):
         self._on_rejected = on_rejected
         self._device_size: ScreenSize | None = None
         self._script_run_pending = False
+        # 原生 scrcpy 子窗口完成当前容器/DPI 尺寸同步前，禁止派发输入。
+        self._viewport_ready = True
         self._last_viewport_size = parent.size()
         self._press_position: QPoint | None = None
         self._long_press_triggered = False
@@ -63,7 +65,17 @@ class ScreenTouchOverlay(QWidget):
             return
         self._device_size = size
         self._cancel_gesture()
-        self.setEnabled(size is not None)
+        self.setEnabled(size is not None and self._viewport_ready)
+
+    def set_viewport_ready(self, ready: bool) -> None:
+        """仅在 scrcpy 原生窗口完成当前视口尺寸同步后开放触控。"""
+        if self._viewport_ready == ready:
+            return
+        self._viewport_ready = ready
+        self._cancel_gesture()
+        self.setEnabled(self._device_size is not None and ready)
+        if not ready:
+            self._on_rejected("投屏画面正在重新布局，触控已暂时暂停。")
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         parent = self.parentWidget()
@@ -83,12 +95,12 @@ class ScreenTouchOverlay(QWidget):
             if is_container_resize or is_screen_change:
                 new_size = parent.size()
                 if is_screen_change or new_size != self._last_viewport_size:
-                    # 显示器/DPI 改变时，即使逻辑尺寸未变化，原生 scrcpy 子窗口
-                    # 也可能正在重新布局；丢弃进行中的手势，禁止跨坐标系派发。
-                    self._cancel_gesture()
+                    # 显示器/DPI/容器尺寸改变时，原生 scrcpy 子窗口可能尚未完成
+                    # 物理客户区重排。立即禁用输入，等待宿主确认 SetWindowPos 成功。
+                    self.set_viewport_ready(False)
                     self._last_viewport_size = new_size
                     if is_screen_change:
-                        self._on_rejected("显示器或缩放比例发生变化，已取消当前触控手势。")
+                        self._on_rejected("显示器或缩放比例发生变化，正在同步投屏视口。")
                 self.setGeometry(parent.rect())
                 self.raise_()
         return super().eventFilter(watched, event)
@@ -99,6 +111,8 @@ class ScreenTouchOverlay(QWidget):
         super().hideEvent(event)
 
     def _map(self, point: QPoint) -> tuple[int, int]:
+        if not self._viewport_ready:
+            raise ValueError("投屏视口尚未同步完成，暂时不能触控")
         if self._device_size is None:
             raise ValueError("尚未获取手机屏幕分辨率")
         if self.width() <= 0 or self.height() <= 0:
