@@ -6,6 +6,8 @@ import hashlib
 import math
 import struct
 import time
+from collections.abc import Callable
+from typing import cast
 
 from .device import Phone
 from .models import ScreenSize
@@ -30,7 +32,10 @@ class AutomationSession:
         region: tuple[int, int, int, int] | None = None,
         max_results: int = 20,
     ) -> list[ImageMatch]:
-        native_find = getattr(getattr(self.phone, "backend", None), "find_image", None)
+        native_find = cast(
+            Callable[..., list[ImageMatch]] | None,
+            getattr(getattr(self.phone, "backend", None), "find_image", None),
+        )
         if callable(native_find):
             return native_find(
                 template, threshold=threshold, region=region, max_results=max_results
@@ -51,7 +56,10 @@ class AutomationSession:
         region: tuple[int, int, int, int] | None = None,
         max_results: int = 100,
     ) -> list[ColorMatch]:
-        native_find = getattr(getattr(self.phone, "backend", None), "find_color", None)
+        native_find = cast(
+            Callable[..., list[ColorMatch]] | None,
+            getattr(getattr(self.phone, "backend", None), "find_color", None),
+        )
         if callable(native_find):
             return native_find(
                 target_rgb, tolerance=tolerance, region=region, max_results=max_results
@@ -121,7 +129,10 @@ class AutomationSession:
         region: tuple[int, int, int, int] | None = None,
     ) -> ImageMatch | None:
         """找到模板后点击匹配框中心；未找到返回 None。"""
-        native_find = getattr(getattr(self.phone, "backend", None), "find_image", None)
+        native_find = cast(
+            Callable[..., list[ImageMatch]] | None,
+            getattr(getattr(self.phone, "backend", None), "find_image", None),
+        )
         if callable(native_find):
             matches = self.find_image(
                 template, threshold=threshold, region=region, max_results=1
@@ -158,7 +169,10 @@ class AutomationSession:
         region: tuple[int, int, int, int] | None = None,
     ) -> ColorMatch | None:
         """找到第一个匹配像素后点击；未找到返回 None。"""
-        native_find = getattr(getattr(self.phone, "backend", None), "find_color", None)
+        native_find = cast(
+            Callable[..., list[ColorMatch]] | None,
+            getattr(getattr(self.phone, "backend", None), "find_color", None),
+        )
         if callable(native_find):
             matches = self.find_color(
                 target_rgb, tolerance=tolerance, region=region, max_results=1
