@@ -7,6 +7,8 @@ import sys
 import time
 from typing import Any
 
+import mobibot
+
 
 def runtime_info() -> str:
     """Return a JSON-serializable description of the embedded Python runtime."""
@@ -15,6 +17,7 @@ def runtime_info() -> str:
             "runtime": "chaquopy",
             "python_version": sys.version.split()[0],
             "platform": sys.platform,
+            "mobibot_sdk_import": "ok",
         },
         ensure_ascii=False,
     )
