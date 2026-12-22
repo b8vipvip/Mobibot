@@ -92,6 +92,7 @@ class MainActivity : Activity() {
         }
         val step = steps[index]
         val actions = mutableListOf<String>()
+        actions += "在此后插入新步骤"
         actions += "复制步骤"
         if (index > 0) actions += "上移一步"
         if (index < steps.lastIndex) actions += "下移一步"
@@ -104,6 +105,10 @@ class MainActivity : Activity() {
             .setItems(actions.toTypedArray()) { _, selected ->
                 try {
                     val edited = when (actions[selected]) {
+                        "在此后插入新步骤" -> {
+                            showRecordingInsertStep(source, index + 1, name)
+                            return@setItems
+                        }
                         "复制步骤" -> RecordingScriptEditor.duplicateStep(source, index)
                         "上移一步" -> RecordingScriptEditor.moveStep(source, index, index - 1)
                         "下移一步" -> RecordingScriptEditor.moveStep(source, index, index + 1)
@@ -127,6 +132,88 @@ class MainActivity : Activity() {
                     showRecordingEventPreview(edited, name)
                 } catch (error: Throwable) {
                     status.text = "编辑录制事件失败：${error.message}"
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showRecordingInsertStep(source: String, insertIndex: Int, name: String) {
+        val supportedActions = arrayOf(
+            "tap", "long_press", "swipe", "text", "press", "wait",
+            "tap_image", "wait_image", "tap_color", "wait_color",
+            "tap_text", "wait_text", "set_variable", "repeat", "end_repeat",
+            "if", "else", "end_if",
+        )
+        AlertDialog.Builder(this)
+            .setTitle("选择要插入的动作")
+            .setItems(supportedActions) { _, selected ->
+                val action = supportedActions[selected]
+                val defaults = when (action) {
+                    "tap" -> """{"x":0,"y":0}"""
+                    "long_press" -> """{"x":0,"y":0,"duration":1.0}"""
+                    "swipe" -> """{"x1":0,"y1":0,"x2":100,"y2":100,"duration":0.3}"""
+                    "text" -> """{"value":"要输入的文字"}"""
+                    "press" -> """{"keycode":"BACK"}"""
+                    "wait" -> """{"seconds":1.0}"""
+                    "tap_image" -> """{"template":"模板资源标识"}"""
+                    "wait_image" -> """{"template":"模板资源标识","timeout":10,"interval":0.5}"""
+                    "tap_color" -> """{"rgb":[255,0,0]}"""
+                    "wait_color" -> """{"rgb":[255,0,0],"timeout":10,"interval":0.5}"""
+                    "tap_text" -> """{"target":"要查找的文字"}"""
+                    "wait_text" -> """{"target":"要查找的文字","timeout":10,"interval":0.5}"""
+                    "set_variable" -> """{"name":"result","value":""}"""
+                    "repeat" -> """{"count":3}"""
+                    "if" -> """{"left":1,"operator":"eq","right":1}"""
+                    else -> "{}"
+                }
+                showRecordingInsertParamsEditor(source, insertIndex, name, action, defaults)
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showRecordingInsertParamsEditor(
+        source: String,
+        insertIndex: Int,
+        name: String,
+        action: String,
+        defaults: String,
+    ) {
+        val input = EditText(this).apply {
+            hint = "JSON 动作参数"
+            minLines = 5
+            maxLines = 12
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            textSize = 14f
+            setText(defaults)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("插入动作：$action")
+            .setMessage("请按动作要求修改参数。坐标使用当前设备屏幕坐标，执行前请检查。")
+            .setView(input)
+            .setPositiveButton("校验并插入") { _, _ ->
+                try {
+                    val edited = RecordingScriptEditor.insertStep(
+                        source, insertIndex, action, input.text.toString(),
+                    )
+                    status.text = "已插入动作：$action"
+                    showRecordingEventPreview(edited, name)
+                } catch (error: Throwable) {
+                    status.text = "插入动作失败：${error.message}"
+                    AlertDialog.Builder(this)
+                        .setTitle("动作参数校验失败")
+                        .setMessage(error.message ?: "参数不符合动作要求")
+                        .setPositiveButton("返回修改") { _, _ ->
+                            showRecordingInsertParamsEditor(
+                                source, insertIndex, name, action, input.text.toString(),
+                            )
+                        }
+                        .setNegativeButton("关闭", null)
+                        .show()
                 }
             }
             .setNegativeButton("取消", null)
