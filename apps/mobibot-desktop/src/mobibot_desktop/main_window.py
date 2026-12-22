@@ -175,12 +175,23 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("scrcpy 已启动；当前平台暂不支持窗口内嵌。")
 
     def _on_scrcpy_embedded(self) -> None:
-        self.touch_overlay.setGeometry(self.screen_placeholder.rect())
         device = self.device_panel.selected_device
-        # 只有新 scrcpy 窗口完成嵌入后才重新开放触控；旋转重建期间保持禁用。
-        self.touch_overlay.setEnabled(
-            device is not None and device.is_ready and device.screen_size is not None
-        )
+        # FindWindow/窗口托管可能晚于设备切换或进程退出返回；过期窗口不能重新开放触控。
+        if (
+            not self.scrcpy.is_running
+            or self._mirroring_serial is None
+            or device is None
+            or not device.is_ready
+            or device.serial != self._mirroring_serial
+        ):
+            if self._window_host is not None:
+                self._window_host.detach()
+            self.touch_overlay.hide()
+            self.touch_overlay.setEnabled(False)
+            return
+        self.touch_overlay.setGeometry(self.screen_placeholder.rect())
+        # 只有当前设备的新 scrcpy 窗口完成嵌入后才重新开放触控。
+        self.touch_overlay.setEnabled(device.screen_size is not None)
         self.touch_overlay.raise_()
         self.touch_overlay.show()
         self.statusBar().showMessage("手机投屏已嵌入工作区，可直接点击或拖动手机画面。")
@@ -266,7 +277,11 @@ class MainWindow(QMainWindow):
 
     def _on_scrcpy_failed(self, message: str) -> None:
         self._mirroring_serial = None
+        # 失败是旋转自动重建流程的终态：清除待重建标记，禁止 finished
+        # 回调把一次失败再次当作正常旋转停止并无限自动重试。
+        self._pending_mirroring_restart = False
         self.touch_overlay.hide()
+        self.touch_overlay.setEnabled(False)
         # 窗口查找/嵌入失败时 scrcpy 子进程可能仍在运行；
         # 必须主动停止，避免按钮恢复后遗留后台投屏进程。
         self.scrcpy.stop()

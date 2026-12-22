@@ -10,9 +10,13 @@ def test_scrcpy_embedding_failure_stops_process_and_detaches_window() -> None:
 
     class OverlayStub:
         hidden = False
+        enabled = True
 
         def hide(self) -> None:
             self.hidden = True
+
+        def setEnabled(self, enabled: bool) -> None:
+            self.enabled = enabled
 
     class ScrcpyStub:
         stopped = False
@@ -545,6 +549,102 @@ def test_scrcpy_finished_restarts_pending_rotation_and_waits_for_embed(monkeypat
 
     assert actions == ["hide", "detach", "restart"]
     assert not window._pending_mirroring_restart
+    window.deleteLater()
+    app.processEvents()
+    app.quit()
+
+
+def test_scrcpy_failure_clears_pending_rotation_restart() -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QProcess
+
+    app = QApplication.instance() or QApplication([])
+    actions: list[str] = []
+
+    class OverlayStub:
+        def hide(self) -> None:
+            actions.append("hide")
+
+        def setEnabled(self, enabled: bool) -> None:
+            actions.append(f"enabled:{enabled}")
+
+    class ScrcpyStub:
+        is_running = True
+
+        def stop(self) -> None:
+            actions.append("stop")
+
+    class DevicePanelStub:
+        selected_device = SimpleNamespace(serial="phone-A", is_ready=True)
+
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window._mirroring_serial = "phone-A"
+    window._pending_mirroring_restart = True
+    window.device_panel = DevicePanelStub()
+    window.touch_overlay = OverlayStub()
+    window.scrcpy = ScrcpyStub()
+    window._window_host = None
+    window.start_mirroring_button = QPushButton()
+    window.stop_mirroring_button = QPushButton()
+
+    window._on_scrcpy_failed("旋转重建窗口嵌入失败")
+    assert not window._pending_mirroring_restart
+    assert window._mirroring_serial is None
+    assert actions == ["hide", "enabled:False", "stop"]
+
+    window._on_scrcpy_finished(1, QProcess.ExitStatus.NormalExit)
+    assert actions == ["hide", "enabled:False", "stop", "hide"]
+    window.deleteLater()
+    app.processEvents()
+    app.quit()
+
+
+def test_stale_scrcpy_embedded_callback_cannot_enable_touch() -> None:
+    from types import SimpleNamespace
+
+    app = QApplication.instance() or QApplication([])
+    actions: list[str] = []
+
+    class OverlayStub:
+        def setGeometry(self, rect) -> None:
+            actions.append("geometry")
+
+        def setEnabled(self, enabled: bool) -> None:
+            actions.append(f"enabled:{enabled}")
+
+        def hide(self) -> None:
+            actions.append("hide")
+
+        def raise_(self) -> None:
+            actions.append("raise")
+
+        def show(self) -> None:
+            actions.append("show")
+
+    class ScrcpyStub:
+        is_running = True
+
+    class HostStub:
+        def detach(self) -> None:
+            actions.append("detach")
+
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window._mirroring_serial = "phone-A"
+    window.device_panel = SimpleNamespace(
+        selected_device=SimpleNamespace(
+            serial="phone-B", is_ready=True, screen_size=object()
+        )
+    )
+    window.scrcpy = ScrcpyStub()
+    window.touch_overlay = OverlayStub()
+    window._window_host = HostStub()
+
+    window._on_scrcpy_embedded()
+
+    assert actions == ["detach", "hide", "enabled:False"]
     window.deleteLater()
     app.processEvents()
     app.quit()
