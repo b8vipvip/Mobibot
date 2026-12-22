@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import subprocess
 import sys
 from io import BytesIO
@@ -42,10 +43,12 @@ def test_find_text_returns_original_image_coordinates(monkeypatch) -> None:
             "height": [0, 10, 12, 9],
         },
     )
-    matches = find_text(_png(), min_confidence=40)
+    png = _png()
+    matches = find_text(png, min_confidence=40)
+    frame_hash = hashlib.sha256(png).hexdigest()
     assert matches == [
-        TextMatch("欢迎", 4, 6, 25, 10, 92.5),
-        TextMatch("继续", 15, 30, 20, 9, 88.0),
+        TextMatch("欢迎", 4, 6, 25, 10, 92.5, frame_hash),
+        TextMatch("继续", 15, 30, 20, 9, 88.0, frame_hash),
     ]
 
 
@@ -61,8 +64,11 @@ def test_find_text_applies_region_offset_and_passes_language(monkeypatch) -> Non
             "height": [8],
         },
     )
-    matches = find_text(_png(), language="chi_sim+eng", region=(20, 10, 60, 40))
-    assert matches == [TextMatch("登录", 23, 15, 20, 8, 95.0)]
+    png = _png()
+    matches = find_text(png, language="chi_sim+eng", region=(20, 10, 60, 40))
+    assert matches == [
+        TextMatch("登录", 23, 15, 20, 8, 95.0, hashlib.sha256(png).hexdigest())
+    ]
 
 
 def test_find_text_accepts_screen_frame_and_limits_results(monkeypatch) -> None:
@@ -77,8 +83,11 @@ def test_find_text_accepts_screen_frame_and_limits_results(monkeypatch) -> None:
             "height": [5, 5],
         },
     )
-    frame = ScreenFrame(1, 1.0, 120, 80, _png())
-    assert find_text(frame, max_results=1) == [TextMatch("A", 1, 2, 4, 5, 90.0)]
+    png = _png()
+    frame = ScreenFrame(1, 1.0, 120, 80, png)
+    assert find_text(frame, max_results=1) == [
+        TextMatch("A", 1, 2, 4, 5, 90.0, hashlib.sha256(png).hexdigest())
+    ]
 
 
 @pytest.mark.parametrize(
@@ -155,3 +164,39 @@ def test_find_text_maps_pytesseract_runtime_timeout(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "pytesseract", fake)
     with pytest.raises(TimeoutError, match="超过"):
         find_text(_png(), timeout=1)
+
+
+def test_find_text_rejects_screen_frame_dimensions_that_do_not_match_png(monkeypatch) -> None:
+    _fake_engine(
+        monkeypatch,
+        {
+            "text": ["不应执行"],
+            "conf": ["99"],
+            "left": [1],
+            "top": [2],
+            "width": [20],
+            "height": [8],
+        },
+    )
+    frame = ScreenFrame(1, 1.0, 121, 80, _png())
+    with pytest.raises(ValueError, match="元数据尺寸"):
+        find_text(frame)
+
+
+def test_all_matches_include_the_same_source_frame_sha256(monkeypatch) -> None:
+    png = _png()
+    _fake_engine(
+        monkeypatch,
+        {
+            "text": ["A", "B"],
+            "conf": ["90", "91"],
+            "left": [1, 5],
+            "top": [2, 6],
+            "width": [4, 4],
+            "height": [5, 5],
+        },
+    )
+    matches = find_text(png)
+    expected_hash = hashlib.sha256(png).hexdigest()
+    assert len(matches) == 2
+    assert {match.frame_sha256 for match in matches} == {expected_hash}

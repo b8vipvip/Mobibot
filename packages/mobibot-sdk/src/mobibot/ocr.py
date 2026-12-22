@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import subprocess
@@ -65,7 +66,8 @@ def find_text(
     ):
         raise ValueError("OCR 超时时间必须是大于零的有限数字")
 
-    payload = image.png if isinstance(image, ScreenFrame) else image
+    frame = image if isinstance(image, ScreenFrame) else None
+    payload = frame.png if frame is not None else image
     if not isinstance(payload, bytes) or not payload.startswith(
         b"\x89PNG\r\n\x1a\n"
     ):
@@ -86,6 +88,13 @@ def find_text(
         raise ValueError("无法解码 OCR 输入的 PNG 图片") from exc
 
     image_width, image_height = screenshot.size
+    if frame is not None and (
+        frame.width != image_width or frame.height != image_height
+    ):
+        raise ValueError(
+            "ScreenFrame 元数据尺寸与 PNG 实际尺寸不一致，拒绝返回可能错位的坐标"
+        )
+    frame_sha256 = hashlib.sha256(payload).hexdigest()
     left, top = 0, 0
     if region is not None:
         if (
@@ -167,6 +176,7 @@ def find_text(
                 width=width,
                 height=height,
                 confidence=confidence,
+                frame_sha256=frame_sha256,
             )
         )
         if len(results) >= max_results:
