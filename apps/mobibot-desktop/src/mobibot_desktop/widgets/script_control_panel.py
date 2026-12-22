@@ -1025,6 +1025,7 @@ class ScriptControlPanel(QGroupBox):
         thread.step_result.connect(self._on_step_result)
         thread.completed.connect(self._on_run_completed)
         thread.finished.connect(self._on_run_finished)
+        thread.finished.connect(thread.deleteLater)
         self.run_pending_changed.emit(True)
         self.status_changed.emit(f"正在运行脚本：{self._script.name}")
         self._update_controls()
