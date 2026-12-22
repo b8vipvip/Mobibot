@@ -48,6 +48,27 @@ class AccessibilitySemanticEventBuffer(
     }
 
     @Synchronized
+    internal fun readBatch(session: String, after: Long, limit: Int): String {
+        check(recording && sessionId == session) { "语义录制会话无效或已经停止" }
+        val dropped = droppedEvents.toLong()
+        val latest = dropped + events.size
+        require(after in 0L..latest && limit in 1..128) { "无效的语义事件游标或批量大小" }
+        val base = maxOf(after, dropped)
+        val page = events.asSequence().drop((base - dropped).toInt()).take(limit).toList()
+        val snapshot = AccessibilitySemanticRecordingSnapshot(session, page, droppedEvents, null)
+        val result = JSONObject(toJson(snapshot))
+        val rows = result.getJSONArray("events")
+        page.indices.forEach { index ->
+            rows.getJSONObject(index).put("sequence", base + index + 1)
+        }
+        return result.put("version", 1)
+            .put("lost_since_cursor", base - after)
+            .put("next_cursor", base + page.size)
+            .put("has_more", base + page.size < latest)
+            .toString()
+    }
+
+    @Synchronized
     fun stop(reason: String? = "user_stopped"): AccessibilitySemanticRecordingSnapshot {
         recording = false
         if (stopReason == null) stopReason = reason
