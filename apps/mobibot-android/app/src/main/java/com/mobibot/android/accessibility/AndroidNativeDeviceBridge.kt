@@ -1,6 +1,7 @@
 package com.mobibot.android.accessibility
 
 import com.mobibot.android.capture.MediaProjectionCaptureService
+import com.mobibot.android.vision.AndroidTextRecognition
 
 /**
  * 提供给 Chaquopy/Python 的窄桥接接口。
@@ -64,6 +65,12 @@ class AndroidNativeDeviceBridge {
     fun screenshot_jpeg(serial: String, quality: Int): ByteArray {
         require(serial.isNotBlank()) { "设备标识不能为空" }
         return MediaProjectionCaptureService.current().captureJpeg(quality = quality)
+    }
+
+    fun recognize_text(serial: String, language: String, max_results: Int): String {
+        require(serial.isNotBlank()) { "设备标识不能为空" }
+        val png = MediaProjectionCaptureService.current().capturePng()
+        return AndroidTextRecognition.recognize(png, language, max_results)
     }
 
     fun stop_app(serial: String, package_name: String) {
