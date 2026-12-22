@@ -146,7 +146,7 @@ class AndroidRuntimeBackend:
         region: tuple[int, int, int, int] | None = None,
         max_results: int = 5,
     ) -> list[ImageMatch]:
-        if not isinstance(template, bytes) or not template.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+        if not isinstance(template, bytes) or not template.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValueError("找图模板必须是有效 PNG 图片字节")
         if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0.0 <= threshold <= 1.0:
             raise ValueError("模板相似度阈值必须在 0 到 1 之间")
