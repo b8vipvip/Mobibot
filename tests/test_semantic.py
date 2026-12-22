@@ -1,0 +1,58 @@
+import unittest
+from unittest.mock import patch
+
+from mobibot.recording import OperationRecorder
+from mobibot.semantic import SemanticReceiver
+
+
+class SemanticTest(unittest.TestCase):
+    def setUp(self):
+        self.rec = OperationRecorder(lambda: 123)
+        self.sid = self.rec.start("a", 100, 200, "portrait")
+        self.rx = SemanticReceiver(self.rec, "android")
+        row = dict(source="accessibility_semantic", action="view_clicked", package_name="app",
+                   device_serial="a", screen_width=100, screen_height=200,
+                   orientation="portrait", coordinate_kind="none", confidence="semantic_only",
+                   elapsed_realtime_ns=999)
+        self.page = dict(version=1, source="accessibility_semantic", session_id="android",
+                         coordinate_precision="estimated_view_bounds_or_semantic_only",
+                         replayable=False, dropped_events=1, lost_since_cursor=1,
+                         next_cursor=3, has_more=False,
+                         events=[dict(row, sequence=i) for i in (2, 3)])
+
+    def receive(self):
+        return self.rx.accept(self.page, desktop_session=self.sid)
+
+    def test_loss_and_duplicate(self):
+        first, second = self.receive()
+        self.assertFalse(first.replayable)
+        self.assertEqual(second.timestamp_ns, 123)
+        self.assertEqual(first.params["source_elapsed_realtime_ns"], 999)
+        self.assertEqual((self.rx.cursor, self.rx.lost), (3, 1))
+        with self.assertRaises(ValueError):
+            self.receive()
+        self.assertEqual(len(self.rec.snapshot().events), 2)
+
+    def test_atomic(self):
+        for change in (dict(text="x"), dict(sequence=2), dict(device_serial="b")):
+            self.setUp()
+            self.page["events"][1].update(change)
+            with self.assertRaises(ValueError):
+                self.receive()
+            self.assertEqual(self.rec.snapshot().events, ())
+            self.assertEqual(self.rx.cursor, 0)
+
+    def test_sessions(self):
+        with self.assertRaises(ValueError):
+            self.rx.accept(self.page, desktop_session="old")
+        self.page["session_id"] = "old"
+        with self.assertRaises(ValueError):
+            self.receive()
+        self.rx.close()
+        with self.assertRaises(RuntimeError):
+            self.receive()
+
+    def test_timeout(self):
+        with patch("mobibot.semantic.monotonic_ns", return_value=10**20):
+            with self.assertRaises(RuntimeError):
+                self.receive()
