@@ -89,8 +89,6 @@ class AccessibilitySemanticEventSourceTest {
         )
         source.start(" ")
     }
-}
-
 
     @Test
     fun exportsSemanticOnlyEventWithoutInventingCoordinates() {
@@ -108,3 +106,4 @@ class AccessibilitySemanticEventSourceTest {
         assertEquals("semantic_only", row.getString("confidence"))
         assertFalse(row.has("view_bounds"))
     }
+}
