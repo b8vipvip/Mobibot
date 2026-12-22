@@ -1,6 +1,8 @@
 """Mobibot：以 Python 为核心的 Android 手机自动化 SDK。"""
 
 from .adb import AdbClient
+from .adb_backend import AdbBackend
+from .backend import DeviceBackend
 from .automation import AutomationSession
 from .device import Phone
 from .errors import (
@@ -31,6 +33,8 @@ from .script import (
 
 __all__ = [
     "AdbClient",
+    "AdbBackend",
+    "DeviceBackend",
     "AutomationSession",
     "AutomationScript",
     "ScriptExecutionControl",
