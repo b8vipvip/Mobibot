@@ -199,7 +199,8 @@ object AndroidScreenVision {
         require(x >= 0 && y >= 0 && width > 0 && height > 0) {
             "搜索区域必须是有效的 x、y、width、height"
         }
-        require(x + width <= imageWidth && y + height <= imageHeight) {
+        require(x <= imageWidth && y <= imageHeight &&
+            width <= imageWidth - x && height <= imageHeight - y) {
             "搜索区域超出屏幕范围"
         }
         return intArrayOf(x, y, width, height)
