@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Mobibot</string>
-    <string name="mobibot_accessibility_description">用于执行用户主动创建的手机自动化脚本，包括点击、滑动、按键和文本输入。不会在未获用户授权时启用。</string>
+    <string name="mobibot_accessibility_description">用于执行用户主动创建的手机自动化操作，并在用户明确开始时记录部分控件点击/滚动语义事件。不会采集输入框文本、控件描述或屏幕内容；不会自动启用，用户可随时停止或在系统设置中撤销授权。</string>
 </resources>
