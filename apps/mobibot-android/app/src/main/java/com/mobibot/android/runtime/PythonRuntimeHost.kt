@@ -29,4 +29,12 @@ class PythonRuntimeHost(context: Context) {
 
     fun captureScreen(): String =
         module().callAttr("capture_screen", deviceBridge).toString()
+
+    fun streamScreen(
+        cancellation: PythonCancellationToken,
+        progress: PythonFrameSink,
+        fps: Int,
+    ): String = module()
+        .callAttr("stream_screen", deviceBridge, cancellation, progress, fps)
+        .toString()
 }
