@@ -1,0 +1,261 @@
+package com.mobibot.android.capture
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.util.DisplayMetrics
+import android.view.WindowManager
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 用户在系统投屏授权界面明确同意后启动的屏幕采集前台服务。
+ * 仅在授权有效期间采集屏幕，停止服务即释放投影、虚拟显示和图像读取器。
+ */
+class MediaProjectionCaptureService : Service() {
+    private var projection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private var worker: HandlerThread? = null
+    private var workerHandler: Handler? = null
+    private val stopped = AtomicBoolean(false)
+    private val frameLock = java.lang.Object()
+
+    @Volatile
+    private var latestPng: ByteArray? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        createNotificationChannel()
+        startForegroundCompat()
+        worker = HandlerThread("MobibotScreenCapture").also { it.start() }
+        workerHandler = Handler(worker!!.looper)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+        val data = if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+        if (data == null) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        try {
+            startProjection(resultCode, data)
+        } catch (error: Throwable) {
+            stopSelf(startId)
+            throw error
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startForegroundCompat() {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        return builder
+            .setContentTitle("Mobibot 屏幕采集")
+            .setContentText("屏幕采集已由用户授权并正在运行")
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    "Mobibot 屏幕采集",
+                    NotificationManager.IMPORTANCE_LOW,
+                ),
+            )
+        }
+    }
+
+    private fun startProjection(resultCode: Int, data: Intent) {
+        check(projection == null) { "屏幕采集已经启动" }
+        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val activeProjection = manager.getMediaProjection(resultCode, data)
+            ?: throw IllegalStateException("系统未授予屏幕采集权限")
+        projection = activeProjection
+        activeProjection.registerCallback(
+            object : MediaProjection.Callback() {
+                override fun onStop() {
+                    stopCapture()
+                    stopSelf()
+                }
+            },
+            workerHandler,
+        )
+
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
+        val width = metrics.widthPixels
+        val height = metrics.heightPixels
+        require(width > 0 && height > 0) { "无法读取有效屏幕尺寸" }
+
+        val reader = ImageReader.newInstance(
+            width,
+            height,
+            android.graphics.PixelFormat.RGBA_8888,
+            2,
+        )
+        imageReader = reader
+        reader.setOnImageAvailableListener({ source ->
+            val frame = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+            frame.use { image ->
+                val png = imageToPng(image) ?: return@use
+                synchronized(frameLock) {
+                    latestPng = png
+                    frameLock.notifyAll()
+                }
+            }
+        }, workerHandler)
+
+        virtualDisplay = activeProjection.createVirtualDisplay(
+            "MobibotScreenCapture",
+            width,
+            height,
+            metrics.densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            reader.surface,
+            null,
+            workerHandler,
+        ) ?: throw IllegalStateException("无法创建屏幕虚拟显示")
+    }
+
+    private fun imageToPng(image: Image): ByteArray? {
+        val plane = image.planes.firstOrNull() ?: return null
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        if (pixelStride <= 0 || rowStride <= 0) return null
+        val paddedWidth = rowStride / pixelStride
+        val bitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
+        return try {
+            bitmap.copyPixelsFromBuffer(plane.buffer)
+            val cropped = if (paddedWidth == image.width) {
+                bitmap
+            } else {
+                Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
+            }
+            ByteArrayOutputStream().use { output ->
+                cropped.compress(Bitmap.CompressFormat.PNG, 100, output)
+                if (cropped !== bitmap) cropped.recycle()
+                output.toByteArray()
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    fun capturePng(timeoutMs: Long = 2_000): ByteArray {
+        check(!stopped.get() && projection != null) { "屏幕采集未启动或授权已撤销" }
+        synchronized(frameLock) {
+            if (latestPng == null) {
+                frameLock.wait(timeoutMs)
+            }
+            return latestPng?.copyOf()
+                ?: throw IllegalStateException("等待屏幕帧超时，请确认设备屏幕处于唤醒状态")
+        }
+    }
+
+    private fun stopCapture() {
+        if (!stopped.compareAndSet(false, true)) return
+        virtualDisplay?.release()
+        virtualDisplay = null
+        imageReader?.setOnImageAvailableListener(null, null)
+        imageReader?.close()
+        imageReader = null
+        projection?.stop()
+        projection = null
+        synchronized(frameLock) {
+            latestPng = null
+            frameLock.notifyAll()
+        }
+        worker?.quitSafely()
+        worker = null
+        workerHandler = null
+        instance = null
+    }
+
+    override fun onDestroy() {
+        stopCapture()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        private const val CHANNEL_ID = "mobibot_screen_capture"
+        private const val NOTIFICATION_ID = 7301
+        const val EXTRA_RESULT_CODE = "mobibot.media_projection.result_code"
+        const val EXTRA_RESULT_DATA = "mobibot.media_projection.result_data"
+
+        @Volatile
+        private var instance: MediaProjectionCaptureService? = null
+
+        fun start(context: Context, resultCode: Int, data: Intent) {
+            val intent = Intent(context, MediaProjectionCaptureService::class.java).apply {
+                putExtra(EXTRA_RESULT_CODE, resultCode)
+                putExtra(EXTRA_RESULT_DATA, data)
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun current(): MediaProjectionCaptureService =
+            instance ?: throw IllegalStateException("请先通过系统投屏授权启动屏幕采集")
+
+        fun isRunning(): Boolean = instance != null
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, MediaProjectionCaptureService::class.java))
+        }
+    }
+}
