@@ -415,7 +415,8 @@ class MainActivity : Activity() {
             setPadding(0, 8, 0, 8)
         }
         var stopSemanticRecordingButton: Button? = null
-        val startSemanticRecordingButton = Button(this).apply {
+        lateinit var startSemanticRecordingButton: Button
+        startSemanticRecordingButton = Button(this).apply {
             text = "开始无障碍语义录制"
             setOnClickListener {
                 if (!MobibotAccessibilityService.isConnected()) {
