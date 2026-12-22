@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from typing import Protocol
 
 from .models import ScreenSize
+from .vision import ColorMatch, ImageMatch
 
 
 class AndroidDeviceBridge(Protocol):
@@ -19,6 +21,16 @@ class AndroidDeviceBridge(Protocol):
     def press(self, serial: str, keycode: str) -> None: ...
     def text(self, serial: str, value: str) -> None: ...
     def screenshot(self, serial: str) -> bytes: ...
+    def find_color(
+        self, serial: str, red: int, green: int, blue: int, tolerance: int,
+        max_results: int, region_x: int, region_y: int, region_width: int,
+        region_height: int,
+    ) -> str: ...
+    def find_image(
+        self, serial: str, template_png: bytes, threshold: float,
+        max_results: int, region_x: int, region_y: int, region_width: int,
+        region_height: int,
+    ) -> str: ...
     def screen_size(self, serial: str) -> Iterable[int]: ...
     def is_app_installed(self, serial: str, package_name: str) -> bool: ...
     def launch_app(self, serial: str, package_name: str) -> str: ...
@@ -60,6 +72,133 @@ class AndroidRuntimeBackend:
         if not isinstance(image, bytes):
             raise TypeError("Android 屏幕桥接必须返回 PNG 字节")
         return image
+
+    def _region_args(
+        self, region: tuple[int, int, int, int] | None
+    ) -> tuple[int, int, int, int]:
+        if region is None:
+            return (-1, -1, -1, -1)
+        if (
+            not isinstance(region, tuple)
+            or len(region) != 4
+            or any(type(value) is not int for value in region)
+        ):
+            raise ValueError("搜索区域必须是 (x, y, width, height) 整数元组")
+        x, y, width, height = region
+        size = self.screen_size()
+        if (
+            x < 0 or y < 0 or width <= 0 or height <= 0
+            or x > size.width or y > size.height
+            or width > size.width - x or height > size.height - y
+        ):
+            raise ValueError("搜索区域超出屏幕范围或尺寸无效")
+        return region
+
+    def find_color(
+        self,
+        target_rgb: tuple[int, int, int],
+        *,
+        tolerance: int = 0,
+        region: tuple[int, int, int, int] | None = None,
+        max_results: int = 100,
+    ) -> list[ColorMatch]:
+        if (
+            not isinstance(target_rgb, tuple)
+            or len(target_rgb) != 3
+            or any(type(channel) is not int or not 0 <= channel <= 255 for channel in target_rgb)
+        ):
+            raise ValueError("目标颜色必须是 0～255 整数组成的 RGB 三元组")
+        if isinstance(tolerance, bool) or not isinstance(tolerance, int) or not 0 <= tolerance <= 255:
+            raise ValueError("颜色容差必须是 0～255 的整数")
+        if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 5000:
+            raise ValueError("最大结果数必须是 1 到 5000 之间的整数")
+        bounds = self._region_args(region)
+        result = self.bridge.find_color(
+            self.serial, *target_rgb, tolerance, max_results, *bounds
+        )
+        payload = json.loads(result)
+        self._validate_vision_payload(payload, "找色")
+        width, height = payload["width"], payload["height"]
+        fingerprint = payload.get("image_sha256")
+        if not isinstance(fingerprint, str) or len(fingerprint) != 64:
+            raise ValueError("Android 找色缺少有效截图指纹")
+        output = []
+        for item in payload["matches"]:
+            if (
+                not isinstance(item, dict)
+                or any(type(item.get(key)) is not int for key in ("x", "y", "r", "g", "b"))
+                or not (0 <= item["x"] < width and 0 <= item["y"] < height)
+                or any(not 0 <= item[key] <= 255 for key in ("r", "g", "b"))
+            ):
+                raise ValueError("Android 找色坐标或颜色值无效")
+            output.append(
+                ColorMatch(
+                    item["x"], item["y"], (item["r"], item["g"], item["b"]), fingerprint
+                )
+            )
+        return output
+
+    def find_image(
+        self,
+        template: bytes,
+        *,
+        threshold: float = 0.90,
+        region: tuple[int, int, int, int] | None = None,
+        max_results: int = 5,
+    ) -> list[ImageMatch]:
+        if not isinstance(template, bytes) or not template.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+            raise ValueError("找图模板必须是有效 PNG 图片字节")
+        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0.0 <= threshold <= 1.0:
+            raise ValueError("模板相似度阈值必须在 0 到 1 之间")
+        if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 10:
+            raise ValueError("找图结果数量必须在 1 到 10 之间")
+        bounds = self._region_args(region)
+        payload = json.loads(
+            self.bridge.find_image(
+                self.serial, template, float(threshold), max_results, *bounds
+            )
+        )
+        self._validate_vision_payload(payload, "找图")
+        width, height = payload["width"], payload["height"]
+        fingerprint = payload.get("image_sha256")
+        if not isinstance(fingerprint, str) or len(fingerprint) != 64:
+            raise ValueError("Android 找图缺少有效截图指纹")
+        output = []
+        for item in payload["matches"]:
+            if (
+                not isinstance(item, dict)
+                or any(type(item.get(key)) is not int for key in ("x", "y", "width", "height"))
+                or item["x"] < 0 or item["y"] < 0
+                or item["width"] <= 0 or item["height"] <= 0
+                or item["x"] + item["width"] > width
+                or item["y"] + item["height"] > height
+                or not isinstance(item.get("score"), (int, float))
+                or isinstance(item.get("score"), bool)
+                or not 0.0 <= item["score"] <= 1.0
+            ):
+                raise ValueError("Android 找图坐标或相似度无效")
+            output.append(
+                ImageMatch(
+                    item["x"], item["y"], item["width"], item["height"],
+                    float(item["score"]), fingerprint,
+                )
+            )
+        return output
+
+    @staticmethod
+    def _validate_vision_payload(payload: object, label: str) -> None:
+        if (
+            not isinstance(payload, dict)
+            or payload.get("status") != "completed"
+            or not isinstance(payload.get("matches"), list)
+            or type(payload.get("count")) is not int
+            or payload["count"] != len(payload["matches"])
+            or type(payload.get("width")) is not int
+            or type(payload.get("height")) is not int
+            or payload["width"] <= 0
+            or payload["height"] <= 0
+        ):
+            raise ValueError(f"Android {label}返回了无效结果")
 
     def screen_size(self) -> ScreenSize:
         dimensions = self.bridge.screen_size(self.serial)
