@@ -108,3 +108,34 @@ def test_scrcpy_config_rejects_invalid_field_types(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         ScrcpyConfig(**kwargs)  # type: ignore[arg-type]
+
+
+def test_repeated_stop_requests_only_terminate_once(monkeypatch) -> None:
+    class FakeProcess:
+        calls = 0
+
+        def state(self):
+            return QProcess.ProcessState.Running
+
+        def terminate(self):
+            self.calls += 1
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    controller = ScrcpyController()
+    process = FakeProcess()
+    controller._process = process
+    from mobibot_desktop.scrcpy import controller as module
+
+    callbacks = []
+    class TimerStub:
+        @staticmethod
+        def singleShot(delay, callback):
+            callbacks.append(callback)
+
+    monkeypatch.setattr(module, "QTimer", TimerStub)
+    controller.stop()
+    controller.stop()
+    assert process.calls == 1
+    assert len(callbacks) == 1
+    controller.deleteLater()
+    app.processEvents()
