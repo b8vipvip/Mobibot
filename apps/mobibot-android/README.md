@@ -37,6 +37,7 @@ gradle -p apps/mobibot-android assembleProductionRelease
 9. **原生找色**：通过 Android Bitmap API 在授权截图中逐像素扫描 RGB 颜色，支持逐通道容差与结果数量限制，返回原始屏幕坐标；不依赖 Pillow/OpenCV。
 10. **原生模板找图（实验性）**：在授权截图中使用采样像素模板匹配，支持相似度阈值和多目标结果；不依赖 OpenCV。当前使用固定像素容差和 2 像素扫描步长，不支持缩放/旋转/主题变化，需真机验证准确率和耗时。
 11. **区域找色/找图**：两种原生视觉能力都支持 `(x, y, width, height)` 屏幕像素区域，执行前校验区域范围；未指定区域时搜索全屏。
+12. **Python SDK 视觉桥接**：AndroidRuntimeBackend 与 AutomationSession 可直接调用原生找色/找图及等待条件；视觉点击前核对来源截图 SHA-256，画面变化时拒绝点击。Android 本地视觉不需要 Pillow/OpenCV/Tesseract。
 
 ## 首次真机验收步骤
 
