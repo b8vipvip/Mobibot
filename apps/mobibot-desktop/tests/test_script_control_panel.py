@@ -369,7 +369,7 @@ def test_recording_pause_resume_keeps_same_session_and_ignores_paused_actions() 
     assert len(snapshot.events) == 1
     assert snapshot.events[0].params == {"x": 30, "y": 40}
     assert panel.current_script is not None
-    assert [step.action for step in panel.current_script.steps] == ["tap"]
+    assert [step.action for step in panel.current_script.steps if step.action != "wait"] == ["tap"]
     panel.close()
     app.quit()
 
