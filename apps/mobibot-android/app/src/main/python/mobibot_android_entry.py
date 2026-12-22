@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import struct
 import sys
@@ -185,6 +186,20 @@ def tap_screen_text(
     phone = create_phone(bridge, serial=serial)
     size = phone.screen_size()
     if (size.width, size.height) != (payload["width"], payload["height"]):
+        payload["status"] = "screen_changed"
+        return json.dumps(payload, ensure_ascii=False)
+    expected_fingerprint = payload.get("image_sha256")
+    if (
+        not isinstance(expected_fingerprint, str)
+        or len(expected_fingerprint) != 64
+        or any(char not in "0123456789abcdef" for char in expected_fingerprint)
+    ):
+        raise ValueError("OCR 缺少有效的截图指纹，拒绝执行点击")
+    current_png = phone.screenshot()
+    if not isinstance(current_png, bytes) or not current_png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("点击前无法获取有效屏幕截图")
+    current_fingerprint = hashlib.sha256(current_png).hexdigest()
+    if current_fingerprint != expected_fingerprint:
         payload["status"] = "screen_changed"
         return json.dumps(payload, ensure_ascii=False)
     match = payload["matches"][0]
