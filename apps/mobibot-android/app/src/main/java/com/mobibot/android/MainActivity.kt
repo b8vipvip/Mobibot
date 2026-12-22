@@ -1,14 +1,17 @@
 package com.mobibot.android
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.runtime.PythonTaskCoordinator
 
 class MainActivity : Activity() {
@@ -17,6 +20,7 @@ class MainActivity : Activity() {
     private var activityDestroyed = false
     private lateinit var coordinator: PythonTaskCoordinator
     private lateinit var status: TextView
+    private lateinit var accessibilityStatus: TextView
     private lateinit var runtimeButton: Button
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
@@ -45,6 +49,17 @@ class MainActivity : Activity() {
             text = "等待检测 Python 运行时"
             textSize = 14f
             setPadding(0, 24, 0, 24)
+        }
+        accessibilityStatus = TextView(this).apply {
+            text = "无障碍服务：尚未连接"
+            textSize = 14f
+            setPadding(0, 8, 0, 8)
+        }
+        val accessibilityButton = Button(this).apply {
+            text = "开启无障碍服务"
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
         }
         runtimeButton = Button(this).apply {
             text = "检测 Python 运行时"
@@ -110,6 +125,8 @@ class MainActivity : Activity() {
 
         content.addView(heading)
         content.addView(status)
+        content.addView(accessibilityStatus)
+        content.addView(accessibilityButton)
         content.addView(runtimeButton)
         content.addView(runButton)
         content.addView(cancelButton)
@@ -123,6 +140,17 @@ class MainActivity : Activity() {
             )
         }
         setContentView(scroll)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::accessibilityStatus.isInitialized) {
+            accessibilityStatus.text = if (MobibotAccessibilityService.isConnected()) {
+                "无障碍服务：已连接"
+            } else {
+                "无障碍服务：未连接，请在系统设置中主动授权"
+            }
+        }
     }
 
     override fun onDestroy() {
