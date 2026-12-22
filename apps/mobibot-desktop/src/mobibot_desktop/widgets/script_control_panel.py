@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPushButton,
     QPlainTextEdit,
     QTableWidget,
@@ -154,6 +155,7 @@ class ScriptControlPanel(QGroupBox):
         self._action_pending = False
         self._recording_started_ns = 0
         self._script: AutomationScript | None = None
+        self._saved_script_snapshot: tuple[str, str] | None = None
         self._steps: list[ScriptStep] = []
         self._script_directory = Path.cwd()
         self._run_thread: _ScriptRunThread | None = None
@@ -943,13 +945,33 @@ class ScriptControlPanel(QGroupBox):
         if target.suffix.lower() != ".json":
             target = target.with_suffix(".json")
         try:
-            write_utf8_atomically(target, script.to_json())
+            snapshot = script.to_json()
+            write_utf8_atomically(target, snapshot)
         except (OSError, UnicodeError) as exc:
             self.status_changed.emit(f"保存脚本失败：{exc}")
             return
         self._script = script
+        self._saved_script_snapshot = (script.name, snapshot)
         self._script_directory = target.parent
         self.status_changed.emit(f"脚本已保存：{target}")
+
+    def _confirm_discard_structured_changes(self) -> bool:
+        if self._script is None:
+            return True
+        name = self.script_name_input.text().strip() or self._script.name
+        if (name, self._script.to_json()) == self._saved_script_snapshot:
+            return True
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("脚本有未保存的修改")
+        dialog.setText("载入其他脚本会丢弃当前修改。若要保留，请取消并先保存。")
+        discard = dialog.addButton("丢弃修改并载入", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = dialog.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
+        dialog.exec()
+        accepted = dialog.clickedButton() is discard
+        dialog.deleteLater()
+        return accepted
 
     def load_script(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -963,7 +985,10 @@ class ScriptControlPanel(QGroupBox):
         except (OSError, ValueError) as exc:
             self.status_changed.emit(f"载入脚本失败：{exc}")
             return
+        if not self._confirm_discard_structured_changes():
+            return
         self._script = script
+        self._saved_script_snapshot = (script.name, script.to_json())
         self._steps = list(script.steps)
         self._breakpoints.clear()
         # 断点按步号绑定到旧脚本，载入后不能沿用旧脚本的调试状态。
