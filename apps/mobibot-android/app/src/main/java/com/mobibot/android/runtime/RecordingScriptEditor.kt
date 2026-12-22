@@ -115,17 +115,37 @@ object RecordingScriptEditor {
         require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
         val step = steps.getJSONObject(index)
         val action = step.getString("action")
+        step.put("params", validateActionParams(action, paramsSource))
+        return document.toString(2)
+    }
+
+    fun insertStep(source: String, index: Int, action: String, paramsSource: String): String {
+        val document = JSONObject(source)
+        val steps = document.getJSONArray("steps")
+        require(index in 0..steps.length()) { "插入位置超出范围" }
+        val step = JSONObject()
+            .put("action", action)
+            .put("params", validateActionParams(action, paramsSource))
+        val updated = JSONArray()
+        for (stepIndex in 0..steps.length()) {
+            if (stepIndex == index) updated.put(step)
+            if (stepIndex < steps.length()) updated.put(steps.getJSONObject(stepIndex))
+        }
+        document.put("steps", updated)
+        return document.toString(2)
+    }
+
+    private fun validateActionParams(action: String, paramsSource: String): JSONObject {
         val params = JSONObject(paramsSource)
         val required = REQUIRED_PARAMS[action]
-            ?: throw IllegalArgumentException("暂不支持编辑此动作：$action")
+            ?: throw IllegalArgumentException("暂不支持此动作：$action")
         val allowed = required + OPTIONAL_PARAMS.getOrDefault(action, emptySet())
         val keys = params.keys().asSequence().toSet()
         val missing = required - keys
         require(missing.isEmpty()) { "$action 缺少必要参数：${missing.joinToString()}" }
         val unknown = keys - allowed
         require(unknown.isEmpty()) { "$action 包含未知参数：${unknown.joinToString()}" }
-        step.put("params", params)
-        return document.toString(2)
+        return params
     }
 
     private fun parseSteps(source: String): JSONArray {
