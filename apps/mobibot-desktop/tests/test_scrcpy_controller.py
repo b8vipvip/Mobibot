@@ -143,11 +143,11 @@ def test_repeated_stop_requests_only_terminate_once(monkeypatch) -> None:
 
 def test_window_host_resizes_native_child_on_top_level_screen_change(monkeypatch) -> None:
     from PySide6.QtCore import QEvent
-    from PySide6.QtWidgets import QWidget
+    from PySide6.QtWidgets import QApplication, QWidget
 
     from mobibot_desktop.scrcpy import win32_window
 
-    app = QCoreApplication.instance() or QCoreApplication([])
+    app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(win32_window.sys, "platform", "win32")
     parent = QWidget()
     container = QWidget(parent)
