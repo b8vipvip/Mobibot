@@ -99,8 +99,6 @@ class RecordingScriptEditorTest {
     fun refusesMissingRequiredParametersWhenEditingAction() {
         RecordingScriptEditor.updateStepParams(source, 1, """{"x":40}""")
     }
-}
-
 
     @Test(expected = IllegalArgumentException::class)
     fun refusesLongPressWithoutRequiredDuration() {
@@ -157,4 +155,4 @@ class RecordingScriptEditorTest {
     @Test(expected = IllegalArgumentException::class)
     fun refusesInsertWithInvalidActionParameters() {
         RecordingScriptEditor.insertStep(source, 1, "tap", """{"x":10}""")
-    }
+}
