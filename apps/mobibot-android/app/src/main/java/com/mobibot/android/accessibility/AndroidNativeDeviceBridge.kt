@@ -13,26 +13,12 @@ import com.mobibot.android.vision.AndroidScreenVision
 class AndroidNativeDeviceBridge {
     fun start_semantic_event_recording(serial: String) {
         ensure_ready(serial)
-        semanticEventBuffer.start()
-        val service = MobibotAccessibilityService.current()
-        MobibotAccessibilityService.setSemanticEventListener { event ->
-            val size = service.screenSize()
-            val orientation = if (size[0] >= size[1]) "landscape" else "portrait"
-            semanticEventBuffer.append(
-                event.copy(
-                    deviceSerial = serial,
-                    screenWidth = size[0],
-                    screenHeight = size[1],
-                    orientation = orientation,
-                ),
-            )
-        }
+        semanticEventSource.start(serial)
     }
 
     fun stop_semantic_event_recording(serial: String): String {
         require(serial.isNotBlank()) { "设备标识不能为空" }
-        MobibotAccessibilityService.setSemanticEventListener(null)
-        return AccessibilitySemanticEventBuffer.toJson(semanticEventBuffer.stop())
+        return semanticEventSource.stop()
     }
 
     fun ensure_ready(serial: String) {
@@ -148,7 +134,8 @@ class AndroidNativeDeviceBridge {
     }
 
     companion object {
-        private val semanticEventBuffer = AccessibilitySemanticEventBuffer()
+        private val semanticEventSource: RecordingEventSource =
+            AccessibilitySemanticEventSource()
     }
 
     fun stop_app(serial: String, package_name: String) {
