@@ -46,6 +46,14 @@ class PythonRuntimeHost(context: Context) {
         module().callAttr("tap_screen_text", deviceBridge, target, "android-local", exact)
             .toString()
 
+    fun startSemanticEventRecording(): String {
+        deviceBridge.start_semantic_event_recording("android-local")
+        return """{"status":"recording","source":"accessibility_semantic"}"""
+    }
+
+    fun stopSemanticEventRecording(): String =
+        deviceBridge.stop_semantic_event_recording("android-local")
+
     fun startRecording(): String =
         module().callAttr("start_recording", deviceBridge).toString()
 
