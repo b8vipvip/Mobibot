@@ -63,15 +63,27 @@ class ScreenTouchOverlay(QWidget):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         parent = self.parentWidget()
-        if watched is parent and parent is not None and event.type() == QEvent.Type.Resize:
-            new_size = parent.size()
-            if new_size != self._last_viewport_size:
-                # 视口几何变化后，旧手势的起点与新坐标系不再兼容，必须丢弃，
-                # 防止把跨越 resize 的拖动错误映射到手机屏幕。
-                self._cancel_gesture()
-                self._last_viewport_size = new_size
-            self.setGeometry(parent.rect())
-            self.raise_()
+        if watched is parent and parent is not None:
+            event_type = event.type()
+            screen_change_types = {QEvent.Type.ScreenChangeInternal}
+            # DevicePixelRatioChange 仅在较新的 Qt 6 版本提供，保持旧版兼容。
+            dpr_change = getattr(QEvent.Type, "DevicePixelRatioChange", None)
+            if dpr_change is not None:
+                screen_change_types.add(dpr_change)
+            if event_type == QEvent.Type.Resize or event_type in screen_change_types:
+                new_size = parent.size()
+                if (
+                    event_type in screen_change_types
+                    or new_size != self._last_viewport_size
+                ):
+                    # 显示器/DPI 改变时，即使逻辑尺寸未变化，原生 scrcpy 子窗口
+                    # 也可能正在重新布局；丢弃进行中的手势，禁止跨坐标系派发。
+                    self._cancel_gesture()
+                    self._last_viewport_size = new_size
+                    if event_type in screen_change_types:
+                        self._on_rejected("显示器或缩放比例发生变化，已取消当前触控手势。")
+                self.setGeometry(parent.rect())
+                self.raise_()
         return super().eventFilter(watched, event)
 
     def hideEvent(self, event: QHideEvent) -> None:
