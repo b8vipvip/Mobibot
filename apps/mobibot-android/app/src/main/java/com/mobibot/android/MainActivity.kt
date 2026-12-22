@@ -2,6 +2,7 @@ package com.mobibot.android
 
 import android.app.Activity
 import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.content.Intent
@@ -38,6 +39,18 @@ class MainActivity : Activity() {
     private var screenStreaming = false
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
+
+    private fun decodePreviewFrame(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > 720 || bounds.outHeight / sampleSize > 720) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
 
     private fun postUi(action: () -> Unit) {
         mainHandler.post {
@@ -181,7 +194,7 @@ class MainActivity : Activity() {
                         fps = 3,
                         onFrame = { encoded ->
                             val bytes = Base64.decode(encoded, Base64.DEFAULT)
-                            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            val bitmap = decodePreviewFrame(bytes)
                             if (bitmap != null) {
                                 postUi {
                                     previewImage.setImageBitmap(bitmap)
