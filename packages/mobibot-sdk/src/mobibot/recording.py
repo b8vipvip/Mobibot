@@ -210,6 +210,34 @@ class OperationRecorder:
             )
         return removed
 
+    def to_script_json(self, name: str = "录制脚本") -> str:
+        """将录制事件转换为 Mobibot 可编辑 JSON 脚本，不执行任何操作。"""
+        self._require_state("stopped")
+        from .script import AutomationScript, ScriptStep
+
+        steps: list[ScriptStep] = []
+        for event in self.snapshot().events:
+            if event.elapsed_ms > 0:
+                steps.append(ScriptStep("wait", {"seconds": event.elapsed_ms / 1000}))
+            params = dict(event.params)
+            if event.action is RecordedAction.TAP:
+                steps.append(ScriptStep("tap", params))
+            elif event.action is RecordedAction.LONG_PRESS:
+                steps.append(ScriptStep("long_press", {
+                    "x": params["x"], "y": params["y"],
+                    "duration": params.get("duration", 1.0),
+                }))
+            elif event.action is RecordedAction.SWIPE:
+                steps.append(ScriptStep("swipe", {
+                    "x1": params["x1"], "y1": params["y1"],
+                    "x2": params["x2"], "y2": params["y2"],
+                    "duration": params.get("duration", 0.3),
+                }))
+            elif event.action is RecordedAction.PRESS:
+                steps.append(ScriptStep("press", params))
+            elif event.action is RecordedAction.TEXT:
+                steps.append(ScriptStep("text", params))
+        return AutomationScript(name=name, steps=steps).to_json()
     def to_python(self) -> str:
         self._require_state("stopped")
         snapshot = self.snapshot()
