@@ -100,3 +100,27 @@ class RecordingScriptEditorTest {
         RecordingScriptEditor.updateStepParams(source, 1, """{"x":40}""")
     }
 }
+
+
+    @Test(expected = IllegalArgumentException::class)
+    fun refusesLongPressWithoutRequiredDuration() {
+        RecordingScriptEditor.updateStepParams(
+            source, 1, """{"x":40,"y":50}""",
+        )
+    }
+
+    @Test
+    fun acceptsLongPressWithRequiredDuration() {
+        val longPressSource = """
+            {"version":1,"name":"长按","steps":[
+              {"action":"long_press","params":{"x":10,"y":20,"duration":1.2}}
+            ]}
+        """.trimIndent()
+        val edited = JSONObject(
+            RecordingScriptEditor.updateStepParams(
+                longPressSource, 0, """{"x":11,"y":21,"duration":1.5}""",
+            ),
+        )
+        val params = edited.getJSONArray("steps").getJSONObject(0).getJSONObject("params")
+        assertEquals(1.5, params.getDouble("duration"), 0.0001)
+    }
