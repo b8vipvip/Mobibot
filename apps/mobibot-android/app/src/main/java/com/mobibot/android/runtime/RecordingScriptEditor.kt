@@ -11,6 +11,36 @@ data class RecordingStepSummary(
 )
 
 object RecordingScriptEditor {
+    private val REQUIRED_PARAMS = mapOf(
+        "tap" to setOf("x", "y"),
+        "long_press" to setOf("x", "y"),
+        "swipe" to setOf("x1", "y1", "x2", "y2"),
+        "text" to setOf("value"),
+        "press" to setOf("keycode"),
+        "wait" to setOf("seconds"),
+        "tap_image" to setOf("template"),
+        "wait_image" to setOf("template"),
+        "tap_color" to setOf("rgb"),
+        "wait_color" to setOf("rgb"),
+        "tap_text" to setOf("target"),
+        "wait_text" to setOf("target"),
+        "set_variable" to setOf("name", "value"),
+        "repeat" to setOf("count"),
+        "end_repeat" to emptySet(),
+        "if" to setOf("left", "operator", "right"),
+        "else" to emptySet(),
+        "end_if" to emptySet(),
+    )
+    private val OPTIONAL_PARAMS = mapOf(
+        "long_press" to setOf("duration"),
+        "swipe" to setOf("duration"),
+        "tap_image" to setOf("threshold", "region"),
+        "wait_image" to setOf("threshold", "timeout", "interval", "region"),
+        "tap_color" to setOf("tolerance", "region"),
+        "wait_color" to setOf("tolerance", "timeout", "interval", "region"),
+        "tap_text" to setOf("exact", "language", "region"),
+        "wait_text" to setOf("exact", "language", "timeout", "interval", "region"),
+    )
     fun describe(source: String): List<RecordingStepSummary> {
         val steps = parseSteps(source)
         return (0 until steps.length()).map { index ->
@@ -45,6 +75,58 @@ object RecordingScriptEditor {
         require(step.getString("action") == "wait") { "只能调整 wait 步骤的等待时间" }
         val params = step.getJSONObject("params")
         params.put("seconds", seconds)
+        return document.toString(2)
+    }
+
+    fun duplicateStep(source: String, index: Int): String {
+        val document = JSONObject(source)
+        val steps = document.getJSONArray("steps")
+        require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
+        val updated = JSONArray()
+        for (stepIndex in 0 until steps.length()) {
+            val step = steps.getJSONObject(stepIndex)
+            updated.put(step)
+            if (stepIndex == index) {
+                updated.put(JSONObject(step.toString()))
+            }
+        }
+        document.put("steps", updated)
+        return document.toString(2)
+    }
+
+    fun moveStep(source: String, index: Int, targetIndex: Int): String {
+        val document = JSONObject(source)
+        val steps = document.getJSONArray("steps")
+        require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
+        require(targetIndex in 0 until steps.length()) { "目标步骤索引超出范围" }
+        if (index == targetIndex) return document.toString(2)
+        val reordered = (0 until steps.length())
+            .map { steps.getJSONObject(it) }
+            .toMutableList()
+        val selected = reordered.removeAt(index)
+        reordered.add(targetIndex, selected)
+        val updated = JSONArray()
+        reordered.forEach { updated.put(it) }
+        document.put("steps", updated)
+        return document.toString(2)
+    }
+
+    fun updateStepParams(source: String, index: Int, paramsSource: String): String {
+        val document = JSONObject(source)
+        val steps = document.getJSONArray("steps")
+        require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
+        val step = steps.getJSONObject(index)
+        val action = step.getString("action")
+        val params = JSONObject(paramsSource)
+        val required = REQUIRED_PARAMS[action]
+            ?: throw IllegalArgumentException("暂不支持编辑此动作：$action")
+        val allowed = required + OPTIONAL_PARAMS.getOrDefault(action, emptySet())
+        val keys = params.keys().asSequence().toSet()
+        val missing = required - keys
+        require(missing.isEmpty()) { "$action 缺少必要参数：${missing.joinToString()}" }
+        val unknown = keys - allowed
+        require(unknown.isEmpty()) { "$action 包含未知参数：${unknown.joinToString()}" }
+        step.put("params", params)
         return document.toString(2)
     }
 

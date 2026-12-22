@@ -59,4 +59,44 @@ class RecordingScriptEditorTest {
     fun refusesOutOfRangeStepDeletion() {
         RecordingScriptEditor.deleteStep(source, 9)
     }
+
+    @Test
+    fun duplicatesStepImmediatelyAfterOriginal() {
+        val edited = JSONObject(RecordingScriptEditor.duplicateStep(source, 1))
+        val steps = edited.getJSONArray("steps")
+        assertEquals(4, steps.length())
+        assertEquals("tap", steps.getJSONObject(1).getString("action"))
+        assertEquals("tap", steps.getJSONObject(2).getString("action"))
+        assertEquals("text", steps.getJSONObject(3).getString("action"))
+    }
+
+    @Test
+    fun reordersStepsWithoutDroppingOrReplacingOthers() {
+        val edited = JSONObject(RecordingScriptEditor.moveStep(source, 2, 0))
+        val steps = edited.getJSONArray("steps")
+        assertEquals(listOf("text", "wait", "tap"), (0 until steps.length()).map {
+            steps.getJSONObject(it).getString("action")
+        })
+    }
+
+    @Test
+    fun editsActionParametersWithoutChangingAction() {
+        val edited = JSONObject(
+            RecordingScriptEditor.updateStepParams(source, 1, """{"x":40,"y":50}"""),
+        )
+        val step = edited.getJSONArray("steps").getJSONObject(1)
+        assertEquals("tap", step.getString("action"))
+        assertEquals(40, step.getJSONObject("params").getInt("x"))
+        assertEquals(50, step.getJSONObject("params").getInt("y"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun refusesUnknownParametersWhenEditingAction() {
+        RecordingScriptEditor.updateStepParams(source, 1, """{"x":40,"y":50,"duration":1}""")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun refusesMissingRequiredParametersWhenEditingAction() {
+        RecordingScriptEditor.updateStepParams(source, 1, """{"x":40}""")
+    }
 }
