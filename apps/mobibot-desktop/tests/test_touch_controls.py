@@ -234,6 +234,7 @@ def test_recorder_captures_all_manual_action_types_only_after_success(monkeypatc
         fifth.finished.emit()
 
         panel.text_input.setText("中文输入")
+        panel.record_text_content_checkbox.setChecked(True)
         panel.send_text()
         sixth = panel._thread
         assert sixth is not None
@@ -253,6 +254,100 @@ def test_recorder_captures_all_manual_action_types_only_after_success(monkeypatc
         assert [item[2] for item in records] == ["phone-record"] * 5
         assert [item[3:5] for item in records] == [(1080, 2400)] * 5
         assert [item[5] for item in records] == [200, 300, 400, 500, 600]
+    finally:
+        if panel._thread is not None:
+            panel._thread.finished.emit()
+        panel.close()
+        app.processEvents()
+
+
+def test_text_content_is_not_recorded_by_default(monkeypatch) -> None:
+    from PySide6.QtCore import QObject, Signal
+    from mobibot_desktop.widgets import touch_controls
+
+    class ActionThreadStub(QObject):
+        completed = Signal(str, bool)
+        finished = Signal()
+
+        def __init__(self, action, parent):
+            super().__init__(parent)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(touch_controls, "_ActionThread", ActionThreadStub)
+    app = QApplication.instance() or QApplication([])
+    panel = TouchControlPanel()
+    panel.set_device(
+        DeviceInfo(
+            serial="phone-privacy",
+            state=DeviceState.DEVICE,
+            model="隐私测试手机",
+            screen_size=ScreenSize(1080, 2400),
+        )
+    )
+    records = []
+    statuses = []
+    panel.action_recorded.connect(lambda *args: records.append(args))
+    panel.status_changed.connect(statuses.append)
+    try:
+        assert not panel.record_text_content_checkbox.isChecked()
+        panel.text_input.setText("不应进入录制文件的敏感文本")
+        panel.send_text()
+        thread = panel._thread
+        assert thread is not None
+        thread.completed.emit("手机操作已执行", True)
+        thread.finished.emit()
+
+        assert records == []
+        assert any("文本内容未写入录制脚本" in message for message in statuses)
+        assert not panel.record_text_content_checkbox.isChecked()
+    finally:
+        if panel._thread is not None:
+            panel._thread.finished.emit()
+        panel.close()
+        app.processEvents()
+
+
+def test_text_content_can_be_recorded_only_after_explicit_opt_in(monkeypatch) -> None:
+    from PySide6.QtCore import QObject, Signal
+    from mobibot_desktop.widgets import touch_controls
+
+    class ActionThreadStub(QObject):
+        completed = Signal(str, bool)
+        finished = Signal()
+
+        def __init__(self, action, parent):
+            super().__init__(parent)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(touch_controls, "_ActionThread", ActionThreadStub)
+    app = QApplication.instance() or QApplication([])
+    panel = TouchControlPanel()
+    panel.set_device(
+        DeviceInfo(
+            serial="phone-opt-in",
+            state=DeviceState.DEVICE,
+            model="授权测试手机",
+            screen_size=ScreenSize(1080, 2400),
+        )
+    )
+    records = []
+    panel.action_recorded.connect(lambda *args: records.append(args))
+    try:
+        panel.text_input.setText("用户明确允许记录的文本")
+        panel.record_text_content_checkbox.setChecked(True)
+        panel.send_text()
+        thread = panel._thread
+        assert thread is not None
+        thread.completed.emit("手机操作已执行", True)
+        thread.finished.emit()
+
+        assert len(records) == 1
+        assert records[0][0] == "text"
+        assert records[0][1] == {"value": "用户明确允许记录的文本"}
     finally:
         if panel._thread is not None:
             panel._thread.finished.emit()
