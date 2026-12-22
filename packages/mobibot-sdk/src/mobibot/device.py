@@ -1,5 +1,7 @@
 """面向脚本作者的手机自动化高层接口。"""
 
+from __future__ import annotations
+
 import math
 import re
 import struct
