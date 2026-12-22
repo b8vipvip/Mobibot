@@ -1,0 +1,53 @@
+# OCR 文字识别与坐标定位
+
+## 安装
+
+Mobibot 将 OCR 作为可选能力，不会让基础 ADB/脚本功能强制依赖 OCR：
+
+```powershell
+pip install "mobibot[ocr]"
+```
+
+此外还必须单独安装 **Tesseract OCR** 可执行程序，并安装对应的语言数据包。默认语言为 `chi_sim+eng`，需要简体中文和英文 traineddata。仅安装 Python 的 pytesseract 包不代表 Tesseract 引擎或语言包已经安装。
+
+安装后检查：
+
+```powershell
+tesseract --version
+tesseract --list-langs
+```
+
+若命令不可用，请将 Tesseract 安装目录加入 PATH；若缺少 `chi_sim`，请安装对应中文语言数据包。
+
+## SDK 用法
+
+```python
+from mobibot import AdbClient, Phone, find_text
+
+phone = Phone(AdbClient(), "设备序列号")
+matches = find_text(
+    phone.screenshot(),
+    language="chi_sim+eng",
+    min_confidence=55,
+    timeout=10,
+)
+
+for item in matches:
+    print(item.text, item.x, item.y, item.width, item.height, item.confidence)
+```
+
+也可以传入 `ScreenFrame`。搜索区域使用原始截图像素的 `(x, y, width, height)`；返回的坐标始终加上区域偏移，仍处于整张截图的原始设备像素空间。
+
+## 参数与错误
+
+- `language`：Tesseract 语言代码，默认 `chi_sim+eng`。
+- `region`：可选搜索区域，必须完全位于截图范围内。
+- `min_confidence`：最低置信度，0～100。
+- `max_results`：最多返回的文字块数量。
+- `timeout`：单次识别超时秒数；超时会终止并抛出 `TimeoutError`。
+
+缺少 Pillow/pytesseract、Tesseract 可执行程序或语言包时会给出明确错误。识别结果为空不代表引擎故障，也不代表文字一定不存在。
+
+## 准确率边界
+
+SDK 自动化测试使用假 OCR 引擎结果，只验证参数、坐标偏移、结果过滤和错误处理，不证明真实识别准确率。真实验收必须使用不同分辨率、字体、深浅主题、中文/英文混合、模糊与缩放截图，统计文字识别准确率、召回率、坐标框偏差和耗时。桌面抓抓 UI 的 OCR 结果叠加、点选及代码生成将在后续独立任务中实现。
