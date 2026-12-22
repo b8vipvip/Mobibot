@@ -139,3 +139,34 @@ def test_repeated_stop_requests_only_terminate_once(monkeypatch) -> None:
     assert len(callbacks) == 1
     controller.deleteLater()
     app.processEvents()
+
+
+def test_window_host_resizes_native_child_on_top_level_screen_change(monkeypatch) -> None:
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QWidget
+
+    from mobibot_desktop.scrcpy import win32_window
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    monkeypatch.setattr(win32_window.sys, "platform", "win32")
+    parent = QWidget()
+    container = QWidget(parent)
+    host = win32_window.Win32WindowHost(container, "Mobibot test", parent)
+    calls: list[str] = []
+    monkeypatch.setattr(host, "_resize_child", lambda: calls.append("resize") or True)
+
+    try:
+        host.eventFilter(parent, QEvent(QEvent.Type.ScreenChangeInternal))
+        assert calls == ["resize"]
+
+        dpr_change = getattr(QEvent.Type, "DevicePixelRatioChange", None)
+        if dpr_change is not None:
+            host.eventFilter(parent, QEvent(dpr_change))
+            assert calls == ["resize", "resize"]
+
+        host.eventFilter(container, QEvent(QEvent.Type.Resize))
+        assert calls[-1] == "resize"
+    finally:
+        parent.close()
+        host.deleteLater()
+        app.processEvents()
