@@ -732,23 +732,48 @@ class MainActivity : Activity() {
             }
         }
 
+        var pauseScriptButton: Button? = null
+        var resumeScriptButton: Button? = null
+        var stepScriptButton: Button? = null
         runButton = Button(this).apply {
             text = "运行当前 Python 脚本"
             setOnClickListener {
                 val source = scriptInput.text.toString()
                 isEnabled = false
                 cancelButton.isEnabled = true
+                pauseScriptButton?.isEnabled = false
+                resumeScriptButton?.isEnabled = false
+                stepScriptButton?.isEnabled = false
                 status.text = "正在校验并执行本机 Python 脚本……"
                 coordinator.runScript(
                     scriptJson = source,
                     onProgress = { event ->
-                        postUi { status.text = "脚本执行进度：\n$event" }
+                        postUi {
+                            val progress = try {
+                                JSONObject(event)
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            val hitBreakpoint = progress?.optString("type") == "breakpoint"
+                            status.text = if (hitBreakpoint) {
+                                resumeScriptButton?.isEnabled = true
+                                stepScriptButton?.isEnabled = true
+                                pauseScriptButton?.isEnabled = false
+                                "命中断点，脚本已暂停：第 ${progress.optInt("index")} 步 / ${progress.optInt("total")} 步（${progress.optString("action")}）"
+                            } else {
+                                pauseScriptButton?.isEnabled = true
+                                "脚本执行进度：\\n$event"
+                            }
+                        }
                     },
                     onCompleted = { result ->
                         postUi {
-                            status.text = "脚本执行结束：\n$result"
+                            status.text = "脚本执行结束：\\n$result"
                             runButton.isEnabled = true
                             cancelButton.isEnabled = false
+                            pauseScriptButton?.isEnabled = false
+                            resumeScriptButton?.isEnabled = false
+                            stepScriptButton?.isEnabled = false
                         }
                     },
                     onError = { error ->
@@ -756,6 +781,112 @@ class MainActivity : Activity() {
                             status.text = "脚本执行失败：${error.message}"
                             runButton.isEnabled = true
                             cancelButton.isEnabled = false
+                            pauseScriptButton?.isEnabled = false
+                            resumeScriptButton?.isEnabled = false
+                            stepScriptButton?.isEnabled = false
+                        }
+                    },
+                )
+            }
+        }
+        val breakpointButton = Button(this).apply {
+            text = "设置脚本断点"
+            setOnClickListener {
+                val steps = try {
+                    RecordingScriptEditor.describe(scriptInput.text.toString())
+                } catch (error: Throwable) {
+                    status.text = "无法读取脚本步骤：${error.message}"
+                    return@setOnClickListener
+                }
+                if (steps.isEmpty()) {
+                    status.text = "当前脚本没有可设置断点的步骤"
+                    return@setOnClickListener
+                }
+                val labels = steps.map {
+                    "${it.index + 1}. ${it.action}  ${it.description}"
+                }.toTypedArray()
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("选择要切换断点的步骤")
+                    .setItems(labels) { _, index ->
+                        coordinator.controlScript(
+                            action = "toggle_breakpoint",
+                            stepIndex = index,
+                            onResult = { result ->
+                                postUi { status.text = "断点设置结果：\\n$result" }
+                            },
+                            onError = { error ->
+                                postUi { status.text = "设置断点失败：${error.message}" }
+                            },
+                        )
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+        }
+        pauseScriptButton = Button(this).apply {
+            text = "暂停脚本"
+            isEnabled = false
+            setOnClickListener {
+                isEnabled = false
+                coordinator.controlScript(
+                    action = "pause",
+                    onResult = { result ->
+                        postUi {
+                            status.text = "脚本已请求暂停：\\n$result"
+                            resumeScriptButton?.isEnabled = true
+                            stepScriptButton?.isEnabled = true
+                        }
+                    },
+                    onError = { error ->
+                        postUi {
+                            status.text = "暂停脚本失败：${error.message}"
+                            pauseScriptButton?.isEnabled = true
+                        }
+                    },
+                )
+            }
+        }
+        resumeScriptButton = Button(this).apply {
+            text = "继续运行脚本"
+            isEnabled = false
+            setOnClickListener {
+                isEnabled = false
+                coordinator.controlScript(
+                    action = "resume",
+                    onResult = { result ->
+                        postUi {
+                            status.text = "脚本已继续：\\n$result"
+                            pauseScriptButton?.isEnabled = true
+                            stepScriptButton?.isEnabled = false
+                        }
+                    },
+                    onError = { error ->
+                        postUi {
+                            status.text = "继续脚本失败：${error.message}"
+                            resumeScriptButton?.isEnabled = true
+                        }
+                    },
+                )
+            }
+        }
+        stepScriptButton = Button(this).apply {
+            text = "单步执行"
+            isEnabled = false
+            setOnClickListener {
+                isEnabled = false
+                coordinator.controlScript(
+                    action = "step",
+                    onResult = { result ->
+                        postUi {
+                            status.text = "已放行一个脚本步骤：\\n$result"
+                            stepScriptButton?.isEnabled = true
+                            resumeScriptButton?.isEnabled = true
+                        }
+                    },
+                    onError = { error ->
+                        postUi {
+                            status.text = "单步执行失败：${error.message}"
+                            stepScriptButton?.isEnabled = true
                         }
                     },
                 )
@@ -805,6 +936,10 @@ class MainActivity : Activity() {
         content.addView(importScriptButton)
         content.addView(exportScriptButton)
         content.addView(runButton)
+        content.addView(breakpointButton)
+        content.addView(pauseScriptButton)
+        content.addView(resumeScriptButton)
+        content.addView(stepScriptButton)
         content.addView(cancelButton)
         val scroll = ScrollView(this).apply {
             addView(

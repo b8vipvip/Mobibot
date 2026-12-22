@@ -26,6 +26,7 @@ class PythonCancellationToken {
 class PythonTaskCoordinator(context: Context) {
     private val runtime = PythonRuntimeHost(context)
     private val executor = Executors.newSingleThreadExecutor()
+    private val controlExecutor = Executors.newSingleThreadExecutor()
     private val closed = AtomicBoolean(false)
 
     @Volatile
@@ -341,6 +342,34 @@ class PythonTaskCoordinator(context: Context) {
         }
     }
 
+    @Synchronized
+    fun controlScript(
+        action: String,
+        stepIndex: Int? = null,
+        onResult: (String) -> Unit,
+        onError: (Throwable) -> Unit,
+    ) {
+        if (closed.get()) {
+            onError(IllegalStateException("Python 任务协调器已关闭"))
+            return
+        }
+        if (activeToken == null && action != "toggle_breakpoint") {
+            onError(IllegalStateException("当前没有正在运行的脚本"))
+            return
+        }
+        try {
+            controlExecutor.execute {
+                try {
+                    onResult(runtime.controlScript(action, stepIndex))
+                } catch (error: Throwable) {
+                    onError(error)
+                }
+            }
+        } catch (error: RejectedExecutionException) {
+            onError(error)
+        }
+    }
+
     fun cancelActive() {
         activeToken?.cancel()
     }
@@ -350,6 +379,7 @@ class PythonTaskCoordinator(context: Context) {
         if (closed.compareAndSet(false, true)) {
             cancelActive()
             executor.shutdown()
+            controlExecutor.shutdown()
         }
     }
 }
