@@ -43,10 +43,12 @@ def test_find_text_returns_original_image_coordinates(monkeypatch) -> None:
             "height": [0, 10, 12, 9],
         },
     )
-    matches = find_text(_png(), min_confidence=40)
+    png = _png()
+    matches = find_text(png, min_confidence=40)
+    frame_hash = hashlib.sha256(png).hexdigest()
     assert matches == [
-        TextMatch("欢迎", 4, 6, 25, 10, 92.5),
-        TextMatch("继续", 15, 30, 20, 9, 88.0),
+        TextMatch("欢迎", 4, 6, 25, 10, 92.5, frame_hash),
+        TextMatch("继续", 15, 30, 20, 9, 88.0, frame_hash),
     ]
 
 
@@ -62,8 +64,11 @@ def test_find_text_applies_region_offset_and_passes_language(monkeypatch) -> Non
             "height": [8],
         },
     )
-    matches = find_text(_png(), language="chi_sim+eng", region=(20, 10, 60, 40))
-    assert matches == [TextMatch("登录", 23, 15, 20, 8, 95.0)]
+    png = _png()
+    matches = find_text(png, language="chi_sim+eng", region=(20, 10, 60, 40))
+    assert matches == [
+        TextMatch("登录", 23, 15, 20, 8, 95.0, hashlib.sha256(png).hexdigest())
+    ]
 
 
 def test_find_text_accepts_screen_frame_and_limits_results(monkeypatch) -> None:
