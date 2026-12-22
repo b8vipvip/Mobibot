@@ -1,10 +1,12 @@
 """视觉自动化动作的坐标安全校验测试。"""
 
+import hashlib
 from io import BytesIO
 
 import pytest
 from mobibot.automation import AutomationSession
 from mobibot.models import ScreenSize
+from mobibot.vision import ColorMatch, ImageMatch
 from PIL import Image, ImageDraw
 
 
@@ -81,3 +83,49 @@ def test_wait_methods_reject_invalid_polling_options(timeout, interval) -> None:
     session = AutomationSession(FakePhone(screenshot))
     with pytest.raises((TypeError, ValueError)):
         session.wait_for_image(template, timeout=timeout, interval=interval)
+
+
+class NativeVisionPhone(FakePhone):
+    def __init__(self, payload: bytes, *, stale: bool = False) -> None:
+        super().__init__(payload)
+        fingerprint = hashlib.sha256(payload).hexdigest()
+        self.backend = type(
+            "NativeBackend",
+            (),
+            {
+                "find_image": lambda _self, template, **kwargs: [
+                    ImageMatch(12, 9, 6, 6, 0.99, fingerprint)
+                ],
+                "find_color": lambda _self, rgb, **kwargs: [
+                    ColorMatch(3, 4, rgb, fingerprint)
+                ],
+            },
+        )()
+        if stale:
+            self.payload = payload + b"changed"
+
+
+def test_automation_uses_android_native_image_match_and_checks_frame_fingerprint():
+    screenshot, template = _sample()
+    phone = NativeVisionPhone(screenshot)
+    match = AutomationSession(phone).tap_image(template)
+    assert match == ImageMatch(
+        12, 9, 6, 6, 0.99, hashlib.sha256(screenshot).hexdigest()
+    )
+    assert phone.taps == [(15, 12)]
+
+
+def test_automation_blocks_native_image_tap_when_frame_changed():
+    screenshot, template = _sample()
+    phone = NativeVisionPhone(screenshot, stale=True)
+    with pytest.raises(RuntimeError, match="屏幕内容已变化"):
+        AutomationSession(phone).tap_image(template)
+    assert phone.taps == []
+
+
+def test_automation_blocks_native_color_tap_when_frame_changed():
+    screenshot, _ = _sample()
+    phone = NativeVisionPhone(screenshot, stale=True)
+    with pytest.raises(RuntimeError, match="屏幕内容已变化"):
+        AutomationSession(phone).tap_color((0, 0, 255))
+    assert phone.taps == []
