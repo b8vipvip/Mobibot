@@ -165,3 +165,96 @@ def test_manual_input_waits_for_original_finished_callback(monkeypatch) -> None:
             panel._thread.finished.emit()
         panel.close()
         app.processEvents()
+
+
+def test_recorder_captures_all_manual_action_types_only_after_success(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QObject, Signal
+
+    from mobibot_desktop.widgets import touch_controls
+
+    class ActionThreadStub(QObject):
+        completed = Signal(str, bool)
+        finished = Signal()
+
+        def __init__(self, action, parent):
+            super().__init__(parent)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(touch_controls, "_ActionThread", ActionThreadStub)
+    ticks = iter([100, 200, 300, 400, 500, 600])
+    monkeypatch.setattr(
+        touch_controls, "time", SimpleNamespace(monotonic_ns=lambda: next(ticks))
+    )
+    app = QApplication.instance() or QApplication([])
+    panel = TouchControlPanel()
+    panel.set_device(
+        DeviceInfo(
+            serial="phone-record",
+            state=DeviceState.DEVICE,
+            model="录制测试手机",
+            screen_size=ScreenSize(1080, 2400),
+        )
+    )
+    records = []
+    panel.action_recorded.connect(lambda *args: records.append(args))
+    try:
+        panel.long_press_at(10, 20)
+        first = panel._thread
+        assert first is not None
+        first.completed.emit("长按失败", False)
+        first.finished.emit()
+        assert records == []
+
+        panel.long_press_at(10, 20)
+        second = panel._thread
+        assert second is not None
+        second.completed.emit("长按成功", True)
+        second.finished.emit()
+
+        panel.swipe_between(1, 2, 30, 40)
+        third = panel._thread
+        assert third is not None
+        third.completed.emit("滑动成功", True)
+        third.finished.emit()
+
+        panel.drag()
+        fourth = panel._thread
+        assert fourth is not None
+        fourth.completed.emit("拖动成功", True)
+        fourth.finished.emit()
+
+        panel.key("KEYCODE_BACK")
+        fifth = panel._thread
+        assert fifth is not None
+        fifth.completed.emit("按键成功", True)
+        fifth.finished.emit()
+
+        panel.text_input.setText("中文输入")
+        panel.send_text()
+        sixth = panel._thread
+        assert sixth is not None
+        sixth.completed.emit("文本输入成功", True)
+        sixth.finished.emit()
+
+        assert [item[0] for item in records] == [
+            "long_press", "swipe", "swipe", "press", "text"
+        ]
+        assert [item[1] for item in records] == [
+            {"x": 10, "y": 20, "duration": 1.0},
+            {"x1": 1, "y1": 2, "x2": 30, "y2": 40, "duration": 0.3},
+            {"x1": 0, "y1": 0, "x2": 0, "y2": 0, "duration": 0.5},
+            {"keycode": "KEYCODE_BACK"},
+            {"value": "中文输入"},
+        ]
+        assert [item[2] for item in records] == ["phone-record"] * 5
+        assert [item[3:5] for item in records] == [(1080, 2400)] * 5
+        assert [item[5] for item in records] == [200, 300, 400, 500, 600]
+    finally:
+        if panel._thread is not None:
+            panel._thread.finished.emit()
+        panel.close()
+        app.processEvents()
