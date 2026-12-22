@@ -168,7 +168,13 @@ def locate_screen_text(
         matches.append({"text": label, "x": x + w // 2, "y": y + h // 2})
     status = "found" if len(matches) == 1 else "ambiguous" if matches else "not_found"
     return json.dumps(
-        {"status": status, "matches": matches, "width": width, "height": height},
+        {
+            "status": status,
+            "matches": matches,
+            "width": width,
+            "height": height,
+            "image_sha256": payload.get("image_sha256"),
+        },
         ensure_ascii=False,
     )
 
