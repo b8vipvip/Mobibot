@@ -151,26 +151,33 @@ class DevicePanel(QWidget):
             if 0 <= previous_row < len(self.devices)
             else None
         )
-        self.devices = devices
-        self.device_table.setRowCount(len(devices))
-        for row, device in enumerate(devices):
-            model = device.model or device.product or "未知型号"
-            values = (device.serial, model, device_state_label(device.state.value))
-            for column, value in enumerate(values):
-                self.device_table.setItem(row, column, QTableWidgetItem(value))
+        # 更新行数、内容和最终选中行是同一次刷新，不能向工作区发布中间行。
+        previous_block = self.device_table.blockSignals(True)
+        try:
+            self.devices = devices
+            self.device_table.setRowCount(len(devices))
+            for row, device in enumerate(devices):
+                model = device.model or device.product or "未知型号"
+                values = (device.serial, model, device_state_label(device.state.value))
+                for column, value in enumerate(values):
+                    self.device_table.setItem(row, column, QTableWidgetItem(value))
+
+            if devices:
+                selected_row = next(
+                    (
+                        index
+                        for index, device in enumerate(devices)
+                        if device.serial == previous_serial
+                    ),
+                    0,
+                )
+                self.device_table.selectRow(selected_row)
+        finally:
+            self.device_table.blockSignals(previous_block)
 
         self.status_changed.emit(f"已发现 {len(devices)} 台设备")
         if devices:
-            selected_row = next(
-                (
-                    index
-                    for index, device in enumerate(devices)
-                    if device.serial == previous_serial
-                ),
-                0,
-            )
-            self.device_table.selectRow(selected_row)
-            # 即使选中行未变化，也要检查最新设备信息；信号层负责去重。
+            # 即使选中行未变化，也要检查最终设备的最新信息。
             self._show_selected_device()
         else:
             self._clear_details()
