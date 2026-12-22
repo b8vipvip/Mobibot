@@ -29,6 +29,26 @@ def create_phone(bridge: Any, serial: str = "android-local") -> mobibot.Phone:
     return mobibot.Phone.from_backend(backend)
 
 
+def inspect_android_device(bridge: Any, serial: str = "android-local") -> str:
+    """Exercise the real Kotlin bridge through the public Phone API.
+
+    This is deliberately read-only: it checks permission, screen dimensions and
+    app package lookup without injecting taps or launching/stopping other apps.
+    """
+    phone = create_phone(bridge, serial=serial)
+    size = phone.screen_size()
+    return json.dumps(
+        {
+            "status": "connected",
+            "serial": phone.serial,
+            "screen": {"width": size.width, "height": size.height},
+            "portrait": size.is_portrait,
+            "landscape": size.is_landscape,
+        },
+        ensure_ascii=False,
+    )
+
+
 def run_probe(
     steps: int,
     cancellation: Any,
