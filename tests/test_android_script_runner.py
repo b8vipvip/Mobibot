@@ -80,6 +80,8 @@ def test_run_script_executes_native_phone_actions_and_reports_progress():
             "name": "登录流程",
             "steps": [
                 {"action": "tap", "params": {"x": 120, "y": 300}},
+                {"action": "long_press", "params": {"x": 200, "y": 400, "duration": 1.2}},
+                {"action": "swipe", "params": {"x1": 10, "y1": 20, "x2": 30, "y2": 40, "duration": 0.4}},
                 {"action": "wait", "params": {"seconds": 0}},
                 {"action": "text", "params": {"value": "你好"}},
                 {"action": "press", "params": {"keycode": "BACK"}},
@@ -95,13 +97,19 @@ def test_run_script_executes_native_phone_actions_and_reports_progress():
     assert result == {
         "status": "completed",
         "name": "登录流程",
-        "steps": 4,
-        "executed_steps": 4,
-        "results": 4,
+        "steps": 6,
+        "executed_steps": 6,
+        "results": 6,
     }
-    assert [action[0] for action in bridge.actions] == ["tap", "text", "press"]
-    assert [event["index"] for event in progress.events] == [1, 2, 3, 4]
-    assert progress.events[0]["total"] == 4
+    assert bridge.actions == [
+        ("tap", "android-local", 120, 300),
+        ("swipe", "android-local", 200, 400, 200, 400, 1200),
+        ("swipe", "android-local", 10, 20, 30, 40, 400),
+        ("text", "android-local", "你好"),
+        ("press", "android-local", "BACK"),
+    ]
+    assert [event["index"] for event in progress.events] == [1, 2, 3, 4, 5, 6]
+    assert progress.events[0]["total"] == 6
 
 
 def test_run_script_cancels_at_safe_step_boundary():
