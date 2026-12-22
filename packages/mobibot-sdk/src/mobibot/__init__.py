@@ -22,9 +22,9 @@ from .recording import (
     CoordinatePrecision,
     OperationRecorder,
     RecordedAction,
-    RecordingSource,
     RecordingEvent,
     RecordingSnapshot,
+    RecordingSource,
 )
 from .script import (
     AutomationScript,
