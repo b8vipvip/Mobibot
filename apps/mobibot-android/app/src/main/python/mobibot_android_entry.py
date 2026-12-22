@@ -27,10 +27,39 @@ def runtime_info() -> str:
     )
 
 
+_PHONE_CACHE: dict[tuple[str, int], tuple[Any, mobibot.Phone]] = {}
+
+
 def create_phone(bridge: Any, serial: str = "android-local") -> mobibot.Phone:
-    """Create a Phone backed by the Kotlin-provided Android device bridge."""
+    """Return the process-scoped Phone for this native bridge and device."""
+    cache_key = (serial, id(bridge))
+    cached = _PHONE_CACHE.get(cache_key)
+    if cached is not None and cached[0] is bridge:
+        return cached[1]
     backend = mobibot.AndroidRuntimeBackend(bridge, serial=serial)
-    return mobibot.Phone.from_backend(backend)
+    phone = mobibot.Phone.from_backend(backend)
+    _PHONE_CACHE[cache_key] = (bridge, phone)
+    return phone
+
+
+def start_recording(bridge: Any, serial: str = "android-local") -> str:
+    """Start recording native Phone actions for the current Android session."""
+    return create_phone(bridge, serial).start_recording()
+
+
+def pause_recording(bridge: Any, serial: str = "android-local") -> str:
+    create_phone(bridge, serial).pause_recording()
+    return json.dumps({"status": "paused"}, ensure_ascii=False)
+
+
+def resume_recording(bridge: Any, serial: str = "android-local") -> str:
+    create_phone(bridge, serial).resume_recording()
+    return json.dumps({"status": "recording"}, ensure_ascii=False)
+
+
+def stop_recording(bridge: Any, name: str = "录制脚本", serial: str = "android-local") -> str:
+    """Stop recording and return the generated editable JSON script."""
+    return create_phone(bridge, serial).stop_recording_json(name)
 
 
 def inspect_android_device(bridge: Any, serial: str = "android-local") -> str:

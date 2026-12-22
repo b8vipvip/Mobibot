@@ -305,6 +305,126 @@ class MainActivity : Activity() {
                 }
             }
         }
+        var startRecordingButton: Button? = null
+        var pauseRecordingButton: Button? = null
+        var resumeRecordingButton: Button? = null
+        var stopRecordingButton: Button? = null
+        val recordingLabel = TextView(this).apply {
+            text = "操作录制器"
+            textSize = 18f
+            setPadding(0, 24, 0, 8)
+        }
+        val recordingHint = TextView(this).apply {
+            text = "录制通过 Mobibot Phone API 执行的操作；开始录制后运行脚本，停止后可将结果载入编辑器。不会监听其他应用中的任意手指触摸。"
+            textSize = 13f
+            setPadding(0, 0, 0, 8)
+        }
+        val recordingNameInput = EditText(this).apply {
+            hint = "录制脚本名称"
+            setSingleLine(true)
+            setText("手机操作录制")
+            textSize = 16f
+        }
+        val recordingStatus = TextView(this).apply {
+            text = "录制器：空闲"
+            textSize = 14f
+            setPadding(0, 8, 0, 8)
+        }
+        startRecordingButton = Button(this).apply {
+            text = "开始录制"
+            setOnClickListener {
+                isEnabled = false
+                recordingStatus.text = "正在启动录制器……"
+                coordinator.startRecording(
+                    onResult = { session ->
+                        postUi {
+                            recordingStatus.text = "录制中：$session"
+                            pauseRecordingButton?.isEnabled = true
+                            resumeRecordingButton?.isEnabled = false
+                            stopRecordingButton?.isEnabled = true
+                            startRecordingButton?.isEnabled = false
+                        }
+                    },
+                    onError = { error ->
+                        postUi {
+                            recordingStatus.text = "启动录制失败：${error.message}"
+                            startRecordingButton?.isEnabled = true
+                        }
+                    },
+                )
+            }
+        }
+        pauseRecordingButton = Button(this).apply {
+            text = "暂停录制"
+            isEnabled = false
+            setOnClickListener {
+                isEnabled = false
+                coordinator.pauseRecording(
+                    onResult = {
+                        postUi {
+                            recordingStatus.text = "录制已暂停"
+                            resumeRecordingButton?.isEnabled = true
+                        }
+                    },
+                    onError = { error ->
+                        postUi {
+                            recordingStatus.text = "暂停录制失败：${error.message}"
+                            pauseRecordingButton?.isEnabled = true
+                        }
+                    },
+                )
+            }
+        }
+        resumeRecordingButton = Button(this).apply {
+            text = "继续录制"
+            isEnabled = false
+            setOnClickListener {
+                isEnabled = false
+                coordinator.resumeRecording(
+                    onResult = {
+                        postUi {
+                            recordingStatus.text = "录制中"
+                            pauseRecordingButton?.isEnabled = true
+                        }
+                    },
+                    onError = { error ->
+                        postUi {
+                            recordingStatus.text = "继续录制失败：${error.message}"
+                            resumeRecordingButton?.isEnabled = true
+                        }
+                    },
+                )
+            }
+        }
+        stopRecordingButton = Button(this).apply {
+            text = "停止并载入脚本"
+            isEnabled = false
+            setOnClickListener {
+                isEnabled = false
+                recordingStatus.text = "正在生成录制脚本……"
+                val name = recordingNameInput.text.toString().trim().ifBlank { "手机操作录制" }
+                coordinator.stopRecording(
+                    name = name,
+                    onResult = { script ->
+                        postUi {
+                            scriptNameInput.setText(name)
+                            scriptInput.setText(script)
+                            recordingStatus.text = "录制已停止，脚本已载入编辑器"
+                            startRecordingButton?.isEnabled = true
+                            pauseRecordingButton?.isEnabled = false
+                            resumeRecordingButton?.isEnabled = false
+                        }
+                    },
+                    onError = { error ->
+                        postUi {
+                            recordingStatus.text = "停止录制失败：${error.message}"
+                            stopRecordingButton?.isEnabled = true
+                        }
+                    },
+                )
+            }
+        }
+
         val scriptLabel = TextView(this).apply {
             text = "Python 自动化脚本（JSON）"
             textSize = 16f
@@ -491,6 +611,14 @@ class MainActivity : Activity() {
         content.addView(captureStopButton)
         content.addView(streamButton)
         content.addView(previewImage)
+        content.addView(recordingLabel)
+        content.addView(recordingHint)
+        content.addView(recordingNameInput)
+        content.addView(recordingStatus)
+        content.addView(startRecordingButton!!)
+        content.addView(pauseRecordingButton!!)
+        content.addView(resumeRecordingButton!!)
+        content.addView(stopRecordingButton!!)
         content.addView(scriptLabel)
         content.addView(scriptNameInput)
         content.addView(scriptInput)
