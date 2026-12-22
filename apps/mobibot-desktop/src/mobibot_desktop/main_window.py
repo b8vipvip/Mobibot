@@ -44,6 +44,7 @@ class MainWindow(QMainWindow):
         self.scrcpy.output_received.connect(self._on_scrcpy_output)
         self._scrcpy_window_title = ""
         self._mirroring_serial: str | None = None
+        self._pending_mirroring_restart = False
         self._window_host: Win32WindowHost | None = None
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -175,12 +176,42 @@ class MainWindow(QMainWindow):
 
     def _on_scrcpy_embedded(self) -> None:
         self.touch_overlay.setGeometry(self.screen_placeholder.rect())
+        device = self.device_panel.selected_device
+        # 只有新 scrcpy 窗口完成嵌入后才重新开放触控；旋转重建期间保持禁用。
+        self.touch_overlay.setEnabled(
+            device is not None and device.is_ready and device.screen_size is not None
+        )
         self.touch_overlay.raise_()
         self.touch_overlay.show()
         self.statusBar().showMessage("手机投屏已嵌入工作区，可直接点击或拖动手机画面。")
 
     def _on_device_selected(self, device: DeviceInfo | None) -> None:
         selected_serial = device.serial if device is not None else None
+        previous_device = getattr(self.touch_controls, "_device", None)
+        rotation_changed = (
+            self._mirroring_serial is not None
+            and device is not None
+            and device.is_ready
+            and previous_device is not None
+            and previous_device.serial == device.serial
+            and previous_device.screen_size != device.screen_size
+        )
+        if rotation_changed and self.scrcpy.is_running:
+            # scrcpy 旋转会重建 Android 视频采集会话。先关闭输入并销毁旧窗口，
+            # 等旧进程退出后再启动新会话；新窗口嵌入完成前不接受任何触控。
+            self._pending_mirroring_restart = True
+            previous_serial = self._mirroring_serial
+            self._mirroring_serial = None
+            self.touch_overlay.hide()
+            self.touch_overlay.setEnabled(False)
+            if self._window_host is not None:
+                self._window_host.detach()
+            self.start_mirroring_button.setEnabled(False)
+            self.stop_mirroring_button.setEnabled(False)
+            self.scrcpy.stop()
+            self.statusBar().showMessage(
+                f"检测到设备 {previous_serial} 屏幕方向或分辨率变化，正在重建投屏；重建完成前已暂停触控。"
+            )
         if (
             self._mirroring_serial is not None
             and (
@@ -213,6 +244,8 @@ class MainWindow(QMainWindow):
         self.touch_overlay.set_device_size(
             device.screen_size if device is not None and device.is_ready else None
         )
+        if getattr(self, "_pending_mirroring_restart", False):
+            self.touch_overlay.setEnabled(False)
         self._update_mirroring_controls()
 
     def _update_mirroring_controls(self) -> None:
@@ -253,6 +286,15 @@ class MainWindow(QMainWindow):
         if self._window_host is not None:
             self._window_host.detach()
         self._update_mirroring_controls()
+        if getattr(self, "_pending_mirroring_restart", False):
+            self._pending_mirroring_restart = False
+            device = self.device_panel.selected_device
+            if device is not None and device.is_ready:
+                self.statusBar().showMessage(
+                    "旧投屏已停止，正在以最新屏幕方向重新启动投屏……"
+                )
+                QTimer.singleShot(0, self.start_mirroring)
+                return
         if status == QProcess.ExitStatus.NormalExit and exit_code == 0:
             self.statusBar().showMessage("scrcpy 已正常退出。")
         else:
