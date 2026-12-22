@@ -5,8 +5,8 @@ from __future__ import annotations
 import math
 import re
 import subprocess
-from importlib import import_module
 from dataclasses import dataclass
+from importlib import import_module
 from io import BytesIO
 from typing import Any
 
