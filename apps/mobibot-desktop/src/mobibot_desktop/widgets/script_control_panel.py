@@ -604,6 +604,11 @@ class ScriptControlPanel(QGroupBox):
             self._append_step(len(self._steps) - 1, wait_step)
         self._steps.append(step)
         self._append_step(len(self._steps) - 1, step)
+        self.status_changed.emit(
+            f"已记录动作：{step.action}；来源：{event.source}；"
+            f"坐标精度：{event.coordinate_precision}；"
+            f"可回放：{'是' if event.replayable else '否'}。"
+        )
         self._update_controls()
 
     def stop_recording(self) -> None:
