@@ -103,6 +103,11 @@ def test_manual_input_waits_for_original_finished_callback(monkeypatch) -> None:
 
         def __init__(self, action, parent):
             super().__init__(parent)
+            self.delete_later_requested = False
+
+        def deleteLater(self):
+            self.delete_later_requested = True
+            super().deleteLater()
 
         def start(self):
             pass
@@ -144,6 +149,7 @@ def test_manual_input_waits_for_original_finished_callback(monkeypatch) -> None:
         assert pending == [(True, first)]
         first.finished.emit()
         assert pending == [(True, first), (False, None)]
+        assert first.delete_later_requested
         assert panel.tap_button.isEnabled()
 
         panel.tap_at(30, 40)
@@ -151,6 +157,7 @@ def test_manual_input_waits_for_original_finished_callback(monkeypatch) -> None:
         assert second is not None and second is not first
         second.completed.emit("完成", True)
         second.finished.emit()
+        assert second.delete_later_requested
         assert [record[1] for record in records] == [{"x": 10, "y": 20}, {"x": 30, "y": 40}]
         assert [record[-1] for record in records] == [first_ns, second_ns]
     finally:

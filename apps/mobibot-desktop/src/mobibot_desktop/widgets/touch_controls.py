@@ -177,6 +177,7 @@ class TouchControlPanel(QGroupBox):
         self._thread = thread
         thread.completed.connect(self._on_completed)
         thread.finished.connect(self._on_finished)
+        thread.finished.connect(thread.deleteLater)
         self._set_buttons_enabled(False)
         self.action_pending_changed.emit(True)
         self.status_changed.emit(f"正在向设备 {serial} 发送操作……")
