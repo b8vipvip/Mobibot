@@ -2,6 +2,7 @@ package com.mobibot.android.runtime
 
 import android.content.Context
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
 interface PythonProgressSink {
@@ -21,19 +22,30 @@ class PythonCancellationToken {
 class PythonTaskCoordinator(context: Context) {
     private val runtime = PythonRuntimeHost(context)
     private val executor = Executors.newSingleThreadExecutor()
+    private val closed = AtomicBoolean(false)
+
     @Volatile
     private var activeToken: PythonCancellationToken? = null
 
+    @Synchronized
     fun inspectRuntime(
         onResult: (String) -> Unit,
         onError: (Throwable) -> Unit,
     ) {
-        executor.execute {
-            try {
-                onResult(runtime.runtimeInfo())
-            } catch (error: Throwable) {
-                onError(error)
+        if (closed.get()) {
+            onError(IllegalStateException("Python 任务协调器已关闭"))
+            return
+        }
+        try {
+            executor.execute {
+                try {
+                    onResult(runtime.runtimeInfo())
+                } catch (error: Throwable) {
+                    onError(error)
+                }
             }
+        } catch (error: RejectedExecutionException) {
+            onError(error)
         }
     }
 
@@ -44,29 +56,37 @@ class PythonTaskCoordinator(context: Context) {
         onCompleted: (String) -> Unit,
         onError: (Throwable) -> Unit,
     ) {
+        check(!closed.get()) { "Python 任务协调器已关闭" }
         check(activeToken == null) { "已有 Python 任务正在运行" }
         val token = PythonCancellationToken()
         activeToken = token
-        executor.execute {
-            try {
-                val sink = object : PythonProgressSink {
-                    override fun onProgress(payload: String) {
-                        onProgress(payload)
+        try {
+            executor.execute {
+                try {
+                    val sink = object : PythonProgressSink {
+                        override fun onProgress(payload: String) {
+                            onProgress(payload)
+                        }
                     }
-                }
-                val result = runtime.module()
-                    .callAttr("run_probe", steps, token, sink)
-                    .toString()
-                onCompleted(result)
-            } catch (error: Throwable) {
-                onError(error)
-            } finally {
-                synchronized(this) {
-                    if (activeToken === token) {
-                        activeToken = null
+                    val result = runtime.module()
+                        .callAttr("run_probe", steps, token, sink)
+                        .toString()
+                    onCompleted(result)
+                } catch (error: Throwable) {
+                    onError(error)
+                } finally {
+                    synchronized(this) {
+                        if (activeToken === token) {
+                            activeToken = null
+                        }
                     }
                 }
             }
+        } catch (error: RejectedExecutionException) {
+            if (activeToken === token) {
+                activeToken = null
+            }
+            onError(error)
         }
     }
 
@@ -74,8 +94,11 @@ class PythonTaskCoordinator(context: Context) {
         activeToken?.cancel()
     }
 
+    @Synchronized
     fun shutdown() {
-        cancelActive()
-        executor.shutdown()
+        if (closed.compareAndSet(false, true)) {
+            cancelActive()
+            executor.shutdown()
+        }
     }
 }
