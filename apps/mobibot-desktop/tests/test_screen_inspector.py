@@ -305,12 +305,15 @@ def test_region_change_drops_visual_search_results_and_preserves_region_copy(
     app.processEvents()
 
 
-def test_device_switch_clears_old_screenshot_and_visual_results() -> None:
+def test_device_switch_clears_old_screenshot_and_visual_results(monkeypatch) -> None:
+    from types import SimpleNamespace
+
     from PySide6.QtCore import QBuffer, QIODevice
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QApplication
 
     from mobibot import DeviceInfo, DeviceState
+    from mobibot_desktop.widgets import screen_inspector
 
     app = QApplication.instance() or QApplication([])
     panel = ScreenInspectorPanel()
@@ -327,14 +330,35 @@ def test_device_switch_clears_old_screenshot_and_visual_results() -> None:
     panel._apply_capture(payload, "")
     panel._select_pixel(1, 1, image.pixelColor(1, 1))
     panel._select_region(0, 0, 2, 2)
-    panel._apply_color_results(
-        [type("Color", (), {"x": 1, "y": 1, "rgb": (17, 34, 51)})()],
-        "",
+    # 通过正常入口登记当前截图版本；同步桩只替代工作线程。
+    class SignalStub:
+        def connect(self, callback):
+            self.callback = callback
+
+    class SearchStub:
+        def __init__(self, result):
+            self.completed = SignalStub()
+            self.finished = SignalStub()
+            self.result = result
+
+        def start(self):
+            self.completed.callback([self.result], "")
+            self.finished.callback()
+
+    monkeypatch.setattr(
+        screen_inspector,
+        "_ColorSearchThread",
+        lambda *args: SearchStub(SimpleNamespace(x=1, y=1, rgb=(17, 34, 51))),
     )
-    panel._apply_image_results(
-        [type("Match", (), {"x": 0, "y": 0, "width": 2, "height": 2, "score": 0.99})()],
-        "",
+    monkeypatch.setattr(
+        screen_inspector,
+        "_ImageSearchThread",
+        lambda *args: SearchStub(SimpleNamespace(x=0, y=0, width=2, height=2, score=0.99)),
     )
+    panel.target_color_input.setText("#112233")
+    panel._set_template(payload, "test-template.png")
+    panel._start_color_search()
+    panel._start_image_search()
     assert panel._png_payload == payload
     assert panel.color_results.count() == 1
     assert panel.image_results.count() == 1
