@@ -29,6 +29,7 @@ def runtime_info() -> str:
 
 _PHONE_CACHE: dict[tuple[str, int], tuple[Any, mobibot.Phone]] = {}
 _SCRIPT_EXECUTION_CONTROL: mobibot.ScriptExecutionControl | None = None
+_PENDING_SCRIPT_BREAKPOINTS: set[int] = set()
 
 
 def create_phone(bridge: Any, serial: str = "android-local") -> mobibot.Phone:
@@ -410,7 +411,21 @@ def run_probe(
 
 def control_script(action: str, step_index: int | None = None) -> str:
     """Control the currently running Android script from a separate native thread."""
+    global _PENDING_SCRIPT_BREAKPOINTS
     control = _SCRIPT_EXECUTION_CONTROL
+    if action == "toggle_breakpoint" and control is None:
+        if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
+            raise ValueError("断点步骤索引必须是从 0 开始的非负整数")
+        if step_index in _PENDING_SCRIPT_BREAKPOINTS:
+            _PENDING_SCRIPT_BREAKPOINTS.remove(step_index)
+            enabled = False
+        else:
+            _PENDING_SCRIPT_BREAKPOINTS.add(step_index)
+            enabled = True
+        return json.dumps(
+            {"status": "breakpoint_updated", "index": step_index + 1, "enabled": enabled, "pending": True},
+            ensure_ascii=False,
+        )
     if control is None:
         raise RuntimeError("当前没有可控制的脚本任务")
     if action == "pause":
@@ -453,6 +468,10 @@ def run_script(
     phone = create_phone(bridge, serial=serial)
     executed = 0
     control = mobibot.ScriptExecutionControl()
+    for breakpoint_index in sorted(_PENDING_SCRIPT_BREAKPOINTS):
+        if breakpoint_index < len(script.steps):
+            control.add_breakpoint(breakpoint_index)
+    _PENDING_SCRIPT_BREAKPOINTS.clear()
     _SCRIPT_EXECUTION_CONTROL = control
 
     def report_step(index: int, step: mobibot.ScriptStep) -> None:
