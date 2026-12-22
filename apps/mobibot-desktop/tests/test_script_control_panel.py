@@ -816,6 +816,11 @@ def test_script_launch_and_edit_stay_locked_until_pending_finished_signal(monkey
 
         def __init__(self, *args):
             super().__init__(args[-1])
+            self.delete_later_requested = False
+
+        def deleteLater(self):
+            self.delete_later_requested = True
+            super().deleteLater()
 
         def start(self):
             pass
@@ -843,11 +848,13 @@ def test_script_launch_and_edit_stay_locked_until_pending_finished_signal(monkey
     assert panel._execution_control is control
 
     first.finished.emit()
+    assert first.delete_later_requested
     assert panel.run_button.isEnabled()
     panel.run_script()
     second = panel._run_thread
     assert second is not None and second is not first
     second.finished.emit()
+    assert second.delete_later_requested
     panel.close()
     app.processEvents()
 
