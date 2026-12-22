@@ -22,7 +22,7 @@ ANDROID_ENTRY = runpy.run_path(str(ENTRYPOINT))
 
 class FakeBridge:
     def __init__(self, result=None):
-        self.screenshot_bytes = b"\\x89PNG\\r\\n\\x1a\\n" + b"\\x00" * 16
+        self.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
         self.result = result or json.dumps(
             {
                 "status": "recognized",
@@ -155,7 +155,7 @@ def test_tap_screen_text_skips_ambiguous_target():
 
 def test_tap_screen_text_rejects_same_size_changed_screen():
     bridge = TapBridge()
-    bridge.screenshot_bytes = b"\\x89PNG\\r\\n\\x1a\\n" + b"\\x01" * 16
+    bridge.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x01" * 16
     result = json.loads(ANDROID_ENTRY["tap_screen_text"](bridge, "登录"))
     assert result["status"] == "screen_changed"
     assert bridge.taps == []
