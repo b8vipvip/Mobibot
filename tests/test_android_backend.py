@@ -42,18 +42,26 @@ def test_android_backend_adapts_phone_operations_without_adb():
     bridge.screen_size.assert_called_once_with("android-local")
 
 
-def test_android_backend_rejects_empty_serial():
-    with unittest.TestCase().assertRaisesRegex(ValueError, "设备标识"):
-        AndroidRuntimeBackend(ready_bridge(), serial=" ")
-
-
-def test_android_backend_validates_screen_dimensions_shape():
+def test_android_backend_accepts_kotlin_integer_array_like_dimensions():
     bridge = ready_bridge()
     bridge.screen_size.return_value = [1080, 2400]
     backend = AndroidRuntimeBackend(bridge)
 
-    with unittest.TestCase().assertRaisesRegex(TypeError, "整数元组"):
+    assert backend.screen_size() == ScreenSize(1080, 2400)
+
+
+def test_android_backend_rejects_invalid_screen_dimensions():
+    bridge = ready_bridge()
+    bridge.screen_size.return_value = [1080, "2400"]
+    backend = AndroidRuntimeBackend(bridge)
+
+    with unittest.TestCase().assertRaisesRegex(TypeError, "整数序列"):
         backend.screen_size()
+
+
+def test_android_backend_rejects_empty_serial():
+    with unittest.TestCase().assertRaisesRegex(ValueError, "设备标识"):
+        AndroidRuntimeBackend(ready_bridge(), serial=" ")
 
 
 def test_android_backend_rejects_non_bytes_screenshot():
