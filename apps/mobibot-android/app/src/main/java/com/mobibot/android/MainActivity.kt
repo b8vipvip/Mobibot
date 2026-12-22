@@ -13,11 +13,21 @@ import com.mobibot.android.runtime.PythonTaskCoordinator
 
 class MainActivity : Activity() {
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var activityDestroyed = false
     private lateinit var coordinator: PythonTaskCoordinator
     private lateinit var status: TextView
     private lateinit var runtimeButton: Button
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
+
+    private fun postUi(action: () -> Unit) {
+        mainHandler.post {
+            if (!activityDestroyed && !isFinishing) {
+                action()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,13 +53,13 @@ class MainActivity : Activity() {
                 status.text = "正在启动嵌入式 Python……"
                 coordinator.inspectRuntime(
                     onResult = { result ->
-                        mainHandler.post {
+                        postUi {
                             status.text = "Python 运行时正常：\n$result"
                             runtimeButton.isEnabled = true
                         }
                     },
                     onError = { error ->
-                        mainHandler.post {
+                        postUi {
                             status.text = "Python 启动失败：${error.message}"
                             runtimeButton.isEnabled = true
                         }
@@ -67,10 +77,10 @@ class MainActivity : Activity() {
                 coordinator.runProbe(
                     steps = 10,
                     onProgress = { event ->
-                        mainHandler.post { status.text = "Python 任务进度：\n$event" }
+                        postUi { status.text = "Python 任务进度：\n$event" }
                     },
                     onCompleted = { result ->
-                        mainHandler.post {
+                        postUi {
                             status.text = "Python 任务结束：\n$result"
                             runButton.isEnabled = true
                             runtimeButton.isEnabled = true
@@ -78,7 +88,7 @@ class MainActivity : Activity() {
                         }
                     },
                     onError = { error ->
-                        mainHandler.post {
+                        postUi {
                             status.text = "Python 任务失败：${error.message}"
                             runButton.isEnabled = true
                             runtimeButton.isEnabled = true
@@ -116,6 +126,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        activityDestroyed = true
         coordinator.shutdown()
         super.onDestroy()
     }

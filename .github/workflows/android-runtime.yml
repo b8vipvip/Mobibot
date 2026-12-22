@@ -39,6 +39,9 @@ jobs:
         with:
           gradle-version: "8.13"
 
+      - name: 运行 Kotlin 单元测试
+        run: gradle -p apps/mobibot-android testDevelopmentDebugUnitTest
+
       - name: 构建开发版 APK
         run: gradle -p apps/mobibot-android assembleDevelopmentDebug
 
