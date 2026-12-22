@@ -1013,15 +1013,21 @@ class ScreenInspectorPanel(QGroupBox):
         ]
         if self._region_bounds is not None:
             options.append(f"region={self._region_bounds!r}")
+        options = [
+            f"language={language!r}",
+            f"min_confidence={self.ocr_confidence_input.value()}",
+        ]
+        if self._region_bounds is not None:
+            options.append(f"region={self._region_bounds!r}")
         snippet = (
-            "from mobibot import find_text\\n"
+            "from mobibot import find_text\n"
             "matches = find_text(phone.screenshot(), "
             + ", ".join(options)
-            + ")\\n"
-            + f"target = next((item for item in matches if item.text == {match.text!r}), None)\\n"
-            + "if target is not None:\\n"
+            + ")\n"
+            + f"target = next((item for item in matches if item.text == {match.text!r}), None)\n"
+            + "if target is not None:\n"
             + "    phone.tap(target.x + target.width // 2, "
-            + "target.y + target.height // 2)\\n"
+            + "target.y + target.height // 2)\n"
         )
         QApplication.clipboard().setText(snippet)
         self.code_generated.emit(snippet)
