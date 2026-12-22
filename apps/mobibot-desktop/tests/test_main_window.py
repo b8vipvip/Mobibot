@@ -348,6 +348,7 @@ def test_selected_device_rotation_stops_scrcpy_and_disables_touch_until_reembedd
     from types import SimpleNamespace
 
     from mobibot import ScreenSize
+    from PySide6.QtWidgets import QWidget
 
     app = QApplication.instance() or QApplication([])
 
