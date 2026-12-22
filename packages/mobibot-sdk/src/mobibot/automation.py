@@ -158,17 +158,32 @@ class AutomationSession:
         region: tuple[int, int, int, int] | None = None,
     ) -> ColorMatch | None:
         """找到第一个匹配像素后点击；未找到返回 None。"""
-        payload = self.phone.screenshot()
-        matches = find_color(
-            payload,
-            target_rgb,
-            tolerance=tolerance,
-            region=region,
-            max_results=1,
-        )
-        if not matches:
-            return None
-        match = matches[0]
+        native_find = getattr(getattr(self.phone, "backend", None), "find_color", None)
+        if callable(native_find):
+            matches = self.find_color(
+                target_rgb, tolerance=tolerance, region=region, max_results=1
+            )
+            if not matches:
+                return None
+            match = matches[0]
+            payload = self.phone.screenshot()
+            if (
+                not match.frame_sha256
+                or hashlib.sha256(payload).hexdigest() != match.frame_sha256
+            ):
+                raise RuntimeError("找色后屏幕内容已变化，已阻止使用陈旧坐标点击")
+        else:
+            payload = self.phone.screenshot()
+            matches = find_color(
+                payload,
+                target_rgb,
+                tolerance=tolerance,
+                region=region,
+                max_results=1,
+            )
+            if not matches:
+                return None
+            match = matches[0]
         self._tap_screenshot_point(match.x, match.y, payload)
         return match
 
