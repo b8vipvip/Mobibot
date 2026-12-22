@@ -78,6 +78,33 @@ class Phone:
             raise TypeError("输入内容必须是字符串")
         self.backend.text(value)
 
+    def start_recording(self) -> str:
+        """开始录制当前设备上由 Mobibot 下发的操作。"""
+        start = getattr(self.backend, "start_recording", None)
+        if not callable(start):
+            raise RuntimeError("当前设备后端尚不支持操作录制")
+        return start()
+
+    def pause_recording(self) -> None:
+        """暂停记录；暂停期间的设备操作不会写入录制事件。"""
+        pause = getattr(self.backend, "pause_recording", None)
+        if not callable(pause):
+            raise RuntimeError("当前设备后端尚不支持操作录制")
+        pause()
+
+    def resume_recording(self) -> None:
+        """继续录制；设备尺寸或方向变化时拒绝跨坐标空间续录。"""
+        resume = getattr(self.backend, "resume_recording", None)
+        if not callable(resume):
+            raise RuntimeError("当前设备后端尚不支持操作录制")
+        resume()
+
+    def stop_recording_json(self, name: str = "录制脚本") -> str:
+        """停止录制并返回可编辑 Mobibot JSON 脚本，不会执行脚本。"""
+        stop = getattr(self.backend, "stop_recording_json", None)
+        if not callable(stop):
+            raise RuntimeError("当前设备后端尚不支持操作录制")
+        return stop(name)
     def screenshot(self) -> bytes:
         return self.backend.screenshot()
 
