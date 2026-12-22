@@ -102,6 +102,9 @@ class MainWindow(QMainWindow):
                 self.screen_placeholder, "", parent=self
             )
             self._window_host.embedded.connect(self._on_scrcpy_embedded)
+            self._window_host.viewport_resized.connect(
+                self._on_scrcpy_viewport_resized
+            )
             self._window_host.failed.connect(self._on_scrcpy_failed)
 
         workspace_layout.addWidget(title)
@@ -151,6 +154,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "无法启动投屏", "请先选择一台已连接并完成授权的手机。")
             return
         try:
+            # 每次新建/重建投屏都从锁定状态开始；只有原生窗口嵌入并完成
+            # 客户区尺寸同步后，才允许触控覆盖层发送输入。
+            self.touch_overlay.set_viewport_ready(False)
             self._scrcpy_window_title = f"Mobibot 投屏 - {device.serial}"
             if self._window_host is not None:
                 self._window_host.window_title = self._scrcpy_window_title
@@ -195,11 +201,34 @@ class MainWindow(QMainWindow):
             self.touch_overlay.setEnabled(False)
             return
         self.touch_overlay.setGeometry(self.screen_placeholder.rect())
-        # 只有当前设备的新 scrcpy 窗口完成嵌入后才重新开放触控。
-        self.touch_overlay.setEnabled(device.screen_size is not None)
         self.touch_overlay.raise_()
         self.touch_overlay.show()
-        self.statusBar().showMessage("手机投屏已嵌入工作区，可直接点击或拖动手机画面。")
+        # _resize_child 成功后会在当前 Qt 事件轮次结束时发出 viewport_resized；
+        # 不在 embedded 回调里提前开放输入，避免旋转/DPI 重排期间的旧坐标。
+        self.touch_overlay.set_viewport_ready(False)
+        self.statusBar().showMessage("手机投屏已嵌入，正在校准画面与触控坐标……")
+
+
+    def _on_scrcpy_viewport_resized(self) -> None:
+        """原生 scrcpy 客户区已按当前容器物理像素完成布局后恢复触控。"""
+        device = self.device_panel.selected_device
+        if (
+            getattr(self, "_closing", False)
+            or self._window_host is None
+            or not self._window_host.is_embedded
+            or not self.scrcpy.is_running
+            or self._mirroring_serial is None
+            or device is None
+            or not device.is_ready
+            or device.serial != self._mirroring_serial
+            or device.screen_size is None
+        ):
+            return
+        self.touch_overlay.setGeometry(self.screen_placeholder.rect())
+        self.touch_overlay.set_device_size(device.screen_size)
+        self.touch_overlay.set_viewport_ready(True)
+        self.touch_overlay.raise_()
+        self.statusBar().showMessage("投屏画面与触控坐标已重新同步。", 4000)
 
     def _on_device_selected(self, device: DeviceInfo | None) -> None:
         selected_serial = device.serial if device is not None else None
