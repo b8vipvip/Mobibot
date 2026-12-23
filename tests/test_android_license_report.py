@@ -138,7 +138,7 @@ class AndroidLicenseReportTests(unittest.TestCase):
             report = build_report(
                 cache,
                 [],
-                "+--- com.example:gradle-plugin:1.0\\n",
+                "+--- com.example:gradle-plugin:1.0\n",
             )
             self.assertEqual(1, report["build_plugin_summary"]["total"])
             self.assertEqual("declared", report["build_plugins"][0]["status"])
