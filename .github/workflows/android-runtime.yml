@@ -5,6 +5,9 @@ on:
     paths:
       - "apps/mobibot-android/**"
       - ".github/workflows/android-runtime.yml"
+      - "scripts/android_license_report.py"
+      - "tests/test_android_license_report.py"
+      - "docs/ANDROID_RUNTIME_FEASIBILITY.md"
   pull_request:
     paths:
       - "apps/mobibot-android/**"
