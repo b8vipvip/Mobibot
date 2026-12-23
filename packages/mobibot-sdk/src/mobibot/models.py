@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from enum import Enum
 import math
 import struct
+from dataclasses import dataclass
+from enum import Enum
 
 
 class DeviceState(str, Enum):
