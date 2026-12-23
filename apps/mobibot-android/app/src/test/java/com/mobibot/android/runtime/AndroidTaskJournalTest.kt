@@ -15,6 +15,7 @@ class AndroidTaskJournalTest {
         try {
             val journal = AndroidTaskJournal(directory)
             val started = journal.start("登录流程", """{"steps":[]}""", 100L)
+            assertTrue(started.scriptSha256.matches(Regex("^[a-f0-9]{64}$")))
             journal.updateProgress(started.id, """{"type":"progress","index":1}""", 150L)
 
             val progressing = journal.load()
