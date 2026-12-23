@@ -243,6 +243,7 @@ class AutomationSession:
         *,
         threshold: float = 0.90,
         region: tuple[int, int, int, int] | None = None,
+        scales: tuple[float, ...] = (1.0,),
     ) -> ImageMatch | None:
         """找到模板后点击匹配框中心；未找到返回 None。"""
         native_find = cast(
@@ -285,6 +286,7 @@ class AutomationSession:
         *,
         tolerance: int = 0,
         region: tuple[int, int, int, int] | None = None,
+        mode: str = "channel",
     ) -> ColorMatch | None:
         """找到第一个匹配像素后点击；未找到返回 None。"""
         native_find = cast(
