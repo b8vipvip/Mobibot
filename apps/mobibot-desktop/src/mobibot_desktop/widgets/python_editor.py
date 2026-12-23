@@ -597,9 +597,11 @@ class PythonEditorPanel(QWidget):
         self.watch_list.show()
         self.watch_input.clear()
         session = self._debug_session
-        if session is not None and not session.is_finished:
+        if (session is not None and not session.is_finished
+                and self.debug_continue_button.isEnabled()):
             try:
                 session.evaluate_expression(expression)
+                item.setText(f"{expression}  =  （求值中）")
             except Exception as exc:
                 item.setText(f"{expression}  =  求值请求失败：{exc}")
 
