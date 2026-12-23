@@ -56,6 +56,11 @@ jobs:
       - name: 导出生产运行时依赖坐标
         run: gradle -p apps/mobibot-android writeProductionRuntimeCoordinates
 
+      - name: 导出 Gradle 构建插件依赖树
+        run: |
+          mkdir -p artifacts
+          gradle -p apps/mobibot-android buildEnvironment :app:buildEnvironment --console=plain > artifacts/android-build-environment.txt
+
       - name: 生成 APK 体积与 ABI 报告
         run: |
           python scripts/android_apk_report.py \
@@ -70,7 +75,8 @@ jobs:
             --coordinates apps/mobibot-android/app/build/reports/production-runtime-coordinates.txt \
             --cache "$HOME/.gradle/caches/modules-2/files-2.1" \
             --markdown artifacts/android-license-report.md \
-            --json artifacts/android-license-report.json
+            --json artifacts/android-license-report.json \\
+            --plugin-environment artifacts/android-build-environment.txt
 
       - name: 上传 APK 与构建报告
         uses: actions/upload-artifact@v4
@@ -84,3 +90,4 @@ jobs:
             apps/mobibot-android/app/build/reports/production-runtime-coordinates.txt
             artifacts/android-license-report.md
             artifacts/android-license-report.json
+            artifacts/android-build-environment.txt
