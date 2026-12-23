@@ -5,6 +5,7 @@ import ast
 import bdb
 import operator
 import linecache
+import math
 import queue
 import threading
 import traceback
@@ -99,7 +100,7 @@ def safe_evaluate_expression(
                 raise DebugExpressionError(f"算术求值失败：{exc}") from exc
             if type(result) is int and result.bit_length() > 4096:
                 raise DebugExpressionError("整数结果过大")
-            if type(result) is float and not __import__("math").isfinite(result):
+            if type(result) is float and not math.isfinite(result):
                 raise DebugExpressionError("浮点结果必须为有限值")
             return result
         if isinstance(node, ast.Subscript):
