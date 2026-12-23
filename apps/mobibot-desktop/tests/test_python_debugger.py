@@ -202,3 +202,26 @@ def test_safe_expression_evaluator_enforces_size_and_complexity_limits() -> None
         safe_evaluate_expression("1" * 257, {})
     with pytest.raises(DebugExpressionError):
         safe_evaluate_expression(" + ".join(["1"] * 40), {})
+
+    
+def test_debugger_evaluates_expression_against_paused_frame(tmp_path: Path) -> None:
+    events: list[dict] = []
+    lock = threading.Lock()
+    def emit(event):
+        with lock:
+            events.append(event)
+    source = "count = 7\nresult = count + 1\nprint(result)\n"
+    session = PythonDebugSession(source, str(tmp_path / "evaluate.py"), {2}, emit)
+    session.start()
+    try:
+        _wait_event(events, lock, "paused")
+        session.evaluate_expression("count * 3")
+        evaluated = _wait_event(events, lock, "expression_result")
+        assert evaluated["result"] == "21"
+        session.evaluate_expression("__import__('os')")
+        rejected = _wait_event(events, lock, "expression_error")
+        assert "不支持的表达式语法" in rejected["message"]
+        session.command("continue")
+        assert session.wait(3)
+    finally:
+        session.command("stop")
