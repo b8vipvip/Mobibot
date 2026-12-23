@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import codecs
+import os
+import sys
 import inspect
 import re
 from pathlib import Path
 
-from PySide6.QtCore import QDir, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QProcess, QProcessEnvironment, QDir, QRect, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -37,6 +40,7 @@ try:
 except ImportError:
     from PySide6.QtWidgets import QFileSystemModel
 
+import mobibot
 from mobibot import AutomationSession, Phone
 
 from ..file_io import write_utf8_atomically
@@ -252,6 +256,7 @@ class PythonEditorPanel(QWidget):
     """可编辑、插入、打开和保存 Python 文件的桌面工作区。"""
 
     status_changed = Signal(str)
+    running_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -305,6 +310,22 @@ class PythonEditorPanel(QWidget):
         splitter.setCollapsible(1, False)
         self.project_tree.hide()
         layout.addWidget(splitter, 1)
+        self.process = None
+        self.can_run = lambda: True
+        row = QHBoxLayout()
+        self.run_button = QPushButton("运行 Python")
+        self.stop_button = QPushButton("停止 Python")
+        self.stop_button.setEnabled(False)
+        self.run_button.clicked.connect(self.run_python)
+        self.stop_button.clicked.connect(self.stop_python)
+        row.addWidget(self.run_button)
+        row.addWidget(self.stop_button)
+        layout.addLayout(row)
+        self.output = QPlainTextEdit()
+        self.output.setReadOnly(True)
+        self.output.setMaximumBlockCount(1500)
+        self.output.hide()
+        layout.addWidget(self.output)
 
     @property
     def file_path(self) -> Path | None:
@@ -315,6 +336,133 @@ class PythonEditorPanel(QWidget):
 
     def set_code(self, source: str) -> None:
         self.editor.setPlainText(source)
+
+    def run_python(self) -> None:
+        if self.process is not None or not self.can_run():
+            self.status_changed.emit("请先结束录制、延时任务或其他设备操作。")
+            return
+        if self._file_path is None or self.editor.document().isModified():
+            if not self.save_current():
+                return
+        path = self._file_path.absolute()
+        if path.suffix.lower() != ".py" or getattr(sys, "frozen", False):
+            self.status_changed.emit("请使用 Python 环境打开并运行 .py 文件。")
+            return
+        answer = QMessageBox.question(
+            self, "确认运行 Python 脚本",
+            f"{path}\n脚本将以当前用户权限运行，可读写文件并控制设备。仅运行可信代码。继续吗？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes or self.process is not None:
+            return
+        try:
+            if (not self.can_run() or self._file_path is None or self._file_path.absolute() != path
+                    or path.read_text(encoding="utf-8") != self.code()):
+                self.status_changed.emit("脚本或运行状态已变化，请重新检查后运行。")
+                return
+        except (OSError, UnicodeError) as exc:
+            self.status_changed.emit(f"无法核对脚本：{exc}")
+            return
+        process = QProcess(self)
+        self.process = process
+        self._running_path = path
+        self._stopping = False
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.output.clear()
+        self.output.show()
+        process.setWorkingDirectory(str(path.parent))
+        env = QProcessEnvironment.systemEnvironment()
+        sdk = str(Path(mobibot.__file__).resolve().parent.parent)
+        env.insert("PYTHONPATH", os.pathsep.join(filter(None, [sdk, env.value("PYTHONPATH")])))
+        env.insert("PYTHONIOENCODING", "utf-8")
+        process.setProcessEnvironment(env)
+        process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        process.readyReadStandardOutput.connect(self._read_output)
+        process.started.connect(self._started)
+        process.finished.connect(self._finish_python)
+        process.errorOccurred.connect(self._process_error)
+        self._lock_python(True)
+        process.start(sys.executable, ["-X", "utf8", "-u", str(path)])
+
+    def _lock_python(self, active: bool) -> None:
+        for widget in (self.project_button, self.close_project_button, self.new_button,
+                       self.open_button, self.save_button, self.save_as_button,
+                       self.sdk_button, self.project_tree, self.run_button):
+            widget.setEnabled(not active)
+        self.close_project_button.setEnabled(not active and self.project_root is not None)
+        self.editor.setReadOnly(active)
+        self.stop_button.setEnabled(active)
+        self.running_changed.emit(active)
+
+    def _started(self) -> None:
+        if self.process is not None:
+            self.process.closeWriteChannel()
+            if self._stopping:
+                self.process.kill()
+
+    def _read_output(self, final=False) -> None:
+        if self.process is None:
+            return
+        raw = bytes(self.process.readAllStandardOutput())
+        text = self._decoder.decode(raw, final=final)
+        if not text:
+            return
+        cursor = self.output.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        cursor.insertText(text[-100000:])
+        if self.output.document().characterCount() > 200000:
+            self.output.setPlainText(self.output.toPlainText()[-100000:])
+            cursor = self.output.textCursor()
+            cursor.movePosition(cursor.MoveOperation.End)
+        self.output.setTextCursor(cursor)
+
+    def stop_python(self) -> None:
+        if self.process is not None:
+            self._stopping = True
+            self.stop_button.setEnabled(False)
+            self.process.kill()
+
+    def _process_error(self, error) -> None:
+        if error == QProcess.ProcessError.FailedToStart:
+            self._finish_python(-1, None)
+
+    def _finish_python(self, code, state=QProcess.ExitStatus.NormalExit) -> None:
+        process = self.process
+        if process is None:
+            return
+        self._read_output(True)
+        if self._stopping:
+            message = "Python 脚本已停止"
+        elif state is None:
+            message = "Python 解释器启动失败"
+        elif code == 0 and state == QProcess.ExitStatus.NormalExit:
+            message = "Python 脚本运行完成"
+        else:
+            message = f"Python 脚本退出，退出码 {code}"
+            frames = re.findall(r'File "([^"]+)", line (\d{1,8})', self.output.toPlainText())
+            for filename, number in reversed(frames):
+                if Path(filename) == self._running_path:
+                    block = self.editor.document().findBlockByNumber(int(number) - 1)
+                    if block.isValid():
+                        cursor = self.editor.textCursor()
+                        cursor.setPosition(block.position())
+                        self.editor.setTextCursor(cursor)
+                        self.editor.centerCursor()
+                        message += f"，已定位第 {number} 行"
+                    break
+        self.output.appendPlainText(message)
+        self.process = None
+        process.deleteLater()
+        self._lock_python(False)
+        self.status_changed.emit(message)
+
+    def closeEvent(self, event) -> None:
+        if self.process is not None:
+            self.stop_python()
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def complete_sdk(self) -> None:
         cursor = self.editor.textCursor()
