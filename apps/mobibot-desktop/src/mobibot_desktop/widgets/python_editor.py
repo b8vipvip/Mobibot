@@ -22,6 +22,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QDialog,
+    QComboBox,
     QTreeView,
     QSplitter,
     QLineEdit,
@@ -446,6 +447,10 @@ class PythonEditorPanel(QWidget):
         expression_row = QHBoxLayout()
         self.expression_input = QLineEdit()
         self.expression_input.setPlaceholderText("调试表达式（只读安全子集，例如 count + 1 或 items[0]）")
+        self.expression_history = QComboBox()
+        self.expression_history.setToolTip("最近 20 条表达式；选择后可再次求值")
+        self.expression_history.setMinimumWidth(130)
+        self.expression_history.activated.connect(self._restore_debug_expression)
         self.expression_button = QPushButton("求值")
         self.expression_button.setEnabled(False)
         self.expression_result = QLabel("")
@@ -453,6 +458,7 @@ class PythonEditorPanel(QWidget):
         self.expression_button.clicked.connect(self._evaluate_debug_expression)
         self.expression_input.returnPressed.connect(self._evaluate_debug_expression)
         expression_row.addWidget(self.expression_input, 2)
+        expression_row.addWidget(self.expression_history)
         expression_row.addWidget(self.expression_button)
         expression_row.addWidget(self.expression_result, 3)
         layout.addLayout(expression_row)
@@ -526,6 +532,26 @@ class PythonEditorPanel(QWidget):
             self.running_changed.emit(False)
             self.status_changed.emit(f"启动调试器失败：{exc}")
 
+    def _restore_debug_expression(self, index: int) -> None:
+        expression = self.expression_history.itemText(index)
+        if expression:
+            self.expression_input.setText(expression)
+
+    def _remember_debug_expression(self, expression: str) -> None:
+        expression = expression.strip()
+        if not expression:
+            return
+        existing = [
+            self.expression_history.itemText(index)
+            for index in range(self.expression_history.count())
+            if self.expression_history.itemText(index) != expression
+        ]
+        self.expression_history.clear()
+        self.expression_history.addItem(expression)
+        for previous in existing[:19]:
+            self.expression_history.addItem(previous)
+        self.expression_history.setCurrentIndex(0)
+
     def _evaluate_debug_expression(self) -> None:
         session = self._debug_session
         expression = self.expression_input.text().strip()
@@ -533,6 +559,7 @@ class PythonEditorPanel(QWidget):
             return
         self.expression_button.setEnabled(False)
         self.expression_result.setText("正在求值……")
+        self._remember_debug_expression(expression)
         try:
             session.evaluate_expression(expression)
         except Exception as exc:
