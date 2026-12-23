@@ -1568,6 +1568,12 @@ class MainActivity : Activity() {
     }
 
     private fun showProjectAssetPreview(asset: AndroidProjectAsset) {
+        try {
+            validateProjectImage(asset.content)
+        } catch (error: Throwable) {
+            status.text = "图片资源尺寸或格式无效：${error.message}"
+            return
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(asset.content, 0, asset.content.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
