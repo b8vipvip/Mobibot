@@ -321,11 +321,49 @@ class PythonEditorPanel(QWidget):
         row.addWidget(self.run_button)
         row.addWidget(self.stop_button)
         layout.addLayout(row)
+        log_toolbar = QHBoxLayout()
+        self.clear_log_button = QPushButton("清空日志")
+        self.save_log_button = QPushButton("导出日志")
+        self.clear_log_button.clicked.connect(self.clear_log)
+        self.save_log_button.clicked.connect(self.save_log)
+        log_toolbar.addWidget(QLabel("运行日志"))
+        log_toolbar.addStretch(1)
+        log_toolbar.addWidget(self.clear_log_button)
+        log_toolbar.addWidget(self.save_log_button)
+        layout.addLayout(log_toolbar)
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
         self.output.setMaximumBlockCount(1500)
         self.output.hide()
         layout.addWidget(self.output)
+
+    def clear_log(self) -> None:
+        """清空当前运行日志，不影响脚本文件或运行中的子进程。"""
+        self.output.clear()
+        self.status_changed.emit("运行日志已清空。")
+
+    def save_log(self) -> bool:
+        """将当前运行日志以 UTF-8 保存到用户选择的位置。"""
+        content = self.output.toPlainText()
+        if not content:
+            self.status_changed.emit("当前没有可导出的运行日志。")
+            return False
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出运行日志", "Mobibot-运行日志.txt",
+            "文本文件 (*.txt);;所有文件 (*)",
+        )
+        if not path:
+            return False
+        target = Path(path)
+        if target.suffix.lower() != ".txt":
+            target = target.with_suffix(".txt")
+        try:
+            write_utf8_atomically(target, content + "\n")
+        except (OSError, UnicodeError) as exc:
+            self.status_changed.emit(f"导出运行日志失败：{exc}")
+            return False
+        self.status_changed.emit(f"运行日志已导出：{target}")
+        return True
 
     @property
     def file_path(self) -> Path | None:
