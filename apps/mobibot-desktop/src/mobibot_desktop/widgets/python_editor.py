@@ -363,6 +363,7 @@ class PythonEditorPanel(QWidget):
         layout.addLayout(toolbar)
 
         self.editor = PythonCodeEditor()
+        self.editor.breakpoint_changed.connect(self._on_breakpoint_changed)
         self.highlighter = PythonSyntaxHighlighter(self.editor.document())
         self.editor.setPlaceholderText(
             "# 在这里编写 Mobibot Python 自动化脚本\n"
@@ -776,6 +777,10 @@ class PythonEditorPanel(QWidget):
         else:
             self._breakpoint_conditions.pop(line, None)
             self.status_changed.emit(f"已取消第 {line} 行的条件断点。")
+
+    def _on_breakpoint_changed(self, line: int, enabled: bool) -> None:
+        if not enabled:
+            self._breakpoint_conditions.pop(line, None)
 
     def toggle_current_breakpoint(self) -> None:
         line = self.editor.textCursor().blockNumber() + 1
