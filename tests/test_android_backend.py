@@ -33,7 +33,10 @@ def test_android_backend_adapts_phone_operations_without_adb():
     assert phone.screen_size() == ScreenSize(1080, 2400)
     assert phone.is_app_installed("com.example.demo")
     assert phone.launch_app("com.example.demo") == "launched"
-    phone.stop_app("com.example.demo")
+    assert phone.capabilities()["stop_app"] is False
+    assert phone.capabilities()["native_ocr"] is True
+    with pytest.raises(NotImplementedError, match="不能通过当前无障碍桥接"):
+        phone.stop_app("com.example.demo")
 
     assert phone.adb is None
     bridge.ensure_ready.assert_called_once_with("android-local")
