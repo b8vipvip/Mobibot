@@ -224,7 +224,7 @@ Android Runtime CI 在开发版和生产版 APK 构建后运行 `scripts/android
 | Python 同进程长任务 | 后台执行器、协作取消、资源限额；必要时再评估独立进程 |
 | 进程被系统回收 | 持久化任务状态；恢复时明确报告中断，不伪造继续运行 |
 
-## 9. 官方资料
+## 10. 官方资料
 
 - Python on Android：https://docs.python.org/3/using/android.html
 - Chaquopy Android Gradle plugin：https://chaquo.com/chaquopy/doc/current/android.html
