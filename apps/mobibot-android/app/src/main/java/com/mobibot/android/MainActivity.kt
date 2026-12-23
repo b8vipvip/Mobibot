@@ -1880,6 +1880,10 @@ class MainActivity : Activity() {
         val poll = object : Runnable {
             override fun run() {
                 if (activityDestroyed) return
+                val currentlyPaused = coordinator.isScriptPaused()
+                pauseScriptButton?.isEnabled = !currentlyPaused
+                resumeScriptButton?.isEnabled = currentlyPaused
+                stepScriptButton?.isEnabled = currentlyPaused
                 if (coordinator.hasActiveScriptTask()) {
                     mainHandler.postDelayed(this, 500)
                     return
