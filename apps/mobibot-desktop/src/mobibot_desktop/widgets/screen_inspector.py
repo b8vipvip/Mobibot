@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from mobibot import AdbClient, DeviceInfo, Phone, TextMatch, find_text
 from mobibot.errors import MobibotError
 from mobibot.vision import ColorMatch, ImageMatch, find_color, find_image
-from PySide6.QtCore import QPointF, QRectF, QThread, Signal, Qt
+from mobibot_desktop.template_library import TemplateLibrary
+from PySide6.QtCore import QPointF, QRectF, QStandardPaths, QThread, Signal, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QComboBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -16,6 +20,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QInputDialog,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -350,6 +356,10 @@ class ScreenInspectorPanel(QGroupBox):
         self._color_thread = None
         self._template_payload: bytes | None = None
         self._template_path = ""
+        app_data = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppDataLocation
+        ) or str(Path.home() / ".mobibot")
+        self._template_library = TemplateLibrary(Path(app_data) / "templates")
         self._image_thread: _ImageSearchThread | None = None
         self._ocr_thread: _OCRSearchThread | None = None
         self._ocr_search_revision = 0
@@ -465,6 +475,28 @@ class ScreenInspectorPanel(QGroupBox):
         template_actions.addWidget(self.load_template_button)
         template_actions.addWidget(self.save_template_button)
         side.addLayout(template_actions)
+        self.template_library_combo = QComboBox()
+        self.template_library_combo.setPlaceholderText("选择资源库中的模板")
+        self.template_library_combo.activated.connect(self._load_template_from_library)
+        self.template_library_combo.currentIndexChanged.connect(
+            self._update_template_library_actions
+        )
+        side.addWidget(self.template_library_combo)
+        library_actions = QHBoxLayout()
+        self.import_template_button = QPushButton("保存到资源库")
+        self.import_template_button.clicked.connect(self._import_template_to_library)
+        self.import_template_button.setEnabled(False)
+        self.rename_template_button = QPushButton("重命名")
+        self.rename_template_button.clicked.connect(self._rename_template_in_library)
+        self.rename_template_button.setEnabled(False)
+        self.delete_template_button = QPushButton("删除库内模板")
+        self.delete_template_button.clicked.connect(self._delete_template_from_library)
+        self.delete_template_button.setEnabled(False)
+        library_actions.addWidget(self.import_template_button)
+        library_actions.addWidget(self.rename_template_button)
+        library_actions.addWidget(self.delete_template_button)
+        side.addLayout(library_actions)
+        self._refresh_template_library()
         self.find_image_button = QPushButton("在截图中找图")
         self.find_image_button.clicked.connect(self._start_image_search)
         self.find_image_button.setEnabled(False)
@@ -848,9 +880,144 @@ class ScreenInspectorPanel(QGroupBox):
         self._template_payload = payload
         self._template_path = path
         self.template_path_label.setText(path)
+        if hasattr(self, "import_template_button"):
+            self.import_template_button.setEnabled(bool(payload))
         self.find_image_button.setEnabled(
             self._png_payload is not None and self._image_thread is None
         )
+
+    def _refresh_template_library(self, selected_sha256: str | None = None) -> None:
+        self.template_library_combo.blockSignals(True)
+        self.template_library_combo.clear()
+        selected_index = -1
+        for asset in self._template_library.list():
+            self.template_library_combo.addItem(
+                f"{asset.name}（{asset.size_bytes // 1024} KB）", asset.sha256
+            )
+            if asset.sha256 == selected_sha256:
+                selected_index = self.template_library_combo.count() - 1
+        self.template_library_combo.setCurrentIndex(selected_index)
+        self.template_library_combo.blockSignals(False)
+        self._update_template_library_actions()
+
+    def _update_template_library_actions(self, _index: int | None = None) -> None:
+        selected = isinstance(self.template_library_combo.currentData(), str)
+        self.delete_template_button.setEnabled(selected)
+        self.rename_template_button.setEnabled(selected)
+
+    def _import_template_to_library(self) -> None:
+        if not self._template_payload:
+            self.status_changed.emit("请先选择或框选保存一张模板图片。")
+            return
+        default_name = Path(self._template_path).stem or "模板"
+        name, accepted = QInputDialog.getText(
+            self, "保存模板资源", "模板名称（最多 40 个字符）：",
+            text=default_name[:40],
+        )
+        if not accepted:
+            return
+        extension = Path(self._template_path).suffix.lower() or ".png"
+        try:
+            asset = self._template_library.add(
+                name, self._template_payload, extension=extension
+            )
+        except (OSError, ValueError) as exc:
+            self.status_changed.emit(f"保存模板资源失败：{exc}")
+            return
+        self._refresh_template_library(asset.sha256)
+        self.status_changed.emit(f"模板“{asset.name}”已保存到资源库（SHA-256 去重）。")
+
+    def _load_template_from_library(self, _index: int | None = None) -> None:
+        sha256 = self.template_library_combo.currentData()
+        if not isinstance(sha256, str):
+            return
+        try:
+            payload = self._template_library.read(sha256)
+            asset = next(
+                item for item in self._template_library.list()
+                if item.sha256 == sha256
+            )
+            path = str(self._template_library.file_path(sha256))
+        except (OSError, ValueError, StopIteration) as exc:
+            self.status_changed.emit(f"读取模板资源失败：{exc}")
+            self._refresh_template_library()
+            return
+        self._set_template(payload, path)
+        self.template_path_label.setText(f"资源库：{asset.name}")
+        self.status_changed.emit(f"已从资源库载入模板“{asset.name}”。")
+
+    def _rename_template_in_library(self) -> None:
+        sha256 = self.template_library_combo.currentData()
+        if not isinstance(sha256, str):
+            return
+        asset = next(
+            (item for item in self._template_library.list() if item.sha256 == sha256),
+            None,
+        )
+        if asset is None:
+            self._refresh_template_library()
+            return
+        name, accepted = QInputDialog.getText(
+            self, "重命名模板资源", "新模板名称：", text=asset.name
+        )
+        if not accepted:
+            return
+        try:
+            updated = self._template_library.rename(sha256, name)
+        except (OSError, ValueError) as exc:
+            self.status_changed.emit(f"重命名模板资源失败：{exc}")
+            return
+        self._refresh_template_library(updated.sha256)
+        if self._template_path:
+            try:
+                active_path = Path(self._template_path).resolve()
+                library_path = self._template_library.file_path(sha256).resolve()
+            except OSError:
+                active_path = None
+                library_path = None
+            if active_path == library_path:
+                self.template_path_label.setText(f"资源库：{updated.name}")
+        self.status_changed.emit(f"模板资源已重命名为“{updated.name}”。")
+
+    def _delete_template_from_library(self) -> None:
+        sha256 = self.template_library_combo.currentData()
+        if not isinstance(sha256, str):
+            return
+        asset = next(
+            (item for item in self._template_library.list() if item.sha256 == sha256),
+            None,
+        )
+        if asset is None:
+            self._refresh_template_library()
+            return
+        answer = QMessageBox.question(
+            self, "删除模板资源",
+            f"确定从资源库删除“{asset.name}”吗？不会删除原始图片文件。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            deleted_path = self._template_library.file_path(sha256)
+            self._template_library.delete(sha256)
+        except (OSError, ValueError) as exc:
+            self.status_changed.emit(f"删除模板资源失败：{exc}")
+            return
+        if self._template_path:
+            try:
+                active_path = Path(self._template_path).resolve()
+            except OSError:
+                active_path = None
+            if active_path == deleted_path.resolve():
+                self._template_payload = None
+                self._template_path = ""
+                self.template_path_label.setText("未选择模板图片")
+                self.find_image_button.setEnabled(False)
+                self.import_template_button.setEnabled(False)
+                self._invalidate_image_search()
+        self._refresh_template_library()
+        self.status_changed.emit(f"已从资源库删除模板“{asset.name}”。")
 
     def _invalidate_image_search(self) -> None:
         self._image_search_revision = -1
