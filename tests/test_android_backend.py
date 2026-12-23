@@ -1,8 +1,8 @@
 import json
 import unittest
+from unittest.mock import Mock
 
 import pytest
-from unittest.mock import Mock
 
 from mobibot.android_backend import AndroidRuntimeBackend
 from mobibot.device import Phone
