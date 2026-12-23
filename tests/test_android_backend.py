@@ -451,4 +451,4 @@ def test_android_backend_rejects_non_hex_vision_fingerprints(operation):
         if operation == "find_color":
             backend.find_color((0, 0, 0))
         else:
-            backend.find_image(b"\\x89PNG\\r\\n\\x1a\\nfixture")
+            backend.find_image(b"\x89PNG\r\n\x1a\nfixture")
