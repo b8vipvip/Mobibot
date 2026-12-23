@@ -1489,7 +1489,7 @@ class MainActivity : Activity() {
             .take(40)
             .ifBlank { "image" }
         val content = readProjectAsset(uri)
-        validateProjectImage(content)
+        validateProjectImage(content, extension)
         val project = currentProjectBundle()
         val asset = AndroidProjectAsset(name, extension, content)
         if (project.assets.any { it.name == name }) {
@@ -1504,7 +1504,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun validateProjectImage(content: ByteArray) {
+    private fun validateProjectImage(content: ByteArray, extension: String) {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(content, 0, content.size, options)
         require(
@@ -1512,6 +1512,17 @@ class MainActivity : Activity() {
                 options.outHeight in 1..8192 &&
                 options.outWidth.toLong() * options.outHeight <= 40_000_000L
         ) { "图片尺寸无效或超过 8192×8192 / 4000 万像素限制" }
+
+        val acceptedMimeTypes = when (extension.lowercase()) {
+            ".png" -> setOf("image/png")
+            ".jpg", ".jpeg" -> setOf("image/jpeg")
+            ".bmp" -> setOf("image/bmp", "image/x-ms-bmp")
+            ".webp" -> setOf("image/webp")
+            else -> emptySet()
+        }
+        require(options.outMimeType?.lowercase() in acceptedMimeTypes) {
+            "图片内容与文件扩展名不匹配，或图片格式无法识别"
+        }
     }
 
     private fun readProjectAsset(uri: Uri): ByteArray {
@@ -1577,7 +1588,7 @@ class MainActivity : Activity() {
 
     private fun showProjectAssetPreview(asset: AndroidProjectAsset) {
         try {
-            validateProjectImage(asset.content)
+            validateProjectImage(asset.content, asset.extension)
         } catch (error: Throwable) {
             status.text = "图片资源尺寸或格式无效：${error.message}"
             return
