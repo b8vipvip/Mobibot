@@ -86,6 +86,6 @@ tasks.register("writeProductionRuntimeCoordinates") {
             .sorted()
         val output = reportFile.get().asFile
         output.parentFile.mkdirs()
-        output.writeText(coordinates.joinToString("\\n") + "\\n", Charsets.UTF_8)
+        output.writeText(coordinates.joinToString("\n") + "\n", Charsets.UTF_8)
     }
 }
