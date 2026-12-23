@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -425,6 +426,12 @@ class PythonEditorPanel(QWidget):
         log_toolbar.addWidget(self.clear_log_button)
         log_toolbar.addWidget(self.save_log_button)
         layout.addLayout(log_toolbar)
+        self.call_stack = QListWidget()
+        self.call_stack.setMaximumHeight(110)
+        self.call_stack.setToolTip("调试暂停时显示当前脚本调用栈；双击可定位源码行")
+        self.call_stack.itemDoubleClicked.connect(self._navigate_call_stack)
+        self.call_stack.hide()
+        layout.addWidget(self.call_stack)
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
         self.output.setMaximumBlockCount(1500)
@@ -495,6 +502,11 @@ class PythonEditorPanel(QWidget):
             self.running_changed.emit(False)
             self.status_changed.emit(f"启动调试器失败：{exc}")
 
+    def _navigate_call_stack(self, item) -> None:
+        line = item.data(Qt.ItemDataRole.UserRole)
+        if line is not None:
+            self._focus_script_line(int(line))
+
     def _set_debug_controls(self, active: bool, paused: bool) -> None:
         self.debug_button.setEnabled(not active)
         self.debug_continue_button.setEnabled(active and paused)
@@ -507,6 +519,17 @@ class PythonEditorPanel(QWidget):
         if kind == "paused":
             line = int(event.get("line", 1))
             self._focus_script_line(line)
+            stack = event.get("stack", [])
+            self.call_stack.clear()
+            for index, frame in enumerate(stack):
+                item = QListWidgetItem(
+                    f"{index + 1}. {frame.get('function')}  —  "
+                    f"第 {frame.get('line')} 行"
+                )
+                item.setData(Qt.ItemDataRole.UserRole, int(frame.get("line", 1)))
+                self.call_stack.addItem(item)
+            self.call_stack.setCurrentRow(max(0, len(stack) - 1))
+            self.call_stack.setVisible(bool(stack))
             self.output.setPlainText(
                 f"已暂停：{event.get('filename')}:{line}\n"
                 f"函数：{event.get('function')}\n\n"
@@ -530,6 +553,8 @@ class PythonEditorPanel(QWidget):
             return
         self._debug_session = None
         self._debug_path = None
+        self.call_stack.clear()
+        self.call_stack.hide()
         self._set_debug_controls(active=False, paused=False)
         self.editor.setReadOnly(False)
         self.running_changed.emit(False)
