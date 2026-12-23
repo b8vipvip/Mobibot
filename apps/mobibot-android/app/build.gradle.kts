@@ -129,27 +129,79 @@ tasks.register("resolveLicenseAuditPoms") {
 
         val resolved = licenseAuditPomArtifacts.resolvedConfiguration.lenientConfiguration
         val outputRoot = layout.buildDirectory.dir("reports/license-poms").get().asFile
+        val unresolvedCoordinates = mutableListOf<String>()
+        unresolvedCoordinates += resolved.unresolvedModuleDependencies.map {
+            it.selector.toString() + ": " + it.problem.message
+        }
+        val parentPattern = Regex(
+            """<parent[^>]*>.*?<groupId>\s*([^<]+)\s*</groupId>.*?<artifactId>\s*([^<]+)\s*</artifactId>.*?<version>\s*([^<]+)\s*</version>"""
+        )
+        val resolvedCoordinates = coordinates.toMutableSet()
+
+        fun copyPomAndFindParent(file: File, group: String, artifact: String, version: String): String? {
+            if (!file.isFile || !file.extension.equals("pom", ignoreCase = true)) return null
+            val relative = group + "/" + artifact + "/" + version +
+                "/" + artifact + "-" + version + ".pom"
+            val destination = File(outputRoot, relative)
+            destination.parentFile.mkdirs()
+            file.copyTo(destination, overwrite = true)
+            val match = parentPattern.find(file.readText(Charsets.UTF_8)) ?: return null
+            val parentGroup = match.groupValues[1].trim()
+            val parentArtifact = match.groupValues[2].trim()
+            val parentVersion = match.groupValues[3].trim()
+            if (
+                parentGroup.isBlank() || parentArtifact.isBlank() || parentVersion.isBlank() ||
+                "$" in parentGroup || "$" in parentArtifact || "$" in parentVersion
+            ) return null
+            return "$parentGroup:$parentArtifact:$parentVersion"
+        }
+
         var copied = 0
+        var pendingParents = sortedSetOf<String>()
         resolved.artifacts.forEach { artifact ->
             val id = artifact.moduleVersion.id
-            if (artifact.file.isFile && artifact.file.extension.equals("pom", ignoreCase = true)) {
-                val relative = id.group + "/" + id.name + "/" + id.version +
-                    "/" + id.name + "-" + id.version + ".pom"
-                val destination = File(outputRoot, relative)
-                destination.parentFile.mkdirs()
-                artifact.file.copyTo(destination, overwrite = true)
-                copied += 1
+            val parent = copyPomAndFindParent(
+                artifact.file, id.group, id.name, id.version
+            )
+            copied += if (artifact.file.extension.equals("pom", ignoreCase = true)) 1 else 0
+            if (parent != null && parent !in resolvedCoordinates) pendingParents += parent
+        }
+
+        for (depth in 0 until 3) {
+            if (pendingParents.isEmpty()) break
+            val parentConfiguration = configurations.create("licenseAuditParentPomArtifacts$depth") {
+                isCanBeConsumed = false
+                isCanBeResolved = true
+            }
+            val currentParents = pendingParents.toSet()
+            currentParents.forEach { coordinate ->
+                dependencies.add(parentConfiguration.name, "$coordinate@pom")
+            }
+            val parentResolved = parentConfiguration.resolvedConfiguration.lenientConfiguration
+            unresolvedCoordinates += parentResolved.unresolvedModuleDependencies.map {
+                it.selector.toString() + ": " + it.problem.message
+            }
+            val nextParents = sortedSetOf<String>()
+            parentResolved.artifacts.forEach { artifact ->
+                val id = artifact.moduleVersion.id
+                val parent = copyPomAndFindParent(
+                    artifact.file, id.group, id.name, id.version
+                )
+                if (artifact.file.extension.equals("pom", ignoreCase = true)) copied += 1
+                if (parent != null && parent !in resolvedCoordinates) {
+                    nextParents += parent
+                }
+            }
+            resolvedCoordinates += currentParents
+            pendingParents = nextParents.filterTo(sortedSetOf()) {
+                it !in resolvedCoordinates
             }
         }
+
         val unresolvedFile = File(outputRoot.parentFile, "license-poms-unresolved.txt")
-        unresolvedFile.writeText(
-            resolved.unresolvedModuleDependencies.joinToString("\n") {
-                it.selector.toString() + ": " + it.problem.message
-            } + "\n",
-            Charsets.UTF_8
-        )
-        println("许可证审计 POM：请求 " + coordinates.size + " 个坐标，获取 " +
-            copied + " 个 POM，未解析 " +
-            resolved.unresolvedModuleDependencies.size + " 个。")
+        unresolvedFile.writeText(unresolvedCoordinates.distinct().joinToString("\n") + "\n", Charsets.UTF_8)
+        println("许可证审计 POM：请求 " + coordinates.size +
+            " 个直接坐标，获取 " + copied + " 个依赖/父 POM，未解析 " +
+            unresolvedCoordinates.size + " 项。")
     }
 }
