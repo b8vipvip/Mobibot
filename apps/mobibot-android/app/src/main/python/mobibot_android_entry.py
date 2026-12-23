@@ -493,6 +493,26 @@ def run_script(
             )
         )
 
+    def report_step_result(
+        index: int,
+        step: mobibot.ScriptStep,
+        result: Any,
+        duration: float,
+        error: str | None,
+    ) -> None:
+        event: dict[str, Any] = {
+            "type": "step_result",
+            "index": index + 1,
+            "total": len(script.steps),
+            "action": step.action,
+            "status": "failed" if error is not None else "completed",
+            "replay_policy": step.replay_policy,
+            "duration_ms": round(duration * 1000),
+        }
+        if error is not None:
+            event["error"] = error[:300]
+        progress.onProgress(json.dumps(event, ensure_ascii=False))
+
     def report_breakpoint(index: int, step: mobibot.ScriptStep) -> None:
         progress.onProgress(
             json.dumps(
@@ -514,6 +534,7 @@ def run_script(
             asset_loader=asset_loader,
             should_cancel=cancellation.isCancelled,
             on_step=report_step,
+            on_step_result=report_step_result,
             execution_control=control,
             on_breakpoint=report_breakpoint,
         )
