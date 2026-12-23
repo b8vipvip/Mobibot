@@ -5,10 +5,14 @@ import json
 
 import pytest
 
-from mobibot import ProjectAssetLoader
+from mobibot import AutomationScript, ProjectAssetLoader, ScriptRunner, ScriptStep
 
 
-def _payload(name: str = "login_button", extension: str = ".png", content: bytes = b"png-bytes") -> str:
+def _payload(
+    name: str = "login_button",
+    extension: str = ".png",
+    content: bytes = b"png-bytes",
+) -> str:
     return json.dumps(
         [
             {
@@ -94,3 +98,30 @@ def test_project_asset_loader_rejects_duplicate_names_and_resource_limits() -> N
     oversized = _payload(content=b"x" * (5 * 1024 * 1024 + 1))
     with pytest.raises(ValueError, match="超过 5 MiB"):
         ProjectAssetLoader.from_json(oversized)
+
+
+def test_project_asset_loader_can_feed_script_runner_visual_steps() -> None:
+    loader = ProjectAssetLoader.from_json(_payload())
+    runner = ScriptRunner(object())  # type: ignore[arg-type]
+    expected_match = object()
+    observed: list[bytes] = []
+
+    def find_image(template: bytes, **kwargs):
+        observed.append(template)
+        return [expected_match]
+
+    runner.automation.find_image = find_image
+    script = AutomationScript(
+        "项目资源找图",
+        [
+            ScriptStep(
+                "wait_image",
+                {"template": "assets/login_button.png", "timeout": 1},
+            )
+        ],
+    )
+
+    results = runner.run(script, asset_loader=loader)
+
+    assert observed == [b"png-bytes"]
+    assert results == [expected_match]
