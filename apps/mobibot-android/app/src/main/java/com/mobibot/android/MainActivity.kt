@@ -1541,10 +1541,17 @@ class MainActivity : Activity() {
         validateProjectImage(content, extension)
         val project = currentProjectBundle()
         val asset = AndroidProjectAsset(name, extension, content)
-        if (project.assets.any { it.name == name }) {
+        val existingAsset = project.assets.firstOrNull { it.name == name }
+        if (existingAsset != null) {
+            val sameFormat = existingAsset.extension.equals(extension, ignoreCase = true)
+            val message = if (sameFormat) {
+                "资源“$name$extension”已存在，是否覆盖？"
+            } else {
+                "当前项目已有“$name${existingAsset.extension}”。导入“$name$extension”将替换该资源，是否继续？"
+            }
             AlertDialog.Builder(this)
-                .setTitle("项目资源已存在")
-                .setMessage("资源“$name$extension”已存在，是否覆盖？")
+                .setTitle(if (sameFormat) "项目资源已存在" else "项目资源名称冲突")
+                .setMessage(message)
                 .setPositiveButton("覆盖") { _, _ -> applyProjectAsset(project, asset) }
                 .setNegativeButton("取消", null)
                 .show()
