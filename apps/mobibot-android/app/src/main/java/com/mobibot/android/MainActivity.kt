@@ -996,17 +996,24 @@ class MainActivity : Activity() {
                             AlertDialog.Builder(this@MainActivity)
                                 .setMessage("确定删除项目“${selected.name}”吗？")
                                 .setPositiveButton("删除") { _, _ ->
-                                    try {
-                                        if (!projectStore.delete(selected.name)) {
-                                            throw IllegalStateException("无法删除项目文件")
+                                    val deleteProject = {
+                                        try {
+                                            if (!projectStore.delete(selected.name)) {
+                                                throw IllegalStateException("无法删除项目文件")
+                                            }
+                                            if (activeProject?.scriptName == selected.name) {
+                                                activeProject = null
+                                                activeProjectAssetsDirty = false
+                                            }
+                                            status.text = "已删除项目：${selected.name}"
+                                        } catch (error: Throwable) {
+                                            status.text = "删除项目失败：${error.message}"
                                         }
-                                        if (activeProject?.scriptName == selected.name) {
-                                            activeProject = null
-                                            activeProjectAssetsDirty = false
-                                        }
-                                        status.text = "已删除项目：${selected.name}"
-                                    } catch (error: Throwable) {
-                                        status.text = "删除项目失败：${error.message}"
+                                    }
+                                    if (activeProject?.scriptName == selected.name) {
+                                        confirmDiscardUnsavedProject(deleteProject)
+                                    } else {
+                                        deleteProject()
                                     }
                                 }
                                 .setNegativeButton("取消", null)
