@@ -128,4 +128,24 @@ class AndroidProjectArchiveTest {
             )
         }
     }
+
+    @Test
+    fun writeDoesNotCloseCallerOwnedOutputStream() {
+        class TrackingOutputStream : ByteArrayOutputStream() {
+            var wasClosed = false
+            override fun close() {
+                wasClosed = true
+                super.close()
+            }
+        }
+        val output = TrackingOutputStream()
+        AndroidProjectArchive.write(
+            output,
+            AndroidProjectBundle("demo", "{}", emptyList()),
+        )
+
+        assertEquals(false, output.wasClosed)
+        output.write(1)
+    }
+
 }
