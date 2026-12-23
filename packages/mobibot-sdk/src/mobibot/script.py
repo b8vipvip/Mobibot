@@ -25,10 +25,10 @@ _ACTION_FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "text": ({"value"}, set()),
     "press": ({"keycode"}, set()),
     "wait": ({"seconds"}, set()),
-    "tap_image": ({"template"}, {"threshold", "region"}),
-    "wait_image": ({"template"}, {"threshold", "timeout", "interval", "region"}),
-    "tap_color": ({"rgb"}, {"tolerance", "region"}),
-    "wait_color": ({"rgb"}, {"tolerance", "timeout", "interval", "region"}),
+    "tap_image": ({"template"}, {"threshold", "region", "scales"}),
+    "wait_image": ({"template"}, {"threshold", "timeout", "interval", "region", "scales"}),
+    "tap_color": ({"rgb"}, {"tolerance", "region", "mode"}),
+    "wait_color": ({"rgb"}, {"tolerance", "timeout", "interval", "region", "mode"}),
     "tap_text": ({"target"}, {"exact", "language", "region"}),
     "wait_text": ({"target"}, {"exact", "language", "timeout", "interval", "region"}),
     "set_variable": ({"name", "value"}, set()),
@@ -113,6 +113,21 @@ def _validate_step(action: str, params: Mapping[str, Any]) -> None:
             or not 0 <= params["threshold"] <= 1
         ):
             raise ValueError("threshold 必须在 0～1 之间")
+        if "scales" in params:
+            scales = params["scales"]
+            if (
+                not isinstance(scales, (list, tuple))
+                or not scales
+                or len(scales) > 15
+                or any(
+                    isinstance(scale, bool)
+                    or not isinstance(scale, (int, float))
+                    or not math.isfinite(float(scale))
+                    or not 0.25 <= float(scale) <= 4.0
+                    for scale in scales
+                )
+            ):
+                raise ValueError("scales 必须是 1～15 个 0.25～4.0 之间的有限数字数组")
         if action == "wait_image":
             _positive_number(params.get("timeout", 10), "timeout")
             _positive_number(params.get("interval", 0.5), "interval")
@@ -130,12 +145,16 @@ def _validate_step(action: str, params: Mapping[str, Any]) -> None:
             )
         ):
             raise ValueError("rgb 必须是 0～255 整数组成的三通道数组")
+        mode = params.get("mode", "channel")
+        if mode not in ("channel", "euclidean"):
+            raise ValueError("mode 必须是 channel 或 euclidean")
+        max_tolerance = 255 if mode == "channel" else 442
         if "tolerance" in params and (
             isinstance(params["tolerance"], bool)
             or not isinstance(params["tolerance"], int)
-            or not 0 <= params["tolerance"] <= 255
+            or not 0 <= params["tolerance"] <= max_tolerance
         ):
-            raise ValueError("tolerance 必须是 0～255 的整数")
+            raise ValueError(f"当前找色模式的 tolerance 必须是 0～{max_tolerance} 的整数")
         if action == "wait_color":
             _positive_number(params.get("timeout", 10), "timeout")
             _positive_number(params.get("interval", 0.5), "interval")
@@ -660,6 +679,7 @@ class ScriptRunner:
                 match = self.automation.tap_image(
                     template, threshold=params.get("threshold", 0.90),
                     region=params.get("region"),
+                    scales=tuple(params.get("scales", (1.0,))),
                 )
             else:
                 deadline = time.monotonic() + params.get("timeout", 10)
@@ -669,6 +689,7 @@ class ScriptRunner:
                     matches = self.automation.find_image(
                         template, threshold=params.get("threshold", 0.90),
                         region=params.get("region"), max_results=1,
+                        scales=tuple(params.get("scales", (1.0,))),
                     )
                     if matches:
                         return matches[0]
@@ -725,6 +746,7 @@ class ScriptRunner:
                 color_match = self.automation.tap_color(
                     rgb, tolerance=params.get("tolerance", 0),
                     region=params.get("region"),
+                    mode=params.get("mode", "channel"),
                 )
                 if color_match is None:
                     raise TimeoutError("未找到目标颜色")
@@ -736,6 +758,7 @@ class ScriptRunner:
                 color_matches = self.automation.find_color(
                     rgb, tolerance=params.get("tolerance", 0),
                     region=params.get("region"), max_results=1,
+                    mode=params.get("mode", "channel"),
                 )
                 if color_matches:
                     return color_matches[0]
