@@ -2,6 +2,14 @@
 
 本目录是 Mobibot 桌面端独立应用，界面默认简体中文。当前 PR 建立 PySide6 主窗口、设备列表和工作区布局；实时视频流、反向触控和抓抓工具将在后续独立 PR 接入。
 
+## Windows 便携版
+
+GitHub Actions 的 Windows 桌面端工作流会在桌面端测试通过后构建 `Mobibot-Windows-x64.zip`，并运行启动/关闭冒烟测试。解压后运行 `Mobibot/Mobibot.exe` 即可启动，不需要用户另行安装 Python。
+
+设备连接和投屏仍依赖 Android Platform Tools（`adb`）与官方 `scrcpy`；当前便携包不捆绑这两个外部工具。请先安装并加入系统 PATH，再连接 Android 设备。无设备或未授权时，桌面端会显示中文状态，不会伪造连接成功。
+
+CI 构建产物附带 `BUILD_INFO.txt`，记录应用版本与 Git 提交。`--smoke-test` 仅供自动化构建验证窗口创建和关闭，不进入普通启动流程。
+
 ## 开发环境
 
 - Windows 10/11 x64

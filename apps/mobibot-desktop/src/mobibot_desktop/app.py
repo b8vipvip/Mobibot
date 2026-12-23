@@ -10,9 +10,16 @@ from .main_window import MainWindow
 
 
 def main() -> int:
-    app = QApplication(sys.argv)
+    smoke_test = "--smoke-test" in sys.argv
+    qt_arguments = [argument for argument in sys.argv if argument != "--smoke-test"]
+    app = QApplication(qt_arguments)
     app.setApplicationName("Mobibot")
     app.setOrganizationName("Mobibot")
     window = MainWindow()
     window.show()
+    if smoke_test:
+        app.processEvents()
+        window.close()
+        app.processEvents()
+        return 0
     return app.exec()
