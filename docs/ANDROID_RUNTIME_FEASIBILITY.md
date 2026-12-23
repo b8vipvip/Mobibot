@@ -201,7 +201,18 @@ Android 原生服务仅负责系统 API 与权限；Python 负责脚本解析、
 - OCR/找色/找图与坐标映射。
 - 持久化、日志和异常恢复。
 
-## 8. 风险与待验证事项
+## 8. APK 体积与 ABI 的持续度量
+
+Android Runtime CI 在开发版和生产版 APK 构建后运行 `scripts/android_apk_report.py`，并随构建产物上传 Markdown/JSON 报告。报告记录：
+
+- APK 实际文件大小和 SHA-256。
+- APK 内的 native ABI 列表。
+- 各 ABI 的 native library 数量与解压后字节数。
+- DEX、Assets、ZIP 条目数量及解压后总大小。
+
+这些数值用于比较不同提交、依赖升级和 ABI 组合的体积变化。它们是构建产物静态度量，不等于设备安装后的存储占用、冷启动时间或运行内存；后几项仍需真实设备基准测试。当前不在文档中预填估算值，以 CI 实际产物报告为准。
+
+## 9. 风险与待验证事项
 
 | 风险 | 处理 |
 |---|---|
@@ -213,7 +224,7 @@ Android 原生服务仅负责系统 API 与权限；Python 负责脚本解析、
 | Python 同进程长任务 | 后台执行器、协作取消、资源限额；必要时再评估独立进程 |
 | 进程被系统回收 | 持久化任务状态；恢复时明确报告中断，不伪造继续运行 |
 
-## 9. 官方资料
+## 10. 官方资料
 
 - Python on Android：https://docs.python.org/3/using/android.html
 - Chaquopy Android Gradle plugin：https://chaquo.com/chaquopy/doc/current/android.html
