@@ -660,3 +660,67 @@ def test_debug_expression_history_deduplicates_and_limits_to_twenty() -> None:
     assert panel.expression_input.text() == "value_24"
     panel.close()
     app.processEvents()
+
+
+def test_debug_watch_adds_deduplicates_removes_and_refreshes_results() -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    panel.watch_input.setText("counter + 1")
+    panel._add_debug_watch()
+    assert panel.watch_list.count() == 1
+    assert not panel.watch_list.isHidden()
+    panel.watch_input.setText("counter + 1")
+    panel._add_debug_watch()
+    assert panel.watch_list.count() == 1
+    panel._handle_debugger_event({
+        "type": "expression_result",
+        "expression": "counter + 1",
+        "result": "8",
+    })
+    assert panel.watch_list.item(0).text() == "counter + 1  =  8"
+    panel._handle_debugger_event({
+        "type": "expression_error",
+        "expression": "counter + 1",
+        "message": "变量不存在",
+    })
+    assert "变量不存在" in panel.watch_list.item(0).text()
+    panel.watch_list.setCurrentRow(0)
+    panel._remove_debug_watch()
+    assert panel.watch_list.count() == 0
+    assert panel.watch_list.isHidden()
+    panel.close()
+    app.processEvents()
+
+
+def test_debug_watch_refresh_queues_each_expression_when_paused() -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QListWidgetItem
+
+    app = _app()
+    panel = PythonEditorPanel()
+    class FakeSession:
+        is_finished = False
+        def __init__(self):
+            self.expressions = []
+        def evaluate_expression(self, expression):
+            self.expressions.append(expression)
+    fake = FakeSession()
+    panel._debug_session = fake
+    panel.watch_input.setText("pending_value")
+    panel._add_debug_watch()
+    assert fake.expressions == []
+    panel.debug_continue_button.setEnabled(True)
+    panel.watch_input.setText("active_value")
+    panel._add_debug_watch()
+    assert fake.expressions == ["active_value"]
+    panel.watch_list.clear()
+    fake.expressions.clear()
+    for expression in ("counter", "device.width"):
+        item = QListWidgetItem(expression)
+        item.setData(Qt.ItemDataRole.UserRole, expression)
+        panel.watch_list.addItem(item)
+    panel._refresh_debug_watches()
+    assert fake.expressions == ["counter", "device.width"]
+    panel._debug_session = None
+    panel.close()
+    app.processEvents()
