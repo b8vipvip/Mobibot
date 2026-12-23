@@ -18,6 +18,10 @@ from .errors import ScriptCancelledError, ScriptExecutionError
 
 _VARIABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _CONTROL_ACTIONS = {"repeat", "end_repeat", "if", "else", "end_if"}
+_REPLAY_SAFE_ACTIONS = {
+    "wait", "wait_image", "wait_color", "wait_text", "set_variable",
+    "repeat", "end_repeat", "if", "else", "end_if",
+}
 _ACTION_FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "tap": ({"x", "y"}, set()),
     "long_press": ({"x", "y", "duration"}, set()),
@@ -254,6 +258,11 @@ class ScriptStep:
                 normalized[key] = list(normalized[key])
         object.__setattr__(self, "params", normalized)
         _validate_step(self.action, normalized)
+
+    @property
+    def replay_policy(self) -> str:
+        """返回步骤被重新执行时的安全策略，不代表整个脚本可自动续跑。"""
+        return "safe" if self.action in _REPLAY_SAFE_ACTIONS else "confirm"
 
 
 @dataclass(frozen=True, slots=True)

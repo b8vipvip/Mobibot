@@ -114,8 +114,14 @@ def test_run_script_executes_native_phone_actions_and_reports_progress():
         ("text", "android-local", "你好"),
         ("press", "android-local", "BACK"),
     ]
-    assert [event["index"] for event in progress.events] == [1, 2, 3, 4, 5, 6]
+    step_events = [event for event in progress.events if event["type"] == "step"]
+    result_events = [event for event in progress.events if event["type"] == "step_result"]
+    assert [event["index"] for event in step_events] == [1, 2, 3, 4, 5, 6]
+    assert [event["index"] for event in result_events] == [1, 2, 3, 4, 5, 6]
     assert progress.events[0]["total"] == 6
+    assert [event["replay_policy"] for event in result_events] == [
+        "confirm", "confirm", "confirm", "safe", "confirm", "confirm"
+    ]
 
 
 def test_run_script_cancels_at_safe_step_boundary():
@@ -258,7 +264,7 @@ def test_run_script_supports_live_breakpoints_and_resume():
 
     assert result["status"] == "completed"
     assert [event["type"] for event in progress.events] == [
-        "step", "breakpoint", "step"
+        "step", "step_result", "breakpoint", "step", "step_result"
     ]
     assert bridge.actions == [
         ("tap", "android-local", 10, 20),
@@ -310,7 +316,7 @@ def test_run_script_supports_pause_and_single_step_controls():
     )
 
     assert result["status"] == "completed"
-    assert [event["index"] for event in progress.events] == [1, 2, 3]
+    assert [event["index"] for event in progress.events if event["type"] == "step"] == [1, 2, 3]
     assert len(bridge.actions) == 3
 
 

@@ -55,6 +55,51 @@ class AndroidTaskJournalTest {
         }
     }
 
+
+    @Test
+    fun interruptionMessageIdentifiesUnknownInFlightStep() {
+        val directory = Files.createTempDirectory("mobibot-task-step-started").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("登录流程", """{"steps":[]}""", 100L)
+            journal.updateProgress(
+                started.id,
+                """{"type":"step","index":2,"action":"tap","total":4}""",
+                150L,
+            )
+
+            val recovered = journal.recoverInterrupted(200L)
+
+            assertTrue(recovered?.message?.contains("第2步（tap）") == true)
+            assertTrue(recovered?.message?.contains("动作结果未知") == true)
+            assertTrue(recovered?.message?.contains("未自动重放") == true)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun interruptionMessageIdentifiesLastConfirmedStepOutcome() {
+        val directory = Files.createTempDirectory("mobibot-task-step-completed").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("登录流程", """{"steps":[]}""", 100L)
+            journal.updateProgress(
+                started.id,
+                """{"type":"step_result","index":2,"action":"tap","status":"completed","replay_policy":"confirm"}""",
+                150L,
+            )
+
+            val recovered = journal.recoverInterrupted(200L)
+
+            assertTrue(recovered?.message?.contains("第2步（tap）已完成") == true)
+            assertTrue(recovered?.message?.contains("重放策略：confirm") == true)
+            assertTrue(recovered?.message?.contains("未自动重放") == true)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun completedTasksAreNotMarkedInterrupted() {
         val directory = Files.createTempDirectory("mobibot-task-finished").toFile()
