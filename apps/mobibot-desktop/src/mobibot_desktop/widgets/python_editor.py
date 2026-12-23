@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QFileDialog,
     QHBoxLayout,
     QLabel,
