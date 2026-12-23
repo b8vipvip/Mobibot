@@ -1094,6 +1094,7 @@ class MainActivity : Activity() {
                 coordinator.runScript(
                     scriptJson = source,
                     projectAssetsJson = currentProjectAssetsJson(),
+                    scriptName = scriptNameInput.text.toString().trim(),
                     onProgress = { event ->
                         PythonTaskForegroundService.update(
                             appContext, "脚本执行进度：${event.take(150)}"
@@ -1345,6 +1346,7 @@ class MainActivity : Activity() {
         }
         setContentView(scroll)
         restoreEditorDraft(savedInstanceState)
+        syncRetainedTaskState()
     }
 
     @Deprecated("使用系统 MediaProjection 授权流程")
@@ -1861,6 +1863,21 @@ class MainActivity : Activity() {
                     "上一次脚本执行结束：\\n${outcome.message}"
                 } else {
                     "上一次脚本执行失败：${outcome.message}"
+                }
+            } else {
+                val recovered = coordinator.takeRecoveredTask()
+                if (recovered != null) {
+                    val previousStatus = status.text.toString().takeIf { it.isNotBlank() }
+                    val details = buildString {
+                        append("上一次脚本任务已中断：${recovered.scriptName ?: "未命名脚本"}")
+                        recovered.message?.let { append("\\n").append(it) }
+                        recovered.progress?.let { append("\\n最后进度：").append(it.take(300)) }
+                    }
+                    status.text = if (previousStatus.isNullOrBlank()) {
+                        details
+                    } else {
+                        "$previousStatus\\n\\n$details"
+                    }
                 }
             }
             return

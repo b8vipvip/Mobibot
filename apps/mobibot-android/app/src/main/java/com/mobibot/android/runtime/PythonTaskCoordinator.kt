@@ -1,6 +1,7 @@
 package com.mobibot.android.runtime
 
 import android.content.Context
+import java.io.File
 import java.util.concurrent.Executors
 import org.json.JSONObject
 import java.util.concurrent.RejectedExecutionException
@@ -31,6 +32,32 @@ class PythonCancellationToken {
 
 class PythonTaskCoordinator(context: Context) {
     private val runtime = PythonRuntimeHost(context)
+    private val taskJournal: AndroidTaskJournal? =
+        try {
+            AndroidTaskJournal(File(context.filesDir, "task-journal"))
+        } catch (_: Throwable) {
+            null
+        }
+    @Volatile
+    private var recoveredTask: AndroidTaskRecord? =
+        try {
+            taskJournal?.recoverInterrupted()
+                ?: taskJournal?.load()?.takeIf {
+                    it.status == AndroidTaskJournal.STATUS_INTERRUPTED
+                }
+        } catch (_: Throwable) {
+            try {
+                taskJournal?.load()?.takeIf {
+                    it.status == AndroidTaskJournal.STATUS_RUNNING ||
+                        it.status == AndroidTaskJournal.STATUS_INTERRUPTED
+                }?.copy(
+                    status = AndroidTaskJournal.STATUS_INTERRUPTED,
+                    message = "上次任务仍有未完成记录，但无法写入中断标记；未自动重放。",
+                )
+            } catch (_: Throwable) {
+                null
+            }
+        }
     private val executor = Executors.newSingleThreadExecutor()
     private val controlExecutor = Executors.newSingleThreadExecutor()
     private val closed = AtomicBoolean(false)
@@ -52,6 +79,13 @@ class PythonTaskCoordinator(context: Context) {
     fun hasActiveTask(): Boolean = activeToken != null
 
     fun hasActiveScriptTask(): Boolean = scriptTaskActive
+
+    @Synchronized
+    fun takeRecoveredTask(): AndroidTaskRecord? {
+        val recovered = recoveredTask
+        recoveredTask = null
+        return recovered
+    }
 
     @Synchronized
     fun takeLastScriptTaskOutcome(): PythonScriptTaskOutcome? {
@@ -289,6 +323,7 @@ class PythonTaskCoordinator(context: Context) {
     fun runScript(
         scriptJson: String,
         projectAssetsJson: String = "[]",
+        scriptName: String? = null,
         onProgress: (String) -> Unit,
         onCompleted: (String) -> Unit,
         onError: (Throwable) -> Unit,
@@ -305,6 +340,18 @@ class PythonTaskCoordinator(context: Context) {
             onError(IllegalStateException("已有 Python 任务正在运行，请先停止当前任务"))
             return
         }
+        val journal = taskJournal
+        if (journal == null) {
+            onError(IllegalStateException("任务记录存储不可用，已阻止脚本启动"))
+            return
+        }
+        val taskRecord = try {
+            journal.start(scriptName, scriptJson)
+        } catch (error: Throwable) {
+            onError(IllegalStateException("无法安全记录脚本任务，已阻止启动：${error.message}", error))
+            return
+        }
+        val taskId = taskRecord.id
         val token = PythonCancellationToken()
         lastScriptTaskOutcome = null
         scriptTaskActive = true
@@ -312,9 +359,19 @@ class PythonTaskCoordinator(context: Context) {
         activeToken = token
         try {
             executor.execute {
+                var lastJournalProgressAt = 0L
                 try {
                     val sink = object : PythonProgressSink {
                         override fun onProgress(payload: String) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastJournalProgressAt >= 1_000L) {
+                                lastJournalProgressAt = now
+                                try {
+                                    journal.updateProgress(taskId, payload, now)
+                                } catch (_: Throwable) {
+                                    // 进度落盘失败不能打断正在执行的设备操作；启动记录仍保留。
+                                }
+                            }
                             val isBreakpoint = try {
                                 JSONObject(payload).optString("type") == "breakpoint"
                             } catch (_: Throwable) {
@@ -327,9 +384,28 @@ class PythonTaskCoordinator(context: Context) {
                     val result = runtime.runScript(
                         scriptJson, token, sink, projectAssetsJson
                     )
-                    lastScriptTaskOutcome = PythonScriptTaskOutcome(true, result)
-                    onCompleted(result)
+                    val journalWarning = try {
+                        journal.finish(taskId, AndroidTaskJournal.STATUS_SUCCEEDED, result)
+                        null
+                    } catch (error: Throwable) {
+                        "（任务已完成，但任务记录更新失败：${error.message}）"
+                    }
+                    val displayResult = if (journalWarning == null) result else result + journalWarning
+                    lastScriptTaskOutcome = PythonScriptTaskOutcome(true, displayResult)
+                    onCompleted(displayResult)
                 } catch (error: Throwable) {
+                    val taskStatus = if (token.isCancelled()) {
+                        AndroidTaskJournal.STATUS_CANCELLED
+                    } else {
+                        AndroidTaskJournal.STATUS_FAILED
+                    }
+                    try {
+                        journal.finish(
+                            taskId, taskStatus, error.message ?: error.javaClass.simpleName
+                        )
+                    } catch (_: Throwable) {
+                        // 任务执行结果仍通过回调报告；启动记录保留供下次启动诊断。
+                    }
                     lastScriptTaskOutcome = PythonScriptTaskOutcome(
                         false, error.message ?: error.javaClass.simpleName
                     )
@@ -346,6 +422,11 @@ class PythonTaskCoordinator(context: Context) {
             if (activeToken === token) activeToken = null
             scriptTaskActive = false
             scriptPaused = false
+            try {
+                journal.finish(taskId, AndroidTaskJournal.STATUS_FAILED, error.message ?: "任务执行器拒绝任务")
+            } catch (_: Throwable) {
+                // 保留 running 记录供下次启动标记为中断。
+            }
             lastScriptTaskOutcome = PythonScriptTaskOutcome(
                 false, error.message ?: error.javaClass.simpleName
             )
