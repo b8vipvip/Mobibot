@@ -644,3 +644,19 @@ def test_debugger_exception_saves_editor_snapshot(tmp_path: Path) -> None:
     assert "调试界面截图" in panel.output.toPlainText()
     panel.close()
     app.processEvents()
+
+
+def test_debug_expression_history_deduplicates_and_limits_to_twenty() -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    for index in range(25):
+        panel._remember_debug_expression(f"value_{index}")
+    panel._remember_debug_expression("value_10")
+    assert panel.expression_history.count() == 20
+    assert panel.expression_history.itemText(0) == "value_10"
+    assert panel.expression_history.itemText(1) == "value_24"
+    assert panel.expression_history.findText("value_0") == -1
+    panel._restore_debug_expression(1)
+    assert panel.expression_input.text() == "value_24"
+    panel.close()
+    app.processEvents()
