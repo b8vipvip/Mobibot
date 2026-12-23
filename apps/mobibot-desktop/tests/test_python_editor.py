@@ -620,3 +620,27 @@ def test_debug_expression_ui_displays_result_and_error() -> None:
     assert panel.expression_result.text() == ""
     panel.close()
     app.processEvents()
+
+
+def test_debugger_exception_saves_editor_snapshot(tmp_path: Path) -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "failure.py"
+    target.write_text("raise RuntimeError('boom')\n", encoding="utf-8")
+    assert panel.load_file(target)
+    panel.resize(900, 600)
+    panel.show()
+    app.processEvents()
+
+    panel._handle_debugger_event({
+        "type": "exception",
+        "exception": "RuntimeError",
+        "message": "boom",
+        "traceback": "Traceback: RuntimeError: boom",
+    })
+    snapshots = list(tmp_path.glob("failure.debug-error-*.png"))
+    assert len(snapshots) == 1
+    assert snapshots[0].stat().st_size > 0
+    assert "调试界面截图" in panel.output.toPlainText()
+    panel.close()
+    app.processEvents()
