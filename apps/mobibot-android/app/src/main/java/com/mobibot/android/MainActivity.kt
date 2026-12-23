@@ -1715,6 +1715,10 @@ class MainActivity : Activity() {
         } ?: "imported_script.json"
     }
 
+    private fun finishBackNavigation() {
+        super.onBackPressed()
+    }
+
     @Deprecated("使用系统返回导航回调")
     override fun onBackPressed() {
         if (!::scriptInput.isInitialized || !hasUnsavedProjectChanges()) {
@@ -1730,13 +1734,13 @@ class MainActivity : Activity() {
                     projectStore.save(project)
                     activeProject = project
                     activeProjectAssetsDirty = false
-                    super.onBackPressed()
+                    finishBackNavigation()
                 } catch (error: Throwable) {
                     status.text = "保存项目失败，仍停留在编辑器：${error.message}"
                 }
             }
             .setNeutralButton("放弃修改并退出") { _, _ ->
-                super.onBackPressed()
+                finishBackNavigation()
             }
             .setNegativeButton("继续编辑", null)
             .show()
