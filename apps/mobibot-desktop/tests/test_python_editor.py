@@ -783,3 +783,16 @@ def test_editor_drops_condition_when_breakpoint_is_removed_or_cleared() -> None:
     assert panel._breakpoint_conditions == {}
     panel.close()
     app.processEvents()
+
+
+def test_editor_gutter_removal_also_removes_condition_expression() -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    panel.set_code("first = 1\nsecond = 2\n")
+    panel.editor.set_breakpoints([1, 2])
+    panel._breakpoint_conditions = {1: "first == 1", 2: "second == 2"}
+    panel.editor.toggle_breakpoint(1)
+    assert panel.editor.breakpoints == frozenset({2})
+    assert panel._breakpoint_conditions == {2: "second == 2"}
+    panel.close()
+    app.processEvents()
