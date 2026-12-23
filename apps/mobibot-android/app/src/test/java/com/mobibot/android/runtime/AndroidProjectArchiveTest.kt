@@ -1,0 +1,131 @@
+package com.mobibot.android.runtime
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class AndroidProjectArchiveTest {
+    @Test
+    fun writesAndReadsChineseProjectWithImageAssets() {
+        val project = AndroidProjectBundle(
+            scriptName = "登录流程",
+            scriptContent = """{"version":1,"name":"登录流程","steps":[]}""",
+            assets = listOf(
+                AndroidProjectAsset("登录按钮", ".png", byteArrayOf(1, 2, 3, 4)),
+                AndroidProjectAsset("成功提示", ".webp", byteArrayOf(5, 6, 7)),
+            ),
+        )
+        val output = ByteArrayOutputStream()
+
+        AndroidProjectArchive.write(output, project)
+        val restored = AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
+
+        assertEquals(project.scriptName, restored.scriptName)
+        assertEquals(project.scriptContent, restored.scriptContent)
+        assertEquals(project.assets.size, restored.assets.size)
+        assertEquals(project.assets[0].name, restored.assets[0].name)
+        assertEquals(project.assets[0].content.toList(), restored.assets[0].content.toList())
+        assertEquals(project.assets[1].extension, restored.assets[1].extension)
+    }
+
+    @Test
+    fun rejectsUnsafeNamesUnsupportedExtensionsAndDuplicateAssets() {
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.write(
+                ByteArrayOutputStream(),
+                AndroidProjectBundle("../escape", "{}", emptyList()),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.write(
+                ByteArrayOutputStream(),
+                AndroidProjectBundle(
+                    "demo", "{}",
+                    listOf(AndroidProjectAsset("icon", ".svg", byteArrayOf(1))),
+                ),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.write(
+                ByteArrayOutputStream(),
+                AndroidProjectBundle(
+                    "demo", "{}",
+                    listOf(
+                        AndroidProjectAsset("icon", ".png", byteArrayOf(1)),
+                        AndroidProjectAsset("icon", ".jpg", byteArrayOf(2)),
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun rejectsZipTraversalPaths() {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("../manifest.json"))
+            zip.write("{}".toByteArray())
+            zip.closeEntry()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
+        }
+    }
+
+    @Test
+    fun rejectsTamperedAssetEvenWhenManifestIsUnchanged() {
+        val output = ByteArrayOutputStream()
+        AndroidProjectArchive.write(
+            output,
+            AndroidProjectBundle(
+                "demo", "{}",
+                listOf(AndroidProjectAsset("button", ".png", byteArrayOf(1, 2, 3))),
+            ),
+        )
+        val entries = linkedMapOf<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(output.toByteArray())).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entries[entry.name] = zip.readBytes()
+            }
+        }
+        entries["assets/button.png"] = byteArrayOf(9, 9, 9)
+        val tampered = ByteArrayOutputStream()
+        ZipOutputStream(tampered).use { zip ->
+            entries.forEach { (name, bytes) ->
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(tampered.toByteArray()))
+        }
+    }
+
+    @Test
+    fun rejectsOversizedScriptAndProjectAssetCount() {
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.write(
+                ByteArrayOutputStream(),
+                AndroidProjectBundle(
+                    "demo", "x".repeat(AndroidProjectArchive.MAX_SCRIPT_BYTES + 1), emptyList()
+                ),
+            )
+        }
+        val tooManyAssets = (0..AndroidProjectArchive.MAX_ASSETS).map {
+            AndroidProjectAsset("asset$it", ".png", byteArrayOf(1))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.write(
+                ByteArrayOutputStream(), AndroidProjectBundle("demo", "{}", tooManyAssets)
+            )
+        }
+    }
+}
