@@ -85,3 +85,47 @@ def test_find_image_rejects_low_texture_template() -> None:
     flat_template = _png(Image.new("RGB", (6, 6), (128, 128, 128)))
     with pytest.raises(ValueError, match="纹理信息不足"):
         find_image(source, flat_template)
+
+
+def test_find_image_matches_template_at_explicit_larger_scale() -> None:
+    source, template = _sample()
+    scaled_template = Image.open(BytesIO(template)).resize((9, 9), Image.Resampling.NEAREST)
+    canvas = Image.new("RGB", (60, 50), (20, 20, 20))
+    canvas.paste(scaled_template, (23, 17))
+    matches = find_image(
+        _png(canvas), template, threshold=0.90, scales=(1.0, 1.5)
+    )
+    assert matches
+    assert (matches[0].x, matches[0].y) == (23, 17)
+    assert (matches[0].width, matches[0].height) == (9, 9)
+    assert matches[0].score >= 0.90
+
+
+def test_find_image_matches_template_at_explicit_smaller_scale() -> None:
+    source, template = _sample()
+    scaled_template = Image.open(BytesIO(template)).resize((3, 3), Image.Resampling.NEAREST)
+    canvas = Image.new("RGB", (40, 30), (20, 20, 20))
+    canvas.paste(scaled_template, (15, 11))
+    matches = find_image(
+        _png(canvas), template, threshold=0.80, scales=(0.5, 1.0)
+    )
+    assert matches
+    assert (matches[0].x, matches[0].y) == (15, 11)
+    assert (matches[0].width, matches[0].height) == (3, 3)
+
+
+@pytest.mark.parametrize(
+    "scales",
+    [(), (0.1,), (4.1,), (float("nan"),), (True,), (1.0,) * 16, [1.0]],
+)
+def test_find_image_rejects_invalid_multiscale_options(scales) -> None:
+    source, template = _sample()
+    with pytest.raises(ValueError, match="多尺度参数"):
+        find_image(source, template, scales=scales)
+
+
+def test_find_image_deduplicates_same_target_across_scales() -> None:
+    source, template = _sample()
+    matches = find_image(source, template, threshold=0.98, scales=(0.9, 1.0, 1.1))
+    assert len(matches) == 1
+    assert (matches[0].x, matches[0].y) == (12, 9)
