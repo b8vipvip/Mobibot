@@ -29,13 +29,20 @@ def test_smoke_test_mode_constructs_and_closes_window_without_event_loop(monkeyp
         def close(self):
             self.closed = True
 
-    application = FakeApplication(["Mobibot"])
+    application = None
     window = FakeWindow()
-    monkeypatch.setattr(app, "QApplication", lambda arguments: application)
+
+    def create_application(arguments):
+        nonlocal application
+        application = FakeApplication(arguments)
+        return application
+
+    monkeypatch.setattr(app, "QApplication", create_application)
     monkeypatch.setattr(app, "MainWindow", lambda: window)
     monkeypatch.setattr(sys, "argv", ["Mobibot", "--smoke-test"])
 
     assert app.main() == 0
+    assert application is not None
     assert application.arguments == ["Mobibot"]
     assert window.shown is True
     assert window.closed is True
