@@ -32,7 +32,7 @@ class AndroidApkReportTests(unittest.TestCase):
             self.assertFalse(unknown_abi["recognized_android_abi"])
             self.assertEqual(len(b"dex-data"), report["dex_bytes"])
             self.assertEqual(len(b"{}"), report["assets_bytes"])
-            self.assertEqual(2, len(report["native_libraries_by_abi"]))
+            self.assertEqual(3, len(report["native_libraries_by_abi"]))
 
     def test_markdown_report_includes_distribution_size_abi_and_hash(self) -> None:
         report = {
@@ -42,7 +42,12 @@ class AndroidApkReportTests(unittest.TestCase):
             "native_abis": ["arm64-v8a"],
             "native_library_bytes": 512,
             "native_libraries_by_abi": [
-                {"abi": "arm64-v8a", "library_count": 2, "uncompressed_bytes": 512}
+                {
+                    "abi": "arm64-v8a",
+                    "recognized_android_abi": True,
+                    "library_count": 2,
+                    "uncompressed_bytes": 512,
+                }
             ],
             "dex_bytes": 128,
             "assets_bytes": 64,
