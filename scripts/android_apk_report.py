@@ -37,7 +37,7 @@ def inspect_apk(path: Path) -> dict[str, Any]:
             native_bytes = 0
             for entry in infos:
                 parts = entry.filename.split("/")
-                if len(parts) >= 3 and parts[0] == "lib" and parts[1] in ABI_NAMES:
+                if len(parts) >= 3 and parts[0] == "lib":
                     abi_bytes[parts[1]] = abi_bytes.get(parts[1], 0) + entry.file_size
                     abi_files[parts[1]] = abi_files.get(parts[1], 0) + 1
                     native_bytes += entry.file_size
@@ -56,6 +56,7 @@ def inspect_apk(path: Path) -> dict[str, Any]:
                 "native_libraries_by_abi": [
                     {
                         "abi": abi,
+                        "recognized_android_abi": abi in ABI_NAMES,
                         "library_count": abi_files[abi],
                         "uncompressed_bytes": abi_bytes[abi],
                     }
@@ -97,6 +98,7 @@ def render_markdown(reports: list[dict[str, Any]]) -> str:
             lines.append(
                 f"- {item['abi']}：{item['library_count']} 个库，"
                 f"{format_bytes(item['uncompressed_bytes'])}（ZIP 解压后大小）"
+                + ("" if item["recognized_android_abi"] else "；警告：非标准 Android ABI 目录")
             )
         lines.append("")
     lines.extend(
