@@ -42,7 +42,7 @@ def find_text(
     OCR 引擎及对应语言包。region 使用原始截图空间的 (x, y, width, height)。
     """
     if not isinstance(language, str) or not re.fullmatch(
-        r"[A-Za-z0-9_+.-]+", language
+        r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\+[A-Za-z0-9_][A-Za-z0-9_.-]*)*", language
     ):
         raise ValueError("OCR 语言格式无效，例如 chi_sim+eng")
     if (
@@ -125,6 +125,11 @@ def find_text(
     try:
         # 先检测可执行文件，避免把未安装 Tesseract 的问题误报为空识别结果。
         pytesseract.get_tesseract_version()
+        # Tesseract 在部分语言缺失时仍可能返回成功。
+        available = set(pytesseract.get_languages())
+        missing = [name for name in language.split("+") if name not in available]
+        if missing:
+            raise RuntimeError("缺少 OCR 语言包：" + "、".join(missing))
         data: dict[str, Any] = pytesseract.image_to_data(
             screenshot,
             lang=language,
@@ -138,13 +143,13 @@ def find_text(
         message = str(exc)
         if "timeout" in message.lower():
             raise TimeoutError(f"OCR 识别超过 {timeout:g} 秒，已终止本次识别") from exc
-        if "not installed" in message.lower() or "not found" in message.lower():
-            raise RuntimeError(
-                "未检测到 Tesseract OCR 引擎，请安装 Tesseract 并配置 PATH"
-            ) from exc
         if "failed loading language" in message.lower() or "traineddata" in message.lower():
             raise RuntimeError(
                 f"未安装 OCR 语言包 {language}，请安装对应的 Tesseract traineddata"
+            ) from exc
+        if "not installed" in message.lower() or "not found" in message.lower():
+            raise RuntimeError(
+                "未检测到 Tesseract OCR 引擎，请安装 Tesseract 并配置 PATH"
             ) from exc
         raise RuntimeError(f"OCR 识别失败：{message}") from exc
 
@@ -164,9 +169,11 @@ def find_text(
             )
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise RuntimeError("OCR 引擎返回了不完整或无效的结果数据") from exc
-        if not math.isfinite(confidence) or confidence < min_confidence:
+        if not math.isfinite(confidence) or not min_confidence <= confidence <= 100:
             continue
         if x < 0 or y < 0 or width <= 0 or height <= 0:
+            continue
+        if x + width > screenshot.width or y + height > screenshot.height:
             continue
         results.append(
             TextMatch(
