@@ -6,6 +6,7 @@ import codecs
 import os
 import sys
 import inspect
+import json
 import re
 from pathlib import Path
 
@@ -841,6 +842,7 @@ class PythonEditorPanel(QWidget):
         self._file_path = None
         self.file_label.setText("未保存的脚本")
         self.editor.clear()
+        self.editor.clear_breakpoints()
         self.editor.document().setModified(False)
         self.status_changed.emit("已新建 Python 脚本。")
 
@@ -853,6 +855,7 @@ class PythonEditorPanel(QWidget):
             return False
         self.set_code(content)
         self.editor.document().setModified(False)
+        self._load_breakpoints(source)
         self._file_path = source
         self.file_label.setText(str(source))
         self.status_changed.emit(f"已打开 Python 脚本：{source}")
@@ -871,9 +874,46 @@ class PythonEditorPanel(QWidget):
             return False
         self.editor.document().setModified(False)
         self._file_path = target
+        self._save_breakpoints(target)
         self.file_label.setText(str(target))
         self.status_changed.emit(f"Python 脚本已保存：{target}")
         return True
+
+    @staticmethod
+    def _breakpoint_metadata_path(path: Path) -> Path:
+        return path.with_name(path.name + ".mobibot-breakpoints.json")
+
+    def _save_breakpoints(self, path: Path) -> bool:
+        metadata = self._breakpoint_metadata_path(path)
+        payload = json.dumps(
+            {"version": 1, "lines": sorted(self.editor.breakpoints)},
+            ensure_ascii=False,
+            indent=2,
+        )
+        try:
+            write_utf8_atomically(metadata, payload + "\n")
+        except (OSError, UnicodeError) as exc:
+            self.status_changed.emit(f"脚本已保存，但断点保存失败：{exc}")
+            return False
+        return True
+
+    def _load_breakpoints(self, path: Path) -> None:
+        metadata = self._breakpoint_metadata_path(path)
+        try:
+            payload = json.loads(metadata.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict) or payload.get("version") != 1:
+                raise ValueError("不支持的断点文件版本")
+            lines = payload.get("lines")
+            if not isinstance(lines, list) or any(
+                not isinstance(line, int) or isinstance(line, bool) for line in lines
+            ):
+                raise ValueError("断点行号格式无效")
+            self.editor.set_breakpoints(lines)
+        except FileNotFoundError:
+            self.editor.clear_breakpoints()
+        except (OSError, UnicodeError, ValueError, json.JSONDecodeError) as exc:
+            self.editor.clear_breakpoints()
+            self.status_changed.emit(f"读取断点配置失败，已忽略旧配置：{exc}")
 
     def choose_project(self) -> None:
         path = QFileDialog.getExistingDirectory(

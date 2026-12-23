@@ -532,3 +532,40 @@ def test_debugger_requires_breakpoint_before_start(tmp_path: Path, monkeypatch) 
     assert "至少一个断点" in statuses[-1]
     panel.close()
     app.processEvents()
+
+
+def test_editor_persists_breakpoints_with_script_and_restores_them(tmp_path: Path) -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "persistent.py"
+    panel.set_code("first = 1\nsecond = 2\nthird = 3\n")
+    panel.editor.set_breakpoints([1, 3])
+    assert panel.save_file(target)
+    metadata = panel._breakpoint_metadata_path(target)
+    assert metadata.exists()
+
+    panel.editor.clear_breakpoints()
+    assert panel.load_file(target)
+    assert panel.editor.breakpoints == frozenset({1, 3})
+    panel.close()
+    app.processEvents()
+
+
+def test_editor_missing_or_invalid_breakpoint_metadata_is_safe(tmp_path: Path) -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "plain.py"
+    target.write_text("print('ok')\n", encoding="utf-8")
+    panel.editor.set_breakpoints([1])
+    assert panel.load_file(target)
+    assert panel.editor.breakpoints == frozenset()
+
+    metadata = panel._breakpoint_metadata_path(target)
+    metadata.write_text('{"version": 999, "lines": [1]}', encoding="utf-8")
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    assert panel.load_file(target)
+    assert panel.editor.breakpoints == frozenset()
+    assert any("读取断点配置失败" in status for status in statuses)
+    panel.close()
+    app.processEvents()
