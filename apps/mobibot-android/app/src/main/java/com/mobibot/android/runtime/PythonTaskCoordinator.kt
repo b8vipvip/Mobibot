@@ -315,11 +315,12 @@ class PythonTaskCoordinator(context: Context) {
                 try {
                     val sink = object : PythonProgressSink {
                         override fun onProgress(payload: String) {
-                            scriptPaused = scriptPaused || try {
+                            val isBreakpoint = try {
                                 JSONObject(payload).optString("type") == "breakpoint"
                             } catch (_: Throwable) {
                                 false
                             }
+                            if (isBreakpoint) scriptPaused = true
                             onProgress(payload)
                         }
                     }
