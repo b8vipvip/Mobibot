@@ -38,6 +38,20 @@ class Phone:
     def _ensure_ready(self) -> None:
         self.backend.ensure_ready()
 
+    def capabilities(self) -> dict[str, bool]:
+        """返回当前平台后端明确声明的能力；不以可调用方法推断系统权限。"""
+        provider = getattr(self.backend, "capabilities", None)
+        if not callable(provider):
+            raise RuntimeError("当前设备后端未声明能力清单")
+        capabilities = provider()
+        if (
+            not isinstance(capabilities, dict)
+            or any(not isinstance(key, str) or type(value) is not bool
+                   for key, value in capabilities.items())
+        ):
+            raise TypeError("设备后端能力清单必须是字符串到布尔值的字典")
+        return dict(capabilities)
+
     def tap(self, x: int, y: int) -> None:
         self._validate_point(x, y)
         self.backend.tap(x, y)
