@@ -1886,6 +1886,9 @@ class MainActivity : Activity() {
                 }
                 runButton.isEnabled = true
                 cancelButton.isEnabled = false
+                pauseScriptButton?.isEnabled = false
+                resumeScriptButton?.isEnabled = false
+                stepScriptButton?.isEnabled = false
                 val outcome = coordinator.takeLastScriptTaskOutcome()
                 status.text = when {
                     outcome == null -> "上一次设备任务已结束"
