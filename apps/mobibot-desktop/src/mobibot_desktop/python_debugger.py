@@ -97,6 +97,18 @@ class PythonDebugSession:
                     self.set_step()
                     return
                 session._has_paused = True
+                stack = []
+                current = frame
+                while current is not None:
+                    if current.f_code.co_filename == session.filename:
+                        stack.append({
+                            "filename": current.f_code.co_filename,
+                            "line": current.f_lineno,
+                            "function": current.f_code.co_name,
+                            "locals": session._snapshot(current.f_locals),
+                        })
+                    current = current.f_back
+                stack.reverse()
                 session._emit({
                     "type": "paused",
                     "filename": frame.f_code.co_filename,
@@ -104,6 +116,7 @@ class PythonDebugSession:
                     "function": frame.f_code.co_name,
                     "locals": session._snapshot(frame.f_locals),
                     "globals": session._snapshot(frame.f_globals),
+                    "stack": stack,
                 })
                 while True:
                     action = session._commands.get()
