@@ -107,5 +107,44 @@ class AndroidLicenseReportTests(unittest.TestCase):
                 LICENSE_REPORT.inspect_coordinate(cache, "not-a-coordinate")
 
 
+    def test_parses_resolved_gradle_build_environment_coordinates(self) -> None:
+        output = """
+        Root project 'MobibotAndroid'
+        classpath
+        +--- com.android.tools.build:gradle:8.13.2
+        |    +--- org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.20
+        +--- com.example:conflict:1.0 -> 2.0
+        \\--- com.example:conflict:1.0 -> 2.0
+        """
+        self.assertEqual(
+            [
+                "com.android.tools.build:gradle:8.13.2",
+                "com.example:conflict:2.0",
+                "org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.20",
+            ],
+            LICENSE_REPORT.parse_gradle_build_environment(output),
+        )
+
+    def test_includes_build_plugin_dependencies_in_report_and_markdown(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            self.write_pom(
+                cache,
+                "com.example",
+                "gradle-plugin",
+                "1.0",
+                "<project><licenses><license><name>Apache-2.0</name></license></licenses></project>",
+            )
+            report = build_report(
+                cache,
+                [],
+                "+--- com.example:gradle-plugin:1.0\\n",
+            )
+            self.assertEqual(1, report["build_plugin_summary"]["total"])
+            self.assertEqual("declared", report["build_plugins"][0]["status"])
+            self.assertIn("Gradle 构建插件 classpath", render_markdown(report))
+            self.assertIn("com.example:gradle-plugin:1.0", render_markdown(report))
+
+
 if __name__ == "__main__":
     unittest.main()
