@@ -30,6 +30,9 @@ class AndroidProjectDraftStore(private val directory: File) {
                 AndroidProjectArchive.write(output, project)
                 output.fd.sync()
             }
+            if (!target.exists() && backup.exists() && !backup.renameTo(target)) {
+                throw IOException("无法恢复上一次项目草稿")
+            }
             if (target.exists()) {
                 if (backup.exists() && !backup.delete()) {
                     throw IOException("无法清理旧草稿备份")
@@ -54,6 +57,8 @@ class AndroidProjectDraftStore(private val directory: File) {
 
     fun load(): AndroidProjectBundle? {
         val file = draftFile()
+        val backup = File(directory, ".active-draft.backup")
+        if (!file.exists() && backup.exists()) backup.renameTo(file)
         if (!file.isFile) return null
         if (file.length() <= 0L || file.length() > MAX_DRAFT_BYTES) {
             throw IOException("项目草稿为空或超过大小限制")
@@ -63,7 +68,10 @@ class AndroidProjectDraftStore(private val directory: File) {
 
     fun clear(): Boolean {
         val file = draftFile()
-        return !file.exists() || file.delete()
+        val backup = File(directory, ".active-draft.backup")
+        val targetDeleted = !file.exists() || file.delete()
+        val backupDeleted = !backup.exists() || backup.delete()
+        return targetDeleted && backupDeleted
     }
 
     private fun draftFile(): File {
