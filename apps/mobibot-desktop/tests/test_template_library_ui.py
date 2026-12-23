@@ -49,3 +49,31 @@ def test_screen_inspector_imports_current_template_into_library(
     assert panel.template_library_combo.currentData() == assets[0].sha256
     panel.close()
     app.processEvents()
+
+
+def test_deleting_active_library_template_clears_stale_generated_path(
+    tmp_path, monkeypatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    app = _app()
+    panel = ScreenInspectorPanel()
+    panel._template_library = TemplateLibrary(tmp_path / "templates")
+    asset = panel._template_library.add("活动模板", b"active-template")
+    panel._refresh_template_library(asset.sha256)
+    panel._load_template_from_library()
+    monkeypatch.setattr(
+        screen_inspector.QMessageBox,
+        "question",
+        staticmethod(lambda *args, **kwargs: QMessageBox.StandardButton.Yes),
+    )
+
+    panel._delete_template_from_library()
+
+    assert panel._template_payload is None
+    assert panel._template_path == ""
+    assert panel.template_path_label.text() == "未选择模板图片"
+    assert panel._template_library.list() == []
+    assert not panel.find_image_button.isEnabled()
+    panel.close()
+    app.processEvents()
