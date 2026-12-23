@@ -357,7 +357,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        coordinator = PythonTaskCoordinator(applicationContext)
+        coordinator = lastCustomNonConfigurationInstance as? PythonTaskCoordinator
+            ?: PythonTaskCoordinator(applicationContext)
         scriptStore = AndroidScriptStore(java.io.File(filesDir, "scripts"))
         projectStore = AndroidProjectStore(java.io.File(filesDir, "projects"))
         projectDraftStore = AndroidProjectDraftStore(java.io.File(filesDir, "drafts"))
@@ -1838,14 +1839,61 @@ class MainActivity : Activity() {
         }
     }
 
+    private var retainedTaskPoll: Runnable? = null
+
+    override fun onRetainCustomNonConfigurationInstance(): Any? =
+        if (::coordinator.isInitialized) coordinator else null
+
+    private fun syncRetainedTaskState() {
+        if (!coordinator.hasActiveTask()) {
+            val outcome = coordinator.takeLastScriptTaskOutcome()
+            if (outcome != null) {
+                status.text = if (outcome.succeeded) {
+                    "上一次脚本执行结束：\\n${outcome.message}"
+                } else {
+                    "上一次脚本执行失败：${outcome.message}"
+                }
+            }
+            return
+        }
+
+        runButton.isEnabled = false
+        cancelButton.isEnabled = true
+        status.text = "页面重建前启动的任务仍在运行；可点击停止，完成后自动恢复状态"
+        val poll = object : Runnable {
+            override fun run() {
+                if (activityDestroyed) return
+                if (coordinator.hasActiveTask()) {
+                    mainHandler.postDelayed(this, 500)
+                    return
+                }
+                runButton.isEnabled = true
+                cancelButton.isEnabled = false
+                val outcome = coordinator.takeLastScriptTaskOutcome()
+                status.text = when {
+                    outcome == null -> "上一次设备任务已结束"
+                    outcome.succeeded -> "上一次脚本执行结束：\\n${outcome.message}"
+                    else -> "上一次脚本执行失败：${outcome.message}"
+                }
+                retainedTaskPoll = null
+            }
+        }
+        retainedTaskPoll = poll
+        mainHandler.postDelayed(poll, 500)
+    }
+
     private var sharing: com.mobibot.android.accessibility.SemanticSocket? = null
 
     override fun onDestroy() {
         sharing?.close()
         activityDestroyed = true
-        coordinator.cancelActive()
-        coordinator.shutdown()
-        PythonTaskForegroundService.stop(this)
+        retainedTaskPoll?.let(mainHandler::removeCallbacks)
+        retainedTaskPoll = null
+        if (!isChangingConfigurations) {
+            coordinator.cancelActive()
+            coordinator.shutdown()
+            PythonTaskForegroundService.stop(this)
+        }
         super.onDestroy()
     }
 
