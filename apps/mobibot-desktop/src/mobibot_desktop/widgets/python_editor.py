@@ -6,6 +6,7 @@ import codecs
 import os
 import sys
 import inspect
+from datetime import datetime
 import re
 from pathlib import Path
 
@@ -514,6 +515,22 @@ class PythonEditorPanel(QWidget):
         self.debug_next_button.setEnabled(active and paused)
         self.debug_stop_button.setEnabled(active)
 
+    def _save_debug_exception_snapshot(self) -> Path | None:
+        """异常时保存当前编辑器与调试信息面板截图，不包含桌面其他窗口。"""
+        if self._file_path is None:
+            return None
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        target = self._file_path.with_name(
+            f"{self._file_path.stem}.debug-error-{timestamp}.png"
+        )
+        try:
+            pixmap = self.grab()
+            if pixmap.isNull() or not pixmap.save(str(target), "PNG"):
+                return None
+        except (OSError, RuntimeError):
+            return None
+        return target
+
     def _handle_debugger_event(self, event: dict) -> None:
         kind = event.get("type")
         if kind == "paused":
@@ -544,6 +561,9 @@ class PythonEditorPanel(QWidget):
                 f"{event.get('exception')}: {event.get('message')}\n"
                 f"{event.get('traceback', '')}"
             )
+            snapshot = self._save_debug_exception_snapshot()
+            if snapshot is not None:
+                self.output.appendPlainText(f"\n调试界面截图：{snapshot}")
             self.status_changed.emit("Python 调试遇到异常。")
         elif kind in {"finished", "stopped"}:
             message = "Python 调试正常结束。" if kind == "finished" else "Python 调试已停止。"
