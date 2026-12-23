@@ -7,7 +7,7 @@ from mobibot.models import ScreenFrame
 
 def png_header(width: int, height: int) -> bytes:
     return (
-        b"\\x89PNG\\r\\n\\x1a\\n"
+        b"\${seq}PNG\${seq}\\n\${seq}\\n"
         + struct.pack(">I", 13)
         + b"IHDR"
         + struct.pack(">II", width, height)
@@ -41,7 +41,7 @@ def test_screen_frame_rejects_invalid_dimensions(dimension):
 
 @pytest.mark.parametrize(
     "png",
-    [b"not png", b"\\x89PNG\\r\\n\\x1a\\nshort", b"\\x00" * 24],
+    [b"not png", b"\${seq}PNG\${seq}\\n\${seq}\\nshort", b"\${seq}" * 24],
 )
 def test_screen_frame_rejects_invalid_png_header(png):
     with pytest.raises(ValueError, match="PNG"):
