@@ -46,6 +46,7 @@ class AndroidTaskJournal(private val directory: File) {
     @Synchronized
     fun start(scriptName: String?, scriptJson: String, nowMillis: Long = System.currentTimeMillis()): AndroidTaskRecord {
         require(scriptJson.isNotBlank()) { "脚本内容不能为空" }
+        require(nowMillis >= 0L) { "任务启动时间无效" }
         val record = AndroidTaskRecord(
             id = UUID.randomUUID().toString(),
             scriptName = scriptName?.take(80),
@@ -65,7 +66,7 @@ class AndroidTaskJournal(private val directory: File) {
         val current = load() ?: return
         if (current.id != id || current.status != STATUS_RUNNING) return
         write(current.copy(
-            updatedAtMillis = nowMillis,
+            updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
             progress = progress.take(MAX_PROGRESS_CHARS),
         ))
     }
@@ -84,7 +85,7 @@ class AndroidTaskJournal(private val directory: File) {
         if (current.id != id || current.status != STATUS_RUNNING) return
         write(current.copy(
             status = status,
-            updatedAtMillis = nowMillis,
+            updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
             message = message.take(MAX_MESSAGE_CHARS),
         ))
     }
@@ -95,7 +96,7 @@ class AndroidTaskJournal(private val directory: File) {
         if (current.status != STATUS_RUNNING) return null
         val interrupted = current.copy(
             status = STATUS_INTERRUPTED,
-            updatedAtMillis = nowMillis,
+            updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
             message = "应用进程已中断。为避免重复点击、提交或支付等设备操作，脚本未自动重放。",
         )
         write(interrupted)
@@ -120,19 +121,30 @@ class AndroidTaskJournal(private val directory: File) {
         } catch (error: Exception) {
             throw IOException("任务记录格式无效", error)
         }
-        return AndroidTaskRecord(
-            id = json.getString("id"),
-            scriptName = json.optString("scriptName").takeIf { it.isNotBlank() },
-            scriptSha256 = json.getString("scriptSha256"),
-            status = json.getString("status"),
-            startedAtMillis = json.getLong("startedAtMillis"),
-            updatedAtMillis = json.getLong("updatedAtMillis"),
-            progress = json.optString("progress").takeIf { it.isNotBlank() },
-            message = json.optString("message").takeIf { it.isNotBlank() },
-        )
+        val record = try {
+            AndroidTaskRecord(
+                id = json.getString("id"),
+                scriptName = json.optString("scriptName").takeIf { it.isNotBlank() },
+                scriptSha256 = json.getString("scriptSha256"),
+                status = json.getString("status"),
+                startedAtMillis = json.getLong("startedAtMillis"),
+                updatedAtMillis = json.getLong("updatedAtMillis"),
+                progress = json.optString("progress").takeIf { it.isNotBlank() },
+                message = json.optString("message").takeIf { it.isNotBlank() },
+            )
+        } catch (error: Exception) {
+            throw IOException("任务记录字段缺失或类型无效", error)
+        }
+        try {
+            validate(record)
+        } catch (error: IllegalArgumentException) {
+            throw IOException("任务记录字段校验失败", error)
+        }
+        return record
     }
 
     private fun write(record: AndroidTaskRecord) {
+        validate(record)
         val json = JSONObject()
             .put("id", record.id)
             .put("scriptName", record.scriptName)
@@ -176,6 +188,24 @@ class AndroidTaskJournal(private val directory: File) {
             temporary.delete()
             if (!preserveBackup && backup.exists()) backup.delete()
         }
+    }
+
+    private fun validate(record: AndroidTaskRecord) {
+        require(runCatching { UUID.fromString(record.id).toString() == record.id }.getOrDefault(false)) {
+            "任务记录 ID 无效"
+        }
+        require(record.scriptSha256.matches(Regex("^[a-f0-9]{64}$"))) {
+            "任务脚本 SHA-256 无效"
+        }
+        require(record.status in setOf(
+            STATUS_RUNNING, STATUS_SUCCEEDED, STATUS_FAILED, STATUS_CANCELLED, STATUS_INTERRUPTED
+        )) { "任务记录状态无效" }
+        require(record.startedAtMillis >= 0L && record.updatedAtMillis >= record.startedAtMillis) {
+            "任务记录时间无效"
+        }
+        require((record.scriptName?.length ?: 0) <= 80) { "任务脚本名称超过大小限制" }
+        require((record.progress?.length ?: 0) <= MAX_PROGRESS_CHARS) { "任务进度超过大小限制" }
+        require((record.message?.length ?: 0) <= MAX_MESSAGE_CHARS) { "任务消息超过大小限制" }
     }
 
     private fun recordFile(): File {

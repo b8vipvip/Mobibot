@@ -2,11 +2,14 @@ package com.mobibot.android.runtime
 
 import java.io.File
 import java.nio.file.Files
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.json.JSONObject
 
 class AndroidTaskJournalTest {
     @Test
@@ -84,4 +87,53 @@ class AndroidTaskJournalTest {
             directory.deleteRecursively()
         }
     }
+    @Test
+    fun rejectsPersistedRecordsWithInvalidIdentityStatusHashOrTimes() {
+        val invalidMutations = listOf<(JSONObject) -> Unit>(
+            { it.put("id", "not-a-uuid") },
+            { it.put("status", "resuming") },
+            { it.put("scriptSha256", "z".repeat(64)) },
+            { it.put("updatedAtMillis", 99L) },
+            { it.put("progress", "x".repeat(1_001)) },
+            { it.put("message", "x".repeat(5_001)) },
+        )
+        for ((index, mutate) in invalidMutations.withIndex()) {
+            val directory = Files.createTempDirectory("mobibot-task-invalid-$index").toFile()
+            try {
+                val json = JSONObject()
+                    .put("id", "00000000-0000-0000-0000-000000000001")
+                    .put("scriptName", "demo")
+                    .put("scriptSha256", "a".repeat(64))
+                    .put("status", AndroidTaskJournal.STATUS_RUNNING)
+                    .put("startedAtMillis", 100L)
+                    .put("updatedAtMillis", 100L)
+                    .put("progress", JSONObject.NULL)
+                    .put("message", "脚本已启动")
+                mutate(json)
+                File(directory, "active-task.json").writeText(json.toString(), Charsets.UTF_8)
+
+                val journal = AndroidTaskJournal(directory)
+                assertThrows(IOException::class.java) { journal.load() }
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun keepsJournalTimestampsMonotonicWhenSystemClockMovesBackwards() {
+        val directory = Files.createTempDirectory("mobibot-task-clock").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("demo", """{"steps":[]}""", 100L)
+            journal.updateProgress(started.id, "step 1", 90L)
+            assertEquals(100L, journal.load()?.updatedAtMillis)
+
+            journal.finish(started.id, AndroidTaskJournal.STATUS_SUCCEEDED, "完成", 80L)
+            assertEquals(100L, journal.load()?.updatedAtMillis)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
