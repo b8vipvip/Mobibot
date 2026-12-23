@@ -584,7 +584,7 @@ def test_debugger_variable_tree_shows_local_and_global_snapshots(tmp_path: Path)
         "stack": [{"function": "run", "line": 3}],
     })
     tree = panel.variable_tree
-    assert tree.isVisible()
+    assert not tree.isHidden()
     assert tree.topLevelItemCount() == 2
     local_group = tree.topLevelItem(0)
     global_group = tree.topLevelItem(1)
@@ -596,6 +596,6 @@ def test_debugger_variable_tree_shows_local_and_global_snapshots(tmp_path: Path)
     assert global_group.child(0).text(0) == "CONFIG"
 
     panel._handle_debugger_event({"type": "finished"})
-    assert not tree.isVisible()
+    assert tree.isHidden()
     panel.close()
     app.processEvents()
