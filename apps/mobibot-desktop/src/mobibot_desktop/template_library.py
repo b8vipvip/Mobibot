@@ -174,6 +174,14 @@ class TemplateLibrary:
                 continue
         return sorted(assets, key=lambda asset: (asset.name.casefold(), asset.sha256))
 
+    def file_path(self, sha256: str) -> Path:
+        """返回已校验元数据对应的资源路径。"""
+        asset = self._read_metadata(self._metadata_path(sha256))
+        path = self.directory / asset.file_name
+        if not path.is_file() or path.stat().st_size != asset.size_bytes:
+            raise ValueError("模板资源文件不存在或大小不匹配")
+        return path
+
     def read(self, sha256: str) -> bytes:
         asset = self._read_metadata(self._metadata_path(sha256))
         path = self.directory / asset.file_name
