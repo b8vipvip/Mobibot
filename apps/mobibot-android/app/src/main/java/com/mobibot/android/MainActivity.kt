@@ -1346,6 +1346,7 @@ class MainActivity : Activity() {
         }
         setContentView(scroll)
         restoreEditorDraft(savedInstanceState)
+        syncRetainedTaskState()
     }
 
     @Deprecated("使用系统 MediaProjection 授权流程")
