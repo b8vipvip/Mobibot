@@ -485,3 +485,50 @@ def test_run_python_refuses_disk_change(tmp_path, monkeypatch):
     assert panel.process is None
     panel.close()
     app.processEvents()
+
+
+def test_debugger_controls_start_disabled_and_pause_event_updates_ui() -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    assert panel.debug_button.isEnabled()
+    assert not panel.debug_continue_button.isEnabled()
+    assert not panel.debug_step_button.isEnabled()
+    assert not panel.debug_next_button.isEnabled()
+    assert not panel.debug_stop_button.isEnabled()
+
+    panel.set_code("first = 1\nsecond = first + 1\n")
+    panel._handle_debugger_event({
+        "type": "paused",
+        "filename": "sample.py",
+        "line": 2,
+        "function": "<module>",
+        "locals": {"first": "1"},
+        "globals": {"first": "1"},
+    })
+    assert panel.editor.textCursor().blockNumber() == 1
+    assert panel.debug_continue_button.isEnabled()
+    assert panel.debug_step_button.isEnabled()
+    assert panel.debug_next_button.isEnabled()
+    assert "first" in panel.output.toPlainText()
+    assert "已暂停" in panel.output.toPlainText()
+    panel._handle_debugger_event({"type": "finished"})
+    assert panel.debug_button.isEnabled()
+    assert not panel.debug_continue_button.isEnabled()
+    assert not panel.editor.isReadOnly()
+    panel.close()
+    app.processEvents()
+
+
+def test_debugger_requires_breakpoint_before_start(tmp_path: Path, monkeypatch) -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "no_breakpoint.py"
+    target.write_text("print('hello')\n", encoding="utf-8")
+    assert panel.load_file(target)
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    panel.start_debugging()
+    assert panel._debug_session is None
+    assert "至少一个断点" in statuses[-1]
+    panel.close()
+    app.processEvents()
