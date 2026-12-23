@@ -203,18 +203,18 @@ def test_automation_supports_euclidean_color_mode() -> None:
 def test_automation_supports_multiscale_image_matching_and_tap() -> None:
     _, template = _sample()
     template_image = Image.open(BytesIO(template))
-    scaled = template_image.resize((9, 9), Image.Resampling.NEAREST)
+    scaled = template_image.resize((12, 12), Image.Resampling.NEAREST)
     screenshot = Image.new("RGB", (60, 50), (20, 20, 20))
     screenshot.paste(scaled, (23, 17))
     phone = FakePhone(_png(screenshot), ScreenSize(60, 50))
 
     match = AutomationSession(phone).tap_image(
-        template, threshold=0.90, scales=(1.0, 1.5)
+        template, threshold=0.90, scales=(1.0, 2.0)
     )
 
     assert match is not None
-    assert (match.x, match.y, match.width, match.height) == (23, 17, 9, 9)
-    assert phone.taps == [(27, 21)]
+    assert (match.x, match.y, match.width, match.height) == (23, 17, 12, 12)
+    assert phone.taps == [(29, 23)]
 
 
 def test_automation_forwards_vision_options_to_native_backend() -> None:
