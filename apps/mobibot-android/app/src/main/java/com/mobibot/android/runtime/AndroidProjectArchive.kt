@@ -1,6 +1,7 @@
 package com.mobibot.android.runtime
 
 import java.io.ByteArrayOutputStream
+import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
@@ -79,7 +80,7 @@ object AndroidProjectArchive {
             "项目解压后总大小不能超过 20 MiB"
         }
 
-        ZipOutputStream(output).use { zip ->
+        ZipOutputStream(NonClosingOutputStream(output)).use { zip ->
             putEntry(zip, "manifest.json", manifestBytes)
             putEntry(zip, scriptPath, scriptBytes)
             preparedAssets.forEach { (path, bytes) -> putEntry(zip, path, bytes) }
@@ -200,6 +201,12 @@ object AndroidProjectArchive {
             decoder.decode(java.nio.ByteBuffer.wrap(bytes)).toString()
         } catch (error: Exception) {
             throw IllegalArgumentException("项目脚本不是有效 UTF-8 文本", error)
+        }
+    }
+
+    private class NonClosingOutputStream(output: OutputStream) : FilterOutputStream(output) {
+        override fun close() {
+            flush()
         }
     }
 
