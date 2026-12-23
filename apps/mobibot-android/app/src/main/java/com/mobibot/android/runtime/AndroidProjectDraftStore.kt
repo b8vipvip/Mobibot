@@ -58,12 +58,16 @@ class AndroidProjectDraftStore(private val directory: File) {
     fun load(): AndroidProjectBundle? {
         val file = draftFile()
         val backup = File(directory, ".active-draft.backup")
-        if (!file.exists() && backup.exists()) backup.renameTo(file)
-        if (!file.isFile) return null
-        if (file.length() <= 0L || file.length() > MAX_DRAFT_BYTES) {
+        val source = when {
+            file.isFile -> file
+            backup.isFile && backup.renameTo(file) -> file
+            backup.isFile -> backup
+            else -> return null
+        }
+        if (source.length() <= 0L || source.length() > MAX_DRAFT_BYTES) {
             throw IOException("项目草稿为空或超过大小限制")
         }
-        return FileInputStream(file).use { AndroidProjectArchive.read(it) }
+        return FileInputStream(source).use { AndroidProjectArchive.read(it) }
     }
 
     fun clear(): Boolean {
