@@ -14,7 +14,6 @@ DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\Mobibot.exe
 OutputDir=..\..\dist\installer
 OutputBaseFilename=Mobibot-Setup-x64
-SetupIconFile=
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
