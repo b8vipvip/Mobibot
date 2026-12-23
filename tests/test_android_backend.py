@@ -452,3 +452,45 @@ def test_android_backend_rejects_non_hex_vision_fingerprints(operation):
             backend.find_color((0, 0, 0))
         else:
             backend.find_image(b"\x89PNG\r\n\x1a\nfixture")
+
+
+@pytest.mark.parametrize("operation", ["find_color", "find_image"])
+def test_android_backend_rejects_vision_results_with_mismatched_screen_size(operation):
+    bridge = ready_bridge()
+    bridge.find_color.return_value = json.dumps({
+        "status": "completed", "width": 2400, "height": 1080,
+        "count": 0, "image_sha256": "a" * 64, "matches": [],
+    })
+    bridge.find_image.return_value = json.dumps({
+        "status": "completed", "width": 2400, "height": 1080,
+        "count": 0, "image_sha256": "a" * 64, "matches": [],
+    })
+    backend = AndroidRuntimeBackend(bridge)
+
+    with unittest.TestCase().assertRaisesRegex(ValueError, "尺寸与设备"):
+        if operation == "find_color":
+            backend.find_color((0, 0, 0))
+        else:
+            backend.find_image(b"\\x89PNG\\r\\n\\x1a\\nfixture")
+
+
+@pytest.mark.parametrize("operation", ["find_color", "find_image"])
+def test_android_backend_rejects_vision_result_count_above_requested_limit(operation):
+    bridge = ready_bridge()
+    payload = {
+        "status": "completed", "width": 1080, "height": 2400,
+        "count": 2, "image_sha256": "b" * 64,
+        "matches": [
+            {"x": 1, "y": 1, "r": 0, "g": 0, "b": 0},
+            {"x": 2, "y": 2, "r": 0, "g": 0, "b": 0},
+        ],
+    }
+    bridge.find_color.return_value = json.dumps(payload)
+    bridge.find_image.return_value = json.dumps(payload)
+    backend = AndroidRuntimeBackend(bridge)
+
+    with unittest.TestCase().assertRaisesRegex(ValueError, "无效结果"):
+        if operation == "find_color":
+            backend.find_color((0, 0, 0), max_results=1)
+        else:
+            backend.find_image(b"\\x89PNG\\r\\n\\x1a\\nfixture", max_results=1)
