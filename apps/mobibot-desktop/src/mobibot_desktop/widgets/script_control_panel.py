@@ -200,6 +200,8 @@ class ScriptControlPanel(QGroupBox):
         self._script: AutomationScript | None = None
         self._saved_script_snapshot: tuple[str, str] | None = None
         self._steps: list[ScriptStep] = []
+        self._undo_steps: list[tuple[bytes | None, int | None]] = []
+        self._redo_steps: list[tuple[bytes | None, int | None]] = []
         self._script_directory = Path.cwd()
         self._run_thread: _ScriptRunThread | None = None
         self._cancel_event = threading.Event()
@@ -303,6 +305,12 @@ class ScriptControlPanel(QGroupBox):
         layout.addLayout(edit_row)
 
         debug_row = QHBoxLayout()
+        self.undo_steps_button = QPushButton("撤销步骤")
+        self.redo_steps_button = QPushButton("重做步骤")
+        self.undo_steps_button.clicked.connect(lambda: self._restore_steps(False))
+        self.redo_steps_button.clicked.connect(lambda: self._restore_steps(True))
+        debug_row.addWidget(self.undo_steps_button)
+        debug_row.addWidget(self.redo_steps_button)
         self.breakpoint_summary = QLabel()
         self.previous_breakpoint_button = QPushButton("上一个断点")
         self.next_breakpoint_button = QPushButton("下一个断点")
@@ -427,6 +435,7 @@ class ScriptControlPanel(QGroupBox):
             self._recorder = None
             self._recording_paused = False
             self._script = None
+            self._reset_step_history()
             self._steps = []
             self.step_list.clear()
             self.record_status_label.setText("录制状态：设备已切换，原录制已丢弃")
@@ -483,6 +492,7 @@ class ScriptControlPanel(QGroupBox):
         self._recording_paused = False
         self._recording_started_ns = time.monotonic_ns()
         self._script = None
+        self._reset_step_history()
         self._steps = []
         self._breakpoints.clear()
         self._conditional_breakpoints.clear()
@@ -531,6 +541,8 @@ class ScriptControlPanel(QGroupBox):
             self._disconnect_phone()
             self._operation_recorder.clear()
             self.event_timeline_table.setRowCount(0)
+            self._reset_step_history()
+            self._update_controls()
             self.status_changed.emit("当前没有可清空的录制记录。")
             return
         self._disconnect_phone()
@@ -540,6 +552,7 @@ class ScriptControlPanel(QGroupBox):
         self._recorder = None
         self._recording_paused = False
         self._script = None
+        self._reset_step_history()
         self._steps = []
         self._breakpoints.clear()
         self._conditional_breakpoints.clear()
@@ -922,13 +935,52 @@ class ScriptControlPanel(QGroupBox):
             self.step_list.setCurrentRow(selected)
         self._update_controls()
 
+    def _reset_step_history(self) -> None:
+        self._undo_steps.clear()
+        self._redo_steps.clear()
+
+    def _remember_steps(self, stack: list) -> None:
+        payload = self._script.to_json(indent=0).encode("utf-8") if self._script else None
+        stack.append((payload, self._selected_step_index()))
+        while len(stack) > 20 or sum(len(data or b"") for data, _ in stack) > 4_000_000:
+            stack.pop(0)
+
+    def _restore_steps(self, redo: bool) -> None:
+        source = self._redo_steps if redo else self._undo_steps
+        if not source or self._run_thread is not None or self.has_recording_session:
+            return
+        payload, selected = source[-1]
+        restored = None
+        if payload is not None:
+            previous = AutomationScript.from_json(payload.decode("utf-8"))
+            name = self.script_name_input.text().strip() or previous.name
+            restored = AutomationScript(name=name, steps=previous.steps)
+        self._remember_steps(self._undo_steps if redo else self._redo_steps)
+        source.pop()
+        self._script = restored
+        self._steps = list(restored.steps) if restored is not None else []
+        self._recorder = None
+        self._breakpoints.clear()
+        self._conditional_breakpoints.clear()
+        self.variable_table.setRowCount(0)
+        self._refresh_step_list(selected)
+        action = "重做" if redo else "撤销"
+        self.status_changed.emit(f"已{action}步骤编辑，当前共 {len(self._steps)} 步。")
+
     def _commit_step_changes(self, steps: list[ScriptStep], selected: int | None) -> bool:
+        if self._run_thread is not None or self.has_recording_session:
+            return False
         name = self.script_name_input.text().strip() or "未命名脚本"
         try:
             script = AutomationScript(name=name, steps=steps)
         except ValueError as exc:
             self.status_changed.emit(f"步骤修改未保存：{exc}")
             return False
+        if self._script is not None and script.to_json() == self._script.to_json():
+            self._refresh_step_list(selected)
+            return True
+        self._remember_steps(self._undo_steps)
+        self._redo_steps.clear()
         self._steps = list(steps)
         self._script = script
         self._recorder = None
@@ -1307,6 +1359,7 @@ class ScriptControlPanel(QGroupBox):
             return
         self._script = script
         self._saved_script_snapshot = (script.name, script.to_json())
+        self._reset_step_history()
         self._steps = list(script.steps)
         self._breakpoints.clear()
         # 断点按步号绑定到旧脚本，载入后不能沿用旧脚本的调试状态。
@@ -1431,6 +1484,8 @@ class ScriptControlPanel(QGroupBox):
         session_active = self.has_recording_session
         editable = not running and not session_active
         has_selection = self._selected_step_index() is not None
+        self.undo_steps_button.setEnabled(editable and bool(self._undo_steps))
+        self.redo_steps_button.setEnabled(editable and bool(self._redo_steps))
         self.add_step_button.setEnabled(editable)
         self.add_flow_button.setEnabled(editable)
         self.edit_step_button.setEnabled(editable and has_selection)
