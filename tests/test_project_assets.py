@@ -1,0 +1,96 @@
+"""项目资源加载器安全边界测试。"""
+
+import base64
+import json
+
+import pytest
+
+from mobibot import ProjectAssetLoader
+
+
+def _payload(name: str = "login_button", extension: str = ".png", content: bytes = b"png-bytes") -> str:
+    return json.dumps(
+        [
+            {
+                "name": name,
+                "extension": extension,
+                "contentBase64": base64.b64encode(content).decode("ascii"),
+            }
+        ]
+    )
+
+
+def test_project_asset_loader_reads_named_resources_and_assets_prefix() -> None:
+    loader = ProjectAssetLoader.from_json(_payload())
+
+    assert len(loader) == 1
+    assert loader.names == ("login_button.png",)
+    assert loader("login_button.png") == b"png-bytes"
+    assert loader("assets/login_button.png") == b"png-bytes"
+
+
+def test_project_asset_loader_supports_chinese_names_and_jpeg_extensions() -> None:
+    loader = ProjectAssetLoader.from_json(
+        _payload("登录按钮", ".jpeg", b"jpeg-data")
+    )
+
+    assert loader("登录按钮.jpeg") == b"jpeg-data"
+
+
+@pytest.mark.parametrize(
+    "resource_name",
+    ["../login_button.png", "assets/../login_button.png", "/login_button.png",
+     "assets//login_button.png", "login_button.png/extra", "login_button.PNG"],
+)
+def test_project_asset_loader_rejects_unsafe_resource_paths(resource_name: str) -> None:
+    loader = ProjectAssetLoader.from_json(_payload())
+    with pytest.raises(ValueError, match="安全的资源文件名"):
+        loader(resource_name)
+
+
+def test_project_asset_loader_reports_missing_resource() -> None:
+    loader = ProjectAssetLoader.from_json(_payload())
+    with pytest.raises(FileNotFoundError, match="不存在模板资源"):
+        loader("other.png")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "{bad json",
+        "{}",
+        json.dumps([{"name": "../escape", "extension": ".png", "contentBase64": "eA=="}]),
+        json.dumps([{"name": "icon", "extension": ".svg", "contentBase64": "eA=="}]),
+        json.dumps([{"name": "icon", "extension": ".png", "contentBase64": "%%%"}]),
+        json.dumps([{"name": "icon", "extension": ".png", "contentBase64": ""}]),
+    ],
+)
+def test_project_asset_loader_rejects_invalid_manifests(payload: str) -> None:
+    with pytest.raises(ValueError):
+        ProjectAssetLoader.from_json(payload)
+
+
+def test_project_asset_loader_rejects_duplicate_names_and_resource_limits() -> None:
+    duplicate = json.dumps(
+        [
+            {"name": "icon", "extension": ".png", "contentBase64": "eA=="},
+            {"name": "icon", "extension": ".png", "contentBase64": "eQ=="},
+        ]
+    )
+    with pytest.raises(ValueError, match="重复"):
+        ProjectAssetLoader.from_json(duplicate)
+
+    too_many = [
+        {
+            "name": f"asset_{index}",
+            "extension": ".png",
+            "contentBase64": "eA==",
+        }
+        for index in range(101)
+    ]
+    with pytest.raises(ValueError, match="最多 100 项"):
+        ProjectAssetLoader.from_json(json.dumps(too_many))
+
+    oversized = _payload(content=b"x" * (5 * 1024 * 1024 + 1))
+    with pytest.raises(ValueError, match="超过 5 MiB"):
+        ProjectAssetLoader.from_json(oversized)
