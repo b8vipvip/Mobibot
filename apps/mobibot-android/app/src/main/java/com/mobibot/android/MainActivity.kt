@@ -1016,6 +1016,20 @@ class MainActivity : Activity() {
                 startActivityForResult(intent, REQUEST_IMPORT_PROJECT)
             }
         }
+        val addProjectAssetButton = Button(this).apply {
+            text = "导入项目图片资源"
+            setOnClickListener {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                }
+                startActivityForResult(intent, REQUEST_IMPORT_PROJECT_ASSET)
+            }
+        }
+        val viewProjectAssetsButton = Button(this).apply {
+            text = "查看/管理项目资源"
+            setOnClickListener { showProjectAssets() }
+        }
         val exportProjectButton = Button(this).apply {
             text = "导出完整项目 ZIP"
             setOnClickListener {
@@ -1281,6 +1295,8 @@ class MainActivity : Activity() {
         content.addView(deleteProjectButton)
         content.addView(importProjectButton)
         content.addView(exportProjectButton)
+        content.addView(addProjectAssetButton)
+        content.addView(viewProjectAssetsButton)
         content.addView(runButton)
         content.addView(breakpointButton)
         content.addView(pauseScriptButton)
@@ -1486,5 +1502,6 @@ class MainActivity : Activity() {
         private const val REQUEST_EXPORT_SCRIPT = 7404
         private const val REQUEST_IMPORT_PROJECT = 7405
         private const val REQUEST_EXPORT_PROJECT = 7406
+        private const val REQUEST_IMPORT_PROJECT_ASSET = 7407
     }
 }
