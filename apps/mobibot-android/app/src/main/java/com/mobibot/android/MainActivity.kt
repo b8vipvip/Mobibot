@@ -67,6 +67,9 @@ class MainActivity : Activity() {
     private lateinit var scriptNameInput: EditText
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
+    private var pauseScriptButton: Button? = null
+    private var resumeScriptButton: Button? = null
+    private var stepScriptButton: Button? = null
     private var pendingExportContent: String? = null
     private var pendingExportProject: AndroidProjectBundle? = null
 
@@ -1071,9 +1074,6 @@ class MainActivity : Activity() {
             }
         }
 
-        var pauseScriptButton: Button? = null
-        var resumeScriptButton: Button? = null
-        var stepScriptButton: Button? = null
         runButton = Button(this).apply {
             text = "运行当前 Python 脚本"
             setOnClickListener {
@@ -1868,7 +1868,15 @@ class MainActivity : Activity() {
 
         runButton.isEnabled = false
         cancelButton.isEnabled = true
-        status.text = "页面重建前启动的任务仍在运行；可点击停止，完成后自动恢复状态"
+        val paused = coordinator.isScriptPaused()
+        pauseScriptButton?.isEnabled = !paused
+        resumeScriptButton?.isEnabled = paused
+        stepScriptButton?.isEnabled = paused
+        status.text = if (paused) {
+            "页面重建前的脚本已暂停；可继续运行、单步执行或停止"
+        } else {
+            "页面重建前启动的脚本仍在运行；可暂停或停止，完成后自动恢复状态"
+        }
         val poll = object : Runnable {
             override fun run() {
                 if (activityDestroyed) return
