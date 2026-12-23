@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -433,6 +435,13 @@ class PythonEditorPanel(QWidget):
         self.call_stack.itemDoubleClicked.connect(self._navigate_call_stack)
         self.call_stack.hide()
         layout.addWidget(self.call_stack)
+        self.variable_tree = QTreeWidget()
+        self.variable_tree.setColumnCount(2)
+        self.variable_tree.setHeaderLabels(["变量", "值"])
+        self.variable_tree.setMaximumHeight(190)
+        self.variable_tree.setToolTip("调试暂停时显示局部变量和全局变量快照；快照为只读")
+        self.variable_tree.hide()
+        layout.addWidget(self.variable_tree)
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
         self.output.setMaximumBlockCount(1500)
@@ -515,6 +524,21 @@ class PythonEditorPanel(QWidget):
         self.debug_next_button.setEnabled(active and paused)
         self.debug_stop_button.setEnabled(active)
 
+    def _populate_variable_tree(self, event: dict) -> None:
+        self.variable_tree.clear()
+        for title, key in (("局部变量", "locals"), ("全局变量", "globals")):
+            values = event.get(key, {})
+            if not isinstance(values, dict):
+                continue
+            group = QTreeWidgetItem([title, f"{len(values)} 项"])
+            self.variable_tree.addTopLevelItem(group)
+            for name, value in sorted(values.items(), key=lambda pair: str(pair[0])):
+                item = QTreeWidgetItem([str(name), str(value)])
+                item.setToolTip(1, str(value))
+                group.addChild(item)
+            group.setExpanded(title == "局部变量")
+        self.variable_tree.setVisible(self.variable_tree.topLevelItemCount() > 0)
+
     def _handle_debugger_event(self, event: dict) -> None:
         kind = event.get("type")
         if kind == "paused":
@@ -531,6 +555,7 @@ class PythonEditorPanel(QWidget):
                 self.call_stack.addItem(item)
             self.call_stack.setCurrentRow(max(0, len(stack) - 1))
             self.call_stack.setVisible(bool(stack))
+            self._populate_variable_tree(event)
             self.output.setPlainText(
                 f"已暂停：{event.get('filename')}:{line}\n"
                 f"函数：{event.get('function')}\n\n"
@@ -556,6 +581,8 @@ class PythonEditorPanel(QWidget):
         self._debug_path = None
         self.call_stack.clear()
         self.call_stack.hide()
+        self.variable_tree.clear()
+        self.variable_tree.hide()
         self._set_debug_controls(active=False, paused=False)
         self.editor.setReadOnly(False)
         self.running_changed.emit(False)
