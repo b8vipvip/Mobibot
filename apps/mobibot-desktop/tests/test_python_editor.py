@@ -696,6 +696,7 @@ def test_debug_watch_adds_deduplicates_removes_and_refreshes_results() -> None:
 
 
 def test_debug_watch_refresh_queues_each_expression_when_paused() -> None:
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QListWidgetItem
 
     app = _app()
