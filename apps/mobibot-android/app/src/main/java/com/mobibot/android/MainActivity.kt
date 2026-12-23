@@ -1298,6 +1298,23 @@ class MainActivity : Activity() {
     @Deprecated("使用系统 MediaProjection 授权流程")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_IMPORT_PROJECT) {
+            if (resultCode != RESULT_OK || data?.data == null) {
+                status.text = "已取消完整项目导入"
+                return
+            }
+            try {
+                val saved = contentResolver.openInputStream(data.data!!)?.use { input ->
+                    projectStore.import(input)
+                } ?: throw IllegalStateException("无法读取所选项目包")
+                val project = projectStore.load(saved.name)
+                applyProject(project)
+                status.text = "完整项目导入成功：${saved.name}（资源 ${project.assets.size} 项）"
+            } catch (error: Throwable) {
+                status.text = "完整项目导入失败：${error.message}"
+            }
+            return
+        }
         if (requestCode == REQUEST_IMPORT_SCRIPT) {
             if (resultCode != RESULT_OK || data?.data == null) {
                 status.text = "已取消脚本导入"
@@ -1314,11 +1331,29 @@ class MainActivity : Activity() {
                     .take(40)
                     .ifBlank { "imported_script" }
                 val saved = scriptStore.save(proposedName, source)
+                activeProject = null
                 scriptNameInput.setText(saved.name)
                 scriptInput.setText(source)
                 status.text = "脚本导入成功并已保存到手机：${saved.name}"
             } catch (error: Throwable) {
                 status.text = "脚本导入失败：${error.message}"
+            }
+            return
+        }
+        if (requestCode == REQUEST_EXPORT_PROJECT) {
+            val project = pendingExportProject
+            pendingExportProject = null
+            if (resultCode != RESULT_OK || data?.data == null || project == null) {
+                status.text = "已取消完整项目导出"
+                return
+            }
+            try {
+                contentResolver.openOutputStream(data.data!!, "wt")?.use { output ->
+                    AndroidProjectArchive.write(output, project)
+                } ?: throw IllegalStateException("无法写入目标项目包")
+                status.text = "完整项目导出成功：${project.scriptName}（资源 ${project.assets.size} 项）"
+            } catch (error: Throwable) {
+                status.text = "完整项目导出失败：${error.message}"
             }
             return
         }
@@ -1350,6 +1385,26 @@ class MainActivity : Activity() {
         } else {
             status.text = "用户取消了屏幕采集授权"
         }
+    }
+
+    private fun currentProjectBundle(): AndroidProjectBundle {
+        val name = scriptNameInput.text.toString().trim()
+        require(name.matches(Regex("^[\\u4e00-\\u9fffA-Za-z0-9_-]{1,40}$"))) {
+            "项目名称只能包含中文、英文、数字、下划线或连字符，长度 1～40"
+        }
+        val source = scriptInput.text.toString()
+        require(source.isNotBlank()) { "当前脚本内容为空，无法保存或导出项目" }
+        val assets = activeProject
+            ?.takeIf { it.scriptName == name }
+            ?.assets
+            .orEmpty()
+        return AndroidProjectBundle(name, source, assets)
+    }
+
+    private fun applyProject(project: AndroidProjectBundle) {
+        activeProject = project
+        scriptNameInput.setText(project.scriptName)
+        scriptInput.setText(project.scriptContent)
     }
 
     private fun queryDisplayName(uri: Uri): String {
@@ -1390,5 +1445,7 @@ class MainActivity : Activity() {
         private const val REQUEST_SCREEN_CAPTURE = 7402
         private const val REQUEST_IMPORT_SCRIPT = 7403
         private const val REQUEST_EXPORT_SCRIPT = 7404
+        private const val REQUEST_IMPORT_PROJECT = 7405
+        private const val REQUEST_EXPORT_PROJECT = 7406
     }
 }
