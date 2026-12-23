@@ -39,8 +39,10 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      - name: 运行 Python APK 报告单元测试
-        run: python -m unittest discover -s tests -p 'test_android_apk_report.py'
+      - name: 运行 Android 报告单元测试
+        run: |
+          python -m unittest discover -s tests -p 'test_android_apk_report.py'
+          python -m unittest discover -s tests -p 'test_android_license_report.py'
 
       - name: 运行 Kotlin 单元测试
         run: gradle -p apps/mobibot-android testDevelopmentDebugUnitTest
@@ -51,6 +53,9 @@ jobs:
       - name: 构建生产版 APK
         run: gradle -p apps/mobibot-android assembleProductionRelease
 
+      - name: 导出生产运行时依赖坐标
+        run: gradle -p apps/mobibot-android writeProductionRuntimeCoordinates
+
       - name: 生成 APK 体积与 ABI 报告
         run: |
           python scripts/android_apk_report.py \
@@ -58,6 +63,14 @@ jobs:
             apps/mobibot-android/app/build/outputs/apk/production/release/*.apk \
             --markdown artifacts/android-apk-report.md \
             --json artifacts/android-apk-report.json
+
+      - name: 生成运行时依赖许可证元数据清单
+        run: |
+          python scripts/android_license_report.py \
+            --coordinates apps/mobibot-android/app/build/reports/production-runtime-coordinates.txt \
+            --cache "$HOME/.gradle/caches/modules-2/files-2.1" \
+            --markdown artifacts/android-license-report.md \
+            --json artifacts/android-license-report.json
 
       - name: 上传 APK 与构建报告
         uses: actions/upload-artifact@v4
@@ -68,3 +81,6 @@ jobs:
             apps/mobibot-android/app/build/outputs/apk/production/release/*.apk
             artifacts/android-apk-report.md
             artifacts/android-apk-report.json
+            apps/mobibot-android/app/build/reports/production-runtime-coordinates.txt
+            artifacts/android-license-report.md
+            artifacts/android-license-report.json
