@@ -37,3 +37,54 @@ jobs:
         run: python -m compileall -q apps/mobibot-desktop/src
       - name: 桌面端单元测试
         run: pytest apps/mobibot-desktop/tests -q
+
+
+  package-windows:
+    needs: desktop
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装桌面端与打包依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ./packages/mobibot-sdk
+          python -m pip install -e "./apps/mobibot-desktop[build]"
+
+      - name: 构建 Windows 便携版
+        run: >
+          pyinstaller --noconfirm --clean --windowed --name Mobibot
+          --distpath dist --workpath build/pyinstaller --specpath build/pyinstaller
+          --paths packages/mobibot-sdk/src --paths apps/mobibot-desktop/src
+          --collect-all PySide6 --collect-all cv2 --collect-all PIL
+          --collect-submodules mobibot --collect-submodules mobibot_desktop
+          apps/mobibot-desktop/src/mobibot_desktop/__main__.py
+
+      - name: 启动与关闭冒烟测试
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          & ".\dist\Mobibot\Mobibot.exe" --smoke-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 写入构建信息并打包
+        shell: pwsh
+        run: |
+          @"
+          产品：Mobibot Windows 桌面工作台
+          版本：0.1.0
+          构建提交：$env:GITHUB_SHA
+          "@ | Set-Content -Encoding UTF8 ".\dist\Mobibot\BUILD_INFO.txt"
+          Compress-Archive -Path ".\dist\Mobibot" -DestinationPath ".\dist\Mobibot-Windows-x64.zip" -Force
+
+      - name: 上传 Windows 便携版
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobibot-windows-x64
+          path: dist/Mobibot-Windows-x64.zip
