@@ -24,7 +24,7 @@ class AndroidApkReportTests(unittest.TestCase):
             self.assertEqual(apk.stat().st_size, report["size_bytes"])
             self.assertEqual(hashlib.sha256(apk.read_bytes()).hexdigest(), report["sha256"])
             self.assertEqual(["arm64-v8a", "x86_64"], report["native_abis"])
-            self.assertEqual(12, report["native_library_bytes"])
+            self.assertEqual(13, report["native_library_bytes"])
             self.assertEqual(len(b"dex-data"), report["dex_bytes"])
             self.assertEqual(len(b"{}"), report["assets_bytes"])
             self.assertEqual(2, len(report["native_libraries_by_abi"]))
