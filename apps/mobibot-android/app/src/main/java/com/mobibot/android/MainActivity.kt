@@ -22,6 +22,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
+import com.mobibot.android.runtime.AndroidProjectArchive
+import com.mobibot.android.runtime.AndroidProjectBundle
+import com.mobibot.android.runtime.AndroidProjectStore
 import com.mobibot.android.runtime.AndroidScriptStore
 import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
@@ -36,6 +39,8 @@ class MainActivity : Activity() {
     private var activityDestroyed = false
     private lateinit var coordinator: PythonTaskCoordinator
     private lateinit var scriptStore: AndroidScriptStore
+    private lateinit var projectStore: AndroidProjectStore
+    private var activeProject: AndroidProjectBundle? = null
     private lateinit var status: TextView
     private lateinit var accessibilityStatus: TextView
     private lateinit var runtimeButton: Button
@@ -55,6 +60,7 @@ class MainActivity : Activity() {
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
     private var pendingExportContent: String? = null
+    private var pendingExportProject: AndroidProjectBundle? = null
 
     private fun showRecordingEventPreview(history: RecordingHistory) {
         val currentScript = history.current
@@ -346,6 +352,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         coordinator = PythonTaskCoordinator(applicationContext)
         scriptStore = AndroidScriptStore(java.io.File(filesDir, "scripts"))
+        projectStore = AndroidProjectStore(java.io.File(filesDir, "projects"))
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -821,7 +828,11 @@ class MainActivity : Activity() {
             text = "保存脚本到手机"
             setOnClickListener {
                 try {
-                    val saved = scriptStore.save(scriptNameInput.text.toString(), scriptInput.text.toString())
+                    val source = scriptInput.text.toString()
+                    val saved = scriptStore.save(scriptNameInput.text.toString(), source)
+                    activeProject = activeProject
+                        ?.takeIf { it.scriptName == saved.name }
+                        ?.copy(scriptContent = source)
                     status.text = "脚本已保存：${saved.name}"
                 } catch (error: Throwable) {
                     status.text = "保存脚本失败：${error.message}"
@@ -843,6 +854,7 @@ class MainActivity : Activity() {
                                 val selected = scripts[index]
                                 scriptInput.setText(scriptStore.load(selected.name))
                                 scriptNameInput.setText(selected.name)
+                                activeProject = null
                                 status.text = "已打开脚本：${selected.name}"
                             } catch (error: Throwable) {
                                 status.text = "打开脚本失败：${error.message}"
@@ -918,6 +930,106 @@ class MainActivity : Activity() {
                     putExtra(Intent.EXTRA_TITLE, "$safeName.json")
                 }
                 startActivityForResult(intent, REQUEST_EXPORT_SCRIPT)
+            }
+        }
+
+        val saveProjectButton = Button(this).apply {
+            text = "保存完整项目到手机"
+            setOnClickListener {
+                try {
+                    val project = currentProjectBundle()
+                    val saved = projectStore.save(project)
+                    activeProject = project
+                    status.text = "完整项目已保存：${saved.name}（资源 ${project.assets.size} 项）"
+                } catch (error: Throwable) {
+                    status.text = "保存完整项目失败：${error.message}"
+                }
+            }
+        }
+        val openProjectButton = Button(this).apply {
+            text = "打开已保存项目"
+            setOnClickListener {
+                val projects = projectStore.list()
+                if (projects.isEmpty()) {
+                    status.text = "手机中还没有已保存的完整项目"
+                } else {
+                    val names = projects.map { it.name }.toTypedArray()
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("选择要打开的完整项目")
+                        .setItems(names) { _, index ->
+                            try {
+                                val project = projectStore.load(projects[index].name)
+                                applyProject(project)
+                                status.text = "已打开项目：${project.scriptName}（资源 ${project.assets.size} 项）"
+                            } catch (error: Throwable) {
+                                status.text = "打开项目失败：${error.message}"
+                            }
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                }
+            }
+        }
+        val deleteProjectButton = Button(this).apply {
+            text = "删除已保存项目"
+            setOnClickListener {
+                val projects = projectStore.list()
+                if (projects.isEmpty()) {
+                    status.text = "没有可删除的完整项目"
+                } else {
+                    val names = projects.map { it.name }.toTypedArray()
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("选择要删除的完整项目")
+                        .setItems(names) { _, index ->
+                            val selected = projects[index]
+                            AlertDialog.Builder(this@MainActivity)
+                                .setMessage("确定删除项目“${selected.name}”吗？")
+                                .setPositiveButton("删除") { _, _ ->
+                                    try {
+                                        if (!projectStore.delete(selected.name)) {
+                                            throw IllegalStateException("无法删除项目文件")
+                                        }
+                                        if (activeProject?.scriptName == selected.name) {
+                                            activeProject = null
+                                        }
+                                        status.text = "已删除项目：${selected.name}"
+                                    } catch (error: Throwable) {
+                                        status.text = "删除项目失败：${error.message}"
+                                    }
+                                }
+                                .setNegativeButton("取消", null)
+                                .show()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                }
+            }
+        }
+        val importProjectButton = Button(this).apply {
+            text = "从 ZIP 导入完整项目"
+            setOnClickListener {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/zip"
+                }
+                startActivityForResult(intent, REQUEST_IMPORT_PROJECT)
+            }
+        }
+        val exportProjectButton = Button(this).apply {
+            text = "导出完整项目 ZIP"
+            setOnClickListener {
+                try {
+                    val project = currentProjectBundle()
+                    pendingExportProject = project
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_TITLE, "${project.scriptName}.mobiproj")
+                    }
+                    startActivityForResult(intent, REQUEST_EXPORT_PROJECT)
+                } catch (error: Throwable) {
+                    status.text = "准备项目导出失败：${error.message}"
+                }
             }
         }
 
@@ -1162,6 +1274,11 @@ class MainActivity : Activity() {
         content.addView(deleteScriptButton)
         content.addView(importScriptButton)
         content.addView(exportScriptButton)
+        content.addView(saveProjectButton)
+        content.addView(openProjectButton)
+        content.addView(deleteProjectButton)
+        content.addView(importProjectButton)
+        content.addView(exportProjectButton)
         content.addView(runButton)
         content.addView(breakpointButton)
         content.addView(pauseScriptButton)
@@ -1183,6 +1300,21 @@ class MainActivity : Activity() {
     @Deprecated("使用系统 MediaProjection 授权流程")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_IMPORT_PROJECT) {
+            if (resultCode != RESULT_OK || data?.data == null) {
+                status.text = "已取消完整项目导入"
+                return
+            }
+            try {
+                val project = contentResolver.openInputStream(data.data!!)?.use { input ->
+                    AndroidProjectArchive.read(input)
+                } ?: throw IllegalStateException("无法读取所选项目包")
+                importProjectBundle(project)
+            } catch (error: Throwable) {
+                status.text = "完整项目导入失败：${error.message}"
+            }
+            return
+        }
         if (requestCode == REQUEST_IMPORT_SCRIPT) {
             if (resultCode != RESULT_OK || data?.data == null) {
                 status.text = "已取消脚本导入"
@@ -1199,11 +1331,29 @@ class MainActivity : Activity() {
                     .take(40)
                     .ifBlank { "imported_script" }
                 val saved = scriptStore.save(proposedName, source)
+                activeProject = null
                 scriptNameInput.setText(saved.name)
                 scriptInput.setText(source)
                 status.text = "脚本导入成功并已保存到手机：${saved.name}"
             } catch (error: Throwable) {
                 status.text = "脚本导入失败：${error.message}"
+            }
+            return
+        }
+        if (requestCode == REQUEST_EXPORT_PROJECT) {
+            val project = pendingExportProject
+            pendingExportProject = null
+            if (resultCode != RESULT_OK || data?.data == null || project == null) {
+                status.text = "已取消完整项目导出"
+                return
+            }
+            try {
+                contentResolver.openOutputStream(data.data!!, "wt")?.use { output ->
+                    AndroidProjectArchive.write(output, project)
+                } ?: throw IllegalStateException("无法写入目标项目包")
+                status.text = "完整项目导出成功：${project.scriptName}（资源 ${project.assets.size} 项）"
+            } catch (error: Throwable) {
+                status.text = "完整项目导出失败：${error.message}"
             }
             return
         }
@@ -1234,6 +1384,54 @@ class MainActivity : Activity() {
             }
         } else {
             status.text = "用户取消了屏幕采集授权"
+        }
+    }
+
+    private fun currentProjectBundle(): AndroidProjectBundle {
+        val name = scriptNameInput.text.toString().trim()
+        require(name.matches(Regex("^[\\u4e00-\\u9fffA-Za-z0-9_-]{1,40}$"))) {
+            "项目名称只能包含中文、英文、数字、下划线或连字符，长度 1～40"
+        }
+        val source = scriptInput.text.toString()
+        require(source.isNotBlank()) { "当前脚本内容为空，无法保存或导出项目" }
+        val assets = activeProject
+            ?.takeIf { it.scriptName == name }
+            ?.assets
+            .orEmpty()
+        return AndroidProjectBundle(name, source, assets)
+    }
+
+    private fun applyProject(project: AndroidProjectBundle) {
+        activeProject = project
+        scriptNameInput.setText(project.scriptName)
+        scriptInput.setText(project.scriptContent)
+    }
+
+    private fun importProjectBundle(project: AndroidProjectBundle) {
+        val alreadyExists = projectStore.list().any { it.name == project.scriptName }
+        if (alreadyExists) {
+            AlertDialog.Builder(this)
+                .setTitle("项目已存在")
+                .setMessage("项目“${project.scriptName}”已存在。是否覆盖手机中的旧项目？")
+                .setPositiveButton("覆盖并导入") { _, _ ->
+                    persistImportedProject(project)
+                }
+                .setNegativeButton("取消") { _, _ ->
+                    status.text = "已取消导入，原项目未更改"
+                }
+                .show()
+        } else {
+            persistImportedProject(project)
+        }
+    }
+
+    private fun persistImportedProject(project: AndroidProjectBundle) {
+        try {
+            val saved = projectStore.save(project)
+            applyProject(project)
+            status.text = "完整项目导入成功：${saved.name}（资源 ${project.assets.size} 项）"
+        } catch (error: Throwable) {
+            status.text = "完整项目导入失败：${error.message}"
         }
     }
 
@@ -1275,5 +1473,7 @@ class MainActivity : Activity() {
         private const val REQUEST_SCREEN_CAPTURE = 7402
         private const val REQUEST_IMPORT_SCRIPT = 7403
         private const val REQUEST_EXPORT_SCRIPT = 7404
+        private const val REQUEST_IMPORT_PROJECT = 7405
+        private const val REQUEST_EXPORT_PROJECT = 7406
     }
 }
