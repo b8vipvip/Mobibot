@@ -194,10 +194,13 @@ class AndroidTaskJournal(private val directory: File) {
         val event = record.progress?.let { payload ->
             runCatching { JSONObject(payload) }.getOrNull()
         }
-        val index = event?.optInt("index", 0) ?: 0
-        val action = event?.optString("action").orEmpty().ifBlank { "未知动作" }
+        if (event == null) {
+            return "应用进程已中断。为避免重复点击、提交或支付等设备操作，脚本未自动重放。"
+        }
+        val index = event.optInt("index", 0)
+        val action = event.optString("action").ifBlank { "未知动作" }
         val stepLabel = if (index > 0) "第${index}步（${action}）" else "最近步骤"
-        return when (event?.optString("type")) {
+        return when (event.optString("type")) {
             "step" ->
                 "应用在${stepLabel}开始后中断，动作结果未知；为避免重复点击、提交或支付，未自动重放。"
             "step_result" -> when (event.optString("status")) {
