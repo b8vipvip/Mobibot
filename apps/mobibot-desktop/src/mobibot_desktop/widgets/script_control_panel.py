@@ -302,6 +302,24 @@ class ScriptControlPanel(QGroupBox):
             edit_row.addWidget(button)
         layout.addLayout(edit_row)
 
+        debug_row = QHBoxLayout()
+        self.breakpoint_summary = QLabel()
+        self.previous_breakpoint_button = QPushButton("上一个断点")
+        self.next_breakpoint_button = QPushButton("下一个断点")
+        self.remove_breakpoint_button = QPushButton("移除当前断点")
+        self.clear_breakpoints_button = QPushButton("清空断点")
+        self.previous_breakpoint_button.clicked.connect(lambda: self._jump_breakpoint(-1))
+        self.next_breakpoint_button.clicked.connect(lambda: self._jump_breakpoint(1))
+        self.remove_breakpoint_button.clicked.connect(self._remove_breakpoint)
+        self.clear_breakpoints_button.clicked.connect(self._clear_breakpoints)
+        for widget in (
+            self.breakpoint_summary, self.previous_breakpoint_button,
+            self.next_breakpoint_button, self.remove_breakpoint_button,
+            self.clear_breakpoints_button,
+        ):
+            debug_row.addWidget(widget)
+        layout.addLayout(debug_row)
+
         step_workspace = QHBoxLayout()
         self.step_list = _ReorderableStepList()
         self.step_list.currentRowChanged.connect(lambda _row: self._update_controls())
@@ -1074,7 +1092,57 @@ class ScriptControlPanel(QGroupBox):
         steps[index], steps[target] = steps[target], steps[index]
         self._commit_step_changes(steps, target)
 
+    def _can_edit_breakpoints(self) -> bool:
+        return self._run_thread is None and not self.has_recording_session
+
+    def _jump_breakpoint(self, direction: int) -> None:
+        if not self._can_edit_breakpoints():
+            return
+        indices = sorted(self._breakpoints.union(self._conditional_breakpoints),
+                         reverse=direction < 0)
+        if not indices:
+            return
+        current = self.step_list.currentRow()
+        target = next((i for i in indices if (i - current) * direction > 0), indices[0])
+        self.step_list.setCurrentRow(target)
+        self.step_list.scrollToItem(self.step_list.item(target))
+        kind = "条件断点" if target in self._conditional_breakpoints else "普通断点"
+        self.status_changed.emit(f"已定位第 {target + 1} 步{kind}。")
+
+    def _remove_breakpoint(self) -> None:
+        index = self._selected_step_index()
+        if index is None or not self._can_edit_breakpoints():
+            return
+        if index not in self._breakpoints and index not in self._conditional_breakpoints:
+            return
+        self._breakpoints.discard(index)
+        self._conditional_breakpoints.pop(index, None)
+        self._refresh_step_list(index)
+        self.status_changed.emit(f"已移除第 {index + 1} 步断点。")
+
+    def _clear_breakpoints(self) -> None:
+        if not self._can_edit_breakpoints():
+            return
+        count = len(self._breakpoints) + len(self._conditional_breakpoints)
+        if not count:
+            return
+        script = self._script
+        answer = QMessageBox.question(
+            self, "清空断点", f"确认移除全部 {count} 个断点及其条件？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if (answer != QMessageBox.StandardButton.Yes or script is not self._script
+                or not self._can_edit_breakpoints()):
+            return
+        self._breakpoints.clear()
+        self._conditional_breakpoints.clear()
+        self._refresh_step_list(self._selected_step_index())
+        self.status_changed.emit(f"已清空 {count} 个断点。")
+
     def toggle_breakpoint(self) -> None:
+        if not self._can_edit_breakpoints():
+            return
         index = self._selected_step_index()
         if index is None:
             self.status_changed.emit("请先选择一个步骤，再设置断点。")
@@ -1093,6 +1161,9 @@ class ScriptControlPanel(QGroupBox):
         self.status_changed.emit(message)
 
     def toggle_conditional_breakpoint(self) -> None:
+        if not self._can_edit_breakpoints():
+            return
+        script = self._script
         index = self._selected_step_index()
         if index is None:
             self.status_changed.emit("请先选择一个步骤，再设置条件断点。")
@@ -1115,7 +1186,7 @@ class ScriptControlPanel(QGroupBox):
             "输入 JSON 条件（left/operator/right），支持 {\"$var\":\"变量名\"}：",
             text=default,
         )
-        if not accepted:
+        if not accepted or script is not self._script or not self._can_edit_breakpoints():
             return
         try:
             expression = json.loads(payload)
@@ -1365,6 +1436,16 @@ class ScriptControlPanel(QGroupBox):
         self.edit_step_button.setEnabled(editable and has_selection)
         self.delete_step_button.setEnabled(editable and has_selection)
         self.copy_step_button.setEnabled(editable and has_selection)
+        normal = len(self._breakpoints)
+        conditional = len(self._conditional_breakpoints)
+        self.breakpoint_summary.setText(f"普通断点 {normal}  ·  条件断点 {conditional}")
+        for button in (self.previous_breakpoint_button, self.next_breakpoint_button,
+                       self.clear_breakpoints_button):
+            button.setEnabled(editable and normal + conditional > 0)
+        row = self.step_list.currentRow()
+        self.remove_breakpoint_button.setEnabled(
+            editable and (row in self._breakpoints or row in self._conditional_breakpoints)
+        )
         self.toggle_breakpoint_button.setEnabled(editable and has_selection)
         self.conditional_breakpoint_button.setEnabled(editable and has_selection)
         if has_selection and self.step_list.currentRow() in self._conditional_breakpoints:
