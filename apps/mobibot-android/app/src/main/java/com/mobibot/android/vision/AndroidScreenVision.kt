@@ -253,7 +253,7 @@ object AndroidScreenVision {
                     if (scaledTemplate !== template) scaledTemplate.recycle()
                 }
             }
-            require(validScaleFound) { "模板图片尺寸不能大于指定搜索区域" }
+            require(validScaleFound) { "没有可用的模板缩放尺寸，请调整 scales 或搜索区域" }
             best.sortByDescending { it.score }
             while (best.size > maxResults) best.removeAt(best.lastIndex)
             val matches = JSONArray()
