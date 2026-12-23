@@ -42,13 +42,18 @@ class PythonTaskCoordinator(context: Context) {
     private var recoveredTask: AndroidTaskRecord? =
         try {
             taskJournal?.recoverInterrupted()
+                ?: taskJournal?.load()?.takeIf {
+                    it.status == AndroidTaskJournal.STATUS_INTERRUPTED
+                }
         } catch (_: Throwable) {
             try {
-                taskJournal?.load()?.takeIf { it.status == AndroidTaskJournal.STATUS_RUNNING }
-                    ?.copy(
-                        status = AndroidTaskJournal.STATUS_INTERRUPTED,
-                        message = "上次任务仍有 running 记录，但无法写入中断标记；未自动重放。",
-                    )
+                taskJournal?.load()?.takeIf {
+                    it.status == AndroidTaskJournal.STATUS_RUNNING ||
+                        it.status == AndroidTaskJournal.STATUS_INTERRUPTED
+                }?.copy(
+                    status = AndroidTaskJournal.STATUS_INTERRUPTED,
+                    message = "上次任务仍有未完成记录，但无法写入中断标记；未自动重放。",
+                )
             } catch (_: Throwable) {
                 null
             }
