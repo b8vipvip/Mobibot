@@ -238,3 +238,75 @@ def test_sdk_cancel_does_not_edit(monkeypatch):
     assert panel.code() == "print(1)"
     panel.close()
     app.processEvents()
+
+
+def test_project_document_switch_protects_unsaved_edits(tmp_path, monkeypatch):
+    app = _app()
+    panel = PythonEditorPanel()
+    root = tmp_path / "项目"
+    root.mkdir()
+    first = root / "一.py"
+    second = root / "二.py"
+    first.write_text("a", encoding="utf-8")
+    second.write_text("b", encoding="utf-8")
+    assert panel.open_project(root)
+    assert panel.project_model.isReadOnly()
+    assert panel.project_tree.rootIndex().isValid()
+    assert panel.open_project_file(first)
+    panel.insert_code("changed")
+    pending = panel.code()
+    monkeypatch.setattr(panel, "_ask_unsaved_changes", lambda: "cancel")
+    assert panel.open_project_file(first)
+    assert not panel.open_project_file(second)
+    assert panel.code() == pending
+    monkeypatch.setattr(panel, "_ask_unsaved_changes", lambda: "save")
+    assert panel.open_project_file(second)
+    assert first.read_text(encoding="utf-8") == pending
+    assert panel.code() == "b"
+    panel.close_project()
+    assert panel.project_root is None and panel.code() == "b"
+    panel.close()
+    app.processEvents()
+
+
+def test_project_root_and_file_boundaries(tmp_path):
+    app = _app()
+    panel = PythonEditorPanel()
+    root = tmp_path / "project"
+    root.mkdir()
+    other = tmp_path / "outside.py"
+    other.write_text("outside", encoding="utf-8")
+    data = root / "data.txt"
+    data.write_text("data", encoding="utf-8")
+    panel.set_code("original")
+    assert panel.open_project(root)
+    assert not panel.open_project(other)
+    assert panel.project_root == root.resolve()
+    for path in (data, other, root / "missing.py"):
+        assert not panel.open_project_file(path)
+    assert panel.code() == "original"
+    panel.close()
+    app.processEvents()
+
+
+def test_project_save_default_and_suffix_collision(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    app = _app()
+    panel = PythonEditorPanel()
+    assert panel.open_project(tmp_path)
+    target = tmp_path / "demo.py"
+    target.write_text("existing", encoding="utf-8")
+    panel.insert_code("new")
+
+    def select(parent, title, suggested, filters):
+        assert Path(suggested).parent == tmp_path.resolve()
+        return str(tmp_path / "demo"), ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", select)
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    assert not panel.save_as_dialog()
+    assert target.read_text(encoding="utf-8") == "existing"
+    assert panel.editor.document().isModified()
+    panel.close()
+    app.processEvents()
