@@ -25,6 +25,7 @@ import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.AndroidProjectArchive
 import com.mobibot.android.runtime.AndroidProjectDraftGuard
+import com.mobibot.android.runtime.AndroidProjectDraftStore
 import com.mobibot.android.runtime.AndroidProjectAsset
 import com.mobibot.android.runtime.AndroidProjectAssetPayload
 import com.mobibot.android.runtime.AndroidProjectBundle
@@ -44,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var coordinator: PythonTaskCoordinator
     private lateinit var scriptStore: AndroidScriptStore
     private lateinit var projectStore: AndroidProjectStore
+    private lateinit var projectDraftStore: AndroidProjectDraftStore
     private var activeProject: AndroidProjectBundle? = null
     private var activeProjectAssetsDirty = false
     private lateinit var status: TextView
@@ -358,6 +360,7 @@ class MainActivity : Activity() {
         coordinator = PythonTaskCoordinator(applicationContext)
         scriptStore = AndroidScriptStore(java.io.File(filesDir, "scripts"))
         projectStore = AndroidProjectStore(java.io.File(filesDir, "projects"))
+        projectDraftStore = AndroidProjectDraftStore(java.io.File(filesDir, "drafts"))
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -836,8 +839,7 @@ class MainActivity : Activity() {
                     val source = scriptInput.text.toString()
                     val saved = scriptStore.save(scriptNameInput.text.toString(), source)
                     activeProject = activeProject
-                        ?.takeIf { it.scriptName == saved.name }
-                        ?.copy(scriptContent = source)
+                        ?.copy(scriptName = saved.name, scriptContent = source)
                     activeProjectAssetsDirty = activeProject != null
                     status.text = "脚本已保存：${saved.name}"
                 } catch (error: Throwable) {
@@ -1332,6 +1334,7 @@ class MainActivity : Activity() {
             )
         }
         setContentView(scroll)
+        restoreEditorDraft(savedInstanceState)
     }
 
     @Deprecated("使用系统 MediaProjection 授权流程")
@@ -1472,19 +1475,13 @@ class MainActivity : Activity() {
         }
         val source = scriptInput.text.toString()
         require(source.isNotBlank()) { "当前脚本内容为空，无法保存或导出项目" }
-        val assets = activeProject
-            ?.takeIf { it.scriptName == name }
-            ?.assets
-            .orEmpty()
+        val assets = activeProject?.assets.orEmpty()
         return AndroidProjectBundle(name, source, assets)
     }
 
     private fun currentProjectAssetsJson(): String {
         val currentName = scriptNameInput.text.toString().trim()
-        val assets = activeProject
-            ?.takeIf { it.scriptName == currentName }
-            ?.assets
-            .orEmpty()
+        val assets = activeProject?.assets.orEmpty()
         return AndroidProjectAssetPayload.encode(assets)
     }
 
@@ -1718,6 +1715,113 @@ class MainActivity : Activity() {
         } ?: "imported_script.json"
     }
 
+    private fun finishBackNavigation() {
+        super.onBackPressed()
+    }
+
+    @Deprecated("使用系统返回导航回调")
+    override fun onBackPressed() {
+        if (!::scriptInput.isInitialized || !hasUnsavedProjectChanges()) {
+            super.onBackPressed()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("完整项目有未保存的修改")
+            .setMessage("退出前是否保存当前脚本和图片资源？")
+            .setPositiveButton("保存完整项目并退出") { _, _ ->
+                try {
+                    val project = currentProjectBundle()
+                    projectStore.save(project)
+                    activeProject = project
+                    activeProjectAssetsDirty = false
+                    finishBackNavigation()
+                } catch (error: Throwable) {
+                    status.text = "保存项目失败，仍停留在编辑器：${error.message}"
+                }
+            }
+            .setNeutralButton("放弃修改并退出") { _, _ ->
+                finishBackNavigation()
+            }
+            .setNegativeButton("继续编辑", null)
+            .show()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (!::scriptNameInput.isInitialized || !::scriptInput.isInitialized ||
+            !::projectDraftStore.isInitialized
+        ) return
+
+        try {
+            val name = scriptNameInput.text.toString().trim()
+            val source = scriptInput.text.toString()
+            val validName = name.matches(Regex("^[\\u4e00-\\u9fffA-Za-z0-9_-]{1,40}$"))
+            val archiveName = if (validName) {
+                name
+            } else {
+                activeProject?.scriptName
+                    ?.takeIf { it.matches(Regex("^[\\u4e00-\\u9fffA-Za-z0-9_-]{1,40}$")) }
+                    ?: "draft"
+            }
+            val isProject = activeProject != null
+            val assets = activeProject?.assets.orEmpty()
+            projectDraftStore.save(
+                AndroidProjectBundle(archiveName, source.ifBlank { " " }, assets)
+            )
+            outState.putString(STATE_DRAFT_NAME_OVERRIDE, if (validName) null else name)
+            outState.putString(STATE_DRAFT_SCRIPT_OVERRIDE, source.takeIf { it.isBlank() })
+            outState.putBoolean(STATE_HAS_EDITOR_DRAFT, true)
+            outState.putBoolean(STATE_DRAFT_IS_PROJECT, isProject)
+            outState.putBoolean(STATE_DRAFT_IS_DIRTY, isProject && hasUnsavedProjectChanges())
+        } catch (error: Throwable) {
+            projectDraftStore.clear()
+            outState.putBoolean(STATE_HAS_EDITOR_DRAFT, false)
+            if (::status.isInitialized) {
+                status.text = "暂存编辑草稿失败：${error.message}"
+            }
+        }
+    }
+
+    private fun restoreEditorDraft(savedInstanceState: Bundle?) {
+        if (savedInstanceState?.getBoolean(STATE_HAS_EDITOR_DRAFT) != true) {
+            projectDraftStore.clear()
+            return
+        }
+        try {
+            val draft = projectDraftStore.load()
+                ?: throw IllegalStateException("找不到上次暂存的项目草稿")
+            val restoredName = savedInstanceState.getString(STATE_DRAFT_NAME_OVERRIDE)
+                ?: draft.scriptName
+            val restoredScript = savedInstanceState.getString(STATE_DRAFT_SCRIPT_OVERRIDE)
+                ?: draft.scriptContent
+            val restoredDraft = draft.copy(
+                scriptName = restoredName,
+                scriptContent = restoredScript,
+            )
+            if (savedInstanceState.getBoolean(STATE_DRAFT_IS_PROJECT)) {
+                applyProject(restoredDraft)
+                activeProjectAssetsDirty =
+                    savedInstanceState.getBoolean(STATE_DRAFT_IS_DIRTY)
+                status.text = if (activeProjectAssetsDirty) {
+                    "已恢复上次未保存的项目修改，请保存完整项目以持久化"
+                } else {
+                    "已恢复上次编辑的完整项目"
+                }
+            } else {
+                activeProject = null
+                activeProjectAssetsDirty = false
+                scriptNameInput.setText(restoredDraft.scriptName)
+                scriptInput.setText(restoredDraft.scriptContent)
+                status.text = "已恢复上次编辑的脚本草稿"
+            }
+            if (!projectDraftStore.clear()) {
+                status.text = "${status.text}（草稿暂存文件清理失败）"
+            }
+        } catch (error: Throwable) {
+            status.text = "恢复编辑草稿失败：${error.message}"
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (::accessibilityStatus.isInitialized) {
@@ -1752,5 +1856,10 @@ class MainActivity : Activity() {
         private const val REQUEST_IMPORT_PROJECT = 7405
         private const val REQUEST_EXPORT_PROJECT = 7406
         private const val REQUEST_IMPORT_PROJECT_ASSET = 7407
+        private const val STATE_HAS_EDITOR_DRAFT = "has_editor_draft"
+        private const val STATE_DRAFT_IS_PROJECT = "draft_is_project"
+        private const val STATE_DRAFT_IS_DIRTY = "draft_is_dirty"
+        private const val STATE_DRAFT_NAME_OVERRIDE = "draft_name_override"
+        private const val STATE_DRAFT_SCRIPT_OVERRIDE = "draft_script_override"
     }
 }
