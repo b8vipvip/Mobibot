@@ -411,7 +411,7 @@ class PythonEditorPanel(QWidget):
         self.toggle_breakpoint_button.setToolTip("F9：在当前行设置或取消断点")
         self.toggle_breakpoint_button.setShortcut("F9")
         self.toggle_breakpoint_button.clicked.connect(self.toggle_current_breakpoint)
-        self.clear_breakpoints_button.clicked.connect(self.editor.clear_breakpoints)
+        self.clear_breakpoints_button.clicked.connect(self.clear_all_breakpoints)
         self.check_syntax_button.clicked.connect(self.check_syntax)
         self.run_button.clicked.connect(self.run_python)
         self.stop_button.clicked.connect(self.stop_python)
@@ -780,9 +780,16 @@ class PythonEditorPanel(QWidget):
     def toggle_current_breakpoint(self) -> None:
         line = self.editor.textCursor().blockNumber() + 1
         enabled = self.editor.toggle_breakpoint(line)
+        if not enabled:
+            self._breakpoint_conditions.pop(line, None)
         self.status_changed.emit(
             f"已在第 {line} 行设置断点。" if enabled else f"已取消第 {line} 行断点。"
         )
+
+    def clear_all_breakpoints(self) -> None:
+        self.editor.clear_breakpoints()
+        self._breakpoint_conditions.clear()
+        self.status_changed.emit("已清空全部断点及其条件。")
 
     def clear_log(self) -> None:
         """清空当前运行日志，不影响脚本文件或运行中的子进程。"""
@@ -1102,8 +1109,17 @@ class PythonEditorPanel(QWidget):
 
     def _save_breakpoints(self, path: Path) -> bool:
         metadata = self._breakpoint_metadata_path(path)
+        conditions = {
+            str(line): condition
+            for line, condition in sorted(self._breakpoint_conditions.items())
+            if line in self.editor.breakpoints and isinstance(condition, str) and condition.strip()
+        }
         payload = json.dumps(
-            {"version": 1, "lines": sorted(self.editor.breakpoints)},
+            {
+                "version": 2,
+                "lines": sorted(self.editor.breakpoints),
+                "conditions": conditions,
+            },
             ensure_ascii=False,
             indent=2,
         )
@@ -1118,7 +1134,7 @@ class PythonEditorPanel(QWidget):
         metadata = self._breakpoint_metadata_path(path)
         try:
             payload = json.loads(metadata.read_text(encoding="utf-8"))
-            if not isinstance(payload, dict) or payload.get("version") != 1:
+            if not isinstance(payload, dict) or payload.get("version") not in (1, 2):
                 raise ValueError("不支持的断点文件版本")
             lines = payload.get("lines")
             if not isinstance(lines, list) or any(
@@ -1126,10 +1142,26 @@ class PythonEditorPanel(QWidget):
             ):
                 raise ValueError("断点行号格式无效")
             self.editor.set_breakpoints(lines)
+            raw_conditions = payload.get("conditions", {}) if payload.get("version") == 2 else {}
+            if not isinstance(raw_conditions, dict):
+                raise ValueError("条件断点配置格式无效")
+            conditions: dict[int, str] = {}
+            for raw_line, condition in raw_conditions.items():
+                try:
+                    line = int(raw_line)
+                except (TypeError, ValueError):
+                    raise ValueError("条件断点行号格式无效") from None
+                if (str(line) != str(raw_line) or line not in self.editor.breakpoints
+                        or not isinstance(condition, str) or not condition.strip()):
+                    raise ValueError("条件断点内容无效")
+                conditions[line] = condition.strip()
+            self._breakpoint_conditions = conditions
         except FileNotFoundError:
             self.editor.clear_breakpoints()
+            self._breakpoint_conditions.clear()
         except (OSError, UnicodeError, ValueError, json.JSONDecodeError) as exc:
             self.editor.clear_breakpoints()
+            self._breakpoint_conditions.clear()
             self.status_changed.emit(f"读取断点配置失败，已忽略旧配置：{exc}")
 
     def choose_project(self) -> None:
