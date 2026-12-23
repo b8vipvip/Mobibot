@@ -147,16 +147,21 @@ def find_image(
     threshold: float = 0.90,
     region: tuple[int, int, int, int] | None = None,
     max_results: int = 20,
+    scales: tuple[float, ...] = (1.0,),
 ) -> list[ImageMatch]:
-    """在截图中查找模板图，返回按相似度降序排列的匹配框。
+    """在截图中查找模板图，支持显式多尺度匹配。
 
-    使用 OpenCV TM_CCOEFF_NORMED。threshold 范围为 0～1。
-    region 为原始截图像素空间的 (x, y, width, height)。
-    命中后按模板尺寸进行邻域抑制，避免同一目标重复返回。
+    threshold 范围为 0～1；region 为原始截图像素空间的
+    (x, y, width, height)。scales 是相对原模板尺寸的缩放比例，
+    例如 (0.8, 1.0, 1.2)。每个尺度均使用 TM_CCOEFF_NORMED，
+    跨尺度结果按 IoU 邻域抑制去重，最终按相似度降序返回。
     """
+    import math
+
     if (
         isinstance(threshold, bool)
         or not isinstance(threshold, (int, float))
+        or not math.isfinite(float(threshold))
         or not 0.0 <= threshold <= 1.0
     ):
         raise ValueError("相似度阈值必须在 0～1 之间")
@@ -166,17 +171,28 @@ def find_image(
         or max_results < 1
     ):
         raise ValueError("最大结果数必须是正整数")
+    if (
+        not isinstance(scales, tuple)
+        or not scales
+        or len(scales) > 15
+        or any(
+            isinstance(scale, bool)
+            or not isinstance(scale, (int, float))
+            or not math.isfinite(float(scale))
+            or not 0.25 <= float(scale) <= 4.0
+            for scale in scales
+        )
+    ):
+        raise ValueError("多尺度参数必须是 1～15 个 0.25～4.0 之间的有限数值元组")
+    normalized_scales = tuple(dict.fromkeys(float(scale) for scale in scales))
 
     payload = image.png if isinstance(image, ScreenFrame) else image
     cv2, source = _decode_bgr(payload, label="截图")
-    _, target = _decode_bgr(template, label="模板图片")
+    _, original_target = _decode_bgr(template, label="模板图片")
     source_height, source_width = source.shape[:2]
-    template_height, template_width = target.shape[:2]
-    if float(target.std()) < 1.0:
+    original_height, original_width = original_target.shape[:2]
+    if float(original_target.std()) < 1.0:
         raise ValueError("模板图片纹理信息不足，无法可靠执行模板匹配")
-
-    if template_width > source_width or template_height > source_height:
-        raise ValueError("模板图片尺寸不能大于截图尺寸")
 
     if region is None:
         left, top, width, height = 0, 0, source_width, source_height
@@ -197,35 +213,72 @@ def find_image(
             or top + height > source_height
         ):
             raise ValueError("搜索区域超出截图范围或尺寸无效")
-    if template_width > width or template_height > height:
-        raise ValueError("模板图片尺寸不能大于指定搜索区域")
 
     roi = source[top:top + height, left:left + width]
-    try:
-        scores = cv2.matchTemplate(roi, target, cv2.TM_CCOEFF_NORMED)
-    except cv2.error as exc:
-        raise ValueError(f"模板匹配失败：{exc}") from exc
+    candidates: list[ImageMatch] = []
+    for scale in normalized_scales:
+        scaled_width = max(1, round(original_width * scale))
+        scaled_height = max(1, round(original_height * scale))
+        if scaled_width > width or scaled_height > height:
+            continue
+        if (scaled_width, scaled_height) == (original_width, original_height):
+            target = original_target
+        else:
+            interpolation = (
+                cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
+            )
+            target = cv2.resize(
+                original_target,
+                (scaled_width, scaled_height),
+                interpolation=interpolation,
+            )
+        if float(target.std()) < 1.0:
+            continue
+        try:
+            scores = cv2.matchTemplate(roi, target, cv2.TM_CCOEFF_NORMED)
+        except cv2.error as exc:
+            raise ValueError(f"模板匹配失败：{exc}") from exc
+
+        suppress_x = max(1, scaled_width // 2)
+        suppress_y = max(1, scaled_height // 2)
+        for _ in range(max_results):
+            _, max_score, _, max_location = cv2.minMaxLoc(scores)
+            if max_score < threshold:
+                break
+            match_x, match_y = max_location
+            candidates.append(
+                ImageMatch(
+                    x=left + match_x,
+                    y=top + match_y,
+                    width=scaled_width,
+                    height=scaled_height,
+                    score=float(max_score),
+                )
+            )
+            x1 = max(0, match_x - suppress_x)
+            y1 = max(0, match_y - suppress_y)
+            x2 = min(scores.shape[1], match_x + suppress_x + 1)
+            y2 = min(scores.shape[0], match_y + suppress_y + 1)
+            scores[y1:y2, x1:x2] = -1.0
+
+    candidates.sort(key=lambda match: match.score, reverse=True)
+
+    def overlap_ratio(first: ImageMatch, second: ImageMatch) -> float:
+        x1 = max(first.x, second.x)
+        y1 = max(first.y, second.y)
+        x2 = min(first.x + first.width, second.x + second.width)
+        y2 = min(first.y + first.height, second.y + second.height)
+        intersection = max(0, x2 - x1) * max(0, y2 - y1)
+        if not intersection:
+            return 0.0
+        union = first.width * first.height + second.width * second.height - intersection
+        return intersection / union
 
     results: list[ImageMatch] = []
-    suppress_x = max(1, template_width // 2)
-    suppress_y = max(1, template_height // 2)
-    for _ in range(max_results):
-        _, max_score, _, max_location = cv2.minMaxLoc(scores)
-        if max_score < threshold:
+    for candidate in candidates:
+        if any(overlap_ratio(candidate, kept) >= 0.30 for kept in results):
+            continue
+        results.append(candidate)
+        if len(results) >= max_results:
             break
-        match_x, match_y = max_location
-        results.append(
-            ImageMatch(
-                x=left + match_x,
-                y=top + match_y,
-                width=template_width,
-                height=template_height,
-                score=float(max_score),
-            )
-        )
-        x1 = max(0, match_x - suppress_x)
-        y1 = max(0, match_y - suppress_y)
-        x2 = min(scores.shape[1], match_x + suppress_x + 1)
-        y2 = min(scores.shape[0], match_y + suppress_y + 1)
-        scores[y1:y2, x1:x2] = -1.0
     return results
