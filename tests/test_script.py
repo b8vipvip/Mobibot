@@ -870,7 +870,18 @@ def test_script_runner_passes_multiscale_and_euclidean_options_to_automation() -
     results = runner.run(script, asset_loader=lambda _name: b"template")
 
     assert results == [match, match, match, match]
-    assert observed[0] == ("tap_image", {"threshold": 0.90, "region": None, "scales": (0.8, 1.0, 1.2)})
-    assert observed[1] == ("find_image", {"threshold": 0.90, "region": None, "max_results": 1, "scales": (1.5,)})
-    assert observed[2] == ("tap_color", {"tolerance": 300, "region": None, "mode": "euclidean"})
-    assert observed[3] == ("find_color", {"tolerance": 350, "region": None, "max_results": 1, "mode": "euclidean"})
+    assert observed[0] == (
+        "tap_image",
+        {"threshold": 0.90, "region": None, "scales": (0.8, 1.0, 1.2)},
+    )
+    assert observed[1] == (
+        "find_image",
+        {"threshold": 0.90, "region": None, "max_results": 1, "scales": (1.5,)},
+    )
+    assert observed[2] == (
+        "tap_color", {"tolerance": 300, "region": None, "mode": "euclidean"}
+    )
+    assert observed[3] == (
+        "find_color",
+        {"tolerance": 350, "region": None, "max_results": 1, "mode": "euclidean"},
+    )
