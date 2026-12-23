@@ -11,7 +11,7 @@
 - `Phone.from_backend(backend)`：允许 Android Kotlin/Python 桥接后端在不创建 AdbClient 的情况下复用 Phone 高层 API。
 - `Phone(adb, serial)`：原构造方式保持兼容，内部自动创建 AdbBackend。
 
-协议当前覆盖：就绪检查、点击、滑动/长按、按键、文本输入、截图、屏幕尺寸、应用安装检查、启动和停止。后端还必须提供 capabilities()，明确报告平台能力，而不是让调用方根据方法是否存在或 Mock 是否可调用来猜测。
+协议当前覆盖：就绪检查、点击、滑动/长按、按键、文本输入、截图、屏幕尺寸、应用安装检查、启动和停止。内置后端提供 capabilities()，明确报告平台能力；早期第三方后端若尚未实现该可选方法，Phone 会保守回退到基础 DeviceBackend 能力并将扩展能力标记为不支持。
 
 ## 当前能力差异
 
