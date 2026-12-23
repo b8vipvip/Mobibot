@@ -86,7 +86,9 @@ class PythonDebugSession:
 
             def user_line(self, frame) -> None:
                 if not session._has_paused and frame.f_lineno not in session.breakpoints:
-                    self.set_continue()
+                    # 保持逐行 trace，避免 set_continue 在部分解释器版本中
+                    # 因断点表尚未建立而关闭 tracing。
+                    self.set_step()
                     return
                 session._has_paused = True
                 session._emit({
