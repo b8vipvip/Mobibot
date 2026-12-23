@@ -21,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.ByteArrayOutputStream
+import java.lang.ref.WeakReference
 import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.AndroidProjectArchive
@@ -66,6 +67,9 @@ class MainActivity : Activity() {
     private lateinit var scriptNameInput: EditText
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
+    private var pauseScriptButton: Button? = null
+    private var resumeScriptButton: Button? = null
+    private var stepScriptButton: Button? = null
     private var pendingExportContent: String? = null
     private var pendingExportProject: AndroidProjectBundle? = null
 
@@ -357,7 +361,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        coordinator = PythonTaskCoordinator(applicationContext)
+        coordinator = lastNonConfigurationInstance as? PythonTaskCoordinator
+            ?: PythonTaskCoordinator(applicationContext)
         scriptStore = AndroidScriptStore(java.io.File(filesDir, "scripts"))
         projectStore = AndroidProjectStore(java.io.File(filesDir, "projects"))
         projectDraftStore = AndroidProjectDraftStore(java.io.File(filesDir, "drafts"))
@@ -1069,9 +1074,6 @@ class MainActivity : Activity() {
             }
         }
 
-        var pauseScriptButton: Button? = null
-        var resumeScriptButton: Button? = null
-        var stepScriptButton: Button? = null
         runButton = Button(this).apply {
             text = "运行当前 Python 脚本"
             setOnClickListener {
@@ -1086,52 +1088,60 @@ class MainActivity : Activity() {
                 resumeScriptButton?.isEnabled = false
                 stepScriptButton?.isEnabled = false
                 status.text = "正在校验并执行本机 Python 脚本……"
-                PythonTaskForegroundService.start(this@MainActivity)
+                val appContext = applicationContext
+                val activityReference = WeakReference(this@MainActivity)
+                PythonTaskForegroundService.start(appContext)
                 coordinator.runScript(
                     scriptJson = source,
                     projectAssetsJson = currentProjectAssetsJson(),
                     onProgress = { event ->
                         PythonTaskForegroundService.update(
-                            this@MainActivity, "脚本执行进度：${event.take(150)}"
+                            appContext, "脚本执行进度：${event.take(150)}"
                         )
-                        postUi {
-                            val progress = try {
-                                JSONObject(event)
-                            } catch (_: Throwable) {
-                                null
-                            }
-                            val hitBreakpoint = progress?.optString("type") == "breakpoint"
-                            status.text = if (hitBreakpoint) {
-                                resumeScriptButton?.isEnabled = true
-                                stepScriptButton?.isEnabled = true
-                                pauseScriptButton?.isEnabled = false
-                                "命中断点，脚本已暂停：第 ${progress.optInt("index")} 步 / ${progress.optInt("total")} 步（${progress.optString("action")}）"
-                            } else {
-                                pauseScriptButton?.isEnabled = true
-                                "脚本执行进度：\\n$event"
+                        activityReference.get()?.let { activity ->
+                            activity.postUi {
+                                val progress = try {
+                                    JSONObject(event)
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                val hitBreakpoint = progress?.optString("type") == "breakpoint"
+                                activity.status.text = if (hitBreakpoint) {
+                                    activity.resumeScriptButton?.isEnabled = true
+                                    activity.stepScriptButton?.isEnabled = true
+                                    activity.pauseScriptButton?.isEnabled = false
+                                    "命中断点，脚本已暂停：第 ${progress.optInt("index")} 步 / ${progress.optInt("total")} 步（${progress.optString("action")}）"
+                                } else {
+                                    activity.pauseScriptButton?.isEnabled = true
+                                    "脚本执行进度：\\n$event"
+                                }
                             }
                         }
                     },
                     onCompleted = { result ->
-                        PythonTaskForegroundService.stop(this@MainActivity)
-                        postUi {
-                            status.text = "脚本执行结束：\\n$result"
-                            runButton.isEnabled = true
-                            cancelButton.isEnabled = false
-                            pauseScriptButton?.isEnabled = false
-                            resumeScriptButton?.isEnabled = false
-                            stepScriptButton?.isEnabled = false
+                        PythonTaskForegroundService.stop(appContext)
+                        activityReference.get()?.let { activity ->
+                            activity.postUi {
+                                activity.status.text = "脚本执行结束：\\n$result"
+                                activity.runButton.isEnabled = true
+                                activity.cancelButton.isEnabled = false
+                                activity.pauseScriptButton?.isEnabled = false
+                                activity.resumeScriptButton?.isEnabled = false
+                                activity.stepScriptButton?.isEnabled = false
+                            }
                         }
                     },
                     onError = { error ->
-                        PythonTaskForegroundService.stop(this@MainActivity)
-                        postUi {
-                            status.text = "脚本执行失败：${error.message}"
-                            runButton.isEnabled = true
-                            cancelButton.isEnabled = false
-                            pauseScriptButton?.isEnabled = false
-                            resumeScriptButton?.isEnabled = false
-                            stepScriptButton?.isEnabled = false
+                        PythonTaskForegroundService.stop(appContext)
+                        activityReference.get()?.let { activity ->
+                            activity.postUi {
+                                activity.status.text = "脚本执行失败：${error.message}"
+                                activity.runButton.isEnabled = true
+                                activity.cancelButton.isEnabled = false
+                                activity.pauseScriptButton?.isEnabled = false
+                                activity.resumeScriptButton?.isEnabled = false
+                                activity.stepScriptButton?.isEnabled = false
+                            }
                         }
                     },
                 )
@@ -1838,14 +1848,78 @@ class MainActivity : Activity() {
         }
     }
 
+    private var retainedTaskPoll: Runnable? = null
+
+    override fun onRetainNonConfigurationInstance(): Any? =
+        if (::coordinator.isInitialized) coordinator else null
+
+    private fun syncRetainedTaskState() {
+        if (!coordinator.hasActiveScriptTask()) {
+            val outcome = coordinator.takeLastScriptTaskOutcome()
+            if (outcome != null) {
+                status.text = if (outcome.succeeded) {
+                    "上一次脚本执行结束：\\n${outcome.message}"
+                } else {
+                    "上一次脚本执行失败：${outcome.message}"
+                }
+            }
+            return
+        }
+
+        runButton.isEnabled = false
+        cancelButton.isEnabled = true
+        val paused = coordinator.isScriptPaused()
+        pauseScriptButton?.isEnabled = !paused
+        resumeScriptButton?.isEnabled = paused
+        stepScriptButton?.isEnabled = paused
+        status.text = if (paused) {
+            "页面重建前的脚本已暂停；可继续运行、单步执行或停止"
+        } else {
+            "页面重建前启动的脚本仍在运行；可暂停或停止，完成后自动恢复状态"
+        }
+        val poll = object : Runnable {
+            override fun run() {
+                if (activityDestroyed) return
+                val currentlyPaused = coordinator.isScriptPaused()
+                pauseScriptButton?.isEnabled = !currentlyPaused
+                resumeScriptButton?.isEnabled = currentlyPaused
+                stepScriptButton?.isEnabled = currentlyPaused
+                if (coordinator.hasActiveScriptTask()) {
+                    mainHandler.postDelayed(this, 500)
+                    return
+                }
+                runButton.isEnabled = true
+                cancelButton.isEnabled = false
+                pauseScriptButton?.isEnabled = false
+                resumeScriptButton?.isEnabled = false
+                stepScriptButton?.isEnabled = false
+                val outcome = coordinator.takeLastScriptTaskOutcome()
+                status.text = when {
+                    outcome == null -> "上一次设备任务已结束"
+                    outcome.succeeded -> "上一次脚本执行结束：\\n${outcome.message}"
+                    else -> "上一次脚本执行失败：${outcome.message}"
+                }
+                retainedTaskPoll = null
+            }
+        }
+        retainedTaskPoll = poll
+        mainHandler.postDelayed(poll, 500)
+    }
+
     private var sharing: com.mobibot.android.accessibility.SemanticSocket? = null
 
     override fun onDestroy() {
         sharing?.close()
         activityDestroyed = true
-        coordinator.cancelActive()
-        coordinator.shutdown()
-        PythonTaskForegroundService.stop(this)
+        retainedTaskPoll?.let { mainHandler.removeCallbacks(it) }
+        retainedTaskPoll = null
+        if (isChangingConfigurations) {
+            if (!coordinator.hasActiveScriptTask()) coordinator.cancelActive()
+        } else {
+            coordinator.cancelActive()
+            coordinator.shutdown()
+            PythonTaskForegroundService.stop(this)
+        }
         super.onDestroy()
     }
 

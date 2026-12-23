@@ -2,6 +2,7 @@ package com.mobibot.android.runtime
 
 import android.content.Context
 import java.util.concurrent.Executors
+import org.json.JSONObject
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -12,6 +13,11 @@ interface PythonProgressSink {
 interface PythonFrameSink {
     fun onFrame(base64Jpeg: String)
 }
+
+data class PythonScriptTaskOutcome(
+    val succeeded: Boolean,
+    val message: String,
+)
 
 class PythonCancellationToken {
     private val cancelled = AtomicBoolean(false)
@@ -31,6 +37,28 @@ class PythonTaskCoordinator(context: Context) {
 
     @Volatile
     private var activeToken: PythonCancellationToken? = null
+
+    @Volatile
+    private var lastScriptTaskOutcome: PythonScriptTaskOutcome? = null
+
+    @Volatile
+    private var scriptTaskActive = false
+
+    @Volatile
+    private var scriptPaused = false
+
+    fun isScriptPaused(): Boolean = scriptPaused
+
+    fun hasActiveTask(): Boolean = activeToken != null
+
+    fun hasActiveScriptTask(): Boolean = scriptTaskActive
+
+    @Synchronized
+    fun takeLastScriptTaskOutcome(): PythonScriptTaskOutcome? {
+        val outcome = lastScriptTaskOutcome
+        lastScriptTaskOutcome = null
+        return outcome
+    }
 
     @Synchronized
     fun inspectRuntime(
@@ -115,6 +143,7 @@ class PythonTaskCoordinator(context: Context) {
             return
         }
         val token = PythonCancellationToken()
+        lastScriptTaskOutcome = null
         activeToken = token
         try {
             executor.execute {
@@ -277,29 +306,49 @@ class PythonTaskCoordinator(context: Context) {
             return
         }
         val token = PythonCancellationToken()
+        lastScriptTaskOutcome = null
+        scriptTaskActive = true
+        scriptPaused = false
         activeToken = token
         try {
             executor.execute {
                 try {
                     val sink = object : PythonProgressSink {
                         override fun onProgress(payload: String) {
+                            val isBreakpoint = try {
+                                JSONObject(payload).optString("type") == "breakpoint"
+                            } catch (_: Throwable) {
+                                false
+                            }
+                            if (isBreakpoint) scriptPaused = true
                             onProgress(payload)
                         }
                     }
                     val result = runtime.runScript(
                         scriptJson, token, sink, projectAssetsJson
                     )
+                    lastScriptTaskOutcome = PythonScriptTaskOutcome(true, result)
                     onCompleted(result)
                 } catch (error: Throwable) {
+                    lastScriptTaskOutcome = PythonScriptTaskOutcome(
+                        false, error.message ?: error.javaClass.simpleName
+                    )
                     onError(error)
                 } finally {
                     synchronized(this) {
                         if (activeToken === token) activeToken = null
+                        scriptTaskActive = false
+                        scriptPaused = false
                     }
                 }
             }
         } catch (error: RejectedExecutionException) {
             if (activeToken === token) activeToken = null
+            scriptTaskActive = false
+            scriptPaused = false
+            lastScriptTaskOutcome = PythonScriptTaskOutcome(
+                false, error.message ?: error.javaClass.simpleName
+            )
             onError(error)
         }
     }
@@ -314,6 +363,7 @@ class PythonTaskCoordinator(context: Context) {
         check(!closed.get()) { "Python 任务协调器已关闭" }
         check(activeToken == null) { "已有 Python 任务正在运行" }
         val token = PythonCancellationToken()
+        lastScriptTaskOutcome = null
         activeToken = token
         try {
             executor.execute {
@@ -363,7 +413,12 @@ class PythonTaskCoordinator(context: Context) {
         try {
             controlExecutor.execute {
                 try {
-                    onResult(runtime.controlScript(action, stepIndex))
+                    val result = runtime.controlScript(action, stepIndex)
+                    when (action) {
+                        "pause", "step" -> scriptPaused = true
+                        "resume" -> scriptPaused = false
+                    }
+                    onResult(result)
                 } catch (error: Throwable) {
                     onError(error)
                 }
