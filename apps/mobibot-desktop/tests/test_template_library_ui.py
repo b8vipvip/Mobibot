@@ -77,3 +77,23 @@ def test_deleting_active_library_template_clears_stale_generated_path(
     assert not panel.find_image_button.isEnabled()
     panel.close()
     app.processEvents()
+
+
+def test_screen_inspector_renames_library_template(tmp_path, monkeypatch) -> None:
+    app = _app()
+    panel = ScreenInspectorPanel()
+    panel._template_library = TemplateLibrary(tmp_path / "templates")
+    asset = panel._template_library.add("旧名称", b"template")
+    panel._refresh_template_library(asset.sha256)
+    monkeypatch.setattr(
+        screen_inspector.QInputDialog,
+        "getText",
+        staticmethod(lambda *args, **kwargs: ("新名称", True)),
+    )
+
+    panel._rename_template_in_library()
+
+    assert panel._template_library.list()[0].name == "新名称"
+    assert panel.template_library_combo.currentData() == asset.sha256
+    panel.close()
+    app.processEvents()
