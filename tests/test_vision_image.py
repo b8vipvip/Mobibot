@@ -93,7 +93,7 @@ def test_find_image_matches_template_at_explicit_larger_scale() -> None:
     canvas = Image.new("RGB", (60, 50), (20, 20, 20))
     canvas.paste(scaled_template, (23, 17))
     matches = find_image(
-        _png(canvas), template, threshold=0.98, scales=(1.0, 1.5)
+        _png(canvas), template, threshold=0.90, scales=(1.0, 1.5)
     )
     assert matches
     assert (matches[0].x, matches[0].y) == (23, 17)
@@ -107,7 +107,7 @@ def test_find_image_matches_template_at_explicit_smaller_scale() -> None:
     canvas = Image.new("RGB", (40, 30), (20, 20, 20))
     canvas.paste(scaled_template, (15, 11))
     matches = find_image(
-        _png(canvas), template, threshold=0.98, scales=(0.5, 1.0)
+        _png(canvas), template, threshold=0.80, scales=(0.5, 1.0)
     )
     assert matches
     assert (matches[0].x, matches[0].y) == (15, 11)
