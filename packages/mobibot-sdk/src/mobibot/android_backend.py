@@ -346,7 +346,7 @@ class AndroidRuntimeBackend:
             or not isinstance(max_results, int)
             or not 1 <= max_results <= 20
         ):
-            raise ValueError("找图结果数量必须在 1 到 10 之间")
+            raise ValueError("找图结果数量必须在 1 到 20 之间")
         if (
             not isinstance(scales, tuple)
             or not scales
