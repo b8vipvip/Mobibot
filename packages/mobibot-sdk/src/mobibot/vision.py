@@ -296,7 +296,7 @@ def find_image(
     for candidate in candidates:
         overlapping = [
             index for index, kept in enumerate(results)
-            if overlap_ratio(candidate, kept) >= 0.30
+            if overlap_ratio(candidate, kept) >= 0.20
         ]
         if not overlapping:
             results.append(candidate)
