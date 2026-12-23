@@ -216,11 +216,13 @@ def find_image(
 
     roi = source[top:top + height, left:left + width]
     candidates: list[ImageMatch] = []
+    valid_scale_found = False
     for scale in normalized_scales:
         scaled_width = max(1, round(original_width * scale))
         scaled_height = max(1, round(original_height * scale))
         if scaled_width > width or scaled_height > height:
             continue
+        valid_scale_found = True
         if (scaled_width, scaled_height) == (original_width, original_height):
             target = original_target
         else:
@@ -261,6 +263,8 @@ def find_image(
             y2 = min(scores.shape[0], match_y + suppress_y + 1)
             scores[y1:y2, x1:x2] = -1.0
 
+    if not valid_scale_found:
+        raise ValueError("模板图片尺寸不能大于指定搜索区域")
     candidates.sort(key=lambda match: match.score, reverse=True)
 
     def overlap_ratio(first: ImageMatch, second: ImageMatch) -> float:
@@ -276,9 +280,25 @@ def find_image(
 
     results: list[ImageMatch] = []
     for candidate in candidates:
-        if any(overlap_ratio(candidate, kept) >= 0.30 for kept in results):
-            continue
-        results.append(candidate)
+        overlapping = [
+            index for index, kept in enumerate(results)
+            if overlap_ratio(candidate, kept) >= 0.30
+        ]
+        if not overlapping:
+            results.append(candidate)
+        else:
+            candidate_area = candidate.width * candidate.height
+            for index in overlapping:
+                kept = results[index]
+                kept_area = kept.width * kept.height
+                # 尺度间的局部高分误匹配可能落在真实目标内部。
+                # 当更大候选的分数接近时优先保留覆盖完整目标的框。
+                if (
+                    candidate_area > kept_area
+                    and candidate.score >= kept.score - 0.10
+                ):
+                    results[index] = candidate
         if len(results) >= max_results:
             break
+    results.sort(key=lambda match: match.score, reverse=True)
     return results
