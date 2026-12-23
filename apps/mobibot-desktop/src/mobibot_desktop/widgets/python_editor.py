@@ -108,13 +108,25 @@ class _LineNumberArea(QWidget):
     def paintEvent(self, event) -> None:
         self.editor.line_number_area_paint_event(event)
 
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            line = self.editor.line_at_viewport_y(event.position().y())
+            if line is not None:
+                self.editor.toggle_breakpoint(line)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
 
 class PythonCodeEditor(QPlainTextEdit):
-    """带行号和当前行高亮的 Python 代码编辑器。"""
+    """带行号、当前行高亮和断点标记的 Python 代码编辑器。"""
+
+    breakpoint_changed = Signal(int, bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.line_number_area = _LineNumberArea(self)
+        self._breakpoints: set[int] = set()
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.setFont(QFont("Consolas", 10))
         self.setTabStopDistance(4 * self.fontMetrics().horizontalAdvance(" "))
@@ -128,9 +140,51 @@ class PythonCodeEditor(QPlainTextEdit):
         self._update_line_number_area_width()
         self._highlight_current_line()
 
+    @property
+    def breakpoints(self) -> frozenset[int]:
+        """返回当前文档中以 1 为起始的断点行号。"""
+        return frozenset(self._breakpoints)
+
+    def set_breakpoints(self, lines) -> None:
+        valid = {int(line) for line in lines if 1 <= int(line) <= self.blockCount()}
+        if valid == self._breakpoints:
+            return
+        self._breakpoints = valid
+        self.line_number_area.update()
+
+    def toggle_breakpoint(self, line: int) -> bool:
+        """切换指定源码行的断点，返回切换后的启用状态。"""
+        if line < 1 or line > self.blockCount():
+            return False
+        enabled = line not in self._breakpoints
+        if enabled:
+            self._breakpoints.add(line)
+        else:
+            self._breakpoints.remove(line)
+        self.line_number_area.update()
+        self.breakpoint_changed.emit(line, enabled)
+        return enabled
+
+    def clear_breakpoints(self) -> None:
+        if not self._breakpoints:
+            return
+        self._breakpoints.clear()
+        self.line_number_area.update()
+
+    def line_at_viewport_y(self, y: float) -> int | None:
+        block = self.firstVisibleBlock()
+        top = self.blockBoundingGeometry(block).translated(self.contentOffset()).top()
+        while block.isValid():
+            height = self.blockBoundingRect(block).height()
+            if top <= y < top + height:
+                return block.blockNumber() + 1
+            top += height
+            block = block.next()
+        return None
+
     def line_number_area_width(self) -> int:
         digits = max(2, len(str(max(1, self.blockCount()))))
-        return 12 + self.fontMetrics().horizontalAdvance("9") * digits
+        return 22 + self.fontMetrics().horizontalAdvance("9") * digits
 
     def _update_line_number_area_width(self, _count: int = 0) -> None:
         self.setViewportMargins(self.line_number_area_width(), 0, 0, 0)
@@ -162,9 +216,15 @@ class PythonCodeEditor(QPlainTextEdit):
 
         while block.isValid() and top <= event.rect().bottom():
             if block.isVisible() and bottom >= event.rect().top():
+                if block_number + 1 in self._breakpoints:
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QColor("#E74856"))
+                    center_y = top + self.fontMetrics().height() // 2
+                    painter.drawEllipse(4, center_y - 4, 8, 8)
                 painter.setPen(QColor("#858585"))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawText(
-                    0, top, self.line_number_area.width() - 6,
+                    15, top, self.line_number_area.width() - 20,
                     self.fontMetrics().height(), Qt.AlignmentFlag.AlignRight,
                     str(block_number + 1),
                 )
@@ -317,12 +377,20 @@ class PythonEditorPanel(QWidget):
         self.run_button = QPushButton("运行 Python")
         self.stop_button = QPushButton("停止 Python")
         self.stop_button.setEnabled(False)
+        self.toggle_breakpoint_button = QPushButton("切换断点")
+        self.clear_breakpoints_button = QPushButton("清空断点")
+        self.toggle_breakpoint_button.setToolTip("F9：在当前行设置或取消断点")
+        self.toggle_breakpoint_button.setShortcut("F9")
+        self.toggle_breakpoint_button.clicked.connect(self.toggle_current_breakpoint)
+        self.clear_breakpoints_button.clicked.connect(self.editor.clear_breakpoints)
         self.check_syntax_button.clicked.connect(self.check_syntax)
         self.run_button.clicked.connect(self.run_python)
         self.stop_button.clicked.connect(self.stop_python)
         row.addWidget(self.check_syntax_button)
         row.addWidget(self.run_button)
         row.addWidget(self.stop_button)
+        row.addWidget(self.toggle_breakpoint_button)
+        row.addWidget(self.clear_breakpoints_button)
         layout.addLayout(row)
         log_toolbar = QHBoxLayout()
         self.clear_log_button = QPushButton("清空日志")
@@ -339,6 +407,13 @@ class PythonEditorPanel(QWidget):
         self.output.setMaximumBlockCount(1500)
         self.output.hide()
         layout.addWidget(self.output)
+
+    def toggle_current_breakpoint(self) -> None:
+        line = self.editor.textCursor().blockNumber() + 1
+        enabled = self.editor.toggle_breakpoint(line)
+        self.status_changed.emit(
+            f"已在第 {line} 行设置断点。" if enabled else f"已取消第 {line} 行断点。"
+        )
 
     def clear_log(self) -> None:
         """清空当前运行日志，不影响脚本文件或运行中的子进程。"""
@@ -467,7 +542,9 @@ class PythonEditorPanel(QWidget):
     def _lock_python(self, active: bool) -> None:
         for widget in (self.project_button, self.close_project_button, self.new_button,
                        self.open_button, self.save_button, self.save_as_button,
-                       self.sdk_button, self.project_tree, self.check_syntax_button, self.run_button):
+                       self.sdk_button, self.project_tree, self.check_syntax_button,
+                       self.run_button, self.toggle_breakpoint_button,
+                       self.clear_breakpoints_button):
             widget.setEnabled(not active)
         self.close_project_button.setEnabled(not active and self.project_root is not None)
         self.editor.setReadOnly(active)
