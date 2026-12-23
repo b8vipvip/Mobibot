@@ -312,7 +312,5 @@ def find_image(
                     and candidate.score >= kept.score - 0.10
                 ):
                     results[index] = candidate
-        if len(results) >= max_results:
-            break
     results.sort(key=lambda match: match.score, reverse=True)
-    return results
+    return results[:max_results]
