@@ -128,8 +128,6 @@ class AndroidProjectArchiveTest {
             )
         }
     }
-}
-
 
     @Test
     fun writeDoesNotCloseCallerOwnedOutputStream() {
@@ -149,3 +147,5 @@ class AndroidProjectArchiveTest {
         assertEquals(false, output.wasClosed)
         output.write(1)
     }
+
+}
