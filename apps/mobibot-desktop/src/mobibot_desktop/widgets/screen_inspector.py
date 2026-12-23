@@ -483,10 +483,14 @@ class ScreenInspectorPanel(QGroupBox):
         self.import_template_button = QPushButton("保存到资源库")
         self.import_template_button.clicked.connect(self._import_template_to_library)
         self.import_template_button.setEnabled(False)
+        self.rename_template_button = QPushButton("重命名")
+        self.rename_template_button.clicked.connect(self._rename_template_in_library)
+        self.rename_template_button.setEnabled(False)
         self.delete_template_button = QPushButton("删除库内模板")
         self.delete_template_button.clicked.connect(self._delete_template_from_library)
         self.delete_template_button.setEnabled(False)
         library_actions.addWidget(self.import_template_button)
+        library_actions.addWidget(self.rename_template_button)
         library_actions.addWidget(self.delete_template_button)
         side.addLayout(library_actions)
         self._refresh_template_library()
@@ -891,7 +895,9 @@ class ScreenInspectorPanel(QGroupBox):
                 selected_index = self.template_library_combo.count() - 1
         self.template_library_combo.setCurrentIndex(selected_index)
         self.template_library_combo.blockSignals(False)
-        self.delete_template_button.setEnabled(self.template_library_combo.count() > 0)
+        has_assets = self.template_library_combo.count() > 0
+        self.delete_template_button.setEnabled(has_assets)
+        self.rename_template_button.setEnabled(has_assets)
 
     def _import_template_to_library(self) -> None:
         if not self._template_payload:
@@ -933,6 +939,39 @@ class ScreenInspectorPanel(QGroupBox):
         self._set_template(payload, path)
         self.template_path_label.setText(f"资源库：{asset.name}")
         self.status_changed.emit(f"已从资源库载入模板“{asset.name}”。")
+
+    def _rename_template_in_library(self) -> None:
+        sha256 = self.template_library_combo.currentData()
+        if not isinstance(sha256, str):
+            return
+        asset = next(
+            (item for item in self._template_library.list() if item.sha256 == sha256),
+            None,
+        )
+        if asset is None:
+            self._refresh_template_library()
+            return
+        name, accepted = QInputDialog.getText(
+            self, "重命名模板资源", "新模板名称：", text=asset.name
+        )
+        if not accepted:
+            return
+        try:
+            updated = self._template_library.rename(sha256, name)
+        except (OSError, ValueError) as exc:
+            self.status_changed.emit(f"重命名模板资源失败：{exc}")
+            return
+        self._refresh_template_library(updated.sha256)
+        if self._template_path:
+            try:
+                active_path = Path(self._template_path).resolve()
+                library_path = self._template_library.file_path(sha256).resolve()
+            except OSError:
+                active_path = None
+                library_path = None
+            if active_path == library_path:
+                self.template_path_label.setText(f"资源库：{updated.name}")
+        self.status_changed.emit(f"模板资源已重命名为“{updated.name}”。")
 
     def _delete_template_from_library(self) -> None:
         sha256 = self.template_library_combo.currentData()
