@@ -33,12 +33,12 @@ class AndroidDeviceBridge(Protocol):
     def find_color(
         self, serial: str, red: int, green: int, blue: int, tolerance: int,
         max_results: int, region_x: int, region_y: int, region_width: int,
-        region_height: int,
+        region_height: int, mode: str,
     ) -> str: ...
     def find_image(
         self, serial: str, template_png: bytes, threshold: float,
         max_results: int, region_x: int, region_y: int, region_width: int,
-        region_height: int,
+        region_height: int, scales: list[float],
     ) -> str: ...
     def screen_size(self, serial: str) -> Iterable[int]: ...
     def is_app_installed(self, serial: str, package_name: str) -> bool: ...
@@ -275,7 +275,11 @@ class AndroidRuntimeBackend:
         tolerance: int = 0,
         region: tuple[int, int, int, int] | None = None,
         max_results: int = 100,
+        mode: str = "channel",
     ) -> list[ColorMatch]:
+        if mode not in ("channel", "euclidean"):
+            raise ValueError("找色模式必须是 channel 或 euclidean")
+        max_tolerance = 255 if mode == "channel" else 442
         if (
             not isinstance(target_rgb, tuple)
             or len(target_rgb) != 3
@@ -285,9 +289,9 @@ class AndroidRuntimeBackend:
         if (
             isinstance(tolerance, bool)
             or not isinstance(tolerance, int)
-            or not 0 <= tolerance <= 255
+            or not 0 <= tolerance <= max_tolerance
         ):
-            raise ValueError("颜色容差必须是 0～255 的整数")
+            raise ValueError(f"当前找色模式的容差必须是 0～{max_tolerance} 的整数")
         if (
             isinstance(max_results, bool)
             or not isinstance(max_results, int)
@@ -296,7 +300,7 @@ class AndroidRuntimeBackend:
             raise ValueError("最大结果数必须是 1 到 5000 之间的整数")
         bounds = self._region_args(region)
         result = self.bridge.find_color(
-            self.serial, *target_rgb, tolerance, max_results, *bounds
+            self.serial, *target_rgb, tolerance, max_results, *bounds, mode
         )
         payload = json.loads(result)
         self._validate_vision_payload(payload, "找色")
@@ -327,6 +331,7 @@ class AndroidRuntimeBackend:
         threshold: float = 0.90,
         region: tuple[int, int, int, int] | None = None,
         max_results: int = 20,
+        scales: tuple[float, ...] = (1.0,),
     ) -> list[ImageMatch]:
         if not isinstance(template, bytes) or not template.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValueError("找图模板必须是有效 PNG 图片字节")
@@ -342,10 +347,24 @@ class AndroidRuntimeBackend:
             or not 1 <= max_results <= 20
         ):
             raise ValueError("找图结果数量必须在 1 到 10 之间")
+        if (
+            not isinstance(scales, tuple)
+            or not scales
+            or len(scales) > 15
+            or any(
+                isinstance(scale, bool)
+                or not isinstance(scale, (int, float))
+                or not math.isfinite(float(scale))
+                or not 0.25 <= float(scale) <= 4.0
+                for scale in scales
+            )
+        ):
+            raise ValueError("多尺度参数必须是 1～15 个 0.25～4.0 之间的有限数值元组")
         bounds = self._region_args(region)
         payload = json.loads(
             self.bridge.find_image(
-                self.serial, template, float(threshold), max_results, *bounds
+                self.serial, template, float(threshold), max_results, *bounds,
+                list(dict.fromkeys(float(scale) for scale in scales)),
             )
         )
         self._validate_vision_payload(payload, "找图")
