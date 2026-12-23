@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+import math
+import struct
 
 
 class DeviceState(str, Enum):
@@ -63,9 +65,30 @@ class ScreenFrame:
     png: bytes
 
     def __post_init__(self) -> None:
+        if isinstance(self.sequence, bool) or not isinstance(self.sequence, int):
+            raise TypeError("屏幕帧序号必须是整数")
         if self.sequence < 1:
             raise ValueError("屏幕帧序号必须大于 0")
-        if self.width <= 0 or self.height <= 0:
-            raise ValueError("屏幕帧尺寸必须大于 0")
-        if not self.png.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise ValueError("屏幕帧必须包含 PNG 图片数据")
+        if (
+            isinstance(self.captured_at, bool)
+            or not isinstance(self.captured_at, (int, float))
+            or not math.isfinite(self.captured_at)
+            or self.captured_at < 0
+        ):
+            raise ValueError("屏幕帧采集时间必须是有限的非负时间戳")
+        for label, value in (("宽度", self.width), ("高度", self.height)):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"屏幕帧{label}必须是整数")
+            if value <= 0:
+                raise ValueError(f"屏幕帧{label}必须大于 0")
+        if not isinstance(self.png, bytes):
+            raise TypeError("屏幕帧必须使用 PNG 字节数据")
+        if (
+            len(self.png) < 24
+            or self.png[:8] != b"\\x89PNG\\r\\n\\x1a\\n"
+            or self.png[12:16] != b"IHDR"
+        ):
+            raise ValueError("屏幕帧必须包含有效 PNG 图像头")
+        png_width, png_height = struct.unpack(">II", self.png[16:24])
+        if (png_width, png_height) != (self.width, self.height):
+            raise ValueError("屏幕帧元数据尺寸与 PNG 图像头不一致")
