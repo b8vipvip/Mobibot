@@ -75,7 +75,7 @@ jobs:
             --coordinates apps/mobibot-android/app/build/reports/production-runtime-coordinates.txt \
             --cache "$HOME/.gradle/caches/modules-2/files-2.1" \
             --markdown artifacts/android-license-report.md \
-            --json artifacts/android-license-report.json \\
+            --json artifacts/android-license-report.json \
             --plugin-environment artifacts/android-build-environment.txt
 
       - name: 上传 APK 与构建报告
