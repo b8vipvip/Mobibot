@@ -79,6 +79,11 @@ class PythonDebugSession:
         session = self
 
         class _Debugger(bdb.Bdb):
+            def reset(self) -> None:
+                super().reset()
+                for line in session.breakpoints:
+                    self.set_break(session.filename, line)
+
             def user_line(self, frame) -> None:
                 if not session._has_paused and frame.f_lineno not in session.breakpoints:
                     self.set_continue()
@@ -116,8 +121,6 @@ class PythonDebugSession:
             linecache.cache[self.filename] = (
                 len(self.source), None, source_lines, self.filename
             )
-            for line in self.breakpoints:
-                debugger.set_break(self.filename, line)
             namespace = {"__name__": "__main__", "__file__": self.filename}
             code = compile(self.source, self.filename, "exec")
             debugger.runctx(code, namespace, namespace)
