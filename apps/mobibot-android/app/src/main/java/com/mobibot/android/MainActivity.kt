@@ -20,6 +20,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.io.ByteArrayOutputStream
 import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.AndroidProjectArchive
@@ -1318,6 +1319,18 @@ class MainActivity : Activity() {
     @Deprecated("使用系统 MediaProjection 授权流程")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_IMPORT_PROJECT_ASSET) {
+            if (resultCode != RESULT_OK || data?.data == null) {
+                status.text = "已取消项目资源导入"
+                return
+            }
+            try {
+                importProjectAsset(data.data!!)
+            } catch (error: Throwable) {
+                status.text = "导入项目资源失败：${error.message}"
+            }
+            return
+        }
         if (requestCode == REQUEST_IMPORT_PROJECT) {
             if (resultCode != RESULT_OK || data?.data == null) {
                 status.text = "已取消完整项目导入"
@@ -1460,6 +1473,134 @@ class MainActivity : Activity() {
         } catch (error: Throwable) {
             status.text = "完整项目导入失败：${error.message}"
         }
+    }
+
+    private fun importProjectAsset(uri: Uri) {
+        val displayName = queryDisplayName(uri)
+        val extension = ".${displayName.substringAfterLast('.', "").lowercase()}"
+        require(extension in setOf(".png", ".jpg", ".jpeg", ".bmp", ".webp")) {
+            "仅支持 PNG、JPG、JPEG、BMP 和 WEBP 图片"
+        }
+        val rawName = displayName.substringBeforeLast('.', displayName)
+        val name = rawName
+            .replace(Regex("[^\\u4e00-\\u9fffA-Za-z0-9_-]+"), "_")
+            .trim('_')
+            .take(40)
+            .ifBlank { "image" }
+        val content = readProjectAsset(uri)
+        val project = currentProjectBundle()
+        val asset = AndroidProjectAsset(name, extension, content)
+        if (project.assets.any { it.name == name }) {
+            AlertDialog.Builder(this)
+                .setTitle("项目资源已存在")
+                .setMessage("资源“$name$extension”已存在，是否覆盖？")
+                .setPositiveButton("覆盖") { _, _ -> applyProjectAsset(project, asset) }
+                .setNegativeButton("取消", null)
+                .show()
+        } else {
+            applyProjectAsset(project, asset)
+        }
+    }
+
+    private fun readProjectAsset(uri: Uri): ByteArray {
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("无法读取所选图片")
+        val output = ByteArrayOutputStream()
+        input.use { stream ->
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                if (count == 0) continue
+                total += count
+                require(total <= AndroidProjectArchive.MAX_ASSET_BYTES) {
+                    "单项项目资源不能超过 5 MiB"
+                }
+                output.write(buffer, 0, count)
+            }
+        }
+        require(output.size() > 0) { "所选图片内容为空" }
+        return output.toByteArray()
+    }
+
+    private fun applyProjectAsset(
+        project: AndroidProjectBundle,
+        asset: AndroidProjectAsset,
+    ) {
+        activeProject = project.copy(
+            assets = project.assets.filterNot { it.name == asset.name } + asset,
+        )
+        status.text = "已添加项目资源：${asset.name}${asset.extension}；请保存完整项目以持久化更改"
+    }
+
+    private fun showProjectAssets() {
+        try {
+            val project = activeProject ?: currentProjectBundle().also { activeProject = it }
+            if (project.assets.isEmpty()) {
+                status.text = "当前项目没有图片资源，可先导入 PNG/JPG/WEBP 图片"
+                return
+            }
+            val labels = project.assets.map {
+                "${it.name}${it.extension}（${it.content.size / 1024} KB）"
+            }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("项目资源：${project.scriptName}")
+                .setItems(labels) { _, index ->
+                    showProjectAssetPreview(project.assets[index])
+                }
+                .setNegativeButton("关闭", null)
+                .show()
+        } catch (error: Throwable) {
+            status.text = "无法查看项目资源：${error.message}"
+        }
+    }
+
+    private fun showProjectAssetPreview(asset: AndroidProjectAsset) {
+        val bitmap = BitmapFactory.decodeByteArray(asset.content, 0, asset.content.size)
+        if (bitmap == null) {
+            status.text = "图片资源解码失败：${asset.name}${asset.extension}"
+            return
+        }
+        val details = TextView(this).apply {
+            text = "${asset.name}${asset.extension} · ${bitmap.width}×${bitmap.height} · ${asset.content.size / 1024} KB"
+            setPadding(16, 12, 16, 12)
+        }
+        val preview = ImageView(this).apply {
+            setImageBitmap(bitmap)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.density * 360).toInt(),
+            )
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(details)
+            addView(preview)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("项目图片预览")
+            .setView(container)
+            .setPositiveButton("关闭", null)
+            .setNeutralButton("删除资源") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setMessage("确定从当前项目删除“${asset.name}${asset.extension}”吗？")
+                    .setPositiveButton("删除") { _, _ ->
+                        activeProject = activeProject?.let { current ->
+                            current.copy(assets = current.assets.filterNot {
+                                it.name == asset.name && it.extension == asset.extension
+                            })
+                        }
+                        status.text = "已从当前项目删除资源；请保存完整项目以持久化更改"
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+            .create()
+        dialog.setOnDismissListener { bitmap.recycle() }
+        dialog.show()
     }
 
     private fun queryDisplayName(uri: Uri): String {
