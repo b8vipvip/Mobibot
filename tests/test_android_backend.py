@@ -471,7 +471,7 @@ def test_android_backend_rejects_vision_results_with_mismatched_screen_size(oper
         if operation == "find_color":
             backend.find_color((0, 0, 0))
         else:
-            backend.find_image(b"\\x89PNG\\r\\n\\x1a\\nfixture")
+            backend.find_image(b"\x89PNG\r\n\x1a\nfixture")
 
 
 @pytest.mark.parametrize("operation", ["find_color", "find_image"])
@@ -493,4 +493,4 @@ def test_android_backend_rejects_vision_result_count_above_requested_limit(opera
         if operation == "find_color":
             backend.find_color((0, 0, 0), max_results=1)
         else:
-            backend.find_image(b"\\x89PNG\\r\\n\\x1a\\nfixture", max_results=1)
+            backend.find_image(b"\x89PNG\r\n\x1a\nfixture", max_results=1)
