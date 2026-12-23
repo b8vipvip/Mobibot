@@ -313,11 +313,14 @@ class PythonEditorPanel(QWidget):
         self.process = None
         self.can_run = lambda: True
         row = QHBoxLayout()
+        self.check_syntax_button = QPushButton("检查语法")
         self.run_button = QPushButton("运行 Python")
         self.stop_button = QPushButton("停止 Python")
         self.stop_button.setEnabled(False)
+        self.check_syntax_button.clicked.connect(self.check_syntax)
         self.run_button.clicked.connect(self.run_python)
         self.stop_button.clicked.connect(self.stop_python)
+        row.addWidget(self.check_syntax_button)
         row.addWidget(self.run_button)
         row.addWidget(self.stop_button)
         layout.addLayout(row)
@@ -386,6 +389,8 @@ class PythonEditorPanel(QWidget):
         if path.suffix.lower() != ".py" or getattr(sys, "frozen", False):
             self.status_changed.emit("请使用 Python 环境打开并运行 .py 文件。")
             return
+        if not self.check_syntax():
+            return
         answer = QMessageBox.question(
             self, "确认运行 Python 脚本",
             f"{path}\n脚本将以当前用户权限运行，可读写文件并控制设备。仅运行可信代码。继续吗？",
@@ -423,10 +428,46 @@ class PythonEditorPanel(QWidget):
         self._lock_python(True)
         process.start(sys.executable, ["-X", "utf8", "-u", str(path)])
 
+    def check_syntax(self) -> bool:
+        """检查当前编辑器脚本语法；失败时显示诊断并定位错误行。"""
+        if self.process is not None:
+            self.status_changed.emit("脚本运行期间不能检查语法。")
+            return False
+        path = str(self._file_path or "未保存的脚本")
+        try:
+            compile(self.code(), path, "exec")
+        except SyntaxError as exc:
+            line = exc.lineno or 1
+            self._focus_script_line(line)
+            detail = exc.msg or "语法错误"
+            message = f"Python 语法检查失败：第 {line} 行：{detail}"
+            self.status_changed.emit(message)
+            self.output.setPlainText(
+                f"语法检查失败：{path}\n第 {line} 行：{detail}"
+                + (f"（第 {exc.offset} 列）" if exc.offset else "")
+            )
+            self.output.show()
+            return False
+        self.status_changed.emit("Python 语法检查通过。")
+        self.output.setPlainText("Python 语法检查通过，未发现语法错误。")
+        self.output.show()
+        return True
+
+    def _focus_script_line(self, line: int) -> None:
+        """将编辑器光标定位到指定的 1-based 源码行。"""
+        block = self.editor.document().findBlockByNumber(max(0, line - 1))
+        if not block.isValid():
+            return
+        cursor = self.editor.textCursor()
+        cursor.setPosition(block.position())
+        self.editor.setTextCursor(cursor)
+        self.editor.centerCursor()
+        self.editor.setFocus()
+
     def _lock_python(self, active: bool) -> None:
         for widget in (self.project_button, self.close_project_button, self.new_button,
                        self.open_button, self.save_button, self.save_as_button,
-                       self.sdk_button, self.project_tree, self.run_button):
+                       self.sdk_button, self.project_tree, self.check_syntax_button, self.run_button):
             widget.setEnabled(not active)
         self.close_project_button.setEnabled(not active and self.project_root is not None)
         self.editor.setReadOnly(active)
