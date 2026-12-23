@@ -1724,13 +1724,21 @@ class MainActivity : Activity() {
         try {
             val name = scriptNameInput.text.toString().trim()
             val source = scriptInput.text.toString()
-            require(name.matches(Regex("^[\\u4e00-\\u9fffA-Za-z0-9_-]{1,40}$"))) {
-                "项目名称无效，无法暂存编辑草稿"
+            val validName = name.matches(Regex("^[\\u4e00-\\u9fffA-Za-z0-9_-]{1,40}$"))
+            val archiveName = if (validName) {
+                name
+            } else {
+                activeProject?.scriptName
+                    ?.takeIf { it.matches(Regex("^[\\u4e00-\\u9fffA-Za-z0-9_-]{1,40}$")) }
+                    ?: "draft"
             }
-            require(source.isNotBlank()) { "脚本内容为空，跳过草稿暂存" }
             val isProject = activeProject != null
             val assets = activeProject?.assets.orEmpty()
-            projectDraftStore.save(AndroidProjectBundle(name, source, assets))
+            projectDraftStore.save(
+                AndroidProjectBundle(archiveName, source.ifBlank { " " }, assets)
+            )
+            outState.putString(STATE_DRAFT_NAME_OVERRIDE, if (validName) null else name)
+            outState.putString(STATE_DRAFT_SCRIPT_OVERRIDE, source.takeIf { it.isBlank() })
             outState.putBoolean(STATE_HAS_EDITOR_DRAFT, true)
             outState.putBoolean(STATE_DRAFT_IS_PROJECT, isProject)
             outState.putBoolean(STATE_DRAFT_IS_DIRTY, isProject && hasUnsavedProjectChanges())
@@ -1751,8 +1759,16 @@ class MainActivity : Activity() {
         try {
             val draft = projectDraftStore.load()
                 ?: throw IllegalStateException("找不到上次暂存的项目草稿")
+            val restoredName = savedInstanceState.getString(STATE_DRAFT_NAME_OVERRIDE)
+                ?: draft.scriptName
+            val restoredScript = savedInstanceState.getString(STATE_DRAFT_SCRIPT_OVERRIDE)
+                ?: draft.scriptContent
+            val restoredDraft = draft.copy(
+                scriptName = restoredName,
+                scriptContent = restoredScript,
+            )
             if (savedInstanceState.getBoolean(STATE_DRAFT_IS_PROJECT)) {
-                applyProject(draft)
+                applyProject(restoredDraft)
                 activeProjectAssetsDirty =
                     savedInstanceState.getBoolean(STATE_DRAFT_IS_DIRTY)
                 status.text = if (activeProjectAssetsDirty) {
@@ -1763,8 +1779,8 @@ class MainActivity : Activity() {
             } else {
                 activeProject = null
                 activeProjectAssetsDirty = false
-                scriptNameInput.setText(draft.scriptName)
-                scriptInput.setText(draft.scriptContent)
+                scriptNameInput.setText(restoredDraft.scriptName)
+                scriptInput.setText(restoredDraft.scriptContent)
                 status.text = "已恢复上次编辑的脚本草稿"
             }
             if (!projectDraftStore.clear()) {
@@ -1812,5 +1828,7 @@ class MainActivity : Activity() {
         private const val STATE_HAS_EDITOR_DRAFT = "has_editor_draft"
         private const val STATE_DRAFT_IS_PROJECT = "draft_is_project"
         private const val STATE_DRAFT_IS_DIRTY = "draft_is_dirty"
+        private const val STATE_DRAFT_NAME_OVERRIDE = "draft_name_override"
+        private const val STATE_DRAFT_SCRIPT_OVERRIDE = "draft_script_override"
     }
 }
