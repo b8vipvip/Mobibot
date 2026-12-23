@@ -106,3 +106,39 @@ def test_debugger_stop_command_terminates_paused_script(tmp_path: Path) -> None:
     session.command("stop")
     assert session.wait(3)
     _wait_event(events, threading.Lock(), "stopped")
+
+
+def test_debugger_continue_hits_second_breakpoint(tmp_path: Path) -> None:
+    events: list[dict] = []
+    lock = threading.Lock()
+    def emit(event):
+        with lock:
+            events.append(event)
+    session = PythonDebugSession("a = 1\nb = 2\nc = 3\n", str(tmp_path / "multi.py"), {1, 3}, emit)
+    session.start()
+    try:
+        assert _wait_event(events, lock, "paused")["line"] == 1
+        session.command("continue")
+        assert _wait_event(events, lock, "paused")["line"] == 3
+        session.command("continue")
+        assert session.wait(3)
+    finally:
+        session.command("stop")
+
+
+def test_debugger_can_stop_running_loop(tmp_path: Path) -> None:
+    events: list[dict] = []
+    lock = threading.Lock()
+    def emit(event):
+        with lock:
+            events.append(event)
+    session = PythonDebugSession("a = 0\nwhile True:\n    a += 1\n", str(tmp_path / "loop.py"), {1}, emit)
+    session.start()
+    try:
+        _wait_event(events, lock, "paused")
+        session.command("continue")
+        session.command("stop")
+        assert session.wait(3)
+        _wait_event(events, lock, "stopped")
+    finally:
+        session.command("stop")
