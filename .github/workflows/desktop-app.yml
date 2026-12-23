@@ -62,7 +62,7 @@ jobs:
           pyinstaller --noconfirm --clean --windowed --name Mobibot
           --distpath dist --workpath build/pyinstaller --specpath build/pyinstaller
           --paths packages/mobibot-sdk/src --paths apps/mobibot-desktop/src
-          --collect-all PySide6 --collect-all cv2 --collect-all PIL
+          --collect-all cv2 --collect-all PIL
           --collect-submodules mobibot --collect-submodules mobibot_desktop
           apps/mobibot-desktop/src/mobibot_desktop/__main__.py
 
