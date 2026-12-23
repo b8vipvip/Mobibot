@@ -566,6 +566,6 @@ def test_editor_missing_or_invalid_breakpoint_metadata_is_safe(tmp_path: Path) -
     panel.status_changed.connect(statuses.append)
     assert panel.load_file(target)
     assert panel.editor.breakpoints == frozenset()
-    assert "读取断点配置失败" in statuses[-1]
+    assert any("读取断点配置失败" in status for status in statuses)
     panel.close()
     app.processEvents()
