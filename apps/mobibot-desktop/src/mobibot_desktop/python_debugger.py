@@ -136,7 +136,7 @@ class PythonDebugSession:
         self.filename = str(Path(filename).resolve())
         self.breakpoints = frozenset(int(line) for line in breakpoints if int(line) > 0)
         self.on_event = on_event
-        self._commands: queue.Queue[str] = queue.Queue()
+        self._commands: queue.Queue[tuple[str, str]] = queue.Queue()
         self._thread: threading.Thread | None = None
         self._debugger: bdb.Bdb | None = None
         self._finished = threading.Event()
@@ -164,7 +164,12 @@ class PythonDebugSession:
             return
         if action == "stop":
             self._stop_requested.set()
-        self._commands.put(action)
+        self._commands.put((action, ""))
+
+    def evaluate_expression(self, expression: str) -> None:
+        if self.is_finished:
+            return
+        self._commands.put(("evaluate", expression))
 
     def wait(self, timeout: float | None = None) -> bool:
         return self._finished.wait(timeout)
@@ -231,7 +236,28 @@ class PythonDebugSession:
                     "stack": stack,
                 })
                 while True:
-                    action = session._commands.get()
+                    action, payload = session._commands.get()
+                    if action == "evaluate":
+                        try:
+                            value = safe_evaluate_expression(
+                                payload, frame.f_locals, frame.f_globals
+                            )
+                            try:
+                                rendered = repr(value)
+                            except Exception:
+                                rendered = f"<{type(value).__name__}>"
+                            session._emit({
+                                "type": "expression_result",
+                                "expression": payload,
+                                "result": rendered[:1000],
+                            })
+                        except DebugExpressionError as exc:
+                            session._emit({
+                                "type": "expression_error",
+                                "expression": payload,
+                                "message": str(exc),
+                            })
+                        continue
                     if action == "continue":
                         self.set_continue()
                         return
