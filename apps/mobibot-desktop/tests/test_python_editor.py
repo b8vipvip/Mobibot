@@ -724,3 +724,62 @@ def test_debug_watch_refresh_queues_each_expression_when_paused() -> None:
     panel._debug_session = None
     panel.close()
     app.processEvents()
+
+
+def test_editor_persists_and_restores_conditional_breakpoints(tmp_path: Path) -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "conditional.py"
+    panel.set_code("first = 1\nsecond = 2\nthird = 3\n")
+    panel.editor.set_breakpoints([1, 2, 3])
+    panel._breakpoint_conditions = {2: "second > 1", 3: "third == 3"}
+    assert panel.save_file(target)
+
+    metadata = panel._breakpoint_metadata_path(target)
+    payload = __import__("json").loads(metadata.read_text(encoding="utf-8"))
+    assert payload["version"] == 2
+    assert payload["lines"] == [1, 2, 3]
+    assert payload["conditions"] == {"2": "second > 1", "3": "third == 3"}
+
+    panel.editor.clear_breakpoints()
+    panel._breakpoint_conditions.clear()
+    assert panel.load_file(target)
+    assert panel.editor.breakpoints == frozenset({1, 2, 3})
+    assert panel._breakpoint_conditions == {2: "second > 1", 3: "third == 3"}
+    panel.close()
+    app.processEvents()
+
+
+def test_editor_loads_legacy_breakpoint_metadata_without_conditions(tmp_path: Path) -> None:
+    import json
+
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "legacy.py"
+    target.write_text("first = 1\nsecond = 2\n", encoding="utf-8")
+    panel._breakpoint_metadata_path(target).write_text(
+        json.dumps({"version": 1, "lines": [2]}), encoding="utf-8"
+    )
+    panel._breakpoint_conditions = {2: "stale"}
+    assert panel.load_file(target)
+    assert panel.editor.breakpoints == frozenset({2})
+    assert panel._breakpoint_conditions == {}
+    panel.close()
+    app.processEvents()
+
+
+def test_editor_drops_condition_when_breakpoint_is_removed_or_cleared() -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    panel.set_code("first = 1\nsecond = 2\n")
+    panel.editor.set_breakpoints([1, 2])
+    panel._breakpoint_conditions = {1: "first == 1", 2: "second == 2"}
+    panel.editor.textCursor().setPosition(0)
+    panel.toggle_current_breakpoint()
+    assert panel.editor.breakpoints == frozenset({2})
+    assert panel._breakpoint_conditions == {2: "second == 2"}
+    panel.clear_all_breakpoints()
+    assert panel.editor.breakpoints == frozenset()
+    assert panel._breakpoint_conditions == {}
+    panel.close()
+    app.processEvents()
