@@ -135,7 +135,11 @@ class AndroidTaskJournal(private val directory: File) {
         } catch (error: Exception) {
             throw IOException("任务记录字段缺失或类型无效", error)
         }
-        validate(record)
+        try {
+            validate(record)
+        } catch (error: IllegalArgumentException) {
+            throw IOException("任务记录字段校验失败", error)
+        }
         return record
     }
 
