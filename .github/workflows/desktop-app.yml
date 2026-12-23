@@ -84,8 +84,40 @@ jobs:
           "@ | Set-Content -Encoding UTF8 ".\dist\Mobibot\BUILD_INFO.txt"
           Compress-Archive -Path ".\dist\Mobibot" -DestinationPath ".\dist\Mobibot-Windows-x64.zip" -Force
 
-      - name: 上传 Windows 便携版
+      - name: 安装 Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: 构建 Windows 安装程序
+        shell: pwsh
+        run: |
+          $version = python -c "import tomllib; print(tomllib.load(open('apps/mobibot-desktop/pyproject.toml', 'rb'))['project']['version'])"
+          $compiler = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\\ISCC.exe"
+          & $compiler "/DAppVersion=$version" "packaging/windows/Mobibot.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 安装、启动与卸载冒烟测试
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $installer = ".\\dist\\installer\\Mobibot-Setup-x64.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP "MobibotInstallerSmoke"
+          & $installer /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$installDir"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path (Join-Path $installDir "Mobibot.exe"))) {
+            throw "安装后没有找到 Mobibot.exe"
+          }
+          & (Join-Path $installDir "Mobibot.exe") --smoke-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $installDir "unins000.exe") /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Test-Path (Join-Path $installDir "Mobibot.exe")) {
+            throw "卸载后 Mobibot.exe 仍然存在"
+          }
+
+      - name: 上传 Windows 便携版与安装程序
         uses: actions/upload-artifact@v4
         with:
           name: mobibot-windows-x64
-          path: dist/Mobibot-Windows-x64.zip
+          path: |
+            dist/Mobibot-Windows-x64.zip
+            dist/installer/Mobibot-Setup-x64.exe
