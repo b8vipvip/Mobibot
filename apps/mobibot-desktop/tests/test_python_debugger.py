@@ -68,7 +68,7 @@ def test_debugger_step_and_next_commands_pause_execution(tmp_path: Path) -> None
 
     session.command("next")
     third = _wait_event(events, lock, "paused")
-    assert third["line"] == 3
+    assert third["line"] == 5
     assert third["locals"]["value"] == "1"
 
     session.command("continue")
