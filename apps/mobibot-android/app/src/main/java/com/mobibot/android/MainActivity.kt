@@ -1488,6 +1488,7 @@ class MainActivity : Activity() {
             .take(40)
             .ifBlank { "image" }
         val content = readProjectAsset(uri)
+        validateProjectImage(content)
         val project = currentProjectBundle()
         val asset = AndroidProjectAsset(name, extension, content)
         if (project.assets.any { it.name == name }) {
@@ -1500,6 +1501,16 @@ class MainActivity : Activity() {
         } else {
             applyProjectAsset(project, asset)
         }
+    }
+
+    private fun validateProjectImage(content: ByteArray) {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(content, 0, content.size, options)
+        require(
+            options.outWidth in 1..8192 &&
+                options.outHeight in 1..8192 &&
+                options.outWidth.toLong() * options.outHeight <= 40_000_000L
+        ) { "图片尺寸无效或超过 8192×8192 / 4000 万像素限制" }
     }
 
     private fun readProjectAsset(uri: Uri): ByteArray {
@@ -1557,13 +1568,27 @@ class MainActivity : Activity() {
     }
 
     private fun showProjectAssetPreview(asset: AndroidProjectAsset) {
-        val bitmap = BitmapFactory.decodeByteArray(asset.content, 0, asset.content.size)
-        if (bitmap == null) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(asset.content, 0, asset.content.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             status.text = "图片资源解码失败：${asset.name}${asset.extension}"
             return
         }
+        val sampleOptions = BitmapFactory.Options()
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > 1200 || bounds.outHeight / sampleSize > 1200) {
+            sampleSize *= 2
+        }
+        sampleOptions.inSampleSize = sampleSize
+        val bitmap = BitmapFactory.decodeByteArray(
+            asset.content, 0, asset.content.size, sampleOptions
+        )
+        if (bitmap == null) {
+            status.text = "图片资源预览失败：${asset.name}${asset.extension}"
+            return
+        }
         val details = TextView(this).apply {
-            text = "${asset.name}${asset.extension} · ${bitmap.width}×${bitmap.height} · ${asset.content.size / 1024} KB"
+            text = "${asset.name}${asset.extension} · ${bounds.outWidth}×${bounds.outHeight} · ${asset.content.size / 1024} KB"
             setPadding(16, 12, 16, 12)
         }
         val preview = ImageView(this).apply {
