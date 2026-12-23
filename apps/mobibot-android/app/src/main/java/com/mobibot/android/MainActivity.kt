@@ -839,8 +839,7 @@ class MainActivity : Activity() {
                     val source = scriptInput.text.toString()
                     val saved = scriptStore.save(scriptNameInput.text.toString(), source)
                     activeProject = activeProject
-                        ?.takeIf { it.scriptName == saved.name }
-                        ?.copy(scriptContent = source)
+                        ?.copy(scriptName = saved.name, scriptContent = source)
                     activeProjectAssetsDirty = activeProject != null
                     status.text = "脚本已保存：${saved.name}"
                 } catch (error: Throwable) {
@@ -1476,19 +1475,13 @@ class MainActivity : Activity() {
         }
         val source = scriptInput.text.toString()
         require(source.isNotBlank()) { "当前脚本内容为空，无法保存或导出项目" }
-        val assets = activeProject
-            ?.takeIf { it.scriptName == name }
-            ?.assets
-            .orEmpty()
+        val assets = activeProject?.assets.orEmpty()
         return AndroidProjectBundle(name, source, assets)
     }
 
     private fun currentProjectAssetsJson(): String {
         val currentName = scriptNameInput.text.toString().trim()
-        val assets = activeProject
-            ?.takeIf { it.scriptName == currentName }
-            ?.assets
-            .orEmpty()
+        val assets = activeProject?.assets.orEmpty()
         return AndroidProjectAssetPayload.encode(assets)
     }
 
@@ -1735,8 +1728,8 @@ class MainActivity : Activity() {
                 "项目名称无效，无法暂存编辑草稿"
             }
             require(source.isNotBlank()) { "脚本内容为空，跳过草稿暂存" }
-            val isProject = activeProject?.scriptName == name
-            val assets = if (isProject) activeProject?.assets.orEmpty() else emptyList()
+            val isProject = activeProject != null
+            val assets = activeProject?.assets.orEmpty()
             projectDraftStore.save(AndroidProjectBundle(name, source, assets))
             outState.putBoolean(STATE_HAS_EDITOR_DRAFT, true)
             outState.putBoolean(STATE_DRAFT_IS_PROJECT, isProject)
