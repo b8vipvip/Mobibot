@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
 import tempfile
 import unittest
 import zipfile
+from pathlib import Path
 
 from scripts.android_apk_report import inspect_apk, render_markdown
 
