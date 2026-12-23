@@ -25,6 +25,7 @@ import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.AndroidScriptStore
 import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
+import com.mobibot.android.runtime.PythonTaskForegroundService
 import com.mobibot.android.runtime.RecordingHistory
 import com.mobibot.android.runtime.RecordingScriptEditor
 import org.json.JSONObject
@@ -927,15 +928,23 @@ class MainActivity : Activity() {
             text = "运行当前 Python 脚本"
             setOnClickListener {
                 val source = scriptInput.text.toString()
+                if (source.isBlank()) {
+                    status.text = "脚本内容不能为空"
+                    return@setOnClickListener
+                }
                 isEnabled = false
                 cancelButton.isEnabled = true
                 pauseScriptButton?.isEnabled = false
                 resumeScriptButton?.isEnabled = false
                 stepScriptButton?.isEnabled = false
                 status.text = "正在校验并执行本机 Python 脚本……"
+                PythonTaskForegroundService.start(this@MainActivity)
                 coordinator.runScript(
                     scriptJson = source,
                     onProgress = { event ->
+                        PythonTaskForegroundService.update(
+                            this@MainActivity, "脚本执行进度：${event.take(150)}"
+                        )
                         postUi {
                             val progress = try {
                                 JSONObject(event)
@@ -955,6 +964,7 @@ class MainActivity : Activity() {
                         }
                     },
                     onCompleted = { result ->
+                        PythonTaskForegroundService.stop(this@MainActivity)
                         postUi {
                             status.text = "脚本执行结束：\\n$result"
                             runButton.isEnabled = true
@@ -965,6 +975,7 @@ class MainActivity : Activity() {
                         }
                     },
                     onError = { error ->
+                        PythonTaskForegroundService.stop(this@MainActivity)
                         postUi {
                             status.text = "脚本执行失败：${error.message}"
                             runButton.isEnabled = true
@@ -1256,6 +1267,7 @@ class MainActivity : Activity() {
         activityDestroyed = true
         coordinator.cancelActive()
         coordinator.shutdown()
+        PythonTaskForegroundService.stop(this)
         super.onDestroy()
     }
 
