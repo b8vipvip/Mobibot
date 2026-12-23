@@ -85,7 +85,7 @@ class ScreenFrame:
             raise TypeError("屏幕帧必须使用 PNG 字节数据")
         if (
             len(self.png) < 24
-            or self.png[:8] != b"\${seq}PNG\${seq}\\n\${seq}\\n"
+            or self.png[:8] != b"\x89PNG\r\n\x1a\n"
             or self.png[12:16] != b"IHDR"
         ):
             raise ValueError("屏幕帧必须包含有效 PNG 图像头")
