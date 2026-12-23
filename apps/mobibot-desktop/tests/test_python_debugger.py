@@ -142,3 +142,31 @@ def test_debugger_can_stop_running_loop(tmp_path: Path) -> None:
         _wait_event(events, lock, "stopped")
     finally:
         session.command("stop")
+
+
+def test_debugger_pause_includes_nested_script_call_stack(tmp_path: Path) -> None:
+    source = (
+        "def outer():\n"
+        "    inner()\n"
+        "def inner():\n"
+        "    value = 42\n"
+        "    return value\n"
+        "outer()\n"
+    )
+    events: list[dict] = []
+    lock = threading.Lock()
+    def emit(event):
+        with lock:
+            events.append(event)
+    session = PythonDebugSession(source, str(tmp_path / "nested.py"), {4}, emit)
+    session.start()
+    try:
+        paused = _wait_event(events, lock, "paused")
+        assert paused["function"] == "inner"
+        assert [frame["function"] for frame in paused["stack"]] == ["<module>", "outer", "inner"]
+        assert paused["stack"][-1]["line"] == 4
+        assert paused["stack"][-1]["locals"]["value"] == "42"
+        session.command("continue")
+        assert session.wait(3)
+    finally:
+        session.command("stop")
