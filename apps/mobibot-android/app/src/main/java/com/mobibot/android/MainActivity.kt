@@ -24,6 +24,7 @@ import java.io.ByteArrayOutputStream
 import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.AndroidProjectArchive
+import com.mobibot.android.runtime.AndroidProjectDraftGuard
 import com.mobibot.android.runtime.AndroidProjectAsset
 import com.mobibot.android.runtime.AndroidProjectAssetPayload
 import com.mobibot.android.runtime.AndroidProjectBundle
@@ -44,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var scriptStore: AndroidScriptStore
     private lateinit var projectStore: AndroidProjectStore
     private var activeProject: AndroidProjectBundle? = null
+    private var activeProjectAssetsDirty = false
     private lateinit var status: TextView
     private lateinit var accessibilityStatus: TextView
     private lateinit var runtimeButton: Button
@@ -836,6 +838,7 @@ class MainActivity : Activity() {
                     activeProject = activeProject
                         ?.takeIf { it.scriptName == saved.name }
                         ?.copy(scriptContent = source)
+                    activeProjectAssetsDirty = activeProject != null
                     status.text = "脚本已保存：${saved.name}"
                 } catch (error: Throwable) {
                     status.text = "保存脚本失败：${error.message}"
@@ -853,14 +856,17 @@ class MainActivity : Activity() {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("选择要打开的脚本")
                         .setItems(names) { _, index ->
-                            try {
-                                val selected = scripts[index]
-                                scriptInput.setText(scriptStore.load(selected.name))
-                                scriptNameInput.setText(selected.name)
-                                activeProject = null
-                                status.text = "已打开脚本：${selected.name}"
-                            } catch (error: Throwable) {
-                                status.text = "打开脚本失败：${error.message}"
+                            confirmDiscardUnsavedProject {
+                                try {
+                                    val selected = scripts[index]
+                                    scriptInput.setText(scriptStore.load(selected.name))
+                                    scriptNameInput.setText(selected.name)
+                                    activeProject = null
+                                    activeProjectAssetsDirty = false
+                                    status.text = "已打开脚本：${selected.name}"
+                                } catch (error: Throwable) {
+                                    status.text = "打开脚本失败：${error.message}"
+                                }
                             }
                         }
                         .setNegativeButton("取消", null)
@@ -943,6 +949,7 @@ class MainActivity : Activity() {
                     val project = currentProjectBundle()
                     val saved = projectStore.save(project)
                     activeProject = project
+                    activeProjectAssetsDirty = false
                     status.text = "完整项目已保存：${saved.name}（资源 ${project.assets.size} 项）"
                 } catch (error: Throwable) {
                     status.text = "保存完整项目失败：${error.message}"
@@ -960,12 +967,14 @@ class MainActivity : Activity() {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("选择要打开的完整项目")
                         .setItems(names) { _, index ->
-                            try {
-                                val project = projectStore.load(projects[index].name)
-                                applyProject(project)
-                                status.text = "已打开项目：${project.scriptName}（资源 ${project.assets.size} 项）"
-                            } catch (error: Throwable) {
-                                status.text = "打开项目失败：${error.message}"
+                            confirmDiscardUnsavedProject {
+                                try {
+                                    val project = projectStore.load(projects[index].name)
+                                    applyProject(project)
+                                    status.text = "已打开项目：${project.scriptName}（资源 ${project.assets.size} 项）"
+                                } catch (error: Throwable) {
+                                    status.text = "打开项目失败：${error.message}"
+                                }
                             }
                         }
                         .setNegativeButton("取消", null)
@@ -988,16 +997,24 @@ class MainActivity : Activity() {
                             AlertDialog.Builder(this@MainActivity)
                                 .setMessage("确定删除项目“${selected.name}”吗？")
                                 .setPositiveButton("删除") { _, _ ->
-                                    try {
-                                        if (!projectStore.delete(selected.name)) {
-                                            throw IllegalStateException("无法删除项目文件")
+                                    val deleteProject = {
+                                        try {
+                                            if (!projectStore.delete(selected.name)) {
+                                                throw IllegalStateException("无法删除项目文件")
+                                            }
+                                            if (activeProject?.scriptName == selected.name) {
+                                                activeProject = null
+                                                activeProjectAssetsDirty = false
+                                            }
+                                            status.text = "已删除项目：${selected.name}"
+                                        } catch (error: Throwable) {
+                                            status.text = "删除项目失败：${error.message}"
                                         }
-                                        if (activeProject?.scriptName == selected.name) {
-                                            activeProject = null
-                                        }
-                                        status.text = "已删除项目：${selected.name}"
-                                    } catch (error: Throwable) {
-                                        status.text = "删除项目失败：${error.message}"
+                                    }
+                                    if (activeProject?.scriptName == selected.name) {
+                                        confirmDiscardUnsavedProject(deleteProject)
+                                    } else {
+                                        deleteProject()
                                     }
                                 }
                                 .setNegativeButton("取消", null)
@@ -1362,11 +1379,18 @@ class MainActivity : Activity() {
                     .replace(Regex("[^\\u4e00-\\u9fffA-Za-z0-9_-]"), "_")
                     .take(40)
                     .ifBlank { "imported_script" }
-                val saved = scriptStore.save(proposedName, source)
-                activeProject = null
-                scriptNameInput.setText(saved.name)
-                scriptInput.setText(source)
-                status.text = "脚本导入成功并已保存到手机：${saved.name}"
+                confirmDiscardUnsavedProject {
+                    try {
+                        val saved = scriptStore.save(proposedName, source)
+                        activeProject = null
+                        activeProjectAssetsDirty = false
+                        scriptNameInput.setText(saved.name)
+                        scriptInput.setText(source)
+                        status.text = "脚本导入成功并已保存到手机：${saved.name}"
+                    } catch (error: Throwable) {
+                        status.text = "脚本导入失败：${error.message}"
+                    }
+                }
             } catch (error: Throwable) {
                 status.text = "脚本导入失败：${error.message}"
             }
@@ -1419,6 +1443,28 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun hasUnsavedProjectChanges(): Boolean {
+        return AndroidProjectDraftGuard.hasUnsavedChanges(
+            activeProject,
+            scriptNameInput.text.toString().trim(),
+            scriptInput.text.toString(),
+            activeProjectAssetsDirty,
+        )
+    }
+
+    private fun confirmDiscardUnsavedProject(onContinue: () -> Unit) {
+        if (!hasUnsavedProjectChanges()) {
+            onContinue()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("项目有未保存的修改")
+            .setMessage("当前完整项目的脚本或图片资源已修改。继续操作将放弃这些修改，是否继续？")
+            .setPositiveButton("放弃修改并继续") { _, _ -> onContinue() }
+            .setNegativeButton("返回编辑", null)
+            .show()
+    }
+
     private fun currentProjectBundle(): AndroidProjectBundle {
         val name = scriptNameInput.text.toString().trim()
         require(name.matches(Regex("^[\\u4e00-\\u9fffA-Za-z0-9_-]{1,40}$"))) {
@@ -1444,25 +1490,28 @@ class MainActivity : Activity() {
 
     private fun applyProject(project: AndroidProjectBundle) {
         activeProject = project
+        activeProjectAssetsDirty = false
         scriptNameInput.setText(project.scriptName)
         scriptInput.setText(project.scriptContent)
     }
 
     private fun importProjectBundle(project: AndroidProjectBundle) {
-        val alreadyExists = projectStore.list().any { it.name == project.scriptName }
-        if (alreadyExists) {
-            AlertDialog.Builder(this)
-                .setTitle("项目已存在")
-                .setMessage("项目“${project.scriptName}”已存在。是否覆盖手机中的旧项目？")
-                .setPositiveButton("覆盖并导入") { _, _ ->
-                    persistImportedProject(project)
-                }
-                .setNegativeButton("取消") { _, _ ->
-                    status.text = "已取消导入，原项目未更改"
-                }
-                .show()
-        } else {
-            persistImportedProject(project)
+        confirmDiscardUnsavedProject {
+            val alreadyExists = projectStore.list().any { it.name == project.scriptName }
+            if (alreadyExists) {
+                AlertDialog.Builder(this)
+                    .setTitle("项目已存在")
+                    .setMessage("项目“${project.scriptName}”已存在。是否覆盖手机中的旧项目？")
+                    .setPositiveButton("覆盖并导入") { _, _ ->
+                        persistImportedProject(project)
+                    }
+                    .setNegativeButton("取消") { _, _ ->
+                        status.text = "已取消导入，原项目未更改"
+                    }
+                    .show()
+            } else {
+                persistImportedProject(project)
+            }
         }
     }
 
@@ -1561,6 +1610,7 @@ class MainActivity : Activity() {
             "项目脚本与资源总大小不能超过 20 MiB"
         }
         activeProject = project.copy(assets = updatedAssets)
+        activeProjectAssetsDirty = true
         status.text = "已添加项目资源：${asset.name}${asset.extension}；请保存完整项目以持久化更改"
     }
 
@@ -1643,6 +1693,7 @@ class MainActivity : Activity() {
                                 it.name == asset.name && it.extension == asset.extension
                             })
                         }
+                        activeProjectAssetsDirty = true
                         status.text = "已从当前项目删除资源；请保存完整项目以持久化更改"
                     }
                     .setNegativeButton("取消", null)
