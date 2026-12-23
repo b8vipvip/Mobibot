@@ -1845,7 +1845,7 @@ class MainActivity : Activity() {
         if (::coordinator.isInitialized) coordinator else null
 
     private fun syncRetainedTaskState() {
-        if (!coordinator.hasActiveTask()) {
+        if (!coordinator.hasActiveScriptTask()) {
             val outcome = coordinator.takeLastScriptTaskOutcome()
             if (outcome != null) {
                 status.text = if (outcome.succeeded) {
@@ -1863,7 +1863,7 @@ class MainActivity : Activity() {
         val poll = object : Runnable {
             override fun run() {
                 if (activityDestroyed) return
-                if (coordinator.hasActiveTask()) {
+                if (coordinator.hasActiveScriptTask()) {
                     mainHandler.postDelayed(this, 500)
                     return
                 }
@@ -1889,7 +1889,9 @@ class MainActivity : Activity() {
         activityDestroyed = true
         retainedTaskPoll?.let { mainHandler.removeCallbacks(it) }
         retainedTaskPoll = null
-        if (!isChangingConfigurations) {
+        if (isChangingConfigurations) {
+            if (!coordinator.hasActiveScriptTask()) coordinator.cancelActive()
+        } else {
             coordinator.cancelActive()
             coordinator.shutdown()
             PythonTaskForegroundService.stop(this)
