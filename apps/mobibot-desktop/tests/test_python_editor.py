@@ -737,7 +737,7 @@ def test_editor_persists_and_restores_conditional_breakpoints(tmp_path: Path) ->
 
     metadata = panel._breakpoint_metadata_path(target)
     payload = __import__("json").loads(metadata.read_text(encoding="utf-8"))
-    assert payload["version"] == 2
+    assert payload["version"] == 3
     assert payload["lines"] == [1, 2, 3]
     assert payload["conditions"] == {"2": "second > 1", "3": "third == 3"}
 
@@ -794,5 +794,63 @@ def test_editor_gutter_removal_also_removes_condition_expression() -> None:
     panel.editor.toggle_breakpoint(1)
     assert panel.editor.breakpoints == frozenset({2})
     assert panel._breakpoint_conditions == {2: "second == 2"}
+    panel.close()
+    app.processEvents()
+
+
+def test_editor_persists_and_restores_watch_expressions_per_script(tmp_path: Path) -> None:
+    import json
+
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "watched.py"
+    panel.set_code("counter = 1\n")
+    panel.watch_input.setText("counter")
+    panel._add_debug_watch()
+    panel.watch_input.setText("counter + 1")
+    panel._add_debug_watch()
+    assert panel.save_file(target)
+
+    metadata = json.loads(
+        panel._breakpoint_metadata_path(target).read_text(encoding="utf-8")
+    )
+    assert metadata["version"] == 3
+    assert metadata["watch_expressions"] == ["counter", "counter + 1"]
+
+    panel.watch_list.clear()
+    panel.watch_list.hide()
+    assert panel.load_file(target)
+    assert [
+        panel.watch_list.item(index).data(__import__("PySide6.QtCore", fromlist=["Qt"]).Qt.ItemDataRole.UserRole)
+        for index in range(panel.watch_list.count())
+    ] == ["counter", "counter + 1"]
+    assert not panel.watch_list.isHidden()
+
+    other = tmp_path / "other.py"
+    other.write_text("value = 2\n", encoding="utf-8")
+    assert panel.load_file(other)
+    assert panel.watch_list.count() == 0
+    assert panel.watch_list.isHidden()
+    panel.close()
+    app.processEvents()
+
+
+def test_editor_rejects_invalid_watch_metadata_safely(tmp_path: Path) -> None:
+    import json
+
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "invalid_watch.py"
+    target.write_text("value = 1\n", encoding="utf-8")
+    panel._breakpoint_metadata_path(target).write_text(
+        json.dumps({"version": 3, "lines": [], "conditions": {},
+                    "watch_expressions": ["ok", 42]}),
+        encoding="utf-8",
+    )
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    assert panel.load_file(target)
+    assert panel.watch_list.count() == 0
+    assert any("读取断点配置失败" in status for status in statuses)
     panel.close()
     app.processEvents()
