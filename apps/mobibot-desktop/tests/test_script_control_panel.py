@@ -1355,3 +1355,71 @@ def test_step_history_limit_and_empty_document() -> None:
     assert not panel._undo_steps and not panel._redo_steps
     panel.close()
     app.quit()
+
+
+def _nested_flow():
+    return [
+        ScriptStep("repeat", {"count": 2}),
+        ScriptStep("if", {"left": 1, "operator": "eq", "right": 1}),
+        ScriptStep("wait", {"seconds": 1}),
+        ScriptStep("else", {}),
+        ScriptStep("wait", {"seconds": 2}),
+        ScriptStep("end_if", {}),
+        ScriptStep("end_repeat", {}),
+    ]
+
+
+def test_nested_flow_navigation_and_indentation() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    assert panel._commit_step_changes(_nested_flow(), 3)
+    assert panel.flow_button.isEnabled()
+    assert panel.step_list.item(2).text().count("│") == 2
+    assert panel.step_list.item(3).text().count("│") == 1
+    panel.flow_button.menu().actions()[0].trigger()
+    assert panel.step_list.currentRow() == 1
+    panel._flow_operation("end")
+    assert panel.step_list.currentRow() == 5
+    panel.step_list.setCurrentRow(6)
+    panel._flow_operation("start")
+    assert panel.step_list.currentRow() == 0
+    panel.step_list.setCurrentRow(2)
+    assert not panel.flow_button.isEnabled()
+    panel.close()
+    app.quit()
+
+
+def test_flow_copy_is_one_history_entry() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = _nested_flow()
+    assert panel._commit_step_changes(steps, 3)
+    panel._flow_operation("copy")
+    assert panel._steps == steps[:6] + steps[1:6] + steps[6:]
+    assert panel._steps[1].params is not panel._steps[6].params
+    assert panel.step_list.currentRow() == 6
+    panel.undo_steps_button.click()
+    assert panel._steps == steps
+    panel.redo_steps_button.click()
+    assert panel._flow_ranges[8] == (6, 10)
+    panel.close()
+    app.quit()
+
+
+def test_flow_remove_entire_script_and_restore(monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = _nested_flow()
+    assert panel._commit_step_changes(steps, 6)
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    panel._flow_operation("delete")
+    assert panel._steps == steps
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    panel._flow_operation("delete")
+    assert not panel._steps and not panel.flow_button.isEnabled()
+    panel.undo_steps_button.click()
+    assert panel._steps == steps and panel._flow_ranges[6] == (0, 6)
+    panel.close()
+    app.quit()
