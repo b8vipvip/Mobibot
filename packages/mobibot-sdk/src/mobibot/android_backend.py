@@ -437,4 +437,25 @@ class AndroidRuntimeBackend:
         return self.bridge.launch_app(self.serial, package_name)
 
     def stop_app(self, package_name: str) -> None:
+        if not self.capabilities()["stop_app"]:
+            raise NotImplementedError(
+                "Android 普通应用不能通过当前无障碍桥接强制停止其他应用"
+            )
         self.bridge.stop_app(self.serial, package_name)
+
+    def capabilities(self) -> dict[str, bool]:
+        return {
+            "tap": True,
+            "swipe": True,
+            "press": True,
+            "text": True,
+            "screenshot": True,
+            "screen_size": True,
+            "is_app_installed": True,
+            "launch_app": True,
+            "stop_app": False,
+            "recording": True,
+            "native_ocr": True,
+            "native_find_color": True,
+            "native_find_image": True,
+        }
