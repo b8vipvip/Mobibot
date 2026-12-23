@@ -23,6 +23,7 @@ def _png() -> bytes:
 
 def _fake_engine(monkeypatch, data):
     fake = SimpleNamespace(
+        get_languages=lambda: ["chi_sim", "eng"],
         Output=SimpleNamespace(DICT="dict"),
         get_tesseract_version=lambda: "5.4.0",
         image_to_data=lambda image, **kwargs: data,
@@ -116,6 +117,7 @@ def test_find_text_rejects_invalid_png() -> None:
 
 def test_find_text_reports_missing_tesseract(monkeypatch) -> None:
     fake = SimpleNamespace(
+        get_languages=lambda: ["chi_sim", "eng"],
         Output=SimpleNamespace(DICT="dict"),
         get_tesseract_version=lambda: (_ for _ in ()).throw(
             FileNotFoundError("tesseract not found")
@@ -129,6 +131,7 @@ def test_find_text_reports_missing_tesseract(monkeypatch) -> None:
 
 def test_find_text_reports_engine_timeout(monkeypatch) -> None:
     fake = SimpleNamespace(
+        get_languages=lambda: ["chi_sim", "eng"],
         Output=SimpleNamespace(DICT="dict"),
         get_tesseract_version=lambda: "5.4.0",
         image_to_data=lambda *args, **kwargs: (_ for _ in ()).throw(
@@ -142,6 +145,7 @@ def test_find_text_reports_engine_timeout(monkeypatch) -> None:
 
 def test_find_text_reports_missing_language_pack(monkeypatch) -> None:
     fake = SimpleNamespace(
+        get_languages=lambda: ["chi_sim", "eng"],
         Output=SimpleNamespace(DICT="dict"),
         get_tesseract_version=lambda: "5.4.0",
         image_to_data=lambda *args, **kwargs: (_ for _ in ()).throw(
@@ -155,6 +159,7 @@ def test_find_text_reports_missing_language_pack(monkeypatch) -> None:
 
 def test_find_text_maps_pytesseract_runtime_timeout(monkeypatch) -> None:
     fake = SimpleNamespace(
+        get_languages=lambda: ["chi_sim", "eng"],
         Output=SimpleNamespace(DICT="dict"),
         get_tesseract_version=lambda: "5.4.0",
         image_to_data=lambda *args, **kwargs: (_ for _ in ()).throw(
@@ -200,3 +205,33 @@ def test_all_matches_include_the_same_source_frame_sha256(monkeypatch) -> None:
     expected_hash = hashlib.sha256(png).hexdigest()
     assert len(matches) == 2
     assert {match.frame_sha256 for match in matches} == {expected_hash}
+
+
+def test_partial_language_installation_cannot_silently_fall_back(monkeypatch):
+    engine = _fake_engine(monkeypatch, {})
+    engine.get_languages = lambda: ["eng"]
+    engine.image_to_data = lambda *args, **kwargs: pytest.fail("语言缺失时不应开始识别")
+    with pytest.raises(RuntimeError, match="语言包.*chi_sim"):
+        find_text(_png(), language="chi_sim+eng")
+
+
+@pytest.mark.parametrize("language", ["+eng", "eng+", "eng++chi_sim", "--psm"])
+def test_rejects_invalid_language_components(language):
+    with pytest.raises(ValueError, match="语言"):
+        find_text(_png(), language=language)
+
+
+@pytest.mark.parametrize("region", [None, (20, 10, 60, 40)])
+def test_outside_bounds_and_invalid_confidence_do_not_consume_limit(monkeypatch, region):
+    width, height = (120, 80) if region is None else region[2:]
+    _fake_engine(monkeypatch, {
+        "text": ["右越界", "下越界", "错误置信度", "贴边"],
+        "conf": [95, 96, 101, 100],
+        "left": [width - 9, 0, 0, width - 10],
+        "top": [0, height - 9, 0, height - 10],
+        "width": [10] * 4,
+        "height": [10] * 4,
+    })
+    matches = find_text(_png(), region=region, max_results=1)
+    assert [match.text for match in matches] == ["贴边"]
+    assert (matches[0].x, matches[0].y) == ((110, 70) if region is None else (70, 40))
