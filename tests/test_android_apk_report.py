@@ -18,13 +18,18 @@ class AndroidApkReportTests(unittest.TestCase):
                 archive.writestr("assets/script.json", b"{}")
                 archive.writestr("lib/arm64-v8a/libpython.so", b"arm64")
                 archive.writestr("lib/x86_64/libpython.so", b"x64-data")
+                archive.writestr("lib/mips/libunknown.so", b"bad")
 
             report = inspect_apk(apk)
 
             self.assertEqual(apk.stat().st_size, report["size_bytes"])
             self.assertEqual(hashlib.sha256(apk.read_bytes()).hexdigest(), report["sha256"])
-            self.assertEqual(["arm64-v8a", "x86_64"], report["native_abis"])
-            self.assertEqual(13, report["native_library_bytes"])
+            self.assertEqual(["arm64-v8a", "mips", "x86_64"], report["native_abis"])
+            self.assertEqual(16, report["native_library_bytes"])
+            unknown_abi = next(
+                item for item in report["native_libraries_by_abi"] if item["abi"] == "mips"
+            )
+            self.assertFalse(unknown_abi["recognized_android_abi"])
             self.assertEqual(len(b"dex-data"), report["dex_bytes"])
             self.assertEqual(len(b"{}"), report["assets_bytes"])
             self.assertEqual(2, len(report["native_libraries_by_abi"]))
