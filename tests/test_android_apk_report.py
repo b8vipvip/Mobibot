@@ -47,7 +47,7 @@ class AndroidApkReportTests(unittest.TestCase):
 
         self.assertIn("mobibot.apk", markdown)
         self.assertIn("arm64-v8a", markdown)
-        self.assertIn("1024 B", markdown)
+        self.assertIn("1.0 KiB", markdown)
         self.assertIn("a" * 64, markdown)
 
     def test_rejects_missing_and_non_zip_apk_files(self) -> None:
