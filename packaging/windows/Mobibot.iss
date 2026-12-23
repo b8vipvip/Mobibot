@@ -26,7 +26,7 @@ VersionInfoCompany=Mobibot
 VersionInfoDescription=Mobibot Windows desktop automation workbench
 VersionInfoProductName=Mobibot
 VersionInfoProductVersion={#AppVersion}
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}.0
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加快捷方式："; Flags: unchecked
