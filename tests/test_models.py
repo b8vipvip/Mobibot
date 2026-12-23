@@ -1,5 +1,4 @@
 import pytest
-
 from mobibot.models import ScreenFrame
 
 
