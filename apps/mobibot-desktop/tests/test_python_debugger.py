@@ -1,0 +1,144 @@
+"""Python 源码级调试后端测试。"""
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+from mobibot_desktop.python_debugger import PythonDebugSession
+
+
+def _wait_event(events: list[dict], lock: threading.Lock, kind: str, timeout: float = 3) -> dict:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with lock:
+            for event in events:
+                if event["type"] == kind:
+                    events.remove(event)
+                    return event
+        time.sleep(0.01)
+    raise AssertionError(f"等待调试事件超时：{kind}; events={events!r}")
+
+
+def test_debugger_pauses_at_breakpoint_and_exposes_variables(tmp_path: Path) -> None:
+    source = "first = 10\nsecond = first + 5\nthird = second * 2\n"
+    events: list[dict] = []
+    lock = threading.Lock()
+
+    def on_event(event: dict) -> None:
+        with lock:
+            events.append(event)
+
+    session = PythonDebugSession(source, str(tmp_path / "script.py"), {2}, on_event)
+    session.start()
+    paused = _wait_event(events, lock, "paused")
+    assert paused["line"] == 2
+    assert paused["locals"]["first"] == "10"
+    assert paused["function"] == "<module>"
+
+    session.command("continue")
+    assert session.wait(3)
+    _wait_event(events, lock, "finished")
+
+
+def test_debugger_step_and_next_commands_pause_execution(tmp_path: Path) -> None:
+    source = (
+        "value = 1\n"
+        "def calculate():\n"
+        "    local_value = value + 1\n"
+        "    return local_value\n"
+        "result = calculate()\n"
+    )
+    events: list[dict] = []
+    lock = threading.Lock()
+
+    def on_event(event: dict) -> None:
+        with lock:
+            events.append(event)
+
+    session = PythonDebugSession(source, str(tmp_path / "step.py"), {1}, on_event)
+    session.start()
+    first = _wait_event(events, lock, "paused")
+    assert first["line"] == 1
+
+    session.command("step")
+    second = _wait_event(events, lock, "paused")
+    assert second["line"] == 2
+
+    session.command("next")
+    third = _wait_event(events, lock, "paused")
+    assert third["line"] == 5
+    assert third["locals"]["value"] == "1"
+
+    session.command("continue")
+    assert session.wait(3)
+    _wait_event(events, lock, "finished")
+
+
+def test_debugger_reports_script_exception(tmp_path: Path) -> None:
+    events: list[dict] = []
+    session = PythonDebugSession(
+        "value = 1\nraise ValueError('bad script')\n",
+        str(tmp_path / "error.py"),
+        {1},
+        events.append,
+    )
+    session.start()
+    _wait_event(events, threading.Lock(), "paused")
+    session.command("continue")
+    assert session.wait(3)
+    error = _wait_event(events, threading.Lock(), "exception")
+    assert error["exception"] == "ValueError"
+    assert "bad script" in error["traceback"]
+
+
+def test_debugger_stop_command_terminates_paused_script(tmp_path: Path) -> None:
+    events: list[dict] = []
+    session = PythonDebugSession(
+        "value = 1\nvalue += 1\n",
+        str(tmp_path / "stop.py"),
+        {1},
+        events.append,
+    )
+    session.start()
+    _wait_event(events, threading.Lock(), "paused")
+    session.command("stop")
+    assert session.wait(3)
+    _wait_event(events, threading.Lock(), "stopped")
+
+
+def test_debugger_continue_hits_second_breakpoint(tmp_path: Path) -> None:
+    events: list[dict] = []
+    lock = threading.Lock()
+    def emit(event):
+        with lock:
+            events.append(event)
+    session = PythonDebugSession("a = 1\nb = 2\nc = 3\n", str(tmp_path / "multi.py"), {1, 3}, emit)
+    session.start()
+    try:
+        assert _wait_event(events, lock, "paused")["line"] == 1
+        session.command("continue")
+        assert _wait_event(events, lock, "paused")["line"] == 3
+        session.command("continue")
+        assert session.wait(3)
+    finally:
+        session.command("stop")
+
+
+def test_debugger_can_stop_running_loop(tmp_path: Path) -> None:
+    events: list[dict] = []
+    lock = threading.Lock()
+    def emit(event):
+        with lock:
+            events.append(event)
+    session = PythonDebugSession("a = 0\nwhile True:\n    a += 1\n", str(tmp_path / "loop.py"), {1}, emit)
+    session.start()
+    try:
+        _wait_event(events, lock, "paused")
+        session.command("continue")
+        session.command("stop")
+        assert session.wait(3)
+        _wait_event(events, lock, "stopped")
+    finally:
+        session.command("stop")
