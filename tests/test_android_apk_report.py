@@ -1,12 +1,20 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
-from scripts.android_apk_report import inspect_apk, render_markdown
+SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "android_apk_report.py"
+SCRIPT_SPEC = importlib.util.spec_from_file_location("android_apk_report", SCRIPT_PATH)
+if SCRIPT_SPEC is None or SCRIPT_SPEC.loader is None:
+    raise RuntimeError("无法加载 APK 报告脚本")
+APK_REPORT = importlib.util.module_from_spec(SCRIPT_SPEC)
+SCRIPT_SPEC.loader.exec_module(APK_REPORT)
+inspect_apk = APK_REPORT.inspect_apk
+render_markdown = APK_REPORT.render_markdown
 
 
 class AndroidApkReportTests(unittest.TestCase):
