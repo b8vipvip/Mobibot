@@ -277,6 +277,11 @@ def test_phone_from_backend_uses_platform_backend_without_adb() -> None:
     backend = NativeBackend()
     phone = Phone.from_backend(backend)
 
+    assert phone.capabilities()["tap"] is True
+    assert phone.capabilities()["stop_app"] is True
+    assert phone.capabilities()["recording"] is False
+    assert phone.capabilities()["native_ocr"] is False
+
     phone.tap(12, 34)
     phone.swipe(1, 2, 3, 4, duration=0.25)
     phone.long_press(10, 20, duration=1.2)
@@ -304,3 +309,17 @@ def test_phone_from_backend_uses_platform_backend_without_adb() -> None:
         ("is_app_installed", "com.example.demo"),
         ("stop_app", "com.example.demo"),
     ]
+
+
+
+def test_phone_capabilities_report_adb_backend_features():
+    phone = Phone(ready_adb(), "phone-1")
+
+    capabilities = phone.capabilities()
+
+    assert capabilities["tap"] is True
+    assert capabilities["stop_app"] is True
+    assert capabilities["recording"] is False
+    assert capabilities["native_ocr"] is False
+    capabilities["stop_app"] = False
+    assert phone.capabilities()["stop_app"] is True

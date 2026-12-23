@@ -74,3 +74,20 @@ class AdbBackend:
 
     def stop_app(self, package_name: str) -> None:
         self.adb.shell(self.serial, "am", "force-stop", package_name)
+
+    def capabilities(self) -> dict[str, bool]:
+        return {
+            "tap": True,
+            "swipe": True,
+            "press": True,
+            "text": True,
+            "screenshot": True,
+            "screen_size": True,
+            "is_app_installed": True,
+            "launch_app": True,
+            "stop_app": True,
+            "recording": False,
+            "native_ocr": False,
+            "native_find_color": False,
+            "native_find_image": False,
+        }
