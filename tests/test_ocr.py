@@ -171,21 +171,9 @@ def test_find_text_maps_pytesseract_runtime_timeout(monkeypatch) -> None:
         find_text(_png(), timeout=1)
 
 
-def test_find_text_rejects_screen_frame_dimensions_that_do_not_match_png(monkeypatch) -> None:
-    _fake_engine(
-        monkeypatch,
-        {
-            "text": ["不应执行"],
-            "conf": ["99"],
-            "left": [1],
-            "top": [2],
-            "width": [20],
-            "height": [8],
-        },
-    )
-    frame = ScreenFrame(1, 1.0, 121, 80, _png())
+def test_screen_frame_rejects_dimensions_that_do_not_match_png_before_ocr() -> None:
     with pytest.raises(ValueError, match="元数据尺寸"):
-        find_text(frame)
+        ScreenFrame(1, 1.0, 121, 80, _png())
 
 
 def test_all_matches_include_the_same_source_frame_sha256(monkeypatch) -> None:
