@@ -19,11 +19,16 @@ object AndroidScreenVision {
         regionY: Int = -1,
         regionWidth: Int = -1,
         regionHeight: Int = -1,
+        mode: String = "channel",
     ): String {
+        require(mode == "channel" || mode == "euclidean") { "找色模式必须是 channel 或 euclidean" }
+        val maxTolerance = if (mode == "channel") 255 else 442
         require(red in 0..255 && green in 0..255 && blue in 0..255) {
             "RGB 通道必须在 0 到 255 之间"
         }
-        require(tolerance in 0..255) { "颜色容差必须在 0 到 255 之间" }
+        require(tolerance in 0..maxTolerance) {
+            "当前找色模式的颜色容差必须在 0 到 $maxTolerance 之间"
+        }
         require(maxResults in 1..5000) { "最大结果数必须在 1 到 5000 之间" }
         require(
             png.size >= 24 && png.copyOfRange(0, 8).contentEquals(
@@ -47,11 +52,18 @@ object AndroidScreenVision {
                     val actualRed = Color.red(pixel)
                     val actualGreen = Color.green(pixel)
                     val actualBlue = Color.blue(pixel)
-                    if (
+                    val matched = if (mode == "channel") {
                         kotlin.math.abs(actualRed - red) <= tolerance &&
-                        kotlin.math.abs(actualGreen - green) <= tolerance &&
-                        kotlin.math.abs(actualBlue - blue) <= tolerance
-                    ) {
+                            kotlin.math.abs(actualGreen - green) <= tolerance &&
+                            kotlin.math.abs(actualBlue - blue) <= tolerance
+                    } else {
+                        val redDelta = actualRed - red
+                        val greenDelta = actualGreen - green
+                        val blueDelta = actualBlue - blue
+                        redDelta * redDelta + greenDelta * greenDelta +
+                            blueDelta * blueDelta <= tolerance * tolerance
+                    }
+                    if (matched) {
                         matches.put(
                             JSONObject()
                                 .put("x", x)
@@ -92,11 +104,16 @@ object AndroidScreenVision {
         regionY: Int = -1,
         regionWidth: Int = -1,
         regionHeight: Int = -1,
+        scales: List<Double> = listOf(1.0),
     ): String {
         require(threshold.isFinite() && threshold in 0.0..1.0) {
             "模板相似度阈值必须在 0 到 1 之间"
         }
         require(maxResults in 1..20) { "找图结果数量必须在 1 到 20 之间" }
+        require(scales.isNotEmpty() && scales.size <= 15 &&
+            scales.all { it.isFinite() && it in 0.25..4.0 }) {
+            "多尺度参数必须是 1～15 个 0.25～4.0 之间的有限数值"
+        }
         fun decode(bytes: ByteArray, label: String) =
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 ?: throw IllegalArgumentException("无法解码" + label)
@@ -109,76 +126,142 @@ object AndroidScreenVision {
         val source = decode(screenshotPng, "找图截图")
         val template = decode(templatePng, "找图模板")
         try {
-            val sw = source.width
-            val sh = source.height
-            val tw = template.width
-            val th = template.height
+            val sourceWidth = source.width
+            val sourceHeight = source.height
+            val originalTemplateWidth = template.width
+            val originalTemplateHeight = template.height
             val (left, top, searchWidth, searchHeight) =
-                resolveRegion(sw, sh, regionX, regionY, regionWidth, regionHeight)
-            require(tw <= searchWidth && th <= searchHeight) { "模板图片尺寸不能大于指定搜索区域" }
-            val sourcePixels = IntArray(sw * sh)
-            val templatePixels = IntArray(tw * th)
-            source.getPixels(sourcePixels, 0, sw, 0, 0, sw, sh)
-            template.getPixels(templatePixels, 0, tw, 0, 0, tw, th)
+                resolveRegion(sourceWidth, sourceHeight, regionX, regionY, regionWidth, regionHeight)
+            val sourcePixels = IntArray(sourceWidth * sourceHeight)
+            source.getPixels(
+                sourcePixels, 0, sourceWidth, 0, 0, sourceWidth, sourceHeight
+            )
 
-            val sampleX = (0 until minOf(12, tw)).map { i ->
-                if (minOf(12, tw) == 1) 0 else i * (tw - 1) / (minOf(12, tw) - 1)
-            }
-            val sampleY = (0 until minOf(12, th)).map { i ->
-                if (minOf(12, th) == 1) 0 else i * (th - 1) / (minOf(12, th) - 1)
-            }
-            val samples = ArrayList<Pair<Int, Int>>()
-            for (y in sampleY) for (x in sampleX) samples.add(x to y)
-            val distinct = samples.map { templatePixels[it.second * tw + it.first] }.distinct()
-            require(distinct.size > 1) { "模板图片纹理信息不足，无法可靠匹配" }
+            data class Match(
+                val x: Int,
+                val y: Int,
+                val width: Int,
+                val height: Int,
+                val score: Double,
+            )
 
-            data class Match(val x: Int, val y: Int, val score: Double)
+            fun overlapRatio(first: Match, second: Match): Double {
+                val x1 = maxOf(first.x, second.x)
+                val y1 = maxOf(first.y, second.y)
+                val x2 = minOf(first.x + first.width, second.x + second.width)
+                val y2 = minOf(first.y + first.height, second.y + second.height)
+                val intersection = maxOf(0, x2 - x1) * maxOf(0, y2 - y1)
+                if (intersection == 0) return 0.0
+                val union = first.width * first.height + second.width * second.height - intersection
+                return intersection.toDouble() / union
+            }
+
             val best = ArrayList<Match>()
+            var validScaleFound = false
             val pixelTolerance = 36
             val stride = 2
-            for (y in top..(top + searchHeight - th) step stride) {
-                for (x in left..(left + searchWidth - tw) step stride) {
-                    var matched = 0
-                    for ((sx, sy) in samples) {
-                        val a = sourcePixels[(y + sy) * sw + x + sx]
-                        val b = templatePixels[sy * tw + sx]
-                        if (
-                            kotlin.math.abs(Color.red(a) - Color.red(b)) <= pixelTolerance &&
-                            kotlin.math.abs(Color.green(a) - Color.green(b)) <= pixelTolerance &&
-                            kotlin.math.abs(Color.blue(a) - Color.blue(b)) <= pixelTolerance
-                        ) matched++
+            for (scale in scales.distinct()) {
+                val scaledWidth = (originalTemplateWidth * scale).toInt().let {
+                    kotlin.math.round(originalTemplateWidth * scale).toInt().coerceAtLeast(1)
+                }
+                val scaledHeight = kotlin.math.round(originalTemplateHeight * scale)
+                    .toInt().coerceAtLeast(1)
+                if (scaledWidth > searchWidth || scaledHeight > searchHeight) continue
+                validScaleFound = true
+                val scaledTemplate = if (
+                    scaledWidth == originalTemplateWidth &&
+                    scaledHeight == originalTemplateHeight
+                ) {
+                    template
+                } else {
+                    android.graphics.Bitmap.createScaledBitmap(
+                        template, scaledWidth, scaledHeight, true
+                    )
+                }
+                try {
+                    val templatePixels = IntArray(scaledWidth * scaledHeight)
+                    scaledTemplate.getPixels(
+                        templatePixels, 0, scaledWidth, 0, 0, scaledWidth, scaledHeight
+                    )
+                    val sampleWidth = minOf(12, scaledWidth)
+                    val sampleHeight = minOf(12, scaledHeight)
+                    val sampleX = (0 until sampleWidth).map { index ->
+                        if (sampleWidth == 1) 0 else index * (scaledWidth - 1) / (sampleWidth - 1)
                     }
-                    val score = matched.toDouble() / samples.size
-                    if (score < threshold) continue
-                    val overlapIndex = best.indexOfFirst {
-                        kotlin.math.abs(it.x - x) < maxOf(1, tw / 2) &&
-                            kotlin.math.abs(it.y - y) < maxOf(1, th / 2)
+                    val sampleY = (0 until sampleHeight).map { index ->
+                        if (sampleHeight == 1) 0 else index * (scaledHeight - 1) / (sampleHeight - 1)
                     }
-                    val candidate = Match(x, y, score)
-                    if (overlapIndex >= 0) {
-                        if (score > best[overlapIndex].score) best[overlapIndex] = candidate
-                    } else {
-                        best.add(candidate)
+                    val samples = ArrayList<Pair<Int, Int>>()
+                    for (y in sampleY) for (x in sampleX) samples.add(x to y)
+                    val distinctColors = samples.map {
+                        templatePixels[it.second * scaledWidth + it.first]
+                    }.distinct()
+                    require(distinctColors.size > 1) { "模板图片纹理信息不足，无法可靠匹配" }
+
+                    for (y in top..(top + searchHeight - scaledHeight) step stride) {
+                        for (x in left..(left + searchWidth - scaledWidth) step stride) {
+                            var matched = 0
+                            for ((sampleXOffset, sampleYOffset) in samples) {
+                                val actual = sourcePixels[
+                                    (y + sampleYOffset) * sourceWidth + x + sampleXOffset
+                                ]
+                                val expected = templatePixels[
+                                    sampleYOffset * scaledWidth + sampleXOffset
+                                ]
+                                if (
+                                    kotlin.math.abs(Color.red(actual) - Color.red(expected)) <= pixelTolerance &&
+                                    kotlin.math.abs(Color.green(actual) - Color.green(expected)) <= pixelTolerance &&
+                                    kotlin.math.abs(Color.blue(actual) - Color.blue(expected)) <= pixelTolerance
+                                ) matched++
+                            }
+                            val score = matched.toDouble() / samples.size
+                            if (score < threshold) continue
+                            val candidate = Match(x, y, scaledWidth, scaledHeight, score)
+                            val overlapIndex = best.indexOfFirst {
+                                overlapRatio(candidate, it) >= 0.30
+                            }
+                            if (overlapIndex < 0) {
+                                best.add(candidate)
+                            } else {
+                                val existing = best[overlapIndex]
+                                val candidateArea = candidate.width * candidate.height
+                                val existingArea = existing.width * existing.height
+                                if (
+                                    candidateArea > existingArea &&
+                                    candidate.score >= existing.score - 0.10
+                                ) {
+                                    best[overlapIndex] = candidate
+                                } else if (
+                                    candidateArea == existingArea &&
+                                    candidate.score > existing.score
+                                ) {
+                                    best[overlapIndex] = candidate
+                                }
+                            }
+                        }
                     }
-                    best.sortByDescending { it.score }
-                    while (best.size > maxResults) best.removeAt(best.lastIndex)
+                } finally {
+                    if (scaledTemplate !== template) scaledTemplate.recycle()
                 }
             }
+            require(validScaleFound) { "模板图片尺寸不能大于指定搜索区域" }
+            best.sortByDescending { it.score }
+            while (best.size > maxResults) best.removeAt(best.lastIndex)
             val matches = JSONArray()
             best.forEach {
                 matches.put(
                     JSONObject()
                         .put("x", it.x)
                         .put("y", it.y)
-                        .put("width", tw)
-                        .put("height", th)
+                        .put("width", it.width)
+                        .put("height", it.height)
                         .put("score", it.score),
                 )
             }
             return JSONObject()
                 .put("status", "completed")
-                .put("width", sw)
-                .put("height", sh)
+                .put("width", sourceWidth)
+                .put("height", sourceHeight)
                 .put("count", best.size)
                 .put("image_sha256", sha256(screenshotPng))
                 .put("matches", matches)
@@ -188,6 +271,7 @@ object AndroidScreenVision {
             template.recycle()
         }
     }
+
     fun sha256(png: ByteArray): String =
         MessageDigest.getInstance("SHA-256")
             .digest(png)
