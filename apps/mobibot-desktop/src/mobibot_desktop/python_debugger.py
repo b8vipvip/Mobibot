@@ -31,8 +31,30 @@ def safe_evaluate_expression(
     nodes = list(ast.walk(root))
     if len(nodes) > 64:
         raise DebugExpressionError("表达式过于复杂")
-    namespace = dict(global_values or {})
-    namespace.update(local_values)
+    def sanitize(value: object, depth: int = 0) -> object:
+        if type(value) in (bool, int, float, type(None)):
+            return value
+        if type(value) is str:
+            return value[:1000]
+        if depth >= 5:
+            return "<嵌套层级已截断>"
+        if type(value) in (list, tuple):
+            items = [sanitize(item, depth + 1) for item in value[:100]]
+            return items if type(value) is list else tuple(items)
+        if type(value) is dict:
+            result = {}
+            for key, item in list(value.items())[:100]:
+                safe_key = sanitize(key, depth + 1)
+                if type(safe_key) in (str, int, float, bool, type(None)):
+                    result[safe_key] = sanitize(item, depth + 1)
+            return result
+        return f"<{type(value).__name__}：不支持安全求值>"
+
+    namespace = {
+        name: sanitize(value)
+        for name, value in {**(global_values or {}), **local_values}.items()
+        if isinstance(name, str) and not name.startswith("__")
+    }
 
     binary = {
         ast.Add: operator.add, ast.Sub: operator.sub,
@@ -71,9 +93,14 @@ def safe_evaluate_expression(
             left, right = evaluate(node.left), evaluate(node.right)
             if not isinstance(left, (int, float, bool)) or not isinstance(right, (int, float, bool)):
                 raise DebugExpressionError("算术运算仅支持数字，禁止容器扩张")
-            result = binary[type(node.op)](left, right)
-            if isinstance(result, int) and result.bit_length() > 4096:
+            try:
+                result = binary[type(node.op)](left, right)
+            except (ArithmeticError, TypeError, ValueError) as exc:
+                raise DebugExpressionError(f"算术求值失败：{exc}") from exc
+            if type(result) is int and result.bit_length() > 4096:
                 raise DebugExpressionError("整数结果过大")
+            if type(result) is float and not __import__("math").isfinite(result):
+                raise DebugExpressionError("浮点结果必须为有限值")
             return result
         if isinstance(node, ast.Subscript):
             value, index = evaluate(node.value), evaluate(node.slice)
