@@ -458,6 +458,7 @@ def run_script(
     script_json: str,
     cancellation: Any,
     progress: Any,
+    project_assets_json: str = "[]",
     serial: str = "android-local",
 ) -> str:
     """Validate and execute a user-authored Mobibot JSON script on this device."""
@@ -466,6 +467,8 @@ def run_script(
         raise ValueError("脚本内容不能为空")
     script = mobibot.AutomationScript.from_json(script_json)
     phone = create_phone(bridge, serial=serial)
+    project_assets = mobibot.ProjectAssetLoader.from_json(project_assets_json)
+    asset_loader = project_assets if len(project_assets) else None
     executed = 0
     control = mobibot.ScriptExecutionControl()
     for breakpoint_index in sorted(_PENDING_SCRIPT_BREAKPOINTS):
@@ -508,6 +511,7 @@ def run_script(
     try:
         results = mobibot.ScriptRunner(phone).run(
             script,
+            asset_loader=asset_loader,
             should_cancel=cancellation.isCancelled,
             on_step=report_step,
             execution_control=control,

@@ -70,8 +70,11 @@ class PythonRuntimeHost(context: Context) {
         scriptJson: String,
         cancellation: PythonCancellationToken,
         progress: PythonProgressSink,
+        projectAssetsJson: String = "[]",
     ): String = module()
-        .callAttr("run_script", deviceBridge, scriptJson, cancellation, progress)
+        .callAttr(
+            "run_script", deviceBridge, scriptJson, cancellation, progress, projectAssetsJson
+        )
         .toString()
 
     fun controlScript(action: String, stepIndex: Int? = null): String =

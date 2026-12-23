@@ -259,6 +259,7 @@ class PythonTaskCoordinator(context: Context) {
     @Synchronized
     fun runScript(
         scriptJson: String,
+        projectAssetsJson: String = "[]",
         onProgress: (String) -> Unit,
         onCompleted: (String) -> Unit,
         onError: (Throwable) -> Unit,
@@ -285,7 +286,9 @@ class PythonTaskCoordinator(context: Context) {
                             onProgress(payload)
                         }
                     }
-                    val result = runtime.runScript(scriptJson, token, sink)
+                    val result = runtime.runScript(
+                        scriptJson, token, sink, projectAssetsJson
+                    )
                     onCompleted(result)
                 } catch (error: Throwable) {
                     onError(error)
