@@ -273,6 +273,8 @@ def main() -> int:
     )
     print(f"已生成 Android 运行时许可证元数据清单：{args.markdown}")
     print(json.dumps(report["summary"], ensure_ascii=False))
+    if "build_plugin_summary" in report:
+        print("Gradle 构建插件许可证元数据：" + json.dumps(report["build_plugin_summary"], ensure_ascii=False))
     return 0
 
 
