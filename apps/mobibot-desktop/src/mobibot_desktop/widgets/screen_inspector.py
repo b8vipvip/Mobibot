@@ -49,12 +49,13 @@ class _ScreenshotThread(QThread):
 class _ColorSearchThread(QThread):
     completed = Signal(object, str)
 
-    def __init__(self, payload, target_rgb, tolerance, region, parent):
+    def __init__(self, payload, target_rgb, tolerance, region, mode, parent):
         super().__init__(parent)
         self.payload = payload
         self.target_rgb = target_rgb
         self.tolerance = tolerance
         self.region = region
+        self.mode = mode
 
     def run(self) -> None:
         try:
@@ -64,6 +65,7 @@ class _ColorSearchThread(QThread):
                 tolerance=self.tolerance,
                 region=self.region,
                 max_results=500,
+                mode=self.mode,
             )
         except (RuntimeError, ValueError, OSError) as exc:
             self.completed.emit([], str(exc))
@@ -420,11 +422,20 @@ class ScreenInspectorPanel(QGroupBox):
         color_form = QFormLayout()
         self.target_color_input = QLineEdit("#FF5020")
         self.target_color_input.setPlaceholderText("#RRGGBB 或 R,G,B")
+        self.color_mode_combo = QComboBox()
+        self.color_mode_combo.addItem("逐通道容差", "channel")
+        self.color_mode_combo.addItem("综合色差（RGB 欧氏距离）", "euclidean")
+        self.color_mode_combo.currentIndexChanged.connect(
+            self._update_color_tolerance_range
+        )
+        self.tolerance_label = QLabel("通道容差：")
         self.tolerance_input = QSpinBox()
         self.tolerance_input.setRange(0, 255)
         self.tolerance_input.setValue(12)
         color_form.addRow("目标颜色：", self.target_color_input)
-        color_form.addRow("通道容差：", self.tolerance_input)
+        color_form.addRow("匹配模式：", self.color_mode_combo)
+        color_form.addRow(self.tolerance_label, self.tolerance_input)
+        self._update_color_tolerance_range()
         side.addLayout(color_form)
         self.find_color_button = QPushButton("在截图中找色")
         self.find_color_button.clicked.connect(self._start_color_search)
@@ -800,6 +811,15 @@ class ScreenInspectorPanel(QGroupBox):
         self.status_changed.emit("已复制坐标与颜色信息。")
 
 
+    def _update_color_tolerance_range(self, _index: int | None = None) -> None:
+        mode = self.color_mode_combo.currentData()
+        if mode == "euclidean":
+            self.tolerance_input.setRange(0, 442)
+            self.tolerance_label.setText("综合色差：")
+        else:
+            self.tolerance_input.setRange(0, 255)
+            self.tolerance_label.setText("通道容差：")
+
     def _start_color_search(self) -> None:
         if not self._png_payload:
             self.status_changed.emit("请先获取手机截图，再执行找色。")
@@ -815,12 +835,17 @@ class ScreenInspectorPanel(QGroupBox):
         self.find_color_button.setEnabled(False)
         self.color_results.clear()
         scope = "当前框选区域" if self._region_bounds else "整张截图"
-        self.status_changed.emit(f"正在{scope}中查找 RGB {target_rgb}……")
+        mode = self.color_mode_combo.currentData()
+        mode_label = "逐通道" if mode == "channel" else "综合色差"
+        self.status_changed.emit(
+            f"正在{scope}中按{mode_label}模式查找 RGB {target_rgb}……"
+        )
         thread = _ColorSearchThread(
             self._png_payload,
             target_rgb,
             self.tolerance_input.value(),
             self._region_bounds,
+            mode,
             self,
         )
         self._color_thread = thread
