@@ -161,9 +161,8 @@ object AndroidScreenVision {
             val pixelTolerance = 36
             val stride = 2
             for (scale in scales.distinct()) {
-                val scaledWidth = (originalTemplateWidth * scale).toInt().let {
-                    kotlin.math.round(originalTemplateWidth * scale).toInt().coerceAtLeast(1)
-                }
+                val scaledWidth = kotlin.math.round(originalTemplateWidth * scale)
+                    .toInt().coerceAtLeast(1)
                 val scaledHeight = kotlin.math.round(originalTemplateHeight * scale)
                     .toInt().coerceAtLeast(1)
                 if (scaledWidth > searchWidth || scaledHeight > searchHeight) continue
