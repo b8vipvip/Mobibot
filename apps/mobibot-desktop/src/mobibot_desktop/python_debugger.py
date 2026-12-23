@@ -159,10 +159,16 @@ class PythonDebugSession:
         filename: str,
         breakpoints: set[int] | frozenset[int],
         on_event: Callable[[dict], None],
+        breakpoint_conditions: dict[int, str] | None = None,
     ) -> None:
         self.source = source
         self.filename = str(Path(filename).resolve())
         self.breakpoints = frozenset(int(line) for line in breakpoints if int(line) > 0)
+        self.breakpoint_conditions = {
+            int(line): condition.strip()
+            for line, condition in (breakpoint_conditions or {}).items()
+            if int(line) in self.breakpoints and condition.strip()
+        }
         self.on_event = on_event
         self._commands: queue.Queue[tuple[str, str]] = queue.Queue()
         self._thread: threading.Thread | None = None
@@ -235,12 +241,29 @@ class PythonDebugSession:
                 self._set_stopinfo(self.botframe, None, -1)
 
             def user_line(self, frame) -> None:
-                if not session._has_paused and (self.canonic(frame.f_code.co_filename) != self.canonic(session.filename)
-                        or frame.f_lineno not in session.breakpoints):
-                    # 保持逐行 trace，避免 set_continue 在部分解释器版本中
-                    # 因断点表尚未建立而关闭 tracing。
+                is_script = self.canonic(frame.f_code.co_filename) == self.canonic(session.filename)
+                is_breakpoint = frame.f_lineno in session.breakpoints
+                if not session._has_paused and (not is_script or not is_breakpoint):
+                    # 首次暂停前逐行追踪，直到命中用户断点。
                     self.set_step()
                     return
+                condition = session.breakpoint_conditions.get(frame.f_lineno) if is_script and is_breakpoint else None
+                if condition:
+                    try:
+                        matched = safe_evaluate_expression(
+                            condition, frame.f_locals, frame.f_globals
+                        )
+                    except DebugExpressionError as exc:
+                        session._emit({
+                            "type": "breakpoint_condition_error",
+                            "line": frame.f_lineno,
+                            "condition": condition,
+                            "message": str(exc),
+                        })
+                    else:
+                        if not matched:
+                            self.set_continue()
+                            return
                 session._has_paused = True
                 stack = []
                 current = frame

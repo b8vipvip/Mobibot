@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QInputDialog,
     QVBoxLayout,
     QWidget,
 )
@@ -329,6 +330,7 @@ class PythonEditorPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._file_path: Path | None = None
+        self._breakpoint_conditions: dict[int, str] = {}
 
         layout = QVBoxLayout(self)
         toolbar = QHBoxLayout()
@@ -403,6 +405,9 @@ class PythonEditorPanel(QWidget):
         self.debug_stop_button.clicked.connect(lambda: self._debug_command("stop"))
         self.toggle_breakpoint_button = QPushButton("切换断点")
         self.clear_breakpoints_button = QPushButton("清空断点")
+        self.condition_breakpoint_button = QPushButton("条件断点")
+        self.condition_breakpoint_button.setToolTip("为当前行设置安全表达式条件；条件为真时暂停")
+        self.condition_breakpoint_button.clicked.connect(self.configure_current_breakpoint_condition)
         self.toggle_breakpoint_button.setToolTip("F9：在当前行设置或取消断点")
         self.toggle_breakpoint_button.setShortcut("F9")
         self.toggle_breakpoint_button.clicked.connect(self.toggle_current_breakpoint)
@@ -420,6 +425,7 @@ class PythonEditorPanel(QWidget):
         row.addWidget(self.debug_stop_button)
         row.addWidget(self.toggle_breakpoint_button)
         row.addWidget(self.clear_breakpoints_button)
+        row.addWidget(self.condition_breakpoint_button)
         layout.addLayout(row)
         log_toolbar = QHBoxLayout()
         self.clear_log_button = QPushButton("清空日志")
@@ -514,6 +520,7 @@ class PythonEditorPanel(QWidget):
         session = PythonDebugSession(
             self.code(), str(path), self.editor.breakpoints,
             lambda event: self.debugger_event.emit(event),
+            self._breakpoint_conditions,
         )
         self._debug_session = session
         self._set_debug_controls(active=True, paused=False)
@@ -670,6 +677,35 @@ class PythonEditorPanel(QWidget):
         self.expression_result.clear()
         self.editor.setReadOnly(False)
         self.running_changed.emit(False)
+
+    def configure_current_breakpoint_condition(self) -> None:
+        line = self.editor.textCursor().blockNumber() + 1
+        if line not in self.editor.breakpoints:
+            self.status_changed.emit("请先在当前行设置普通断点，再配置条件。")
+            return
+        current = self._breakpoint_conditions.get(line, "")
+        condition, accepted = QInputDialog.getText(
+            self, "设置条件断点",
+            f"第 {line} 行：条件表达式为真时暂停（留空则取消条件）",
+            QLineEdit.EchoMode.Normal, current,
+        )
+        if not accepted:
+            return
+        condition = condition.strip()
+        if condition:
+            from ..python_debugger import safe_evaluate_expression, DebugExpressionError
+            try:
+                # 先用空上下文做语法/危险语法预检；未知变量在运行时再解析。
+                safe_evaluate_expression(condition, {})
+            except DebugExpressionError as exc:
+                if "变量不存在" not in str(exc):
+                    self.status_changed.emit(f"条件表达式不合法：{exc}")
+                    return
+            self._breakpoint_conditions[line] = condition
+            self.status_changed.emit(f"已为第 {line} 行设置条件断点：{condition}")
+        else:
+            self._breakpoint_conditions.pop(line, None)
+            self.status_changed.emit(f"已取消第 {line} 行的条件断点。")
 
     def toggle_current_breakpoint(self) -> None:
         line = self.editor.textCursor().blockNumber() + 1
