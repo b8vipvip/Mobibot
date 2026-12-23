@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "android_license_report.py"
+SCRIPT_SPEC = importlib.util.spec_from_file_location("android_license_report", SCRIPT_PATH)
+if SCRIPT_SPEC is None or SCRIPT_SPEC.loader is None:
+    raise RuntimeError("无法加载许可证报告脚本")
+LICENSE_REPORT = importlib.util.module_from_spec(SCRIPT_SPEC)
+SCRIPT_SPEC.loader.exec_module(LICENSE_REPORT)
+build_report = LICENSE_REPORT.build_report
+render_markdown = LICENSE_REPORT.render_markdown
+
+
+class AndroidLicenseReportTests(unittest.TestCase):
+    def write_pom(self, cache: Path, group: str, artifact: str, version: str, xml: str) -> None:
+        directory = cache / group / artifact / version / "hash"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"{artifact}-{version}.pom").write_text(xml, encoding="utf-8")
+
+    def test_reports_declared_inherited_missing_and_unavailable_licenses(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            self.write_pom(
+                cache,
+                "com.example",
+                "parent",
+                "1.0",
+                """<project><licenses><license>
+                <name>Apache License, Version 2.0</name>
+                <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+                </license></licenses></project>""",
+            )
+            self.write_pom(
+                cache,
+                "com.example",
+                "child",
+                "1.0",
+                """<project><parent>
+                <groupId>com.example</groupId><artifactId>parent</artifactId><version>1.0</version>
+                </parent></project>""",
+            )
+            self.write_pom(
+                cache,
+                "com.example",
+                "unknown",
+                "1.0",
+                "<project><modelVersion>4.0.0</modelVersion></project>",
+            )
+
+            report = build_report(
+                cache,
+                [
+                    "com.example:child:1.0",
+                    "com.example:unknown:1.0",
+                    "com.example:missing:2.0",
+                ],
+            )
+
+            self.assertEqual(
+                {
+                    "total": 3,
+                    "declared": 1,
+                    "without_declaration": 1,
+                    "pom_missing": 1,
+                    "pom_unreadable": 0,
+                },
+                report["summary"],
+            )
+            inherited = next(
+                item for item in report["dependencies"]
+                if item["coordinate"] == "com.example:child:1.0"
+            )
+            self.assertEqual("inherited-from-parent", inherited["status"])
+            self.assertEqual(
+                "Apache License, Version 2.0",
+                inherited["licenses"][0]["name"],
+            )
+
+            markdown = render_markdown(report)
+            self.assertIn("com.example:child:1.0", markdown)
+            self.assertIn("Apache License, Version 2.0", markdown)
+            self.assertIn("未找到 POM", markdown)
+            self.assertIn("不是法律合规结论", markdown)
+
+    def test_deduplicates_coordinates_and_rejects_invalid_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            self.write_pom(
+                cache,
+                "com.example",
+                "demo",
+                "1.0",
+                """<project><licenses><license><name>MIT</name></license>
+                </licenses></project>""",
+            )
+
+            report = build_report(
+                cache,
+                ["com.example:demo:1.0", "com.example:demo:1.0", ""],
+            )
+            self.assertEqual(1, report["summary"]["total"])
+            with self.assertRaisesRegex(ValueError, "无效 Maven 坐标"):
+                LICENSE_REPORT.inspect_coordinate(cache, "not-a-coordinate")
+
+
+if __name__ == "__main__":
+    unittest.main()
