@@ -303,7 +303,7 @@ class AndroidRuntimeBackend:
             self.serial, *target_rgb, tolerance, max_results, *bounds, mode
         )
         payload = json.loads(result)
-        self._validate_vision_payload(payload, "找色")
+        self._validate_vision_payload(payload, "找色", max_results)
         width, height = payload["width"], payload["height"]
         fingerprint = payload.get("image_sha256")
         if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
@@ -367,7 +367,7 @@ class AndroidRuntimeBackend:
                 list(dict.fromkeys(float(scale) for scale in scales)),
             )
         )
-        self._validate_vision_payload(payload, "找图")
+        self._validate_vision_payload(payload, "找图", max_results)
         width, height = payload["width"], payload["height"]
         fingerprint = payload.get("image_sha256")
         if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
@@ -394,20 +394,25 @@ class AndroidRuntimeBackend:
             )
         return output
 
-    @staticmethod
-    def _validate_vision_payload(payload: object, label: str) -> None:
+    def _validate_vision_payload(
+        self, payload: object, label: str, max_results: int
+    ) -> None:
         if (
             not isinstance(payload, dict)
             or payload.get("status") != "completed"
             or not isinstance(payload.get("matches"), list)
             or type(payload.get("count")) is not int
             or payload["count"] != len(payload["matches"])
+            or payload["count"] > max_results
             or type(payload.get("width")) is not int
             or type(payload.get("height")) is not int
             or payload["width"] <= 0
             or payload["height"] <= 0
         ):
             raise ValueError(f"Android {label}返回了无效结果")
+        screen = self.screen_size()
+        if (payload["width"], payload["height"]) != (screen.width, screen.height):
+            raise ValueError(f"Android {label}截图尺寸与设备逻辑屏幕尺寸不一致")
 
     def screen_size(self) -> ScreenSize:
         dimensions = self.bridge.screen_size(self.serial)
