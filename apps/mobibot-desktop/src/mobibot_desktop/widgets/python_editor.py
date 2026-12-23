@@ -44,6 +44,7 @@ import mobibot
 from mobibot import AutomationSession, Phone
 
 from ..file_io import write_utf8_atomically
+from ..python_debugger import PythonDebugSession
 
 
 class PythonSyntaxHighlighter(QSyntaxHighlighter):
@@ -317,6 +318,7 @@ class PythonEditorPanel(QWidget):
 
     status_changed = Signal(str)
     running_changed = Signal(bool)
+    debugger_event = Signal(object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -371,12 +373,28 @@ class PythonEditorPanel(QWidget):
         self.project_tree.hide()
         layout.addWidget(splitter, 1)
         self.process = None
+        self._debug_session: PythonDebugSession | None = None
+        self._debug_path: Path | None = None
+        self.debugger_event.connect(self._handle_debugger_event)
         self.can_run = lambda: True
         row = QHBoxLayout()
         self.check_syntax_button = QPushButton("检查语法")
         self.run_button = QPushButton("运行 Python")
         self.stop_button = QPushButton("停止 Python")
         self.stop_button.setEnabled(False)
+        self.debug_button = QPushButton("调试运行")
+        self.debug_continue_button = QPushButton("继续")
+        self.debug_step_button = QPushButton("单步")
+        self.debug_next_button = QPushButton("步过")
+        self.debug_stop_button = QPushButton("停止调试")
+        for button in (self.debug_continue_button, self.debug_step_button,
+                       self.debug_next_button, self.debug_stop_button):
+            button.setEnabled(False)
+        self.debug_button.clicked.connect(self.start_debugging)
+        self.debug_continue_button.clicked.connect(lambda: self._debug_command("continue"))
+        self.debug_step_button.clicked.connect(lambda: self._debug_command("step"))
+        self.debug_next_button.clicked.connect(lambda: self._debug_command("next"))
+        self.debug_stop_button.clicked.connect(lambda: self._debug_command("stop"))
         self.toggle_breakpoint_button = QPushButton("切换断点")
         self.clear_breakpoints_button = QPushButton("清空断点")
         self.toggle_breakpoint_button.setToolTip("F9：在当前行设置或取消断点")
@@ -389,6 +407,11 @@ class PythonEditorPanel(QWidget):
         row.addWidget(self.check_syntax_button)
         row.addWidget(self.run_button)
         row.addWidget(self.stop_button)
+        row.addWidget(self.debug_button)
+        row.addWidget(self.debug_continue_button)
+        row.addWidget(self.debug_step_button)
+        row.addWidget(self.debug_next_button)
+        row.addWidget(self.debug_stop_button)
         row.addWidget(self.toggle_breakpoint_button)
         row.addWidget(self.clear_breakpoints_button)
         layout.addLayout(row)
@@ -407,6 +430,109 @@ class PythonEditorPanel(QWidget):
         self.output.setMaximumBlockCount(1500)
         self.output.hide()
         layout.addWidget(self.output)
+
+    def _debug_command(self, action: str) -> None:
+        session = self._debug_session
+        if session is None or session.is_finished:
+            return
+        session.command(action)
+        if action == "stop":
+            self.debug_stop_button.setEnabled(False)
+            self.status_changed.emit("正在停止 Python 调试会话……")
+
+    def start_debugging(self) -> None:
+        if self.process is not None or self._debug_session is not None or not self.can_run():
+            self.status_changed.emit("请先结束其他脚本或设备操作。")
+            return
+        if self._file_path is None or self.editor.document().isModified():
+            if not self.save_current():
+                return
+        path = self._file_path.absolute()
+        if path.suffix.lower() != ".py" or getattr(sys, "frozen", False):
+            self.status_changed.emit("请使用 Python 环境打开并调试 .py 文件。")
+            return
+        if not self.check_syntax():
+            return
+        if not self.editor.breakpoints:
+            self.status_changed.emit("请先在行号栏设置至少一个断点。")
+            return
+        answer = QMessageBox.question(
+            self, "确认调试 Python 脚本",
+            f"{path}\n调试脚本将以当前用户权限运行，可读写文件并控制设备。仅调试可信代码。继续吗？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            if (not self.can_run() or self._file_path is None
+                    or self._file_path.absolute() != path
+                    or path.read_text(encoding="utf-8") != self.code()):
+                self.status_changed.emit("脚本或运行状态已变化，请重新检查后调试。")
+                return
+        except (OSError, UnicodeError) as exc:
+            self.status_changed.emit(f"无法核对脚本：{exc}")
+            return
+        self._debug_path = path
+        session = PythonDebugSession(
+            self.code(), str(path), self.editor.breakpoints,
+            lambda event: self.debugger_event.emit(event),
+        )
+        self._debug_session = session
+        self._set_debug_controls(active=True, paused=False)
+        self.editor.setReadOnly(True)
+        self.running_changed.emit(True)
+        self.output.clear()
+        self.output.show()
+        self.output.setPlainText("Python 调试会话已启动，等待断点……")
+        try:
+            session.start()
+        except Exception as exc:
+            self._debug_session = None
+            self._debug_path = None
+            self._set_debug_controls(active=False, paused=False)
+            self.editor.setReadOnly(False)
+            self.running_changed.emit(False)
+            self.status_changed.emit(f"启动调试器失败：{exc}")
+
+    def _set_debug_controls(self, active: bool, paused: bool) -> None:
+        self.debug_button.setEnabled(not active)
+        self.debug_continue_button.setEnabled(active and paused)
+        self.debug_step_button.setEnabled(active and paused)
+        self.debug_next_button.setEnabled(active and paused)
+        self.debug_stop_button.setEnabled(active)
+
+    def _handle_debugger_event(self, event: dict) -> None:
+        kind = event.get("type")
+        if kind == "paused":
+            line = int(event.get("line", 1))
+            self._focus_script_line(line)
+            self.output.setPlainText(
+                f"已暂停：{event.get('filename')}:{line}\n"
+                f"函数：{event.get('function')}\n\n"
+                f"局部变量：\n{event.get('locals', {})!r}\n\n"
+                f"全局变量：\n{event.get('globals', {})!r}"
+            )
+            self._set_debug_controls(active=True, paused=True)
+            self.status_changed.emit(f"Python 调试已在第 {line} 行暂停。")
+            return
+        if kind == "exception":
+            self.output.setPlainText(
+                f"{event.get('exception')}: {event.get('message')}\n"
+                f"{event.get('traceback', '')}"
+            )
+            self.status_changed.emit("Python 调试遇到异常。")
+        elif kind in {"finished", "stopped"}:
+            message = "Python 调试正常结束。" if kind == "finished" else "Python 调试已停止。"
+            self.output.appendPlainText(message)
+            self.status_changed.emit(message)
+        else:
+            return
+        self._debug_session = None
+        self._debug_path = None
+        self._set_debug_controls(active=False, paused=False)
+        self.editor.setReadOnly(False)
+        self.running_changed.emit(False)
 
     def toggle_current_breakpoint(self) -> None:
         line = self.editor.textCursor().blockNumber() + 1
@@ -454,7 +580,7 @@ class PythonEditorPanel(QWidget):
         self.editor.setPlainText(source)
 
     def run_python(self) -> None:
-        if self.process is not None or not self.can_run():
+        if self.process is not None or self._debug_session is not None or not self.can_run():
             self.status_changed.emit("请先结束录制、延时任务或其他设备操作。")
             return
         if self._file_path is None or self.editor.document().isModified():
@@ -614,6 +740,10 @@ class PythonEditorPanel(QWidget):
         self.status_changed.emit(message)
 
     def closeEvent(self, event) -> None:
+        if self._debug_session is not None:
+            self._debug_command("stop")
+            event.ignore()
+            return
         if self.process is not None:
             self.stop_python()
             event.ignore()
