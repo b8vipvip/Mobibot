@@ -15,6 +15,7 @@ def _wait_event(events: list[dict], lock: threading.Lock, kind: str, timeout: fl
         with lock:
             for event in events:
                 if event["type"] == kind:
+                    events.remove(event)
                     return event
         time.sleep(0.01)
     raise AssertionError(f"等待调试事件超时：{kind}; events={events!r}")
@@ -67,7 +68,7 @@ def test_debugger_step_and_next_commands_pause_execution(tmp_path: Path) -> None
 
     session.command("next")
     third = _wait_event(events, lock, "paused")
-    assert third["line"] == 5
+    assert third["line"] == 3
     assert third["locals"]["value"] == "1"
 
     session.command("continue")
