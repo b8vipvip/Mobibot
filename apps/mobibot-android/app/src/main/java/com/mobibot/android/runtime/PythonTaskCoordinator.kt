@@ -32,13 +32,26 @@ class PythonCancellationToken {
 
 class PythonTaskCoordinator(context: Context) {
     private val runtime = PythonRuntimeHost(context)
-    private val taskJournal = AndroidTaskJournal(File(context.filesDir, "task-journal"))
+    private val taskJournal: AndroidTaskJournal? =
+        try {
+            AndroidTaskJournal(File(context.filesDir, "task-journal"))
+        } catch (_: Throwable) {
+            null
+        }
     @Volatile
     private var recoveredTask: AndroidTaskRecord? =
         try {
-            taskJournal.recoverInterrupted()
+            taskJournal?.recoverInterrupted()
         } catch (_: Throwable) {
-            null
+            try {
+                taskJournal?.load()?.takeIf { it.status == AndroidTaskJournal.STATUS_RUNNING }
+                    ?.copy(
+                        status = AndroidTaskJournal.STATUS_INTERRUPTED,
+                        message = "上次任务仍有 running 记录，但无法写入中断标记；未自动重放。",
+                    )
+            } catch (_: Throwable) {
+                null
+            }
         }
     private val executor = Executors.newSingleThreadExecutor()
     private val controlExecutor = Executors.newSingleThreadExecutor()
@@ -322,8 +335,13 @@ class PythonTaskCoordinator(context: Context) {
             onError(IllegalStateException("已有 Python 任务正在运行，请先停止当前任务"))
             return
         }
+        val journal = taskJournal
+        if (journal == null) {
+            onError(IllegalStateException("任务记录存储不可用，已阻止脚本启动"))
+            return
+        }
         val taskRecord = try {
-            taskJournal.start(scriptName, scriptJson)
+            journal.start(scriptName, scriptJson)
         } catch (error: Throwable) {
             onError(IllegalStateException("无法安全记录脚本任务，已阻止启动：${error.message}", error))
             return
@@ -344,7 +362,7 @@ class PythonTaskCoordinator(context: Context) {
                             if (now - lastJournalProgressAt >= 1_000L) {
                                 lastJournalProgressAt = now
                                 try {
-                                    taskJournal.updateProgress(taskId, payload, now)
+                                    journal.updateProgress(taskId, payload, now)
                                 } catch (_: Throwable) {
                                     // 进度落盘失败不能打断正在执行的设备操作；启动记录仍保留。
                                 }
@@ -362,7 +380,7 @@ class PythonTaskCoordinator(context: Context) {
                         scriptJson, token, sink, projectAssetsJson
                     )
                     val journalWarning = try {
-                        taskJournal.finish(taskId, AndroidTaskJournal.STATUS_SUCCEEDED, result)
+                        journal.finish(taskId, AndroidTaskJournal.STATUS_SUCCEEDED, result)
                         null
                     } catch (error: Throwable) {
                         "（任务已完成，但任务记录更新失败：${error.message}）"
@@ -377,7 +395,7 @@ class PythonTaskCoordinator(context: Context) {
                         AndroidTaskJournal.STATUS_FAILED
                     }
                     try {
-                        taskJournal.finish(
+                        journal.finish(
                             taskId, taskStatus, error.message ?: error.javaClass.simpleName
                         )
                     } catch (_: Throwable) {
@@ -400,7 +418,7 @@ class PythonTaskCoordinator(context: Context) {
             scriptTaskActive = false
             scriptPaused = false
             try {
-                taskJournal.finish(taskId, AndroidTaskJournal.STATUS_FAILED, error.message ?: "任务执行器拒绝任务")
+                journal.finish(taskId, AndroidTaskJournal.STATUS_FAILED, error.message ?: "任务执行器拒绝任务")
             } catch (_: Throwable) {
                 // 保留 running 记录供下次启动标记为中断。
             }
