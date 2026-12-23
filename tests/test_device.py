@@ -277,6 +277,11 @@ def test_phone_from_backend_uses_platform_backend_without_adb() -> None:
     backend = NativeBackend()
     phone = Phone.from_backend(backend)
 
+    assert phone.capabilities()["tap"] is True
+    assert phone.capabilities()["stop_app"] is True
+    assert phone.capabilities()["recording"] is False
+    assert phone.capabilities()["native_ocr"] is False
+
     phone.tap(12, 34)
     phone.swipe(1, 2, 3, 4, duration=0.25)
     phone.long_press(10, 20, duration=1.2)
