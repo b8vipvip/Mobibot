@@ -342,9 +342,9 @@ class PythonTaskCoordinator(context: Context) {
                         override fun onProgress(payload: String) {
                             val now = System.currentTimeMillis()
                             if (now - lastJournalProgressAt >= 1_000L) {
+                                lastJournalProgressAt = now
                                 try {
                                     taskJournal.updateProgress(taskId, payload, now)
-                                    lastJournalProgressAt = now
                                 } catch (_: Throwable) {
                                     // 进度落盘失败不能打断正在执行的设备操作；启动记录仍保留。
                                 }
