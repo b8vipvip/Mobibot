@@ -9,7 +9,12 @@ object AndroidProjectAssetPayload {
     private val validName = Regex("^[\\u4e00-\\u9fffA-Za-z0-9_-]{1,40}$")
     private val validExtensions = setOf(".png", ".jpg", ".jpeg", ".bmp", ".webp")
 
-    fun encode(assets: List<AndroidProjectAsset>): String {
+    fun encode(
+        assets: List<AndroidProjectAsset>,
+        base64Encoder: (ByteArray) -> String = {
+            Base64.encodeToString(it, Base64.NO_WRAP)
+        },
+    ): String {
         require(assets.size <= AndroidProjectArchive.MAX_ASSETS) {
             "项目资源不能超过 100 个"
         }
@@ -35,7 +40,7 @@ object AndroidProjectAssetPayload {
                     .put("extension", extension)
                     .put(
                         "contentBase64",
-                        Base64.encodeToString(asset.content, Base64.NO_WRAP),
+                        base64Encoder(asset.content),
                     ),
             )
         }
