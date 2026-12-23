@@ -599,3 +599,24 @@ def test_debugger_variable_tree_shows_local_and_global_snapshots(tmp_path: Path)
     assert tree.isHidden()
     panel.close()
     app.processEvents()
+
+    
+def test_debug_expression_ui_displays_result_and_error() -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    assert not panel.expression_button.isEnabled()
+    panel._handle_debugger_event({"type": "paused", "line": 1, "filename": "sample.py",
+                                  "function": "<module>", "locals": {}, "globals": {},
+                                  "stack": []})
+    assert panel.expression_button.isEnabled()
+    panel._handle_debugger_event({"type": "expression_result",
+                                  "expression": "count + 1", "result": "8"})
+    assert "count + 1 = 8" == panel.expression_result.text()
+    panel._handle_debugger_event({"type": "expression_error",
+                                  "expression": "unknown", "message": "变量不存在"})
+    assert "变量不存在" in panel.expression_result.text()
+    panel._handle_debugger_event({"type": "finished"})
+    assert not panel.expression_button.isEnabled()
+    assert panel.expression_result.text() == ""
+    panel.close()
+    app.processEvents()
