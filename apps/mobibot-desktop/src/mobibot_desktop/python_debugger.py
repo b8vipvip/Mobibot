@@ -29,7 +29,7 @@ class PythonDebugSession:
         self._debugger: bdb.Bdb | None = None
         self._finished = threading.Event()
         self._has_paused = False
-        self._stop_requested = False
+        self._stop_requested = threading.Event()
 
     @property
     def is_running(self) -> bool:
@@ -50,6 +50,8 @@ class PythonDebugSession:
             raise ValueError(f"不支持的调试命令：{action}")
         if self.is_finished:
             return
+        if action == "stop":
+            self._stop_requested.set()
         self._commands.put(action)
 
     def wait(self, timeout: float | None = None) -> bool:
@@ -79,13 +81,17 @@ class PythonDebugSession:
         session = self
 
         class _Debugger(bdb.Bdb):
-            def reset(self) -> None:
-                super().reset()
-                for line in session.breakpoints:
-                    self.set_break(session.filename, line)
+            def trace_dispatch(self, frame, event, arg):
+                if session._stop_requested.is_set():
+                    raise bdb.BdbQuit
+                return super().trace_dispatch(frame, event, arg)
+
+            def set_continue(self) -> None:
+                self._set_stopinfo(self.botframe, None, -1)
 
             def user_line(self, frame) -> None:
-                if not session._has_paused and frame.f_lineno not in session.breakpoints:
+                if not session._has_paused and (self.canonic(frame.f_code.co_filename) != self.canonic(session.filename)
+                        or frame.f_lineno not in session.breakpoints):
                     # 保持逐行 trace，避免 set_continue 在部分解释器版本中
                     # 因断点表尚未建立而关闭 tracing。
                     self.set_step()
@@ -111,22 +117,26 @@ class PythonDebugSession:
                         self.set_next(frame)
                         return
                     if action == "stop":
-                        session._stop_requested = True
+                        session._stop_requested.set()
                         self.set_quit()
                         return
 
         try:
             debugger = _Debugger()
+            cache_key = debugger.canonic(self.filename)
+            previous_cache = linecache.cache.get(cache_key)
             self._debugger = debugger
             # 让 bdb 在内存源码（含尚未保存的编辑内容）上也能校验断点行。
             source_lines = self.source.splitlines(keepends=True)
-            linecache.cache[self.filename] = (
+            linecache.cache[cache_key] = (
                 len(self.source), None, source_lines, self.filename
             )
+            for line in self.breakpoints:
+                debugger.set_break(self.filename, line)
             namespace = {"__name__": "__main__", "__file__": self.filename}
             code = compile(self.source, self.filename, "exec")
             debugger.runctx(code, namespace, namespace)
-            self._emit({"type": "stopped" if self._stop_requested else "finished"})
+            self._emit({"type": "stopped" if self._stop_requested.is_set() else "finished"})
         except bdb.BdbQuit:
             self._emit({"type": "stopped"})
         except BaseException as exc:
@@ -137,4 +147,10 @@ class PythonDebugSession:
                 "traceback": traceback.format_exc(),
             })
         finally:
+            if self._debugger is not None:
+                self._debugger.clear_all_breaks()
+                if previous_cache is None:
+                    linecache.cache.pop(cache_key, None)
+                else:
+                    linecache.cache[cache_key] = previous_cache
             self._finished.set()
