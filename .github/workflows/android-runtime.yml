@@ -39,6 +39,9 @@ jobs:
         with:
           gradle-version: "8.13"
 
+      - name: 运行 Python APK 报告单元测试
+        run: python -m unittest discover -s tests -p 'test_android_apk_report.py'
+
       - name: 运行 Kotlin 单元测试
         run: gradle -p apps/mobibot-android testDevelopmentDebugUnitTest
 
@@ -48,10 +51,20 @@ jobs:
       - name: 构建生产版 APK
         run: gradle -p apps/mobibot-android assembleProductionRelease
 
-      - name: 上传 APK
+      - name: 生成 APK 体积与 ABI 报告
+        run: |
+          python scripts/android_apk_report.py \
+            apps/mobibot-android/app/build/outputs/apk/development/debug/*.apk \
+            apps/mobibot-android/app/build/outputs/apk/production/release/*.apk \
+            --markdown artifacts/android-apk-report.md \
+            --json artifacts/android-apk-report.json
+
+      - name: 上传 APK 与构建报告
         uses: actions/upload-artifact@v4
         with:
           name: mobibot-android-prototype
           path: |
             apps/mobibot-android/app/build/outputs/apk/development/debug/*.apk
             apps/mobibot-android/app/build/outputs/apk/production/release/*.apk
+            artifacts/android-apk-report.md
+            artifacts/android-apk-report.json
