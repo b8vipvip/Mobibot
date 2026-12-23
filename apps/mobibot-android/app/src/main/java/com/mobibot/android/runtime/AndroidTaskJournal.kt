@@ -97,7 +97,7 @@ class AndroidTaskJournal(private val directory: File) {
         val interrupted = current.copy(
             status = STATUS_INTERRUPTED,
             updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
-            message = "应用进程已中断。为避免重复点击、提交或支付等设备操作，脚本未自动重放。",
+            message = interruptionMessage(current),
         )
         write(interrupted)
         return interrupted
@@ -187,6 +187,28 @@ class AndroidTaskJournal(private val directory: File) {
         } finally {
             temporary.delete()
             if (!preserveBackup && backup.exists()) backup.delete()
+        }
+    }
+
+    private fun interruptionMessage(record: AndroidTaskRecord): String {
+        val event = record.progress?.let { payload ->
+            runCatching { JSONObject(payload) }.getOrNull()
+        }
+        val index = event?.optInt("index", 0) ?: 0
+        val action = event?.optString("action").orEmpty().ifBlank { "未知动作" }
+        val stepLabel = if (index > 0) "第${index}步（${action}）" else "最近步骤"
+        return when (event?.optString("type")) {
+            "step" ->
+                "应用在${stepLabel}开始后中断，动作结果未知；为避免重复点击、提交或支付，未自动重放。"
+            "step_result" -> when (event.optString("status")) {
+                "completed" ->
+                    "最近确认${stepLabel}已完成，重放策略：${event.optString("replay_policy", "confirm")}；后续步骤状态未知，未自动重放。"
+                "failed" ->
+                    "${stepLabel}执行失败后应用中断；重放策略：${event.optString("replay_policy", "confirm")}；未自动重放。"
+                else -> "应用进程已中断，步骤结果未知；为避免重复设备操作，未自动重放。"
+            }
+            else ->
+                "应用进程已中断。为避免重复点击、提交或支付等设备操作，脚本未自动重放。"
         }
     }
 
