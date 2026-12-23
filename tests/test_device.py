@@ -304,3 +304,17 @@ def test_phone_from_backend_uses_platform_backend_without_adb() -> None:
         ("is_app_installed", "com.example.demo"),
         ("stop_app", "com.example.demo"),
     ]
+
+
+
+def test_phone_capabilities_report_adb_backend_features():
+    phone = Phone(ready_adb(), "phone-1")
+
+    capabilities = phone.capabilities()
+
+    assert capabilities["tap"] is True
+    assert capabilities["stop_app"] is True
+    assert capabilities["recording"] is False
+    assert capabilities["native_ocr"] is False
+    capabilities["stop_app"] = False
+    assert phone.capabilities()["stop_app"] is True
