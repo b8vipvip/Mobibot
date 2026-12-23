@@ -134,7 +134,8 @@ tasks.register("resolveLicenseAuditPoms") {
             it.selector.toString() + ": " + it.problem.message
         }
         val parentPattern = Regex(
-            """<parent[^>]*>.*?<groupId>\s*([^<]+)\s*</groupId>.*?<artifactId>\s*([^<]+)\s*</artifactId>.*?<version>\s*([^<]+)\s*</version>"""
+            """<parent[^>]*>.*?<groupId>\s*([^<]+)\s*</groupId>.*?<artifactId>\s*([^<]+)\s*</artifactId>.*?<version>\s*([^<]+)\s*</version>""",
+            RegexOption.DOT_MATCHES_ALL
         )
         val resolvedCoordinates = coordinates.toMutableSet()
 
