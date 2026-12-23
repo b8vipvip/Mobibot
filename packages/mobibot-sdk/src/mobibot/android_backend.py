@@ -306,7 +306,7 @@ class AndroidRuntimeBackend:
         self._validate_vision_payload(payload, "找色")
         width, height = payload["width"], payload["height"]
         fingerprint = payload.get("image_sha256")
-        if not isinstance(fingerprint, str) or len(fingerprint) != 64:
+        if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
             raise ValueError("Android 找色缺少有效截图指纹")
         output = []
         for item in payload["matches"]:
@@ -370,7 +370,7 @@ class AndroidRuntimeBackend:
         self._validate_vision_payload(payload, "找图")
         width, height = payload["width"], payload["height"]
         fingerprint = payload.get("image_sha256")
-        if not isinstance(fingerprint, str) or len(fingerprint) != 64:
+        if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
             raise ValueError("Android 找图缺少有效截图指纹")
         output = []
         for item in payload["matches"]:
