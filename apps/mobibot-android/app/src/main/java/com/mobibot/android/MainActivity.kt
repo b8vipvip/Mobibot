@@ -933,9 +933,13 @@ class MainActivity : Activity() {
                 resumeScriptButton?.isEnabled = false
                 stepScriptButton?.isEnabled = false
                 status.text = "正在校验并执行本机 Python 脚本……"
+                PythonTaskForegroundService.start(this@MainActivity)
                 coordinator.runScript(
                     scriptJson = source,
                     onProgress = { event ->
+                        PythonTaskForegroundService.update(
+                            this@MainActivity, "脚本执行进度：${event.take(150)}"
+                        )
                         postUi {
                             val progress = try {
                                 JSONObject(event)
@@ -955,6 +959,7 @@ class MainActivity : Activity() {
                         }
                     },
                     onCompleted = { result ->
+                        PythonTaskForegroundService.stop(this@MainActivity)
                         postUi {
                             status.text = "脚本执行结束：\\n$result"
                             runButton.isEnabled = true
@@ -965,6 +970,7 @@ class MainActivity : Activity() {
                         }
                     },
                     onError = { error ->
+                        PythonTaskForegroundService.stop(this@MainActivity)
                         postUi {
                             status.text = "脚本执行失败：${error.message}"
                             runButton.isEnabled = true
@@ -1256,6 +1262,7 @@ class MainActivity : Activity() {
         activityDestroyed = true
         coordinator.cancelActive()
         coordinator.shutdown()
+        PythonTaskForegroundService.stop(this)
         super.onDestroy()
     }
 
