@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
+import re
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from typing import Any
 
 
@@ -80,6 +81,28 @@ def read_declared_licenses(
     return [], "no-license-declaration"
 
 
+
+_GRADLE_COORDINATE = re.compile(
+    r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):"
+    r"([A-Za-z0-9_.+-]+)(?:\s+->\s+([A-Za-z0-9_.+-]+))?"
+)
+
+
+def parse_gradle_build_environment(content: str) -> list[str]:
+    """Extract resolved Maven module coordinates from Gradle buildEnvironment output."""
+    coordinates: set[str] = set()
+    for line in content.splitlines():
+        match = _GRADLE_COORDINATE.search(line)
+        if match is None:
+            continue
+        group, artifact, declared_version, resolved_version = match.groups()
+        version = resolved_version or declared_version
+        if version.lower() in {"unspecified", "latest.integration"}:
+            continue
+        coordinates.add(f"{group}:{artifact}:{version}")
+    return sorted(coordinates)
+
+
 def inspect_coordinate(cache: Path, coordinate: str) -> dict[str, Any]:
     parts = coordinate.strip().split(":")
     if len(parts) != 3 or not all(parts):
@@ -102,7 +125,11 @@ def inspect_coordinate(cache: Path, coordinate: str) -> dict[str, Any]:
     }
 
 
-def build_report(cache: Path, coordinates: list[str]) -> dict[str, Any]:
+def build_report(
+    cache: Path,
+    coordinates: list[str],
+    build_environment: str | None = None,
+) -> dict[str, Any]:
     unique = sorted({item.strip() for item in coordinates if item.strip()})
     dependencies = [inspect_coordinate(cache, item) for item in unique]
     counts = {
@@ -112,7 +139,32 @@ def build_report(cache: Path, coordinates: list[str]) -> dict[str, Any]:
         "pom_missing": sum(item["status"] == "pom-not-found" for item in dependencies),
         "pom_unreadable": sum(item["status"] == "pom-unreadable" for item in dependencies),
     }
-    return {"summary": counts, "dependencies": dependencies}
+    report: dict[str, Any] = {"summary": counts, "dependencies": dependencies}
+    if build_environment is not None:
+        plugin_coordinates = parse_gradle_build_environment(build_environment)
+        plugin_dependencies = [
+            inspect_coordinate(cache, coordinate) for coordinate in plugin_coordinates
+        ]
+        report["build_plugin_summary"] = {
+            "total": len(plugin_dependencies),
+            "declared": sum(
+                item["status"] in {"declared", "inherited-from-parent"}
+                for item in plugin_dependencies
+            ),
+            "without_declaration": sum(
+                item["status"] == "no-license-declaration"
+                for item in plugin_dependencies
+            ),
+            "pom_missing": sum(
+                item["status"] == "pom-not-found" for item in plugin_dependencies
+            ),
+            "pom_unreadable": sum(
+                item["status"] == "pom-unreadable" for item in plugin_dependencies
+            ),
+        }
+        report["build_plugins"] = plugin_dependencies
+        report["build_environment_coordinates_found"] = bool(plugin_coordinates)
+    return report
 
 
 def render_markdown(report: dict[str, Any]) -> str:
@@ -129,6 +181,44 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Maven 坐标 | POM 许可证声明 | 许可证名称 | 许可证 URL |",
         "|---|---|---|---|",
     ]
+
+    if "build_plugins" in report:
+        plugin_summary = report["build_plugin_summary"]
+        lines.extend(
+            [
+                "",
+                "## Gradle 构建插件 classpath（buildEnvironment）",
+                "",
+                f"- 解析坐标数：{plugin_summary['total']}",
+                f"- POM 声明或继承许可证：{plugin_summary['declared']}",
+                f"- POM 未声明许可证：{plugin_summary['without_declaration']}",
+                f"- 未找到 POM：{plugin_summary['pom_missing']}",
+                f"- POM 无法解析：{plugin_summary['pom_unreadable']}",
+                "",
+                "| 构建插件依赖坐标 | POM 许可证声明 | 许可证名称 | 许可证 URL |",
+                "|---|---|---|---|",
+            ]
+        )
+        for item in report["build_plugins"]:
+            names = "; ".join(
+                license_item["name"] or "未提供名称"
+                for license_item in item["licenses"]
+            ) or "未声明"
+            urls = "; ".join(
+                license_item["url"] or "未提供 URL"
+                for license_item in item["licenses"]
+            ) or "—"
+            lines.append(
+                f"| {item['coordinate']} | {item['status']} | {names} | {urls} |"
+            )
+        if not report["build_environment_coordinates_found"]:
+            lines.extend(
+                [
+                    "",
+                    "注意：Gradle buildEnvironment 输出中未识别到 Maven 坐标；"
+                    "这不表示没有构建插件依赖，需检查 Gradle 输出格式及插件解析方式。",
+                ]
+            )
     for item in report["dependencies"]:
         names = "; ".join(
             license_item["name"] or "未提供名称"
@@ -157,6 +247,7 @@ def render_markdown(report: dict[str, Any]) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--coordinates", type=Path, required=True)
+    parser.add_argument("--plugin-environment", type=Path)
     parser.add_argument(
         "--cache",
         type=Path,
@@ -167,7 +258,12 @@ def main() -> int:
     args = parser.parse_args()
 
     coordinates = args.coordinates.read_text(encoding="utf-8").splitlines()
-    report = build_report(args.cache, coordinates)
+    build_environment = (
+        args.plugin_environment.read_text(encoding="utf-8", errors="replace")
+        if args.plugin_environment is not None
+        else None
+    )
+    report = build_report(args.cache, coordinates, build_environment)
     args.markdown.parent.mkdir(parents=True, exist_ok=True)
     args.json_path.parent.mkdir(parents=True, exist_ok=True)
     args.markdown.write_text(render_markdown(report), encoding="utf-8")
@@ -177,6 +273,8 @@ def main() -> int:
     )
     print(f"已生成 Android 运行时许可证元数据清单：{args.markdown}")
     print(json.dumps(report["summary"], ensure_ascii=False))
+    if "build_plugin_summary" in report:
+        print("Gradle 构建插件许可证元数据：" + json.dumps(report["build_plugin_summary"], ensure_ascii=False))
     return 0
 
 
