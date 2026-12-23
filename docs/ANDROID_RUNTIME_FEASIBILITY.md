@@ -212,7 +212,18 @@ Android Runtime CI 在开发版和生产版 APK 构建后运行 `scripts/android
 
 这些数值用于比较不同提交、依赖升级和 ABI 组合的体积变化。它们是构建产物静态度量，不等于设备安装后的存储占用、冷启动时间或运行内存；后几项仍需真实设备基准测试。当前不在文档中预填估算值，以 CI 实际产物报告为准。
 
-## 9. 风险与待验证事项
+## 9. 运行时依赖许可证元数据
+
+Android Runtime CI 现在会：
+
+1. 通过 Gradle 解析 `productionReleaseRuntimeClasspath` 并导出 Maven 坐标。
+2. 从 Gradle 本地 POM 缓存读取许可证名称、URL 和 distribution 字段。
+3. 在当前 POM 没有许可证声明时，尝试读取 parent POM 的声明。
+4. 对未找到 POM、无法解析 POM、没有许可证声明的依赖分别标记，并上传 Markdown/JSON 清单。
+
+**覆盖边界：**这份报告只覆盖生产 Android 运行时 Maven classpath，不覆盖 Gradle 插件自身依赖、Chaquopy 构建插件链、Python wheel/标准库及仓库中其它第三方代码。缺少 POM 声明不代表没有许可证。正式发布前仍需人工核对各依赖实际许可证文本、NOTICE、Python 包许可证和再分发义务；不能把自动提取报告当成法律合规结论。
+
+## 10. 风险与待验证事项
 
 | 风险 | 处理 |
 |---|---|
@@ -224,7 +235,7 @@ Android Runtime CI 在开发版和生产版 APK 构建后运行 `scripts/android
 | Python 同进程长任务 | 后台执行器、协作取消、资源限额；必要时再评估独立进程 |
 | 进程被系统回收 | 持久化任务状态；恢复时明确报告中断，不伪造继续运行 |
 
-## 10. 官方资料
+## 11. 官方资料
 
 - Python on Android：https://docs.python.org/3/using/android.html
 - Chaquopy Android Gradle plugin：https://chaquo.com/chaquopy/doc/current/android.html

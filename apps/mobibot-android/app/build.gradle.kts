@@ -1,3 +1,5 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -67,5 +69,23 @@ chaquopy {
         getByName("main") {
             srcDir(rootProject.projectDir.resolve("../../packages/mobibot-sdk/src"))
         }
+    }
+}
+
+
+tasks.register("writeProductionRuntimeCoordinates") {
+    val reportFile = layout.buildDirectory.file("reports/production-runtime-coordinates.txt")
+    doLast {
+        val runtimeConfiguration = configurations.getByName("productionReleaseRuntimeClasspath")
+        val coordinates = runtimeConfiguration.incoming.artifacts.artifacts
+            .mapNotNull { artifact ->
+                val component = artifact.id.componentIdentifier as? ModuleComponentIdentifier
+                component?.let { "${it.group}:${it.module}:${it.version}" }
+            }
+            .distinct()
+            .sorted()
+        val output = reportFile.get().asFile
+        output.parentFile.mkdirs()
+        output.writeText(coordinates.joinToString("\n") + "\n", Charsets.UTF_8)
     }
 }

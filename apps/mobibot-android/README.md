@@ -25,6 +25,7 @@ gradle -p apps/mobibot-android assembleProductionRelease
 - APK 输出位于 `apps/mobibot-android/app/build/outputs/apk/`。
 - GitHub Actions 构建产物同时包含 APK 体积/ABI/SHA-256 的 Markdown 与 JSON 报告；本地可执行：
   `python scripts/android_apk_report.py <APK路径...> --markdown artifacts/android-apk-report.md --json artifacts/android-apk-report.json`。
+- GitHub Actions 还会导出生产运行时 Maven 坐标，并从 Gradle 缓存 POM 生成许可证元数据 Markdown/JSON 清单；未声明许可证的依赖会明确列出，不会推断或伪造许可证。
 - 报告区分 APK 实际分发大小与 ZIP 条目解压后大小，不将各分类简单相加作为 APK 大小。
 
 ## 当前已接入能力
