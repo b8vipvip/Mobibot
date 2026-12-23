@@ -6,7 +6,7 @@ import inspect
 import re
 from pathlib import Path
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtCore import QDir, QRect, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -17,6 +17,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QDialog,
+    QTreeView,
+    QSplitter,
     QLineEdit,
     QListWidget,
     QFileDialog,
@@ -29,6 +31,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+
+try:
+    from PySide6.QtGui import QFileSystemModel
+except ImportError:
+    from PySide6.QtWidgets import QFileSystemModel
 
 from mobibot import AutomationSession, Phone
 
@@ -252,6 +259,15 @@ class PythonEditorPanel(QWidget):
 
         layout = QVBoxLayout(self)
         toolbar = QHBoxLayout()
+        self.project_root: Path | None = None
+        self.project_model = None
+        self.project_button = QPushButton("打开项目")
+        self.close_project_button = QPushButton("关闭项目")
+        self.close_project_button.setEnabled(False)
+        self.project_button.clicked.connect(self.choose_project)
+        self.close_project_button.clicked.connect(self.close_project)
+        toolbar.addWidget(self.project_button)
+        toolbar.addWidget(self.close_project_button)
         self.new_button = QPushButton("新建")
         self.open_button = QPushButton("打开")
         self.save_button = QPushButton("保存")
@@ -279,7 +295,16 @@ class PythonEditorPanel(QWidget):
             "phone = Phone(AdbClient(), \"设备序列号\")\n"
             "phone.tap(100, 200)\n"
         )
-        layout.addWidget(self.editor, 1)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.project_tree = QTreeView()
+        self.project_tree.setHeaderHidden(True)
+        self.project_tree.doubleClicked.connect(self._open_project_index)
+        splitter.addWidget(self.project_tree)
+        splitter.addWidget(self.editor)
+        splitter.setStretchFactor(1, 1)
+        splitter.setCollapsible(1, False)
+        self.project_tree.hide()
+        layout.addWidget(splitter, 1)
 
     @property
     def file_path(self) -> Path | None:
@@ -391,9 +416,88 @@ class PythonEditorPanel(QWidget):
         self.status_changed.emit(f"Python 脚本已保存：{target}")
         return True
 
+    def choose_project(self) -> None:
+        path = QFileDialog.getExistingDirectory(
+            self, "打开 Python 项目目录", str(self.project_root or Path.cwd())
+        )
+        if path:
+            self.open_project(Path(path))
+
+    def open_project(self, folder: Path) -> bool:
+        try:
+            root = folder.resolve(strict=True)
+            if not root.is_dir():
+                raise NotADirectoryError(str(root))
+        except (OSError, RuntimeError) as exc:
+            self.status_changed.emit(f"项目目录不可用：{exc}")
+            return False
+        model = QFileSystemModel(self)
+        model.setReadOnly(True)
+        model.setFilter(QDir.Filter.AllDirs | QDir.Filter.Files |
+                        QDir.Filter.NoDotAndDotDot | QDir.Filter.NoSymLinks)
+        model.setNameFilters(["*.py"])
+        model.setNameFilterDisables(False)
+        index = model.setRootPath(str(root))
+        if not index.isValid():
+            model.deleteLater()
+            self.status_changed.emit("无法读取项目目录。")
+            return False
+        old = self.project_model
+        self.project_root = root
+        self.project_model = model
+        self.project_tree.setModel(model)
+        self.project_tree.setRootIndex(index)
+        for column in range(1, model.columnCount()):
+            self.project_tree.hideColumn(column)
+        self.project_tree.setToolTip(str(root))
+        self.project_tree.show()
+        self.close_project_button.setEnabled(True)
+        if old is not None:
+            old.deleteLater()
+        self.status_changed.emit(f"已打开项目目录：{root}。当前文档保持不变。")
+        return True
+
+    def close_project(self) -> None:
+        self.project_tree.hide()
+        self.project_tree.setModel(None)
+        if self.project_model is not None:
+            self.project_model.deleteLater()
+        self.project_model = None
+        self.project_root = None
+        self.close_project_button.setEnabled(False)
+        self.status_changed.emit("已关闭项目目录，当前文档保持不变。")
+
+    def _open_project_index(self, index) -> None:
+        model = self.project_model
+        if model is None or index.model() is not model or model.isDir(index):
+            return
+        self.open_project_file(Path(model.filePath(index)))
+
+    def open_project_file(self, path: Path) -> bool:
+        root = self.project_root
+        if root is None:
+            return False
+        try:
+            source = path.resolve(strict=True)
+            if (not source.is_relative_to(root) or source.suffix.lower() != ".py"
+                    or not source.is_file()):
+                self.status_changed.emit("只允许打开当前项目内的 Python 文件。")
+                return False
+            if self._file_path is not None and self._file_path.resolve() == source:
+                return True
+            if not self.confirm_replace_document():
+                return False
+            if root != self.project_root or source.resolve(strict=True) != source:
+                self.status_changed.emit("项目或文件路径发生变化，请重新选择。")
+                return False
+        except (OSError, RuntimeError) as exc:
+            self.status_changed.emit(f"项目文件不可用：{exc}")
+            return False
+        return self.load_file(source)
+
     def open_dialog(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, "打开 Python 脚本", "", "Python 文件 (*.py);;所有文件 (*)"
+            self, "打开 Python 脚本", str(self.project_root or ""), "Python 文件 (*.py);;所有文件 (*)"
         )
         if path and self.confirm_replace_document():
             self.load_file(path)
@@ -405,11 +509,17 @@ class PythonEditorPanel(QWidget):
 
     def save_as_dialog(self) -> bool:
         path, _ = QFileDialog.getSaveFileName(
-            self, "保存 Python 脚本", "未命名.py", "Python 文件 (*.py)"
+            self, "保存 Python 脚本", str((self.project_root or Path()) / "未命名.py"), "Python 文件 (*.py)"
         )
         if not path:
             return False
         target = Path(path)
         if target.suffix.lower() != ".py":
             target = target.with_suffix(".py")
+            if target.exists() and QMessageBox.question(
+                self, "确认覆盖", f"实际保存路径已存在，是否覆盖？\n{target}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            ) != QMessageBox.StandardButton.Yes:
+                return False
         return self.save_file(target)
