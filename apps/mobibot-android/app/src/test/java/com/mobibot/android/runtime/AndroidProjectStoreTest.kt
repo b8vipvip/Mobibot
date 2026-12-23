@@ -1,0 +1,93 @@
+package com.mobibot.android.runtime
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class AndroidProjectStoreTest {
+    private lateinit var root: File
+    private lateinit var store: AndroidProjectStore
+
+    @Before
+    fun setUp() {
+        root = createTempDir(prefix = "mobibot-projects-")
+        store = AndroidProjectStore(File(root, "projects"))
+    }
+
+    @After
+    fun tearDown() {
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun savesListsLoadsAndDeletesCompleteProject() {
+        val project = AndroidProjectBundle(
+            "自动登录",
+            """{"version":1,"name":"自动登录","steps":[]}""",
+            listOf(AndroidProjectAsset("登录按钮", ".png", byteArrayOf(1, 2, 3))),
+        )
+        val saved = store.save(project)
+
+        assertEquals("自动登录", saved.name)
+        assertEquals("自动登录.mobiproj", saved.fileName)
+        assertEquals(project.scriptContent, store.load("自动登录").scriptContent)
+        assertEquals(project.assets[0].content.toList(), store.load("自动登录").assets[0].content.toList())
+        assertEquals(listOf("自动登录"), store.list().map { it.name })
+        assertTrue(store.delete("自动登录"))
+        assertTrue(store.list().isEmpty())
+        assertFalse(File(root, "projects/自动登录.mobiproj").exists())
+    }
+
+    @Test
+    fun overwritesExistingProjectAsSingleAtomicStoreEntry() {
+        store.save(AndroidProjectBundle("demo", """{"version":1}""", emptyList()))
+        val updated = AndroidProjectBundle(
+            "demo",
+            """{"version":1,"updated":true}""",
+            listOf(AndroidProjectAsset("icon", ".webp", byteArrayOf(9, 8, 7))),
+        )
+        store.save(updated)
+
+        val restored = store.load("demo")
+        assertEquals(updated.scriptContent, restored.scriptContent)
+        assertEquals(updated.assets.single().content.toList(), restored.assets.single().content.toList())
+        assertEquals(1, store.list().size)
+    }
+
+    @Test
+    fun importsAndExportsPortableProjectArchive() {
+        val project = AndroidProjectBundle(
+            "sample", """{"version":1,"steps":[]}""",
+            listOf(AndroidProjectAsset("target", ".jpg", byteArrayOf(4, 5, 6))),
+        )
+        val archive = ByteArrayOutputStream()
+        AndroidProjectArchive.write(archive, project)
+
+        store.import(ByteArrayInputStream(archive.toByteArray()))
+        val exported = ByteArrayOutputStream()
+        store.export("sample", exported)
+        val restored = AndroidProjectArchive.read(ByteArrayInputStream(exported.toByteArray()))
+
+        assertEquals(project.scriptContent, restored.scriptContent)
+        assertEquals(project.assets.single().content.toList(), restored.assets.single().content.toList())
+    }
+
+    @Test
+    fun rejectsUnsafeProjectNames() {
+        listOf("../escape", "a/b", "has space", "name.mobiproj", "").forEach { name ->
+            try {
+                store.save(AndroidProjectBundle(name, "{}", emptyList()))
+                throw AssertionError("Expected unsafe project name to be rejected: $name")
+            } catch (_: IllegalArgumentException) {
+                // Expected validation failure.
+            }
+        }
+        assertTrue(store.list().isEmpty())
+    }
+}
