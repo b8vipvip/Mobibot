@@ -25,6 +25,7 @@ import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.AndroidScriptStore
 import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
+import com.mobibot.android.runtime.RecordingHistory
 import com.mobibot.android.runtime.RecordingScriptEditor
 import org.json.JSONObject
 
@@ -54,24 +55,35 @@ class MainActivity : Activity() {
     private lateinit var cancelButton: Button
     private var pendingExportContent: String? = null
 
-    private fun showRecordingEventPreview(source: String, name: String) {
-        var currentScript = source
+    private fun showRecordingEventPreview(history: RecordingHistory) {
+        val currentScript = history.current
         val summaries = try {
             RecordingScriptEditor.describe(currentScript)
         } catch (error: Throwable) {
             status.text = "录制事件解析失败：${error.message}"
-            scriptNameInput.setText(name)
-            scriptInput.setText(source)
+            scriptNameInput.setText(history.name)
+            scriptInput.setText(currentScript)
             return
         }
-        val labels = summaries.map { "${it.index + 1}. ${it.description}" }.toTypedArray()
+        val labels = mutableListOf("＋ 在开头插入步骤")
+        if (history.canUndo) labels.add("撤销上次编辑")
+        if (history.canRedo) labels.add("重做上次编辑")
+        val offset = labels.size
+        labels.addAll(summaries.map { "${it.index + 1}. ${it.description}" })
         AlertDialog.Builder(this)
             .setTitle("录制事件列表（${summaries.size} 项）")
-            .setItems(labels) { _, index ->
-                showRecordingEventActions(currentScript, index, name)
+            .setItems(labels.toTypedArray()) { _, index ->
+                when {
+                    index >= offset -> showRecordingEventActions(currentScript, index - offset, history)
+                    index == 0 -> showRecordingInsertStep(currentScript, 0, history)
+                    else -> {
+                        if (history.canUndo && index == 1) history.undo() else history.redo()
+                        showRecordingEventPreview(history)
+                    }
+                }
             }
             .setPositiveButton("载入编辑器") { _, _ ->
-                scriptNameInput.setText(name)
+                scriptNameInput.setText(history.name)
                 scriptInput.setText(currentScript)
                 status.text = "录制脚本已载入编辑器（${summaries.size} 项）"
             }
@@ -79,7 +91,7 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun showRecordingEventActions(source: String, index: Int, name: String) {
+    private fun showRecordingEventActions(source: String, index: Int, history: RecordingHistory) {
         val steps = try {
             RecordingScriptEditor.describe(source)
         } catch (error: Throwable) {
@@ -106,19 +118,19 @@ class MainActivity : Activity() {
                 try {
                     val edited = when (actions[selected]) {
                         "在此后插入新步骤" -> {
-                            showRecordingInsertStep(source, index + 1, name)
+                            showRecordingInsertStep(source, index + 1, history)
                             return@setItems
                         }
                         "复制步骤" -> RecordingScriptEditor.duplicateStep(source, index)
                         "上移一步" -> RecordingScriptEditor.moveStep(source, index, index - 1)
                         "下移一步" -> RecordingScriptEditor.moveStep(source, index, index + 1)
                         "编辑动作参数" -> {
-                            showRecordingParamsEditor(source, index, name)
+                            showRecordingParamsEditor(source, index, history)
                             return@setItems
                         }
                         "删除此步骤" -> RecordingScriptEditor.deleteStep(source, index)
                         "调整等待时间" -> {
-                            showRecordingWaitEditor(source, index, name)
+                            showRecordingWaitEditor(source, index, history)
                             return@setItems
                         }
                         else -> return@setItems
@@ -129,16 +141,19 @@ class MainActivity : Activity() {
                         "下移一步" -> "已将第 ${index + 1} 项下移"
                         else -> "已删除第 ${index + 1} 项"
                     }
-                    showRecordingEventPreview(edited, name)
+                    history.commit(edited)
+                    showRecordingEventPreview(history)
                 } catch (error: Throwable) {
                     status.text = "编辑录制事件失败：${error.message}"
+                    showRecordingEventPreview(history)
                 }
             }
-            .setNegativeButton("取消", null)
+            .setNegativeButton("取消") { _, _ -> showRecordingEventPreview(history) }
+            .setOnCancelListener { showRecordingEventPreview(history) }
             .show()
     }
 
-    private fun showRecordingInsertStep(source: String, insertIndex: Int, name: String) {
+    private fun showRecordingInsertStep(source: String, insertIndex: Int, history: RecordingHistory) {
         val supportedActions = arrayOf(
             "tap", "long_press", "swipe", "text", "press", "wait",
             "tap_image", "wait_image", "tap_color", "wait_color",
@@ -167,16 +182,17 @@ class MainActivity : Activity() {
                     "if" -> """{"left":1,"operator":"eq","right":1}"""
                     else -> "{}"
                 }
-                showRecordingInsertParamsEditor(source, insertIndex, name, action, defaults)
+                showRecordingInsertParamsEditor(source, insertIndex, history, action, defaults)
             }
-            .setNegativeButton("取消", null)
+            .setNegativeButton("取消") { _, _ -> showRecordingEventPreview(history) }
+            .setOnCancelListener { showRecordingEventPreview(history) }
             .show()
     }
 
     private fun showRecordingInsertParamsEditor(
         source: String,
         insertIndex: Int,
-        name: String,
+        history: RecordingHistory,
         action: String,
         defaults: String,
     ) {
@@ -201,7 +217,8 @@ class MainActivity : Activity() {
                         source, insertIndex, action, input.text.toString(),
                     )
                     status.text = "已插入动作：$action"
-                    showRecordingEventPreview(edited, name)
+                    history.commit(edited)
+                    showRecordingEventPreview(history)
                 } catch (error: Throwable) {
                     status.text = "插入动作失败：${error.message}"
                     AlertDialog.Builder(this)
@@ -209,18 +226,20 @@ class MainActivity : Activity() {
                         .setMessage(error.message ?: "参数不符合动作要求")
                         .setPositiveButton("返回修改") { _, _ ->
                             showRecordingInsertParamsEditor(
-                                source, insertIndex, name, action, input.text.toString(),
+                                source, insertIndex, history, action, input.text.toString(),
                             )
                         }
-                        .setNegativeButton("关闭", null)
+                        .setNegativeButton("返回列表") { _, _ -> showRecordingEventPreview(history) }
+                        .setOnCancelListener { showRecordingEventPreview(history) }
                         .show()
                 }
             }
-            .setNegativeButton("取消", null)
+            .setNegativeButton("取消") { _, _ -> showRecordingEventPreview(history) }
+            .setOnCancelListener { showRecordingEventPreview(history) }
             .show()
     }
 
-    private fun showRecordingParamsEditor(source: String, index: Int, name: String) {
+    private fun showRecordingParamsEditor(source: String, index: Int, history: RecordingHistory) {
         val paramsInput = try {
             val step = JSONObject(source).getJSONArray("steps").getJSONObject(index)
             (step.optJSONObject("params") ?: JSONObject()).toString(2)
@@ -247,24 +266,27 @@ class MainActivity : Activity() {
                 try {
                     val edited = RecordingScriptEditor.updateStepParams(source, index, input.text.toString())
                     status.text = "第 ${index + 1} 项参数已更新"
-                    showRecordingEventPreview(edited, name)
+                    history.commit(edited)
+                    showRecordingEventPreview(history)
                 } catch (error: Throwable) {
                     status.text = "动作参数无效：${error.message}"
                     AlertDialog.Builder(this)
                         .setTitle("参数校验失败")
                         .setMessage(error.message ?: "参数不符合动作要求")
                         .setPositiveButton("返回修改") { _, _ ->
-                            showRecordingParamsEditor(source, index, name)
+                            showRecordingParamsEditor(source, index, history)
                         }
-                        .setNegativeButton("关闭", null)
+                        .setNegativeButton("返回列表") { _, _ -> showRecordingEventPreview(history) }
+                        .setOnCancelListener { showRecordingEventPreview(history) }
                         .show()
                 }
             }
-            .setNegativeButton("取消", null)
+            .setNegativeButton("取消") { _, _ -> showRecordingEventPreview(history) }
+            .setOnCancelListener { showRecordingEventPreview(history) }
             .show()
     }
 
-    private fun showRecordingWaitEditor(source: String, index: Int, name: String) {
+    private fun showRecordingWaitEditor(source: String, index: Int, history: RecordingHistory) {
         val currentSeconds = try {
             JSONObject(source).getJSONArray("steps")
                 .getJSONObject(index).getJSONObject("params").getDouble("seconds")
@@ -287,12 +309,15 @@ class MainActivity : Activity() {
                     val seconds = input.text.toString().trim().toDouble()
                     val edited = RecordingScriptEditor.updateWaitSeconds(source, index, seconds)
                     status.text = "等待时间已更新"
-                    showRecordingEventPreview(edited, name)
+                    history.commit(edited)
+                    showRecordingEventPreview(history)
                 } catch (error: Throwable) {
                     status.text = "等待时间无效：${error.message}"
+                    showRecordingEventPreview(history)
                 }
             }
-            .setNegativeButton("取消", null)
+            .setNegativeButton("取消") { _, _ -> showRecordingEventPreview(history) }
+            .setOnCancelListener { showRecordingEventPreview(history) }
             .show()
     }
 
@@ -746,7 +771,7 @@ class MainActivity : Activity() {
                     onResult = { script ->
                         postUi {
                             recordingStatus.text = "录制已停止，正在打开事件预览"
-                            showRecordingEventPreview(script, name)
+                            showRecordingEventPreview(RecordingHistory(name, script))
                             startRecordingButton?.isEnabled = true
                             pauseRecordingButton?.isEnabled = false
                             resumeRecordingButton?.isEnabled = false
