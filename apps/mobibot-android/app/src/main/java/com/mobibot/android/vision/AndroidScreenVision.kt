@@ -220,7 +220,7 @@ object AndroidScreenVision {
                             if (score < threshold) continue
                             val candidate = Match(x, y, scaledWidth, scaledHeight, score)
                             val overlapIndex = best.indexOfFirst {
-                                overlapRatio(candidate, it) >= 0.30
+                                overlapRatio(candidate, it) >= 0.20
                             }
                             if (overlapIndex < 0) {
                                 best.add(candidate)
