@@ -411,6 +411,20 @@ def test_run_log_export_empty_and_cancel_are_safe(monkeypatch):
     app.processEvents()
 
 
+def test_standalone_syntax_check_reports_valid_script(tmp_path):
+    app = _app()
+    panel = PythonEditorPanel()
+    panel.set_code("def run():\n    return 42\n")
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    assert panel.check_syntax()
+    assert panel.process is None
+    assert "语法检查通过" in statuses[-1]
+    assert "未发现语法错误" in panel.output.toPlainText()
+    panel.close()
+    app.processEvents()
+
+
 def test_run_python_syntax_preflight_focuses_error_line(tmp_path, monkeypatch):
     app = _app()
     panel = _run_panel(tmp_path, monkeypatch, "x = 1\nif True\n    print(x)\n")
