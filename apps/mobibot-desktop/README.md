@@ -4,7 +4,11 @@
 
 ## Windows 便携版
 
-GitHub Actions 的 Windows 桌面端工作流会在桌面端测试通过后构建 `Mobibot-Windows-x64.zip`，并运行启动/关闭冒烟测试。解压后运行 `Mobibot/Mobibot.exe` 即可启动，不需要用户另行安装 Python。
+GitHub Actions 的 Windows 桌面端工作流会在桌面端测试通过后构建：
+- `Mobibot-Windows-x64.zip`：解压后运行 `Mobibot/Mobibot.exe`。
+- `Mobibot-Setup-x64.exe`：Windows 安装程序，支持开始菜单/可选桌面快捷方式和正常卸载。
+
+两种方式均不需要用户另行安装 Python；CI 会对便携版和安装后的程序分别执行启动/关闭冒烟测试，并对安装程序执行安装/卸载测试。当前安装程序尚未代码签名，Windows SmartScreen 可能显示未知发布者提示。
 
 设备连接和投屏仍依赖 Android Platform Tools（`adb`）与官方 `scrcpy`；当前便携包不捆绑这两个外部工具。请先安装并加入系统 PATH，再连接 Android 设备。无设备或未授权时，桌面端会显示中文状态，不会伪造连接成功。
 
