@@ -1740,7 +1740,7 @@ class MainActivity : Activity() {
             projectDraftStore.save(AndroidProjectBundle(name, source, assets))
             outState.putBoolean(STATE_HAS_EDITOR_DRAFT, true)
             outState.putBoolean(STATE_DRAFT_IS_PROJECT, isProject)
-            outState.putBoolean(STATE_DRAFT_ASSETS_DIRTY, activeProjectAssetsDirty)
+            outState.putBoolean(STATE_DRAFT_IS_DIRTY, isProject && hasUnsavedProjectChanges())
         } catch (error: Throwable) {
             projectDraftStore.clear()
             outState.putBoolean(STATE_HAS_EDITOR_DRAFT, false)
@@ -1761,7 +1761,7 @@ class MainActivity : Activity() {
             if (savedInstanceState.getBoolean(STATE_DRAFT_IS_PROJECT)) {
                 applyProject(draft)
                 activeProjectAssetsDirty =
-                    savedInstanceState.getBoolean(STATE_DRAFT_ASSETS_DIRTY)
+                    savedInstanceState.getBoolean(STATE_DRAFT_IS_DIRTY)
                 status.text = if (activeProjectAssetsDirty) {
                     "已恢复上次未保存的项目修改，请保存完整项目以持久化"
                 } else {
@@ -1818,6 +1818,6 @@ class MainActivity : Activity() {
         private const val REQUEST_IMPORT_PROJECT_ASSET = 7407
         private const val STATE_HAS_EDITOR_DRAFT = "has_editor_draft"
         private const val STATE_DRAFT_IS_PROJECT = "draft_is_project"
-        private const val STATE_DRAFT_ASSETS_DIRTY = "draft_assets_dirty"
+        private const val STATE_DRAFT_IS_DIRTY = "draft_is_dirty"
     }
 }
