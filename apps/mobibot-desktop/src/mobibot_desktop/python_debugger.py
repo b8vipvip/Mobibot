@@ -1,13 +1,122 @@
 """Python 源码级调试后端，提供断点暂停、继续、单步和变量快照。"""
 from __future__ import annotations
 
+import ast
 import bdb
+import operator
 import linecache
 import queue
 import threading
 import traceback
 from pathlib import Path
 from typing import Callable
+
+
+class DebugExpressionError(ValueError):
+    """调试表达式不符合安全求值子集。"""
+
+
+def safe_evaluate_expression(
+    expression: str,
+    local_values: dict[str, object],
+    global_values: dict[str, object] | None = None,
+) -> object:
+    """只解释受限 AST；禁止调用、属性访问、赋值、导入及内置函数。"""
+    if not expression or len(expression) > 256:
+        raise DebugExpressionError("表达式不能为空且长度不能超过 256 个字符")
+    try:
+        root = ast.parse(expression, mode="eval")
+    except SyntaxError as exc:
+        raise DebugExpressionError(f"表达式语法错误：{exc.msg}") from exc
+    nodes = list(ast.walk(root))
+    if len(nodes) > 64:
+        raise DebugExpressionError("表达式过于复杂")
+    namespace = dict(global_values or {})
+    namespace.update(local_values)
+
+    binary = {
+        ast.Add: operator.add, ast.Sub: operator.sub,
+        ast.Mult: operator.mul, ast.Div: operator.truediv,
+        ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
+    }
+    unary = {ast.UAdd: operator.pos, ast.USub: operator.neg, ast.Not: operator.not_}
+    comparisons = {
+        ast.Eq: operator.eq, ast.NotEq: operator.ne,
+        ast.Lt: operator.lt, ast.LtE: operator.le,
+        ast.Gt: operator.gt, ast.GtE: operator.ge,
+    }
+
+    def evaluate(node: ast.AST) -> object:
+        if isinstance(node, ast.Expression):
+            return evaluate(node.body)
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, (str, int, float, bool, type(None))):
+                return node.value
+            raise DebugExpressionError("不支持该常量类型")
+        if isinstance(node, ast.Name):
+            if node.id not in namespace:
+                raise DebugExpressionError(f"变量不存在：{node.id}")
+            return namespace[node.id]
+        if isinstance(node, (ast.List, ast.Tuple)):
+            values = [evaluate(item) for item in node.elts]
+            return values if isinstance(node, ast.List) else tuple(values)
+        if isinstance(node, ast.Dict):
+            return {evaluate(k): evaluate(v) for k, v in zip(node.keys, node.values)}
+        if isinstance(node, ast.UnaryOp) and type(node.op) in unary:
+            value = evaluate(node.operand)
+            if not isinstance(value, (int, float, bool)):
+                raise DebugExpressionError("一元运算仅支持数字和布尔值")
+            return unary[type(node.op)](value)
+        if isinstance(node, ast.BinOp) and type(node.op) in binary:
+            left, right = evaluate(node.left), evaluate(node.right)
+            if not isinstance(left, (int, float, bool)) or not isinstance(right, (int, float, bool)):
+                raise DebugExpressionError("算术运算仅支持数字，禁止容器扩张")
+            result = binary[type(node.op)](left, right)
+            if isinstance(result, int) and result.bit_length() > 4096:
+                raise DebugExpressionError("整数结果过大")
+            return result
+        if isinstance(node, ast.Subscript):
+            value, index = evaluate(node.value), evaluate(node.slice)
+            if type(value) not in (list, tuple, dict, str):
+                raise DebugExpressionError("下标访问仅支持内置列表、元组、字典和字符串")
+            if not isinstance(index, (int, str)):
+                raise DebugExpressionError("下标类型不支持")
+            try:
+                return value[index]
+            except (IndexError, KeyError, TypeError) as exc:
+                raise DebugExpressionError(f"下标访问失败：{exc}") from exc
+        if isinstance(node, ast.BoolOp) and type(node.op) in (ast.And, ast.Or):
+            values = [evaluate(item) for item in node.values]
+            result = values[0]
+            for value in values[1:]:
+                result = (result and value) if isinstance(node.op, ast.And) else (result or value)
+            return result
+        if isinstance(node, ast.Compare):
+            left = evaluate(node.left)
+            for op, comparator in zip(node.ops, node.comparators):
+                if type(op) not in comparisons:
+                    raise DebugExpressionError("比较运算符不支持")
+                right = evaluate(comparator)
+                try:
+                    matched = comparisons[type(op)](left, right)
+                except TypeError as exc:
+                    raise DebugExpressionError(f"比较失败：{exc}") from exc
+                if not matched:
+                    return False
+                left = right
+            return True
+        if isinstance(node, ast.IfExp):
+            return evaluate(node.body if evaluate(node.test) else node.orelse)
+        raise DebugExpressionError(f"不支持的表达式语法：{type(node).__name__}")
+
+    result = evaluate(root)
+    try:
+        rendered = repr(result)
+    except Exception as exc:
+        raise DebugExpressionError("表达式结果无法安全显示") from exc
+    if len(rendered) > 1000:
+        raise DebugExpressionError("表达式结果过长")
+    return result
 
 
 class PythonDebugSession:
