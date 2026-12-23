@@ -170,3 +170,35 @@ def test_debugger_pause_includes_nested_script_call_stack(tmp_path: Path) -> Non
         assert session.wait(3)
     finally:
         session.command("stop")
+
+
+def test_safe_expression_evaluator_supports_read_only_arithmetic_and_lookup() -> None:
+    from mobibot_desktop.python_debugger import safe_evaluate_expression
+    assert safe_evaluate_expression("count + offset * 2", {"count": 3}, {"offset": 4}) == 11
+    assert safe_evaluate_expression("items[1]", {"items": [10, 20, 30]}) == 20
+    assert safe_evaluate_expression("ready and count >= 2", {"ready": True, "count": 3}) is True
+    assert safe_evaluate_expression("False and missing_name", {}) is False
+    assert safe_evaluate_expression("'yes' if ready else 'no'", {"ready": False}) == "no"
+
+
+def test_safe_expression_evaluator_rejects_code_execution_and_unsafe_access() -> None:
+    import pytest
+    from mobibot_desktop.python_debugger import DebugExpressionError, safe_evaluate_expression
+    for expression in (
+        "__import__('os').system('whoami')",
+        "object.__class__",
+        "open('secret.txt')",
+        "[0] * 100000000",
+        "unknown_name",
+    ):
+        with pytest.raises(DebugExpressionError):
+            safe_evaluate_expression(expression, {})
+
+
+def test_safe_expression_evaluator_enforces_size_and_complexity_limits() -> None:
+    import pytest
+    from mobibot_desktop.python_debugger import DebugExpressionError, safe_evaluate_expression
+    with pytest.raises(DebugExpressionError):
+        safe_evaluate_expression("1" * 257, {})
+    with pytest.raises(DebugExpressionError):
+        safe_evaluate_expression(" + ".join(["1"] * 40), {})
