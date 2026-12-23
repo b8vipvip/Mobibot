@@ -15,6 +15,42 @@ def _app() -> QApplication:
     return QApplication.instance() or QApplication([])
 
 
+def test_breakpoint_toggle_clear_and_line_gutter_click() -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    app = _app()
+    editor = PythonCodeEditor()
+    editor.setPlainText("第一行\n第二行\n第三行\n")
+    editor.resize(600, 300)
+    editor.show()
+    app.processEvents()
+
+    changes = []
+    editor.breakpoint_changed.connect(lambda line, enabled: changes.append((line, enabled)))
+    assert editor.toggle_breakpoint(2) is True
+    assert editor.line_at_viewport_y(editor.fontMetrics().height() // 2) == 1
+    assert editor.breakpoints == frozenset({2})
+    assert editor.toggle_breakpoint(2) is False
+    assert editor.breakpoints == frozenset()
+    assert editor.toggle_breakpoint(0) is False
+    assert editor.toggle_breakpoint(99) is False
+
+    y = editor.fontMetrics().height() // 2
+    QTest.mouseClick(editor.line_number_area, Qt.MouseButton.LeftButton,
+                     pos=editor.line_number_area.rect().center().__class__(8, y))
+    app.processEvents()
+    assert editor.breakpoints == frozenset({1})
+    assert changes == [(2, True), (2, False), (1, True)]
+
+    editor.set_breakpoints([1, 2, 99, 0])
+    assert editor.breakpoints == frozenset({1, 2})
+    editor.clear_breakpoints()
+    assert editor.breakpoints == frozenset()
+    editor.close()
+    app.processEvents()
+
+
 def test_editor_can_set_and_insert_python_code() -> None:
     app = _app()
     panel = PythonEditorPanel()
