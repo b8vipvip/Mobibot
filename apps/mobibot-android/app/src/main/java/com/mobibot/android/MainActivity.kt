@@ -928,6 +928,10 @@ class MainActivity : Activity() {
             text = "运行当前 Python 脚本"
             setOnClickListener {
                 val source = scriptInput.text.toString()
+                if (source.isBlank()) {
+                    status.text = "脚本内容不能为空"
+                    return@setOnClickListener
+                }
                 isEnabled = false
                 cancelButton.isEnabled = true
                 pauseScriptButton?.isEnabled = false
