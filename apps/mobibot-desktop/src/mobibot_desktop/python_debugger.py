@@ -28,6 +28,8 @@ class PythonDebugSession:
         self._thread: threading.Thread | None = None
         self._debugger: bdb.Bdb | None = None
         self._finished = threading.Event()
+        self._has_paused = False
+        self._stop_requested = False
 
     @property
     def is_running(self) -> bool:
@@ -78,6 +80,10 @@ class PythonDebugSession:
 
         class _Debugger(bdb.Bdb):
             def user_line(self, frame) -> None:
+                if not session._has_paused and frame.f_lineno not in session.breakpoints:
+                    self.set_continue()
+                    return
+                session._has_paused = True
                 session._emit({
                     "type": "paused",
                     "filename": frame.f_code.co_filename,
@@ -98,6 +104,7 @@ class PythonDebugSession:
                         self.set_next(frame)
                         return
                     if action == "stop":
+                        session._stop_requested = True
                         self.set_quit()
                         return
 
@@ -114,7 +121,7 @@ class PythonDebugSession:
             namespace = {"__name__": "__main__", "__file__": self.filename}
             code = compile(self.source, self.filename, "exec")
             debugger.runctx(code, namespace, namespace)
-            self._emit({"type": "finished"})
+            self._emit({"type": "stopped" if self._stop_requested else "finished"})
         except bdb.BdbQuit:
             self._emit({"type": "stopped"})
         except BaseException as exc:
