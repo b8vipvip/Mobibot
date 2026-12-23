@@ -462,6 +462,22 @@ class PythonEditorPanel(QWidget):
         expression_row.addWidget(self.expression_button)
         expression_row.addWidget(self.expression_result, 3)
         layout.addLayout(expression_row)
+        watch_row = QHBoxLayout()
+        self.watch_input = QLineEdit()
+        self.watch_input.setPlaceholderText("监视表达式（在每次断点暂停时自动重新求值）")
+        self.watch_add_button = QPushButton("添加监视")
+        self.watch_remove_button = QPushButton("移除选中")
+        self.watch_list = QListWidget()
+        self.watch_list.setMaximumHeight(100)
+        self.watch_add_button.clicked.connect(self._add_debug_watch)
+        self.watch_input.returnPressed.connect(self._add_debug_watch)
+        self.watch_remove_button.clicked.connect(self._remove_debug_watch)
+        watch_row.addWidget(self.watch_input, 2)
+        watch_row.addWidget(self.watch_add_button)
+        watch_row.addWidget(self.watch_remove_button)
+        layout.addLayout(watch_row)
+        layout.addWidget(self.watch_list)
+        self.watch_list.hide()
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
         self.output.setMaximumBlockCount(1500)
@@ -566,6 +582,55 @@ class PythonEditorPanel(QWidget):
             self.expression_button.setEnabled(True)
             self.expression_result.setText(f"求值请求失败：{exc}")
 
+    def _add_debug_watch(self) -> None:
+        expression = self.watch_input.text().strip()
+        if not expression:
+            return
+        for index in range(self.watch_list.count()):
+            if self.watch_list.item(index).data(Qt.ItemDataRole.UserRole) == expression:
+                self.watch_list.setCurrentRow(index)
+                self.watch_input.clear()
+                return
+        item = QListWidgetItem(f"{expression}  =  （等待断点）")
+        item.setData(Qt.ItemDataRole.UserRole, expression)
+        self.watch_list.addItem(item)
+        self.watch_list.show()
+        self.watch_input.clear()
+        session = self._debug_session
+        if session is not None and not session.is_finished:
+            try:
+                session.evaluate_expression(expression)
+            except Exception as exc:
+                item.setText(f"{expression}  =  求值请求失败：{exc}")
+
+    def _remove_debug_watch(self) -> None:
+        row = self.watch_list.currentRow()
+        if row >= 0:
+            self.watch_list.takeItem(row)
+        self.watch_list.setVisible(self.watch_list.count() > 0)
+
+    def _refresh_debug_watches(self) -> None:
+        session = self._debug_session
+        if session is None or session.is_finished:
+            return
+        for index in range(self.watch_list.count()):
+            item = self.watch_list.item(index)
+            expression = item.data(Qt.ItemDataRole.UserRole)
+            item.setText(f"{expression}  =  （求值中）")
+            session.evaluate_expression(expression)
+
+    def _update_debug_watch_result(self, event: dict) -> bool:
+        expression = event.get("expression")
+        for index in range(self.watch_list.count()):
+            item = self.watch_list.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) == expression:
+                if event.get("type") == "expression_result":
+                    item.setText(f"{expression}  =  {event.get('result')}")
+                else:
+                    item.setText(f"{expression}  =  错误：{event.get('message')}")
+                return True
+        return False
+
     def _navigate_call_stack(self, item) -> None:
         line = item.data(Qt.ItemDataRole.UserRole)
         if line is not None:
@@ -634,15 +699,18 @@ class PythonEditorPanel(QWidget):
             )
             self._set_debug_controls(active=True, paused=True)
             self.expression_button.setEnabled(True)
+            self._refresh_debug_watches()
             self.status_changed.emit(f"Python 调试已在第 {line} 行暂停。")
             return
         if kind == "expression_result":
             self.expression_button.setEnabled(True)
             self.expression_result.setText(f"{event.get('expression')} = {event.get('result')}")
+            self._update_debug_watch_result(event)
             return
         if kind == "expression_error":
             self.expression_button.setEnabled(True)
             self.expression_result.setText(f"求值失败：{event.get('message')}")
+            self._update_debug_watch_result(event)
             return
         if kind == "exception":
             self.output.setPlainText(
