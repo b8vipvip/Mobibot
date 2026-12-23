@@ -837,6 +837,7 @@ class MainActivity : Activity() {
                     activeProject = activeProject
                         ?.takeIf { it.scriptName == saved.name }
                         ?.copy(scriptContent = source)
+                    activeProjectAssetsDirty = activeProject != null
                     status.text = "脚本已保存：${saved.name}"
                 } catch (error: Throwable) {
                     status.text = "保存脚本失败：${error.message}"
