@@ -310,3 +310,77 @@ def test_project_save_default_and_suffix_collision(tmp_path, monkeypatch):
     assert panel.editor.document().isModified()
     panel.close()
     app.processEvents()
+
+
+def _run_panel(tmp_path, monkeypatch, source):
+    from PySide6.QtWidgets import QMessageBox
+
+    panel = PythonEditorPanel()
+    panel.set_code(source)
+    assert panel.save_file(tmp_path / "中文 脚本.py")
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    return panel
+
+
+def _wait_python(panel):
+    from PySide6.QtTest import QTest
+
+    for _ in range(500):
+        if panel.process is None:
+            return
+        QTest.qWait(20)
+    panel.stop_python()
+    raise AssertionError("Python 子进程未按时退出")
+
+
+def test_run_python_sdk_utf8_and_working_directory(tmp_path, monkeypatch):
+    app = _app()
+    panel = _run_panel(tmp_path, monkeypatch,
+                       "import mobibot\nfrom pathlib import Path\n"
+                       "print('中文日志')\nPath('result.txt').write_text('ok')\n")
+    panel.run_python()
+    _wait_python(panel)
+    assert "中文日志" in panel.output.toPlainText()
+    assert "运行完成" in panel.output.toPlainText()
+    assert (tmp_path / "result.txt").read_text() == "ok"
+    assert not panel.editor.isReadOnly()
+    panel.close()
+    app.processEvents()
+
+
+def test_run_python_traceback_location(tmp_path, monkeypatch):
+    app = _app()
+    panel = _run_panel(tmp_path, monkeypatch, "x = 1\ny = x / 0\n")
+    panel.run_python()
+    _wait_python(panel)
+    assert "ZeroDivisionError" in panel.output.toPlainText()
+    assert panel.editor.textCursor().blockNumber() == 1
+    panel.close()
+    app.processEvents()
+
+
+def test_run_python_stop_and_busy_guard(tmp_path, monkeypatch):
+    app = _app()
+    panel = _run_panel(tmp_path, monkeypatch, "import time\ntime.sleep(60)")
+    panel.can_run = lambda: False
+    panel.run_python()
+    assert panel.process is None
+    panel.can_run = lambda: True
+    panel.run_python()
+    assert panel.editor.isReadOnly()
+    panel.stop_python()
+    _wait_python(panel)
+    assert "已停止" in panel.output.toPlainText()
+    assert panel.run_button.isEnabled()
+    panel.close()
+    app.processEvents()
+
+
+def test_run_python_refuses_disk_change(tmp_path, monkeypatch):
+    app = _app()
+    panel = _run_panel(tmp_path, monkeypatch, "print(1)")
+    panel.file_path.write_text("print(2)", encoding="utf-8")
+    panel.run_python()
+    assert panel.process is None
+    panel.close()
+    app.processEvents()

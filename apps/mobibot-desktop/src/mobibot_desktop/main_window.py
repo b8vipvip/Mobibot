@@ -123,6 +123,15 @@ class MainWindow(QMainWindow):
         self.script_panel.run_pending_changed.connect(
             self.touch_overlay.set_script_run_pending
         )
+        self.python_editor.can_run = lambda: not (
+            self.script_panel.has_pending_run or self.script_panel.has_recording_session
+            or self.script_panel._scheduled is not None or self.touch_controls.has_pending_action
+            or getattr(self, "_closing", False)
+        )
+        self.python_editor.running_changed.connect(self.touch_controls.set_script_run_pending)
+        self.python_editor.running_changed.connect(self.touch_overlay.set_script_run_pending)
+        self.python_editor.running_changed.connect(self.script_panel.setDisabled)
+        self.python_editor.running_changed.connect(self.screen_inspector.setDisabled)
         self.script_panel.status_changed.connect(self.statusBar().showMessage)
         self.script_panel.generated_code.connect(self._insert_generated_code)
         workspace_layout.addWidget(self.tool_tabs)
@@ -142,6 +151,9 @@ class MainWindow(QMainWindow):
         self.device_panel.refresh_devices()
 
     def _insert_generated_code(self, source: str) -> None:
+        if getattr(self.python_editor, "process", None) is not None:
+            self.statusBar().showMessage("请先停止 Python 脚本再插入代码。")
+            return
         self.python_editor.insert_code(source)
         self.tool_tabs.setCurrentWidget(self.python_editor)
         self.statusBar().showMessage("抓抓代码已插入 Python 编辑器，可继续编辑和保存。", 5000)
@@ -352,6 +364,11 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"scrcpy 已退出，退出码：{exit_code}")
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if getattr(self.python_editor, "process", None) is not None:
+            self.python_editor.stop_python()
+            self.statusBar().showMessage("正在停止 Python 脚本，结束后请再次关闭窗口。")
+            event.ignore()
+            return
         if self.script_panel.has_pending_run:
             # 保留 Qt 对象，直到脚本线程完成且界面处理了结束回调。
             self.script_panel.stop_script()
