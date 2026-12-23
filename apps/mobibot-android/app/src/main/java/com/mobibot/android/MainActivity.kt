@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var scriptStore: AndroidScriptStore
     private lateinit var projectStore: AndroidProjectStore
     private var activeProject: AndroidProjectBundle? = null
+    private var activeProjectAssetsDirty = false
     private lateinit var status: TextView
     private lateinit var accessibilityStatus: TextView
     private lateinit var runtimeButton: Button
@@ -859,6 +860,7 @@ class MainActivity : Activity() {
                                     scriptInput.setText(scriptStore.load(selected.name))
                                     scriptNameInput.setText(selected.name)
                                     activeProject = null
+                                    activeProjectAssetsDirty = false
                                     status.text = "已打开脚本：${selected.name}"
                                 } catch (error: Throwable) {
                                     status.text = "打开脚本失败：${error.message}"
@@ -945,6 +947,7 @@ class MainActivity : Activity() {
                     val project = currentProjectBundle()
                     val saved = projectStore.save(project)
                     activeProject = project
+                    activeProjectAssetsDirty = false
                     status.text = "完整项目已保存：${saved.name}（资源 ${project.assets.size} 项）"
                 } catch (error: Throwable) {
                     status.text = "保存完整项目失败：${error.message}"
@@ -998,6 +1001,7 @@ class MainActivity : Activity() {
                                         }
                                         if (activeProject?.scriptName == selected.name) {
                                             activeProject = null
+                                            activeProjectAssetsDirty = false
                                         }
                                         status.text = "已删除项目：${selected.name}"
                                     } catch (error: Throwable) {
@@ -1370,6 +1374,7 @@ class MainActivity : Activity() {
                     try {
                         val saved = scriptStore.save(proposedName, source)
                         activeProject = null
+                        activeProjectAssetsDirty = false
                         scriptNameInput.setText(saved.name)
                         scriptInput.setText(source)
                         status.text = "脚本导入成功并已保存到手机：${saved.name}"
@@ -1434,14 +1439,7 @@ class MainActivity : Activity() {
         val currentName = scriptNameInput.text.toString().trim()
         if (currentName != active.scriptName) return true
         if (scriptInput.text.toString() != active.scriptContent) return true
-        val currentAssets = activeProject?.assets.orEmpty()
-        return currentAssets.size != active.assets.size || currentAssets.indices.any { index ->
-            val left = currentAssets[index]
-            val right = active.assets[index]
-            left.name != right.name ||
-                left.extension != right.extension ||
-                !left.content.contentEquals(right.content)
-        }
+        return activeProjectAssetsDirty
     }
 
     private fun confirmDiscardUnsavedProject(onContinue: () -> Unit) {
@@ -1482,6 +1480,7 @@ class MainActivity : Activity() {
 
     private fun applyProject(project: AndroidProjectBundle) {
         activeProject = project
+        activeProjectAssetsDirty = false
         scriptNameInput.setText(project.scriptName)
         scriptInput.setText(project.scriptContent)
     }
@@ -1601,6 +1600,7 @@ class MainActivity : Activity() {
             "项目脚本与资源总大小不能超过 20 MiB"
         }
         activeProject = project.copy(assets = updatedAssets)
+        activeProjectAssetsDirty = true
         status.text = "已添加项目资源：${asset.name}${asset.extension}；请保存完整项目以持久化更改"
     }
 
@@ -1683,6 +1683,7 @@ class MainActivity : Activity() {
                                 it.name == asset.name && it.extension == asset.extension
                             })
                         }
+                        activeProjectAssetsDirty = true
                         status.text = "已从当前项目删除资源；请保存完整项目以持久化更改"
                     }
                     .setNegativeButton("取消", null)
