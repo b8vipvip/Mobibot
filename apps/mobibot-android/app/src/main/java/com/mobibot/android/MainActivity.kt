@@ -357,7 +357,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        coordinator = lastCustomNonConfigurationInstance as? PythonTaskCoordinator
+        coordinator = lastNonConfigurationInstance as? PythonTaskCoordinator
             ?: PythonTaskCoordinator(applicationContext)
         scriptStore = AndroidScriptStore(java.io.File(filesDir, "scripts"))
         projectStore = AndroidProjectStore(java.io.File(filesDir, "projects"))
@@ -1841,7 +1841,7 @@ class MainActivity : Activity() {
 
     private var retainedTaskPoll: Runnable? = null
 
-    override fun onRetainCustomNonConfigurationInstance(): Any? =
+    override fun onRetainNonConfigurationInstance(): Any? =
         if (::coordinator.isInitialized) coordinator else null
 
     private fun syncRetainedTaskState() {
