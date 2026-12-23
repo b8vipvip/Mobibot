@@ -364,20 +364,28 @@ class PythonTaskCoordinator(context: Context) {
                     val sink = object : PythonProgressSink {
                         override fun onProgress(payload: String) {
                             val now = System.currentTimeMillis()
-                            if (now - lastJournalProgressAt >= 1_000L) {
-                                lastJournalProgressAt = now
+                            val eventType = try {
+                                JSONObject(payload).optString("type")
+                            } catch (_: Throwable) {
+                                ""
+                            }
+                            val isStepBoundary = eventType == "step" || eventType == "step_result"
+                            if (isStepBoundary || now - lastJournalProgressAt >= 1_000L) {
                                 try {
                                     journal.updateProgress(taskId, payload, now)
-                                } catch (_: Throwable) {
-                                    // 进度落盘失败不能打断正在执行的设备操作；启动记录仍保留。
+                                    lastJournalProgressAt = now
+                                } catch (error: Throwable) {
+                                    if (isStepBoundary) {
+                                        // 步骤开始/结果是恢复诊断的安全边界；落盘失败时必须中止脚本，
+                                        // 不能继续执行一个没有持久化边界的设备副作用。
+                                        throw IllegalStateException(
+                                            "无法持久化脚本步骤状态，已中止后续设备操作：${error.message}",
+                                            error,
+                                        )
+                                    }
                                 }
                             }
-                            val isBreakpoint = try {
-                                JSONObject(payload).optString("type") == "breakpoint"
-                            } catch (_: Throwable) {
-                                false
-                            }
-                            if (isBreakpoint) scriptPaused = true
+                            if (eventType == "breakpoint") scriptPaused = true
                             onProgress(payload)
                         }
                     }
