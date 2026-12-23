@@ -986,7 +986,9 @@ class MainActivity : Activity() {
                                 .setMessage("确定删除项目“${selected.name}”吗？")
                                 .setPositiveButton("删除") { _, _ ->
                                     try {
-                                        projectStore.delete(selected.name)
+                                        if (!projectStore.delete(selected.name)) {
+                                            throw IllegalStateException("无法删除项目文件")
+                                        }
                                         if (activeProject?.scriptName == selected.name) {
                                             activeProject = null
                                         }
@@ -1304,12 +1306,10 @@ class MainActivity : Activity() {
                 return
             }
             try {
-                val saved = contentResolver.openInputStream(data.data!!)?.use { input ->
-                    projectStore.import(input)
+                val project = contentResolver.openInputStream(data.data!!)?.use { input ->
+                    AndroidProjectArchive.read(input)
                 } ?: throw IllegalStateException("无法读取所选项目包")
-                val project = projectStore.load(saved.name)
-                applyProject(project)
-                status.text = "完整项目导入成功：${saved.name}（资源 ${project.assets.size} 项）"
+                importProjectBundle(project)
             } catch (error: Throwable) {
                 status.text = "完整项目导入失败：${error.message}"
             }
@@ -1405,6 +1405,34 @@ class MainActivity : Activity() {
         activeProject = project
         scriptNameInput.setText(project.scriptName)
         scriptInput.setText(project.scriptContent)
+    }
+
+    private fun importProjectBundle(project: AndroidProjectBundle) {
+        val alreadyExists = projectStore.list().any { it.name == project.scriptName }
+        if (alreadyExists) {
+            AlertDialog.Builder(this)
+                .setTitle("项目已存在")
+                .setMessage("项目“${project.scriptName}”已存在。是否覆盖手机中的旧项目？")
+                .setPositiveButton("覆盖并导入") { _, _ ->
+                    persistImportedProject(project)
+                }
+                .setNegativeButton("取消") { _, _ ->
+                    status.text = "已取消导入，原项目未更改"
+                }
+                .show()
+        } else {
+            persistImportedProject(project)
+        }
+    }
+
+    private fun persistImportedProject(project: AndroidProjectBundle) {
+        try {
+            val saved = projectStore.save(project)
+            applyProject(project)
+            status.text = "完整项目导入成功：${saved.name}（资源 ${project.assets.size} 项）"
+        } catch (error: Throwable) {
+            status.text = "完整项目导入失败：${error.message}"
+        }
     }
 
     private fun queryDisplayName(uri: Uri): String {
