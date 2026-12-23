@@ -478,6 +478,9 @@ class ScreenInspectorPanel(QGroupBox):
         self.template_library_combo = QComboBox()
         self.template_library_combo.setPlaceholderText("选择资源库中的模板")
         self.template_library_combo.activated.connect(self._load_template_from_library)
+        self.template_library_combo.currentIndexChanged.connect(
+            self._update_template_library_actions
+        )
         side.addWidget(self.template_library_combo)
         library_actions = QHBoxLayout()
         self.import_template_button = QPushButton("保存到资源库")
@@ -895,9 +898,12 @@ class ScreenInspectorPanel(QGroupBox):
                 selected_index = self.template_library_combo.count() - 1
         self.template_library_combo.setCurrentIndex(selected_index)
         self.template_library_combo.blockSignals(False)
-        has_assets = self.template_library_combo.count() > 0
-        self.delete_template_button.setEnabled(has_assets)
-        self.rename_template_button.setEnabled(has_assets)
+        self._update_template_library_actions()
+
+    def _update_template_library_actions(self, _index: int | None = None) -> None:
+        selected = isinstance(self.template_library_combo.currentData(), str)
+        self.delete_template_button.setEnabled(selected)
+        self.rename_template_button.setEnabled(selected)
 
     def _import_template_to_library(self) -> None:
         if not self._template_payload:
