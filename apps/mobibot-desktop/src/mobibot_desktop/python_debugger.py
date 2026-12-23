@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import bdb
+import linecache
 import queue
 import threading
 import traceback
@@ -103,6 +104,11 @@ class PythonDebugSession:
         try:
             debugger = _Debugger()
             self._debugger = debugger
+            # 让 bdb 在内存源码（含尚未保存的编辑内容）上也能校验断点行。
+            source_lines = self.source.splitlines(keepends=True)
+            linecache.cache[self.filename] = (
+                len(self.source), None, source_lines, self.filename
+            )
             for line in self.breakpoints:
                 debugger.set_break(self.filename, line)
             namespace = {"__name__": "__main__", "__file__": self.filename}
