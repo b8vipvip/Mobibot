@@ -1,6 +1,5 @@
 package com.mobibot.android.runtime
 
-import android.util.Base64
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -11,6 +10,7 @@ class AndroidProjectAssetPayloadTest {
     fun encodesProjectAssetsAsUtf8JsonWithBase64Content() {
         val payload = AndroidProjectAssetPayload.encode(
             listOf(AndroidProjectAsset("登录按钮", ".PNG", byteArrayOf(1, 2, 3))),
+            base64Encoder = { java.util.Base64.getEncoder().encodeToString(it) },
         )
         val item = JSONArray(payload).getJSONObject(0)
 
@@ -18,7 +18,7 @@ class AndroidProjectAssetPayloadTest {
         assertEquals(".png", item.getString("extension"))
         assertEquals(
             byteArrayOf(1, 2, 3).toList(),
-            Base64.decode(item.getString("contentBase64"), Base64.NO_WRAP).toList(),
+            java.util.Base64.getDecoder().decode(item.getString("contentBase64")).toList(),
         )
     }
 
