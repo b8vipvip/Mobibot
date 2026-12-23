@@ -218,9 +218,10 @@ Android Runtime CI 现在会：
 
 1. 通过 Gradle 解析 `productionReleaseRuntimeClasspath` 并导出 Maven 坐标。
 2. 运行 root 与 app 的 `buildEnvironment`，导出 Gradle 构建插件 classpath 依赖树。
-3. 从 Gradle 本地 POM 缓存读取运行时与构建插件依赖的许可证名称、URL 和 distribution 字段。
-4. 在当前 POM 没有许可证声明时，尝试读取 parent POM 的声明。
-5. 对未找到 POM、无法解析 POM、没有许可证声明的依赖分别标记，并上传 Markdown/JSON 清单及原始 Gradle 依赖树。
+3. 使用独立 Gradle `@pom` 依赖解析任务实际下载运行时和构建插件 POM，避免仅依赖 Gradle 可能未缓存的 POM 文件。
+4. 从下载的 POM 读取运行时与构建插件依赖的许可证名称、URL 和 distribution 字段。
+5. 在当前 POM 没有许可证声明时，尝试读取本地已下载 parent POM 的声明。
+6. 对未找到 POM、无法解析 POM、没有许可证声明的依赖分别标记，并上传 Markdown/JSON 清单、未解析坐标和原始 Gradle 依赖树。
 
 **覆盖边界：**构建插件范围以 Gradle `buildEnvironment` 实际输出为准；若输出未包含某些插件解析链，报告会显示未识别坐标并保留原始依赖树供人工核查。报告仍不覆盖 Chaquopy/Python 标准库本身、Python wheel（当前 APK 构建未声明额外 pip 安装项）及仓库中其它第三方代码。缺少 POM 声明不代表没有许可证。正式发布前仍需人工核对各依赖实际许可证文本、NOTICE、Python 包许可证和再分发义务；不能把自动提取报告当成法律合规结论。
 
