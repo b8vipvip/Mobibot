@@ -386,6 +386,19 @@ class PythonEditorPanel(QWidget):
         if path.suffix.lower() != ".py" or getattr(sys, "frozen", False):
             self.status_changed.emit("请使用 Python 环境打开并运行 .py 文件。")
             return
+        try:
+            compile(self.code(), str(path), "exec")
+        except SyntaxError as exc:
+            line = exc.lineno or 1
+            self._focus_script_line(line)
+            detail = exc.msg or "语法错误"
+            self.status_changed.emit(f"Python 语法检查失败：第 {line} 行：{detail}")
+            self.output.setPlainText(
+                f"语法检查失败：{path}\n第 {line} 行：{detail}"
+                + (f"（第 {exc.offset} 列）" if exc.offset else "")
+            )
+            self.output.show()
+            return
         answer = QMessageBox.question(
             self, "确认运行 Python 脚本",
             f"{path}\n脚本将以当前用户权限运行，可读写文件并控制设备。仅运行可信代码。继续吗？",
@@ -422,6 +435,17 @@ class PythonEditorPanel(QWidget):
         process.errorOccurred.connect(self._process_error)
         self._lock_python(True)
         process.start(sys.executable, ["-X", "utf8", "-u", str(path)])
+
+    def _focus_script_line(self, line: int) -> None:
+        """将编辑器光标定位到指定的 1-based 源码行。"""
+        block = self.editor.document().findBlockByNumber(max(0, line - 1))
+        if not block.isValid():
+            return
+        cursor = self.editor.textCursor()
+        cursor.setPosition(block.position())
+        self.editor.setTextCursor(cursor)
+        self.editor.centerCursor()
+        self.editor.setFocus()
 
     def _lock_python(self, active: bool) -> None:
         for widget in (self.project_button, self.close_project_button, self.new_button,
