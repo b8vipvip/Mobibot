@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import re
 from pathlib import Path
 
@@ -15,6 +16,9 @@ from PySide6.QtGui import (
     QSyntaxHighlighter,
 )
 from PySide6.QtWidgets import (
+    QDialog,
+    QLineEdit,
+    QListWidget,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -25,6 +29,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+
+from mobibot import AutomationSession, Phone
 
 from ..file_io import write_utf8_atomically
 
@@ -172,6 +178,69 @@ class PythonCodeEditor(QPlainTextEdit):
         self.setExtraSelections(selections)
 
 
+_HELP = {
+    "tap": "点击指定屏幕像素坐标", "swipe": "从起点滑动到终点，时长单位为秒",
+    "press": "发送 Android 按键，例如 KEYCODE_BACK", "text": "输入文字",
+    "screenshot": "获取 PNG 截图", "screen_size": "读取屏幕尺寸",
+    "find_image": "查找模板图像", "find_color": "查找颜色", "find_text": "识别文字",
+    "wait_for_text": "等待文字出现", "wait_for_image": "等待图像出现",
+    "wait_for_color": "等待颜色出现", "tap_text": "定位并点击文字",
+    "tap_image": "定位并点击图像", "tap_color": "定位并点击颜色",
+    "is_app_installed": "检查应用是否安装", "launch_app": "启动应用", "stop_app": "停止应用",
+}
+
+
+class SdkDialog(QDialog):
+    def __init__(self, parent, prefix=""):
+        super().__init__(parent)
+        self.setWindowTitle("SDK 补全与 API 帮助")
+        self.resize(600, 440)
+        layout = QVBoxLayout(self)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("搜索方法名或中文用途")
+        self.options = QListWidget()
+        self.detail = QPlainTextEdit()
+        self.detail.setReadOnly(True)
+        self.insert = QPushButton("插入调用")
+        for widget in (self.search, self.options, self.detail, self.insert):
+            layout.addWidget(widget)
+        self.entries = {}
+        for receiver, cls in (("phone", Phone), ("automation", AutomationSession)):
+            for name, method in inspect.getmembers(cls, inspect.isfunction):
+                if name.startswith("_"):
+                    continue
+                key = f"{receiver}.{name}"
+                sig = inspect.signature(method)
+                sig = sig.replace(parameters=list(sig.parameters.values())[1:])
+                doc = inspect.getdoc(method) or ""
+                summary = _HELP.get(name) or (doc.splitlines() or ["设备操作"])[0]
+                self.entries[key] = (summary, f"{key}{sig}\n{summary}\n{doc}")
+        self.search.textChanged.connect(self.filter_methods)
+        self.options.currentRowChanged.connect(self.show_help)
+        self.options.itemDoubleClicked.connect(lambda *_: self.accept())
+        self.insert.clicked.connect(self.accept)
+        self.search.setText(prefix)
+        self.filter_methods(prefix)
+        self.search.selectAll()
+
+    def filter_methods(self, text):
+        self.options.clear()
+        for key, (summary, _) in self.entries.items():
+            if text.strip().lower() in f"{key} {summary}".lower():
+                self.options.addItem(f"{key}  ·  {summary}")
+        self.options.setCurrentRow(0)
+        self.show_help()
+
+    def selected_method(self):
+        item = self.options.currentItem()
+        return item.text().split()[0] if item else None
+
+    def show_help(self, *_):
+        key = self.selected_method()
+        self.detail.setPlainText(self.entries[key][1] if key else "没有匹配的方法")
+        self.insert.setEnabled(bool(key))
+
+
 class PythonEditorPanel(QWidget):
     """可编辑、插入、打开和保存 Python 文件的桌面工作区。"""
 
@@ -195,6 +264,10 @@ class PythonEditorPanel(QWidget):
         self.save_as_button.clicked.connect(self.save_as_dialog)
         for button in (self.new_button, self.open_button, self.save_button, self.save_as_button):
             toolbar.addWidget(button)
+        self.sdk_button = QPushButton("SDK 补全与帮助")
+        self.sdk_button.setShortcut("Ctrl+Space")
+        self.sdk_button.clicked.connect(self.complete_sdk)
+        toolbar.addWidget(self.sdk_button)
         toolbar.addWidget(self.file_label, 1)
         layout.addLayout(toolbar)
 
@@ -217,6 +290,37 @@ class PythonEditorPanel(QWidget):
 
     def set_code(self, source: str) -> None:
         self.editor.setPlainText(source)
+
+    def complete_sdk(self) -> None:
+        cursor = self.editor.textCursor()
+        if cursor.hasSelection():
+            self.status_changed.emit("请先取消选区，再定位到方法名。")
+            return
+        start = cursor.position()
+        cursor.movePosition(cursor.MoveOperation.StartOfBlock, cursor.MoveMode.KeepAnchor)
+        match = re.search(r"(?<![\w.])(?:phone|automation)\.[a-zA-Z_0-9]*$", cursor.selectedText())
+        prefix = match.group() if match else ""
+        cursor.setPosition(start)
+        cursor.movePosition(cursor.MoveOperation.EndOfBlock, cursor.MoveMode.KeepAnchor)
+        suffix = re.match(r"[a-zA-Z_0-9]*", cursor.selectedText())[0] if prefix else ""
+        has_args = cursor.selectedText()[len(suffix):].startswith("(")
+        revision = self.editor.document().revision()
+        dialog = SdkDialog(self, prefix)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            method = dialog.selected_method()
+            if not method or revision != self.editor.document().revision():
+                return
+            cursor.setPosition(start - len(prefix))
+            cursor.setPosition(start + len(suffix), cursor.MoveMode.KeepAnchor)
+            cursor.insertText(method if has_args else method + "()")
+            if not has_args:
+                cursor.movePosition(cursor.MoveOperation.Left)
+            self.editor.setTextCursor(cursor)
+            self.editor.setFocus()
+        finally:
+            dialog.deleteLater()
 
     def insert_code(self, source: str) -> None:
         cursor = self.editor.textCursor()

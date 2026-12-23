@@ -182,3 +182,59 @@ def test_editor_cancelled_or_failed_save_keeps_edited_document(tmp_path: Path, m
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_sdk_search_and_signature():
+    from mobibot_desktop.widgets.python_editor import SdkDialog
+
+    app = _app()
+    dialog = SdkDialog(None, "phone.ta")
+    assert dialog.selected_method() == "phone.tap"
+    assert "x:" in dialog.detail.toPlainText()
+    assert "self" not in dialog.detail.toPlainText()
+    dialog.search.setText("定位并点击文字")
+    assert dialog.selected_method() == "automation.tap_text"
+    dialog.search.setText("无此方法000")
+    assert not dialog.insert.isEnabled()
+    dialog.close()
+    app.processEvents()
+
+
+def test_sdk_completion_preserves_existing_arguments_and_undo(monkeypatch):
+    from PySide6.QtWidgets import QDialog
+    from mobibot_desktop.widgets.python_editor import SdkDialog
+
+    app = _app()
+    panel = PythonEditorPanel()
+    monkeypatch.setattr(SdkDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    panel.set_code("phone.ta(1, 2)")
+    cursor = panel.editor.textCursor()
+    cursor.setPosition(8)
+    panel.editor.setTextCursor(cursor)
+    panel.complete_sdk()
+    assert panel.code() == "phone.tap(1, 2)"
+    panel.editor.undo()
+    assert panel.code() == "phone.ta(1, 2)"
+    panel.set_code("phone.ta")
+    cursor = panel.editor.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    panel.editor.setTextCursor(cursor)
+    panel.complete_sdk()
+    assert panel.code() == "phone.tap()"
+    assert panel.editor.textCursor().position() == 10
+    panel.close()
+    app.processEvents()
+
+
+def test_sdk_cancel_does_not_edit(monkeypatch):
+    from PySide6.QtWidgets import QDialog
+    from mobibot_desktop.widgets.python_editor import SdkDialog
+
+    app = _app()
+    panel = PythonEditorPanel()
+    panel.set_code("print(1)")
+    monkeypatch.setattr(SdkDialog, "exec", lambda self: QDialog.DialogCode.Rejected)
+    panel.complete_sdk()
+    assert panel.code() == "print(1)"
+    panel.close()
+    app.processEvents()
