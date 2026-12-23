@@ -11,7 +11,20 @@
 - `Phone.from_backend(backend)`：允许 Android Kotlin/Python 桥接后端在不创建 AdbClient 的情况下复用 Phone 高层 API。
 - `Phone(adb, serial)`：原构造方式保持兼容，内部自动创建 AdbBackend。
 
-协议当前覆盖：就绪检查、点击、滑动/长按、按键、文本输入、截图、屏幕尺寸、应用安装检查、启动和停止。
+协议当前覆盖：就绪检查、点击、滑动/长按、按键、文本输入、截图、屏幕尺寸、应用安装检查、启动和停止。后端还必须提供 capabilities()，明确报告平台能力，而不是让调用方根据方法是否存在或 Mock 是否可调用来猜测。
+
+## 当前能力差异
+
+| 能力 | 桌面 ADB | Android APK 原生桥接 |
+|---|---:|---:|
+| 点击/滑动/按键/文本 | 支持 | 支持 |
+| 截图/屏幕尺寸 | 支持 | 支持（需系统授权） |
+| 应用安装检查/启动 | 支持 | 支持 |
+| 强制停止其他应用 | 支持 | 不支持（Android 普通应用权限边界） |
+| 操作录制 | 不支持该后端原生录制 | 支持 |
+| 原生 OCR/找色/找图 | 不支持（可由 SDK 本地能力处理） | 支持 |
+
+脚本可通过 `Phone.capabilities()` 查询当前后端明确声明的能力。该清单表示后端实现能力，不代表设备权限已授予；实际操作仍必须执行权限/就绪检查。Android 的 `stop_app` 会在 Python API 层明确抛出 `NotImplementedError`，不会把 Kotlin 桥接的 UnsupportedOperationException 当作一般运行故障。
 
 ## Android 端下一步
 
