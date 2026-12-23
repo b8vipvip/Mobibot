@@ -21,7 +21,7 @@ def test_breakpoint_toggle_clear_and_line_gutter_click() -> None:
 
     app = _app()
     editor = PythonCodeEditor()
-    editor.setPlainText("第一行\\n第二行\\n第三行\\n")
+    editor.setPlainText("第一行\n第二行\n第三行\n")
     editor.resize(600, 300)
     editor.show()
     app.processEvents()
