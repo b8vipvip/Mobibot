@@ -1435,11 +1435,12 @@ class MainActivity : Activity() {
     }
 
     private fun hasUnsavedProjectChanges(): Boolean {
-        val active = activeProject ?: return false
-        val currentName = scriptNameInput.text.toString().trim()
-        if (currentName != active.scriptName) return true
-        if (scriptInput.text.toString() != active.scriptContent) return true
-        return activeProjectAssetsDirty
+        return AndroidProjectDraftGuard.hasUnsavedChanges(
+            activeProject,
+            scriptNameInput.text.toString().trim(),
+            scriptInput.text.toString(),
+            activeProjectAssetsDirty,
+        )
     }
 
     private fun confirmDiscardUnsavedProject(onContinue: () -> Unit) {
