@@ -100,7 +100,7 @@ tasks.register("resolveLicenseAuditPoms") {
     doLast {
         val runtimeCoordinates = layout.buildDirectory
             .file("reports/production-runtime-coordinates.txt").get().asFile
-        val buildEnvironment = rootProject.file("../artifacts/android-build-environment.txt")
+        val buildEnvironment = rootProject.file("../../artifacts/android-build-environment.txt")
         val coordinates = sortedSetOf<String>()
         val coordinatePattern = Regex(
             """([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)(?:\s+->\s+([A-Za-z0-9_.+-]+))?"""
