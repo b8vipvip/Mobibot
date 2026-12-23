@@ -23,6 +23,9 @@ gradle -p apps/mobibot-android assembleProductionRelease
 - Development：arm64-v8a + x86_64，供真机和模拟器开发。
 - Production：arm64-v8a。
 - APK 输出位于 `apps/mobibot-android/app/build/outputs/apk/`。
+- GitHub Actions 构建产物同时包含 APK 体积/ABI/SHA-256 的 Markdown 与 JSON 报告；本地可执行：
+  `python scripts/android_apk_report.py <APK路径...> --markdown artifacts/android-apk-report.md --json artifacts/android-apk-report.json`。
+- 报告区分 APK 实际分发大小与 ZIP 条目解压后大小，不将各分类简单相加作为 APK 大小。
 
 ## 当前已接入能力
 
