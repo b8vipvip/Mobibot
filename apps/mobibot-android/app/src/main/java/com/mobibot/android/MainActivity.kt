@@ -1539,9 +1539,16 @@ class MainActivity : Activity() {
         project: AndroidProjectBundle,
         asset: AndroidProjectAsset,
     ) {
-        activeProject = project.copy(
-            assets = project.assets.filterNot { it.name == asset.name } + asset,
-        )
+        val updatedAssets = project.assets.filterNot { it.name == asset.name } + asset
+        require(updatedAssets.size <= AndroidProjectArchive.MAX_ASSETS) {
+            "项目资源不能超过 100 项"
+        }
+        val totalBytes = project.scriptContent.toByteArray(Charsets.UTF_8).size.toLong() +
+            updatedAssets.sumOf { it.content.size.toLong() }
+        require(totalBytes <= AndroidProjectArchive.MAX_TOTAL_BYTES) {
+            "项目脚本与资源总大小不能超过 20 MiB"
+        }
+        activeProject = project.copy(assets = updatedAssets)
         status.text = "已添加项目资源：${asset.name}${asset.extension}；请保存完整项目以持久化更改"
     }
 
