@@ -1222,3 +1222,69 @@ def test_phone_pairing_lifecycle(monkeypatch) -> None:
     assert second.cancel.is_set() and panel._link is None
     panel.close()
     app.quit()
+
+
+def test_breakpoint_navigation_and_direct_removal() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = [ScriptStep("wait", {"seconds": n}) for n in (1, 2, 3)]
+    assert panel._commit_step_changes(steps, 0)
+    panel.toggle_breakpoint()
+    panel._conditional_breakpoints[2] = ({"$var": "ready"}, "truthy", None)
+    panel._refresh_step_list(0)
+    assert panel.breakpoint_summary.text() == "普通断点 1  ·  条件断点 1"
+    for button, expected in [(panel.next_breakpoint_button, 2),
+                             (panel.next_breakpoint_button, 0),
+                             (panel.previous_breakpoint_button, 2)]:
+        button.click()
+        assert panel.step_list.currentRow() == expected
+    panel.remove_breakpoint_button.click()
+    assert not panel._conditional_breakpoints and panel._breakpoints == {0}
+    assert not panel.remove_breakpoint_button.isEnabled()
+    panel.next_breakpoint_button.click()
+    panel.remove_breakpoint_button.click()
+    assert not panel.next_breakpoint_button.isEnabled()
+    assert panel._steps == steps
+    panel.close()
+    app.quit()
+
+
+def test_clear_breakpoints_confirmation_and_run_guard(monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    assert panel._commit_step_changes([ScriptStep("wait", {"seconds": 1})], 0)
+    panel.toggle_breakpoint()
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    panel.clear_breakpoints_button.click()
+    assert panel._breakpoints == {0}
+    panel._run_thread = object()
+    panel._remove_breakpoint()
+    panel.toggle_breakpoint()
+    assert panel._breakpoints == {0}
+    panel._run_thread = None
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    panel.clear_breakpoints_button.click()
+    assert not panel._breakpoints
+    assert panel.step_list.currentRow() == 0
+    panel.close()
+    app.quit()
+
+
+def test_paused_recording_blocks_breakpoint_changes(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone("debug"))
+    panel.start_recording()
+    panel.record_action("tap", {"x": 10, "y": 20})
+    panel.pause_recording()
+    panel.step_list.setCurrentRow(0)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args, **kwargs: (None, False))
+    panel.toggle_breakpoint()
+    panel.toggle_conditional_breakpoint()
+    assert not panel._breakpoints and not panel._conditional_breakpoints
+    assert not panel.toggle_breakpoint_button.isEnabled()
+    panel.stop_recording()
+    panel.close()
+    app.quit()
