@@ -42,7 +42,23 @@ class Phone:
         """返回当前平台后端明确声明的能力；不以可调用方法推断系统权限。"""
         provider = getattr(self.backend, "capabilities", None)
         if not callable(provider):
-            raise RuntimeError("当前设备后端未声明能力清单")
+            # 兼容早期第三方 DeviceBackend：协议要求的基础操作可用，
+            # 可选能力默认关闭，避免旧后端升级后突然失效。
+            return {
+                "tap": True,
+                "swipe": True,
+                "press": True,
+                "text": True,
+                "screenshot": True,
+                "screen_size": True,
+                "is_app_installed": True,
+                "launch_app": True,
+                "stop_app": True,
+                "recording": False,
+                "native_ocr": False,
+                "native_find_color": False,
+                "native_find_image": False,
+            }
         capabilities = provider()
         if (
             not isinstance(capabilities, dict)
