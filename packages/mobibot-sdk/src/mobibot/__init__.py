@@ -18,6 +18,7 @@ from .errors import (
 from .geometry import ViewportTransform
 from .models import DeviceInfo, DeviceState, ScreenFrame, ScreenSize
 from .ocr import TextMatch, find_text
+from .project_assets import ProjectAssetLoader
 from .recording import (
     CoordinatePrecision,
     OperationRecorder,
@@ -59,6 +60,7 @@ __all__ = [
     "ScreenFrame",
     "TextMatch",
     "find_text",
+    "ProjectAssetLoader",
     "ViewportTransform",
     "MobibotError",
     "AdbNotFoundError",
