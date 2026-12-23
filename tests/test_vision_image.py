@@ -114,7 +114,10 @@ def test_find_image_matches_template_at_explicit_smaller_scale() -> None:
     assert (matches[0].width, matches[0].height) == (3, 3)
 
 
-@pytest.mark.parametrize("scales", [(), (0.1,), (4.1,), (float("nan"),), (True,), (1.0,) * 16, [1.0]])
+@pytest.mark.parametrize(
+    "scales",
+    [(), (0.1,), (4.1,), (float("nan"),), (True,), (1.0,) * 16, [1.0]],
+)
 def test_find_image_rejects_invalid_multiscale_options(scales) -> None:
     source, template = _sample()
     with pytest.raises(ValueError, match="多尺度参数"):
