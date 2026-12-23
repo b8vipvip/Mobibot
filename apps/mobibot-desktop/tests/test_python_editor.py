@@ -29,6 +29,7 @@ def test_breakpoint_toggle_clear_and_line_gutter_click() -> None:
     changes = []
     editor.breakpoint_changed.connect(lambda line, enabled: changes.append((line, enabled)))
     assert editor.toggle_breakpoint(2) is True
+    assert editor.line_at_viewport_y(editor.fontMetrics().height() // 2) == 1
     assert editor.breakpoints == frozenset({2})
     assert editor.toggle_breakpoint(2) is False
     assert editor.breakpoints == frozenset()
