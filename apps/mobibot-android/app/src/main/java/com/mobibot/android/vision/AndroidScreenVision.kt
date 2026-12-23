@@ -235,7 +235,14 @@ object AndroidScreenVision {
                                     candidate.score > existing.score
                                 ) {
                                     best[overlapIndex] = candidate
+                                } else if (candidate.score > existing.score + 0.10) {
+                                    best[overlapIndex] = candidate
                                 }
+                            }
+                            val candidateLimit = maxResults * scales.size
+                            if (best.size > candidateLimit) {
+                                best.sortByDescending { it.score }
+                                while (best.size > candidateLimit) best.removeAt(best.lastIndex)
                             }
                         }
                     }
