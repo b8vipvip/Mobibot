@@ -26,15 +26,15 @@
 
 脚本可通过 `Phone.capabilities()` 查询当前后端明确声明的能力。该清单表示后端实现能力，不代表设备权限已授予；实际操作仍必须执行权限/就绪检查。Android 的 `stop_app` 会在 Python API 层明确抛出 `NotImplementedError`，不会把 Kotlin 桥接的 UnsupportedOperationException 当作一般运行故障。
 
-## Android 端下一步
+## Android 原生实现
 
-Android 端将新增 `AndroidRuntimeBackend`，由 Kotlin 宿主提供实现。Python SDK 只依赖 DeviceBackend 协议，不直接导入 Android SDK，也不在 Android 端执行 adb subprocess。
+Android APK 已使用 `AndroidRuntimeBackend`，由 Kotlin 宿主注入 `AndroidNativeDeviceBridge`。Python SDK 只依赖 DeviceBackend 协议，不直接导入 Android SDK，也不在 Android 端执行 adb subprocess。
 
 Kotlin 服务负责系统权限和原生 API：
 - 用户授权后的无障碍服务/手势执行。
 - MediaProjection 屏幕采集与会话授权。
 - 屏幕尺寸、旋转和设备状态。
-- 应用包安装检查、启动和停止。
+- 应用包安装检查与启动；强制停止其他应用受 Android 权限边界限制，当前明确不支持。
 - 通过结构化请求/响应把操作结果传回 Python。
 
 ## 兼容性要求
