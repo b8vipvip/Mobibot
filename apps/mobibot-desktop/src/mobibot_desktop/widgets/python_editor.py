@@ -1073,6 +1073,8 @@ class PythonEditorPanel(QWidget):
         self.editor.clear()
         self.editor.clear_breakpoints()
         self._breakpoint_conditions.clear()
+        self.watch_list.clear()
+        self.watch_list.hide()
         self.editor.document().setModified(False)
         self.status_changed.emit("已新建 Python 脚本。")
 
@@ -1122,9 +1124,13 @@ class PythonEditorPanel(QWidget):
         }
         payload = json.dumps(
             {
-                "version": 2,
+                "version": 3,
                 "lines": sorted(self.editor.breakpoints),
                 "conditions": conditions,
+                "watch_expressions": [
+                    self.watch_list.item(index).data(Qt.ItemDataRole.UserRole)
+                    for index in range(self.watch_list.count())
+                ],
             },
             ensure_ascii=False,
             indent=2,
@@ -1140,7 +1146,7 @@ class PythonEditorPanel(QWidget):
         metadata = self._breakpoint_metadata_path(path)
         try:
             payload = json.loads(metadata.read_text(encoding="utf-8"))
-            if not isinstance(payload, dict) or payload.get("version") not in (1, 2):
+            if not isinstance(payload, dict) or payload.get("version") not in (1, 2, 3):
                 raise ValueError("不支持的断点文件版本")
             lines = payload.get("lines")
             if not isinstance(lines, list) or any(
@@ -1148,7 +1154,7 @@ class PythonEditorPanel(QWidget):
             ):
                 raise ValueError("断点行号格式无效")
             self.editor.set_breakpoints(lines)
-            raw_conditions = payload.get("conditions", {}) if payload.get("version") == 2 else {}
+            raw_conditions = payload.get("conditions", {}) if payload.get("version") in (2, 3) else {}
             if not isinstance(raw_conditions, dict):
                 raise ValueError("条件断点配置格式无效")
             conditions: dict[int, str] = {}
@@ -1162,12 +1168,30 @@ class PythonEditorPanel(QWidget):
                     raise ValueError("条件断点内容无效")
                 conditions[line] = condition.strip()
             self._breakpoint_conditions = conditions
+            raw_watches = payload.get("watch_expressions", []) if payload.get("version") == 3 else []
+            if (not isinstance(raw_watches, list) or len(raw_watches) > 20
+                    or any(not isinstance(item, str) or not item.strip() for item in raw_watches)):
+                raise ValueError("变量监视表达式配置无效")
+            self.watch_list.clear()
+            seen: set[str] = set()
+            for expression in raw_watches:
+                expression = expression.strip()
+                if expression not in seen:
+                    seen.add(expression)
+                    item = QListWidgetItem(f"{expression}  =  （等待断点）")
+                    item.setData(Qt.ItemDataRole.UserRole, expression)
+                    self.watch_list.addItem(item)
+            self.watch_list.setVisible(self.watch_list.count() > 0)
         except FileNotFoundError:
             self.editor.clear_breakpoints()
             self._breakpoint_conditions.clear()
+            self.watch_list.clear()
+            self.watch_list.hide()
         except (OSError, UnicodeError, ValueError, json.JSONDecodeError) as exc:
             self.editor.clear_breakpoints()
             self._breakpoint_conditions.clear()
+            self.watch_list.clear()
+            self.watch_list.hide()
             self.status_changed.emit(f"读取断点配置失败，已忽略旧配置：{exc}")
 
     def choose_project(self) -> None:
