@@ -67,8 +67,6 @@ object AndroidProjectArchive {
             )
             path to asset.content
         }
-        require(totalBytes <= MAX_TOTAL_BYTES) { "项目解压后总大小不能超过 20 MiB" }
-
         val scriptPath = "scripts/$scriptName.json"
         val manifest = JSONObject()
             .put("format", "mobibot-project")
@@ -76,9 +74,13 @@ object AndroidProjectArchive {
             .put("scriptName", scriptName)
             .put("scriptPath", scriptPath)
             .put("assets", manifestAssets)
+        val manifestBytes = manifest.toString().toByteArray(Charsets.UTF_8)
+        require(totalBytes + manifestBytes.size <= MAX_TOTAL_BYTES) {
+            "项目解压后总大小不能超过 20 MiB"
+        }
 
         ZipOutputStream(output).use { zip ->
-            putEntry(zip, "manifest.json", manifest.toString().toByteArray(Charsets.UTF_8))
+            putEntry(zip, "manifest.json", manifestBytes)
             putEntry(zip, scriptPath, scriptBytes)
             preparedAssets.forEach { (path, bytes) -> putEntry(zip, path, bytes) }
             zip.finish()
