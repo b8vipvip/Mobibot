@@ -412,7 +412,12 @@ class PythonTaskCoordinator(context: Context) {
         try {
             controlExecutor.execute {
                 try {
-                    onResult(runtime.controlScript(action, stepIndex))
+                    val result = runtime.controlScript(action, stepIndex)
+                    when (action) {
+                        "pause", "step" -> scriptPaused = true
+                        "resume" -> scriptPaused = false
+                    }
+                    onResult(result)
                 } catch (error: Throwable) {
                     onError(error)
                 }
