@@ -1,0 +1,191 @@
+package com.mobibot.android.runtime
+
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.UUID
+import org.json.JSONObject
+
+data class AndroidTaskRecord(
+    val id: String,
+    val scriptName: String?,
+    val scriptSha256: String,
+    val status: String,
+    val startedAtMillis: Long,
+    val updatedAtMillis: Long,
+    val progress: String?,
+    val message: String?,
+)
+
+/**
+ * 单任务持久化日志。进程重启后只标记中断，不自动重放有设备副作用的脚本。
+ */
+class AndroidTaskJournal(private val directory: File) {
+    companion object {
+        const val STATUS_RUNNING = "running"
+        const val STATUS_SUCCEEDED = "succeeded"
+        const val STATUS_FAILED = "failed"
+        const val STATUS_CANCELLED = "cancelled"
+        const val STATUS_INTERRUPTED = "interrupted"
+        private const val MAX_RECORD_BYTES = 128 * 1024
+        private const val MAX_PROGRESS_CHARS = 1_000
+        private const val MAX_MESSAGE_CHARS = 5_000
+    }
+
+    init {
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw IOException("无法创建任务记录目录")
+        }
+        if (!directory.isDirectory) {
+            throw IOException("任务记录路径不是目录")
+        }
+    }
+
+    @Synchronized
+    fun start(scriptName: String?, scriptJson: String, nowMillis: Long = System.currentTimeMillis()): AndroidTaskRecord {
+        require(scriptJson.isNotBlank()) { "脚本内容不能为空" }
+        val record = AndroidTaskRecord(
+            id = UUID.randomUUID().toString(),
+            scriptName = scriptName?.take(80),
+            scriptSha256 = sha256(scriptJson.toByteArray(Charsets.UTF_8)),
+            status = STATUS_RUNNING,
+            startedAtMillis = nowMillis,
+            updatedAtMillis = nowMillis,
+            progress = null,
+            message = "脚本已启动",
+        )
+        write(record)
+        return record
+    }
+
+    @Synchronized
+    fun updateProgress(id: String, progress: String, nowMillis: Long = System.currentTimeMillis()) {
+        val current = load() ?: return
+        if (current.id != id || current.status != STATUS_RUNNING) return
+        write(current.copy(
+            updatedAtMillis = nowMillis,
+            progress = progress.take(MAX_PROGRESS_CHARS),
+        ))
+    }
+
+    @Synchronized
+    fun finish(
+        id: String,
+        status: String,
+        message: String,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        require(status in setOf(STATUS_SUCCEEDED, STATUS_FAILED, STATUS_CANCELLED)) {
+            "无效的任务结束状态"
+        }
+        val current = load() ?: return
+        if (current.id != id || current.status != STATUS_RUNNING) return
+        write(current.copy(
+            status = status,
+            updatedAtMillis = nowMillis,
+            message = message.take(MAX_MESSAGE_CHARS),
+        ))
+    }
+
+    @Synchronized
+    fun recoverInterrupted(nowMillis: Long = System.currentTimeMillis()): AndroidTaskRecord? {
+        val current = load() ?: return null
+        if (current.status != STATUS_RUNNING) return null
+        val interrupted = current.copy(
+            status = STATUS_INTERRUPTED,
+            updatedAtMillis = nowMillis,
+            message = "应用进程已中断。为避免重复点击、提交或支付等设备操作，脚本未自动重放。",
+        )
+        write(interrupted)
+        return interrupted
+    }
+
+    @Synchronized
+    fun load(): AndroidTaskRecord? {
+        val target = recordFile()
+        val backup = File(directory, ".active-task.backup")
+        val source = when {
+            target.isFile -> target
+            backup.isFile && backup.renameTo(target) -> target
+            backup.isFile -> backup
+            else -> return null
+        }
+        if (source.length() <= 0L || source.length() > MAX_RECORD_BYTES) {
+            throw IOException("任务记录为空或超过大小限制")
+        }
+        val json = try {
+            JSONObject(FileInputStream(source).use { String(it.readBytes(), Charsets.UTF_8) })
+        } catch (error: Exception) {
+            throw IOException("任务记录格式无效", error)
+        }
+        return AndroidTaskRecord(
+            id = json.getString("id"),
+            scriptName = json.optString("scriptName").takeIf { it.isNotBlank() },
+            scriptSha256 = json.getString("scriptSha256"),
+            status = json.getString("status"),
+            startedAtMillis = json.getLong("startedAtMillis"),
+            updatedAtMillis = json.getLong("updatedAtMillis"),
+            progress = json.optString("progress").takeIf { it.isNotBlank() },
+            message = json.optString("message").takeIf { it.isNotBlank() },
+        )
+    }
+
+    private fun write(record: AndroidTaskRecord) {
+        val json = JSONObject()
+            .put("id", record.id)
+            .put("scriptName", record.scriptName)
+            .put("scriptSha256", record.scriptSha256)
+            .put("status", record.status)
+            .put("startedAtMillis", record.startedAtMillis)
+            .put("updatedAtMillis", record.updatedAtMillis)
+            .put("progress", record.progress)
+            .put("message", record.message)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        require(json.size <= MAX_RECORD_BYTES) { "任务记录超过大小限制" }
+
+        val target = recordFile()
+        val temporary = File.createTempFile(".mobibot-task-", ".tmp", directory)
+        val backup = File(directory, ".active-task.backup")
+        var preserveBackup = false
+        try {
+            FileOutputStream(temporary).use { output ->
+                output.write(json)
+                output.fd.sync()
+            }
+            if (!target.exists() && backup.exists() && !backup.renameTo(target)) {
+                throw IOException("无法恢复上一次任务记录")
+            }
+            if (target.exists()) {
+                if (backup.exists() && !backup.delete()) {
+                    throw IOException("无法清理任务记录备份")
+                }
+                if (!target.renameTo(backup)) {
+                    throw IOException("无法备份上一次任务记录")
+                }
+            }
+            if (!temporary.renameTo(target)) {
+                val restored = !backup.exists() || backup.renameTo(target)
+                if (!restored) preserveBackup = true
+                throw IOException(if (restored) "写入任务记录失败" else "写入失败，旧记录备份已保留")
+            }
+            if (backup.exists() && !backup.delete()) preserveBackup = true
+        } finally {
+            temporary.delete()
+            if (!preserveBackup && backup.exists()) backup.delete()
+        }
+    }
+
+    private fun recordFile(): File {
+        val file = File(directory, "active-task.json").canonicalFile
+        require(file.parentFile == directory.canonicalFile) { "无效的任务记录路径" }
+        return file
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
+            "%02x".format(it)
+        }
+}
