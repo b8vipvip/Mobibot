@@ -86,10 +86,13 @@ def safe_evaluate_expression(
             except (IndexError, KeyError, TypeError) as exc:
                 raise DebugExpressionError(f"下标访问失败：{exc}") from exc
         if isinstance(node, ast.BoolOp) and type(node.op) in (ast.And, ast.Or):
-            values = [evaluate(item) for item in node.values]
-            result = values[0]
-            for value in values[1:]:
-                result = (result and value) if isinstance(node.op, ast.And) else (result or value)
+            result = evaluate(node.values[0])
+            for item in node.values[1:]:
+                if isinstance(node.op, ast.And) and not result:
+                    return result
+                if isinstance(node.op, ast.Or) and result:
+                    return result
+                result = evaluate(item)
             return result
         if isinstance(node, ast.Compare):
             left = evaluate(node.left)
