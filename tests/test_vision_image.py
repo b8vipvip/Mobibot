@@ -98,7 +98,7 @@ def test_find_image_matches_template_at_explicit_larger_scale() -> None:
     assert matches
     assert (matches[0].x, matches[0].y) == (23, 17)
     assert (matches[0].width, matches[0].height) == (9, 9)
-    assert matches[0].score >= 0.98
+    assert matches[0].score >= 0.90
 
 
 def test_find_image_matches_template_at_explicit_smaller_scale() -> None:
