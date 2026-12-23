@@ -376,6 +376,41 @@ def test_run_python_stop_and_busy_guard(tmp_path, monkeypatch):
     app.processEvents()
 
 
+def test_run_log_export_and_clear(tmp_path, monkeypatch):
+    from mobibot_desktop.widgets import python_editor
+
+    app = _app()
+    panel = PythonEditorPanel()
+    panel.output.setPlainText("第一行日志\nTraceback: 错误")
+    target = tmp_path / "运行日志.txt"
+    monkeypatch.setattr(
+        python_editor.QFileDialog, "getSaveFileName",
+        lambda *args: (str(target.with_suffix("")), ""),
+    )
+    assert panel.save_log()
+    assert target.read_text(encoding="utf-8") == "第一行日志\nTraceback: 错误\n"
+    panel.clear_log()
+    assert panel.output.toPlainText() == ""
+    panel.close()
+    app.processEvents()
+
+
+def test_run_log_export_empty_and_cancel_are_safe(monkeypatch):
+    from mobibot_desktop.widgets import python_editor
+
+    app = _app()
+    panel = PythonEditorPanel()
+    assert panel.save_log() is False
+    panel.output.setPlainText("保留日志")
+    monkeypatch.setattr(
+        python_editor.QFileDialog, "getSaveFileName", lambda *args: ("", ""),
+    )
+    assert panel.save_log() is False
+    assert panel.output.toPlainText() == "保留日志"
+    panel.close()
+    app.processEvents()
+
+
 def test_run_python_refuses_disk_change(tmp_path, monkeypatch):
     app = _app()
     panel = _run_panel(tmp_path, monkeypatch, "print(1)")
