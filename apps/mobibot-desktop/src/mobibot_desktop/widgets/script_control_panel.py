@@ -274,6 +274,8 @@ class ScriptControlPanel(QGroupBox):
         self.resume_run_button.clicked.connect(self.resume_script)
         self.step_run_button.clicked.connect(self.step_script)
         self._scheduled = None
+        self._delay_snapshot = None
+        self._delay_revision = 0
         self._delay_timer = QTimer(self)
         self._delay_timer.setInterval(250)
         self._delay_timer.timeout.connect(self._delay_tick)
@@ -424,10 +426,16 @@ class ScriptControlPanel(QGroupBox):
         return self._run_thread is not None
 
     def set_action_pending(self, pending: bool) -> None:
+        if pending:
+            self._delay_revision += 1
         self._action_pending = pending
         self._update_controls()
 
     def set_device(self, device: DeviceInfo | None) -> None:
+        if (device is None or not device.is_ready or self._device is None
+                or device.serial != self._device.serial
+                or device.screen_size != self._device.screen_size):
+            self._delay_revision += 1
         if (
             self._is_running()
             and self._device is not None
@@ -1463,14 +1471,25 @@ class ScriptControlPanel(QGroupBox):
         return (self._device.serial, self._device.screen_size, id(self._script),
                 self._script_directory, self.script_name_input.text())
 
-    def _cancel_delay(self) -> None:
-        if self._scheduled is None:
-            return
+    def _reset_delay(self) -> None:
         self._scheduled = None
+        self._delay_snapshot = None
         self._delay_timer.stop()
         self.delay_button.setText("延时运行")
         self.delay_button.setEnabled(self._delay_target() is not None)
-        self.status_changed.emit("延时运行已取消。")
+        self.stop_run_button.setEnabled(self._is_running())
+
+    def _cancel_delay(self, *_args, reason: str = "") -> None:
+        if self._scheduled is None:
+            return
+        self._reset_delay()
+        self.status_changed.emit(f"延时运行已取消（{reason}）。" if reason else "延时运行已取消。")
+
+    def _delay_content(self) -> str | None:
+        try:
+            return self._script.to_json() if self._script is not None else None
+        except (ValueError, TypeError, RecursionError):
+            return None
 
     def _toggle_delay(self) -> None:
         if self._scheduled is not None:
@@ -1479,12 +1498,23 @@ class ScriptControlPanel(QGroupBox):
         target = self._delay_target()
         if target is None:
             return
+        revision = self._delay_revision
+        snapshot = self._delay_content()
+        if snapshot is None:
+            self.status_changed.emit("无法校验脚本内容，请检查步骤参数。")
+            return
         seconds, accepted = QInputDialog.getInt(
             self, "单次延时运行", f"设备 {target[0]}，脚本 {target[4]}，延时秒数：",
             30, 1, 86400,
         )
-        if not accepted or target != self._delay_target():
+        if not accepted:
             return
+        if (revision != self._delay_revision or target != self._delay_target()
+                or snapshot != self._delay_content()):
+            self.status_changed.emit("设备或脚本状态发生变化，请重新设置延时。")
+            return
+        self._delay_snapshot = snapshot
+        self.stop_run_button.setEnabled(True)
         self._scheduled = (target, time.monotonic() + seconds)
         self._delay_timer.start()
         self._delay_tick()
@@ -1495,17 +1525,18 @@ class ScriptControlPanel(QGroupBox):
         target, deadline = self._scheduled
         remaining = deadline - time.monotonic()
         if target != self._delay_target() or remaining < -2:
-            self._cancel_delay()
+            self._cancel_delay(reason="超过执行时间" if remaining < -2 else "运行条件变化")
             return
         if remaining > 0:
             self.delay_button.setText(f"取消延时（{math.ceil(remaining)} 秒）")
             return
         if QApplication.activeModalWidget() is not None or not self.isVisible():
-            self._cancel_delay()
+            self._cancel_delay(reason="面板不可见或有弹窗")
             return
-        self._scheduled = None
-        self._delay_timer.stop()
-        self.delay_button.setText("延时运行")
+        if self._delay_snapshot is None or self._delay_snapshot != self._delay_content():
+            self._cancel_delay(reason="脚本内容变化")
+            return
+        self._reset_delay()
         self.run_script()
 
     def hideEvent(self, event) -> None:
@@ -1585,6 +1616,7 @@ class ScriptControlPanel(QGroupBox):
         self._update_controls()
 
     def stop_script(self) -> None:
+        self._cancel_delay()
         if self._run_thread is None or not self._run_thread.isRunning():
             return
         self._cancel_event.set()
@@ -1682,7 +1714,7 @@ class ScriptControlPanel(QGroupBox):
         if self._scheduled is not None and self._scheduled[0] != self._delay_target():
             self._cancel_delay()
         self.delay_button.setEnabled(self._delay_target() is not None)
-        self.stop_run_button.setEnabled(active)
+        self.stop_run_button.setEnabled(self._scheduled is not None or active)
         paused = (
             active
             and self._execution_control is not None
