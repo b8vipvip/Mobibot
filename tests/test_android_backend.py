@@ -2,6 +2,7 @@ import json
 import unittest
 from unittest.mock import Mock
 
+import pytest
 from mobibot.android_backend import AndroidRuntimeBackend
 from mobibot.device import Phone
 from mobibot.models import ScreenSize
@@ -106,7 +107,7 @@ def test_android_backend_exposes_native_region_color_search_with_fingerprint():
 
     assert matches == [ColorMatch(12, 34, (255, 0, 0), fingerprint)]
     bridge.find_color.assert_called_once_with(
-        "android-local", 255, 0, 0, 5, 100, 10, 20, 100, 200
+        "android-local", 255, 0, 0, 5, 100, 10, 20, 100, 200, "channel"
     )
 
 
@@ -134,7 +135,7 @@ def test_android_backend_exposes_native_template_search_with_fingerprint():
 
     assert matches == [ImageMatch(30, 40, 20, 12, 0.98, fingerprint)]
     bridge.find_image.assert_called_once_with(
-        "android-local", template, 0.95, 20, 10, 20, 200, 300
+        "android-local", template, 0.95, 20, 10, 20, 200, 300, [1.0]
     )
 
 
@@ -363,3 +364,67 @@ def test_phone_exposes_android_operation_recording_api():
         "tap", "press"
     ]
 
+
+
+def test_android_backend_passes_euclidean_color_mode_and_extended_tolerance():
+    bridge = ready_bridge()
+    fingerprint = "1" * 64
+    bridge.find_color.return_value = json.dumps(
+        {
+            "status": "completed",
+            "width": 1080,
+            "height": 2400,
+            "count": 0,
+            "image_sha256": fingerprint,
+            "matches": [],
+        }
+    )
+    backend = AndroidRuntimeBackend(bridge)
+
+    assert backend.find_color((10, 20, 30), tolerance=300, mode="euclidean") == []
+    bridge.find_color.assert_called_once_with(
+        "android-local", 10, 20, 30, 300, 100, -1, -1, -1, -1, "euclidean"
+    )
+
+
+def test_android_backend_passes_multiscale_template_options():
+    bridge = ready_bridge()
+    fingerprint = "2" * 64
+    template = b"\x89PNG\r\n\x1a\nfixture"
+    bridge.find_image.return_value = json.dumps(
+        {
+            "status": "completed",
+            "width": 1080,
+            "height": 2400,
+            "count": 0,
+            "image_sha256": fingerprint,
+            "matches": [],
+        }
+    )
+    backend = AndroidRuntimeBackend(bridge)
+
+    assert backend.find_image(template, scales=(0.8, 1.0, 1.2)) == []
+    bridge.find_image.assert_called_once_with(
+        "android-local", template, 0.90, 20, -1, -1, -1, -1, [0.8, 1.0, 1.2]
+    )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"mode": "unknown"},
+        {"mode": "euclidean", "tolerance": 443},
+        {"mode": "channel", "tolerance": 256},
+    ],
+)
+def test_android_backend_rejects_invalid_color_mode_options(kwargs):
+    backend = AndroidRuntimeBackend(ready_bridge())
+    with unittest.TestCase().assertRaises(ValueError):
+        backend.find_color((0, 0, 0), **kwargs)
+
+
+@pytest.mark.parametrize("scales", [(), (0.1,), (4.1,), (float("nan"),), (True,), [1.0]])
+def test_android_backend_rejects_invalid_multiscale_options(scales):
+    backend = AndroidRuntimeBackend(ready_bridge())
+    with unittest.TestCase().assertRaises(ValueError):
+        backend.find_image(b"\x89PNG\r\n\x1a\nfixture", scales=scales)

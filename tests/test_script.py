@@ -116,6 +116,11 @@ def test_runner_can_cancel_before_next_step() -> None:
         ("press", {"keycode": ""}),
         ("tap_image", {"template": ""}),
         ("wait_color", {"rgb": [256, 0, 0]}),
+        ("tap_image", {"template": "button.png", "scales": []}),
+        ("wait_image", {"template": "button.png", "scales": [0.1]}),
+        ("tap_image", {"template": "button.png", "scales": [True]}),
+        ("tap_color", {"rgb": [0, 0, 0], "mode": "invalid"}),
+        ("wait_color", {"rgb": [0, 0, 0], "mode": "euclidean", "tolerance": 443}),
         ("tap", {"x": 1, "y": 2, "unexpected": True}),
     ],
 )
@@ -828,3 +833,55 @@ def test_script_runner_can_cancel_while_waiting_for_ocr_text():
 def test_script_rejects_invalid_ocr_text_steps(action, params):
     with pytest.raises(ValueError):
         ScriptStep(action, params)
+
+
+def test_script_runner_passes_multiscale_and_euclidean_options_to_automation() -> None:
+    runner = ScriptRunner(FakePhone())  # type: ignore[arg-type]
+    observed: list[tuple[str, dict[str, object]]] = []
+    match = object()
+    runner.automation.tap_image = lambda template, **kwargs: (
+        observed.append(("tap_image", kwargs)) or match
+    )
+    runner.automation.find_image = lambda template, **kwargs: (
+        observed.append(("find_image", kwargs)) or [match]
+    )
+    runner.automation.tap_color = lambda rgb, **kwargs: (
+        observed.append(("tap_color", kwargs)) or match
+    )
+    runner.automation.find_color = lambda rgb, **kwargs: (
+        observed.append(("find_color", kwargs)) or [match]
+    )
+    script = AutomationScript(
+        "跨平台视觉选项",
+        [
+            ScriptStep("tap_image", {"template": "button.png", "scales": [0.8, 1.0, 1.2]}),
+            ScriptStep("wait_image", {"template": "button.png", "scales": [1.5]}),
+            ScriptStep(
+                "tap_color",
+                {"rgb": [10, 20, 30], "mode": "euclidean", "tolerance": 300},
+            ),
+            ScriptStep(
+                "wait_color",
+                {"rgb": [10, 20, 30], "mode": "euclidean", "tolerance": 350},
+            ),
+        ],
+    )
+
+    results = runner.run(script, asset_loader=lambda _name: b"template")
+
+    assert results == [match, match, match, match]
+    assert observed[0] == (
+        "tap_image",
+        {"threshold": 0.90, "region": None, "scales": (0.8, 1.0, 1.2)},
+    )
+    assert observed[1] == (
+        "find_image",
+        {"threshold": 0.90, "region": None, "max_results": 1, "scales": (1.5,)},
+    )
+    assert observed[2] == (
+        "tap_color", {"tolerance": 300, "region": None, "mode": "euclidean"}
+    )
+    assert observed[3] == (
+        "find_color",
+        {"tolerance": 350, "region": None, "max_results": 1, "mode": "euclidean"},
+    )

@@ -19,6 +19,7 @@ match = automation.wait_for_image(
     timeout=15,
     interval=0.5,
     threshold=0.92,
+    scales=(0.8, 1.0, 1.2),
 )
 
 if match:
@@ -26,6 +27,7 @@ if match:
     automation.tap_image(
         open("登录按钮.png", "rb").read(),
         threshold=0.92,
+        scales=(0.8, 1.0, 1.2),
     )
 \`\`\`
 
@@ -35,6 +37,8 @@ if match:
 - wait_for_image / wait_for_color：按间隔轮询，直到出现目标或超时；超时返回 None。
 - tap_image：点击首个匹配模板的中心点。
 - tap_color：点击第一个匹配像素。
+- 找图的 `scales` 支持 1～15 个 0.25～4.0 的比例，默认 `(1.0,)`；Android 原生后端与桌面 OpenCV 后端都执行多尺度搜索。
+- 找色的 `mode="channel"` 保持逐通道容差；`mode="euclidean"` 使用 RGB 三维欧氏距离，容差范围为 0～442。
 - timeout 和 interval 必须是有限正数。
 
 ## 安全约束

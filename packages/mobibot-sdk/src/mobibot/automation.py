@@ -32,6 +32,7 @@ class AutomationSession:
         threshold: float = 0.90,
         region: tuple[int, int, int, int] | None = None,
         max_results: int = 20,
+        scales: tuple[float, ...] = (1.0,),
     ) -> list[ImageMatch]:
         native_find = cast(
             Callable[..., list[ImageMatch]] | None,
@@ -39,7 +40,8 @@ class AutomationSession:
         )
         if callable(native_find):
             return native_find(
-                template, threshold=threshold, region=region, max_results=max_results
+                template, threshold=threshold, region=region,
+                max_results=max_results, scales=scales,
             )
         return find_image(
             self.phone.screenshot(),
@@ -47,6 +49,7 @@ class AutomationSession:
             threshold=threshold,
             region=region,
             max_results=max_results,
+            scales=scales,
         )
 
     def find_color(
@@ -56,6 +59,7 @@ class AutomationSession:
         tolerance: int = 0,
         region: tuple[int, int, int, int] | None = None,
         max_results: int = 100,
+        mode: str = "channel",
     ) -> list[ColorMatch]:
         native_find = cast(
             Callable[..., list[ColorMatch]] | None,
@@ -63,7 +67,8 @@ class AutomationSession:
         )
         if callable(native_find):
             return native_find(
-                target_rgb, tolerance=tolerance, region=region, max_results=max_results
+                target_rgb, tolerance=tolerance, region=region,
+                max_results=max_results, mode=mode,
             )
         return find_color(
             self.phone.screenshot(),
@@ -71,6 +76,7 @@ class AutomationSession:
             tolerance=tolerance,
             region=region,
             max_results=max_results,
+            mode=mode,
         )
 
     def find_text(
@@ -186,13 +192,15 @@ class AutomationSession:
         interval: float = 0.5,
         threshold: float = 0.90,
         region: tuple[int, int, int, int] | None = None,
+        scales: tuple[float, ...] = (1.0,),
     ) -> ImageMatch | None:
         """轮询截图直到模板出现或超时；超时返回 None。"""
         self._validate_polling(timeout, interval)
         deadline = time.monotonic() + timeout
         while True:
             matches = self.find_image(
-                template, threshold=threshold, region=region, max_results=1
+                template, threshold=threshold, region=region, max_results=1,
+                scales=scales,
             )
             if matches:
                 return matches[0]
@@ -209,6 +217,7 @@ class AutomationSession:
         interval: float = 0.5,
         tolerance: int = 0,
         region: tuple[int, int, int, int] | None = None,
+        mode: str = "channel",
     ) -> ColorMatch | None:
         """轮询截图直到目标颜色出现或超时；超时返回 None。"""
         self._validate_polling(timeout, interval)
@@ -219,6 +228,7 @@ class AutomationSession:
                 tolerance=tolerance,
                 region=region,
                 max_results=1,
+                mode=mode,
             )
             if matches:
                 return matches[0]
@@ -233,6 +243,7 @@ class AutomationSession:
         *,
         threshold: float = 0.90,
         region: tuple[int, int, int, int] | None = None,
+        scales: tuple[float, ...] = (1.0,),
     ) -> ImageMatch | None:
         """找到模板后点击匹配框中心；未找到返回 None。"""
         native_find = cast(
@@ -241,7 +252,8 @@ class AutomationSession:
         )
         if callable(native_find):
             matches = self.find_image(
-                template, threshold=threshold, region=region, max_results=1
+                template, threshold=threshold, region=region, max_results=1,
+                scales=scales,
             )
             if not matches:
                 return None
@@ -255,7 +267,8 @@ class AutomationSession:
         else:
             payload = self.phone.screenshot()
             matches = find_image(
-                payload, template, threshold=threshold, region=region, max_results=1
+                payload, template, threshold=threshold, region=region, max_results=1,
+                scales=scales,
             )
             if not matches:
                 return None
@@ -273,6 +286,7 @@ class AutomationSession:
         *,
         tolerance: int = 0,
         region: tuple[int, int, int, int] | None = None,
+        mode: str = "channel",
     ) -> ColorMatch | None:
         """找到第一个匹配像素后点击；未找到返回 None。"""
         native_find = cast(
@@ -281,7 +295,8 @@ class AutomationSession:
         )
         if callable(native_find):
             matches = self.find_color(
-                target_rgb, tolerance=tolerance, region=region, max_results=1
+                target_rgb, tolerance=tolerance, region=region, max_results=1,
+                mode=mode,
             )
             if not matches:
                 return None
@@ -300,6 +315,7 @@ class AutomationSession:
                 tolerance=tolerance,
                 region=region,
                 max_results=1,
+                mode=mode,
             )
             if not matches:
                 return None

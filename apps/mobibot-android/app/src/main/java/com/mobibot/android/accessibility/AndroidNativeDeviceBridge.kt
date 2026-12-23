@@ -106,12 +106,13 @@ class AndroidNativeDeviceBridge {
         region_y: Int,
         region_width: Int,
         region_height: Int,
+        mode: String,
     ): String {
         require(serial.isNotBlank()) { "设备标识不能为空" }
         val png = MediaProjectionCaptureService.current().capturePng()
         return AndroidScreenVision.findColor(
             png, red, green, blue, tolerance, max_results,
-            region_x, region_y, region_width, region_height
+            region_x, region_y, region_width, region_height, mode
         )
     }
 
@@ -124,12 +125,13 @@ class AndroidNativeDeviceBridge {
         region_y: Int,
         region_width: Int,
         region_height: Int,
+        scales: List<Double>,
     ): String {
         require(serial.isNotBlank()) { "设备标识不能为空" }
         val screenshot = MediaProjectionCaptureService.current().capturePng()
         return AndroidScreenVision.findImage(
             screenshot, template_png, threshold, max_results,
-            region_x, region_y, region_width, region_height
+            region_x, region_y, region_width, region_height, scales
         )
     }
 

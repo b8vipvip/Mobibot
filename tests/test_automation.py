@@ -188,3 +188,54 @@ def test_android_automation_waits_for_native_ocr_text():
     match = AutomationSession(phone).wait_for_text("登录", timeout=0.1)
     assert match is not None
     assert match.text == "登录"
+
+
+def test_automation_supports_euclidean_color_mode() -> None:
+    image = Image.new("RGB", (40, 30), (20, 20, 20))
+    image.putpixel((7, 8), (5, 5, 250))
+    phone = FakePhone(_png(image))
+    session = AutomationSession(phone)
+
+    assert session.find_color((0, 0, 255), tolerance=8, mode="channel")
+    assert session.find_color((0, 0, 255), tolerance=8, mode="euclidean") == []
+
+
+def test_automation_supports_multiscale_image_matching_and_tap() -> None:
+    _, template = _sample()
+    template_image = Image.open(BytesIO(template))
+    scaled = template_image.resize((12, 12), Image.Resampling.NEAREST)
+    screenshot = Image.new("RGB", (60, 50), (20, 20, 20))
+    screenshot.paste(scaled, (23, 17))
+    phone = FakePhone(_png(screenshot), ScreenSize(60, 50))
+
+    match = AutomationSession(phone).tap_image(
+        template, threshold=0.90, scales=(1.0, 2.0)
+    )
+
+    assert match is not None
+    assert (match.x, match.y, match.width, match.height) == (23, 17, 12, 12)
+    assert phone.taps == [(29, 23)]
+
+
+def test_automation_forwards_vision_options_to_native_backend() -> None:
+    screenshot, template = _sample()
+    phone = NativeVisionPhone(screenshot)
+    observed = {}
+
+    def find_image(_template, **kwargs):
+        observed["image"] = kwargs
+        return [ImageMatch(12, 9, 6, 6, 0.99, hashlib.sha256(screenshot).hexdigest())]
+
+    def find_color(_rgb, **kwargs):
+        observed["color"] = kwargs
+        return [ColorMatch(3, 4, (0, 0, 255), hashlib.sha256(screenshot).hexdigest())]
+
+    phone.backend.find_image = find_image
+    phone.backend.find_color = find_color
+    session = AutomationSession(phone)
+
+    session.find_image(template, scales=(0.8, 1.0, 1.2))
+    session.find_color((0, 0, 255), tolerance=12, mode="euclidean")
+
+    assert observed["image"]["scales"] == (0.8, 1.0, 1.2)
+    assert observed["color"]["mode"] == "euclidean"
