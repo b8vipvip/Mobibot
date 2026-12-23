@@ -1,5 +1,3 @@
-import struct
-
 import pytest
 
 from mobibot.models import ScreenFrame
@@ -8,9 +6,10 @@ from mobibot.models import ScreenFrame
 def png_header(width: int, height: int) -> bytes:
     return (
         b"\x89PNG\r\n\x1a\n"
-        + struct.pack(">I", 13)
+        + (13).to_bytes(4, "big")
         + b"IHDR"
-        + struct.pack(">II", width, height)
+        + width.to_bytes(4, "big")
+        + height.to_bytes(4, "big")
     )
 
 
