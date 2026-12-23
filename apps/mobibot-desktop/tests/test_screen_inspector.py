@@ -572,3 +572,26 @@ def test_ocr_results_are_invalidated_when_device_screen_size_changes() -> None:
     assert not panel.copy_text_result_button.isEnabled()
     panel.close()
     app.processEvents()
+
+
+def test_color_matching_mode_updates_tolerance_range() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+
+    assert panel.color_mode_combo.currentData() == "channel"
+    assert panel.tolerance_input.maximum() == 255
+    assert panel.tolerance_label.text() == "通道容差："
+
+    panel.color_mode_combo.setCurrentIndex(1)
+    assert panel.color_mode_combo.currentData() == "euclidean"
+    assert panel.tolerance_input.maximum() == 442
+    assert panel.tolerance_label.text() == "综合色差："
+
+    panel.tolerance_input.setValue(300)
+    panel.color_mode_combo.setCurrentIndex(0)
+    assert panel.tolerance_input.maximum() == 255
+    assert panel.tolerance_input.value() == 255
+    panel.close()
+    app.processEvents()
