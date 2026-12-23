@@ -1154,7 +1154,7 @@ class PythonEditorPanel(QWidget):
             ):
                 raise ValueError("断点行号格式无效")
             self.editor.set_breakpoints(lines)
-            raw_conditions = payload.get("conditions", {}) if payload.get("version") == 2 else {}
+            raw_conditions = payload.get("conditions", {}) if payload.get("version") in (2, 3) else {}
             if not isinstance(raw_conditions, dict):
                 raise ValueError("条件断点配置格式无效")
             conditions: dict[int, str] = {}
