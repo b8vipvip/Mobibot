@@ -13,6 +13,11 @@ interface PythonFrameSink {
     fun onFrame(base64Jpeg: String)
 }
 
+data class PythonScriptTaskOutcome(
+    val succeeded: Boolean,
+    val message: String,
+)
+
 class PythonCancellationToken {
     private val cancelled = AtomicBoolean(false)
 
@@ -31,6 +36,18 @@ class PythonTaskCoordinator(context: Context) {
 
     @Volatile
     private var activeToken: PythonCancellationToken? = null
+
+    @Volatile
+    private var lastScriptTaskOutcome: PythonScriptTaskOutcome? = null
+
+    fun hasActiveTask(): Boolean = activeToken != null
+
+    @Synchronized
+    fun takeLastScriptTaskOutcome(): PythonScriptTaskOutcome? {
+        val outcome = lastScriptTaskOutcome
+        lastScriptTaskOutcome = null
+        return outcome
+    }
 
     @Synchronized
     fun inspectRuntime(
@@ -115,6 +132,7 @@ class PythonTaskCoordinator(context: Context) {
             return
         }
         val token = PythonCancellationToken()
+        lastScriptTaskOutcome = null
         activeToken = token
         try {
             executor.execute {
@@ -277,6 +295,7 @@ class PythonTaskCoordinator(context: Context) {
             return
         }
         val token = PythonCancellationToken()
+        lastScriptTaskOutcome = null
         activeToken = token
         try {
             executor.execute {
@@ -289,8 +308,12 @@ class PythonTaskCoordinator(context: Context) {
                     val result = runtime.runScript(
                         scriptJson, token, sink, projectAssetsJson
                     )
+                    lastScriptTaskOutcome = PythonScriptTaskOutcome(true, result)
                     onCompleted(result)
                 } catch (error: Throwable) {
+                    lastScriptTaskOutcome = PythonScriptTaskOutcome(
+                        false, error.message ?: error.javaClass.simpleName
+                    )
                     onError(error)
                 } finally {
                     synchronized(this) {
@@ -314,6 +337,7 @@ class PythonTaskCoordinator(context: Context) {
         check(!closed.get()) { "Python 任务协调器已关闭" }
         check(activeToken == null) { "已有 Python 任务正在运行" }
         val token = PythonCancellationToken()
+        lastScriptTaskOutcome = null
         activeToken = token
         try {
             executor.execute {
