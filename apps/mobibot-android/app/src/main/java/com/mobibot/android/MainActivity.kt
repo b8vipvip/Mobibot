@@ -1715,6 +1715,33 @@ class MainActivity : Activity() {
         } ?: "imported_script.json"
     }
 
+    @Deprecated("使用系统返回导航回调")
+    override fun onBackPressed() {
+        if (!::scriptInput.isInitialized || !hasUnsavedProjectChanges()) {
+            super.onBackPressed()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("完整项目有未保存的修改")
+            .setMessage("退出前是否保存当前脚本和图片资源？")
+            .setPositiveButton("保存完整项目并退出") { _, _ ->
+                try {
+                    val project = currentProjectBundle()
+                    projectStore.save(project)
+                    activeProject = project
+                    activeProjectAssetsDirty = false
+                    super.onBackPressed()
+                } catch (error: Throwable) {
+                    status.text = "保存项目失败，仍停留在编辑器：${error.message}"
+                }
+            }
+            .setNeutralButton("放弃修改并退出") { _, _ ->
+                super.onBackPressed()
+            }
+            .setNegativeButton("继续编辑", null)
+            .show()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         if (!::scriptNameInput.isInitialized || !::scriptInput.isInitialized ||
