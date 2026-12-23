@@ -569,3 +569,33 @@ def test_editor_missing_or_invalid_breakpoint_metadata_is_safe(tmp_path: Path) -
     assert any("读取断点配置失败" in status for status in statuses)
     panel.close()
     app.processEvents()
+
+
+def test_debugger_variable_tree_shows_local_and_global_snapshots(tmp_path: Path) -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    panel._handle_debugger_event({
+        "type": "paused",
+        "filename": str(tmp_path / "inspect.py"),
+        "line": 3,
+        "function": "run",
+        "locals": {"counter": "7", "device": "Phone(...)"},
+        "globals": {"CONFIG": "{'retry': 3}"},
+        "stack": [{"function": "run", "line": 3}],
+    })
+    tree = panel.variable_tree
+    assert tree.isVisible()
+    assert tree.topLevelItemCount() == 2
+    local_group = tree.topLevelItem(0)
+    global_group = tree.topLevelItem(1)
+    assert local_group.text(0) == "局部变量"
+    assert local_group.childCount() == 2
+    assert local_group.child(0).text(0) == "counter"
+    assert local_group.child(0).text(1) == "7"
+    assert global_group.text(0) == "全局变量"
+    assert global_group.child(0).text(0) == "CONFIG"
+
+    panel._handle_debugger_event({"type": "finished"})
+    assert not tree.isVisible()
+    panel.close()
+    app.processEvents()
