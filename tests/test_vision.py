@@ -68,3 +68,31 @@ def test_find_color_rejects_invalid_rgb_and_png() -> None:
         find_color(_png(), (256, 0, 0))
     with pytest.raises(ValueError):
         find_color(b"not png", (255, 0, 0))
+
+
+def test_find_color_supports_combined_rgb_euclidean_distance() -> None:
+    channel_matches = find_color(_png(), (255, 0, 0), tolerance=5, mode="channel")
+    distance_matches = find_color(
+        _png(), (255, 0, 0), tolerance=6, mode="euclidean"
+    )
+    assert ColorMatch(2, 1, (250, 4, 3)) in channel_matches
+    assert ColorMatch(2, 1, (250, 4, 3)) not in distance_matches
+
+    inclusive_matches = find_color(
+        _png(), (255, 0, 0), tolerance=8, mode="euclidean"
+    )
+    assert ColorMatch(2, 1, (250, 4, 3)) in inclusive_matches
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"mode": "unknown"},
+        {"mode": "euclidean", "tolerance": 443},
+        {"mode": "channel", "tolerance": 256},
+        {"mode": "euclidean", "tolerance": -1},
+    ],
+)
+def test_find_color_rejects_invalid_mode_and_mode_specific_tolerance(kwargs) -> None:
+    with pytest.raises(ValueError):
+        find_color(_png(), (255, 0, 0), **kwargs)
