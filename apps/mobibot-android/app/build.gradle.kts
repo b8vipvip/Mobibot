@@ -89,3 +89,67 @@ tasks.register("writeProductionRuntimeCoordinates") {
         output.writeText(coordinates.joinToString("\n") + "\n", Charsets.UTF_8)
     }
 }
+
+
+val licenseAuditPomArtifacts = configurations.create("licenseAuditPomArtifacts") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+tasks.register("resolveLicenseAuditPoms") {
+    doLast {
+        val runtimeCoordinates = layout.buildDirectory
+            .file("reports/production-runtime-coordinates.txt").get().asFile
+        val buildEnvironment = rootProject.file("../artifacts/android-build-environment.txt")
+        val coordinates = sortedSetOf<String>()
+        val coordinatePattern = Regex(
+            """([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)(?:\s+->\s+([A-Za-z0-9_.+-]+))?"""
+        )
+
+        fun collect(content: String) {
+            coordinatePattern.findAll(content).forEach { match ->
+                val group = match.groupValues[1]
+                val artifact = match.groupValues[2]
+                val version = match.groupValues[4].ifBlank { match.groupValues[3] }
+                if (version !in setOf("unspecified", "latest.integration")) {
+                    coordinates += "$group:$artifact:$version"
+                }
+            }
+        }
+
+        if (runtimeCoordinates.isFile) {
+            collect(runtimeCoordinates.readText(Charsets.UTF_8))
+        }
+        if (buildEnvironment.isFile) {
+            collect(buildEnvironment.readText(Charsets.UTF_8))
+        }
+        coordinates.forEach { coordinate ->
+            dependencies.add(licenseAuditPomArtifacts.name, "$coordinate@pom")
+        }
+
+        val resolved = licenseAuditPomArtifacts.resolvedConfiguration.lenientConfiguration
+        val outputRoot = layout.buildDirectory.dir("reports/license-poms").get().asFile
+        var copied = 0
+        resolved.artifacts.forEach { artifact ->
+            val id = artifact.moduleVersion.id
+            if (artifact.file.isFile && artifact.file.extension.equals("pom", ignoreCase = true)) {
+                val relative = id.group + "/" + id.name + "/" + id.version +
+                    "/" + id.name + "-" + id.version + ".pom"
+                val destination = File(outputRoot, relative)
+                destination.parentFile.mkdirs()
+                artifact.file.copyTo(destination, overwrite = true)
+                copied += 1
+            }
+        }
+        val unresolvedFile = File(outputRoot.parentFile, "license-poms-unresolved.txt")
+        unresolvedFile.writeText(
+            resolved.unresolvedModuleDependencies.joinToString("\n") {
+                it.selector.toString() + ": " + it.problem.message
+            } + "\n",
+            Charsets.UTF_8
+        )
+        println("许可证审计 POM：请求 " + coordinates.size + " 个坐标，获取 " +
+            copied + " 个 POM，未解析 " +
+            resolved.unresolvedModuleDependencies.size + " 个。")
+    }
+}
