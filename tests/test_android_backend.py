@@ -428,3 +428,27 @@ def test_android_backend_rejects_invalid_multiscale_options(scales):
     backend = AndroidRuntimeBackend(ready_bridge())
     with unittest.TestCase().assertRaises(ValueError):
         backend.find_image(b"\x89PNG\r\n\x1a\nfixture", scales=scales)
+
+
+@pytest.mark.parametrize("operation", ["find_color", "find_image"])
+def test_android_backend_rejects_non_hex_vision_fingerprints(operation):
+    bridge = ready_bridge()
+    payload = {
+        "status": "completed",
+        "width": 1080,
+        "height": 2400,
+        "count": 0,
+        "image_sha256": "g" * 64,
+        "matches": [],
+    }
+    if operation == "find_color":
+        bridge.find_color.return_value = json.dumps(payload)
+    else:
+        bridge.find_image.return_value = json.dumps(payload)
+    backend = AndroidRuntimeBackend(bridge)
+
+    with unittest.TestCase().assertRaisesRegex(ValueError, "截图指纹"):
+        if operation == "find_color":
+            backend.find_color((0, 0, 0))
+        else:
+            backend.find_image(b"\x89PNG\r\n\x1a\nfixture")
