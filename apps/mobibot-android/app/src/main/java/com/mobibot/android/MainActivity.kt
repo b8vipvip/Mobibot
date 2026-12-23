@@ -22,6 +22,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
+import com.mobibot.android.runtime.AndroidProjectArchive
+import com.mobibot.android.runtime.AndroidProjectBundle
+import com.mobibot.android.runtime.AndroidProjectStore
 import com.mobibot.android.runtime.AndroidScriptStore
 import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
@@ -36,6 +39,8 @@ class MainActivity : Activity() {
     private var activityDestroyed = false
     private lateinit var coordinator: PythonTaskCoordinator
     private lateinit var scriptStore: AndroidScriptStore
+    private lateinit var projectStore: AndroidProjectStore
+    private var activeProject: AndroidProjectBundle? = null
     private lateinit var status: TextView
     private lateinit var accessibilityStatus: TextView
     private lateinit var runtimeButton: Button
@@ -55,6 +60,7 @@ class MainActivity : Activity() {
     private lateinit var runButton: Button
     private lateinit var cancelButton: Button
     private var pendingExportContent: String? = null
+    private var pendingExportProject: AndroidProjectBundle? = null
 
     private fun showRecordingEventPreview(history: RecordingHistory) {
         val currentScript = history.current
@@ -346,6 +352,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         coordinator = PythonTaskCoordinator(applicationContext)
         scriptStore = AndroidScriptStore(java.io.File(filesDir, "scripts"))
+        projectStore = AndroidProjectStore(java.io.File(filesDir, "projects"))
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
