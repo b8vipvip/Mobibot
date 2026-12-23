@@ -1288,3 +1288,70 @@ def test_paused_recording_blocks_breakpoint_changes(monkeypatch) -> None:
     panel.stop_recording()
     panel.close()
     app.quit()
+
+
+def test_step_history_branch_selection_and_breakpoints() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = [ScriptStep("wait", {"seconds": n}) for n in (1, 2)]
+    assert panel._commit_step_changes(steps, 1)
+    panel.copy_step()
+    panel.toggle_breakpoint()
+    panel._conditional_breakpoints[0] = ({"$var": "count"}, "gt", 0)
+    panel.undo_steps_button.click()
+    assert panel._steps == steps and panel.step_list.currentRow() == 1
+    assert not panel._breakpoints and not panel._conditional_breakpoints
+    assert panel._commit_step_changes(steps, 1)
+    panel.redo_steps_button.click()
+    assert len(panel._steps) == 3 and panel.step_list.currentRow() == 2
+    panel.undo_steps_button.click()
+    panel.move_step(-1)
+    assert panel._steps == steps[::-1]
+    assert not panel.redo_steps_button.isEnabled()
+    panel.close()
+    app.quit()
+
+
+def test_step_history_save_load_and_recording(tmp_path, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    target = str(tmp_path / "history.json")
+    panel.script_name_input.setText("历史")
+    assert panel._commit_step_changes([ScriptStep("wait", {"seconds": 1})], 0)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (target, ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (target, ""))
+    panel.save_script()
+    from PySide6.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "exec", lambda *_: 0)
+    panel.copy_step()
+    panel.undo_steps_button.click()
+    assert panel._confirm_discard_structured_changes()
+    panel.load_script()
+    assert not panel._undo_steps and not panel._redo_steps
+    panel.copy_step()
+    panel.undo_steps_button.click()
+    panel.set_device(_ready_phone("history"))
+    panel.start_recording()
+    assert panel.is_recording and not panel._redo_steps
+    panel.pause_recording()
+    assert not panel._commit_step_changes([], None)
+    panel.stop_recording()
+    panel.close()
+    app.quit()
+
+
+def test_step_history_limit_and_empty_document() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    assert panel._commit_step_changes([ScriptStep("wait", {"seconds": 1})], 0)
+    panel.undo_steps_button.click()
+    assert panel.current_script is None and not panel._steps
+    panel.redo_steps_button.click()
+    assert len(panel._steps) == 1
+    for n in range(2, 25):
+        assert panel._commit_step_changes([ScriptStep("wait", {"seconds": n})], 0)
+    assert len(panel._undo_steps) == 20
+    panel.clear_recording()
+    assert not panel._undo_steps and not panel._redo_steps
+    panel.close()
+    app.quit()
