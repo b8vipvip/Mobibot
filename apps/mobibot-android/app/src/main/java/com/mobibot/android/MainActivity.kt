@@ -1887,7 +1887,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         sharing?.close()
         activityDestroyed = true
-        retainedTaskPoll?.let(mainHandler::removeCallbacks)
+        retainedTaskPoll?.let { mainHandler.removeCallbacks(it) }
         retainedTaskPoll = null
         if (!isChangingConfigurations) {
             coordinator.cancelActive()
