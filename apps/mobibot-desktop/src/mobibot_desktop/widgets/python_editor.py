@@ -669,7 +669,7 @@ class PythonEditorPanel(QWidget):
         for widget in (self.project_button, self.close_project_button, self.new_button,
                        self.open_button, self.save_button, self.save_as_button,
                        self.sdk_button, self.project_tree, self.check_syntax_button,
-                       self.run_button, self.toggle_breakpoint_button,
+                       self.run_button, self.debug_button, self.toggle_breakpoint_button,
                        self.clear_breakpoints_button):
             widget.setEnabled(not active)
         self.close_project_button.setEnabled(not active and self.project_root is not None)
