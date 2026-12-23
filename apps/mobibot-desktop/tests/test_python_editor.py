@@ -717,6 +717,7 @@ def test_debug_watch_refresh_queues_each_expression_when_paused() -> None:
     panel._add_debug_watch()
     assert fake.expressions == ["active_value"]
     panel.watch_list.clear()
+    fake.expressions.clear()
     for expression in ("counter", "device.width"):
         item = QListWidgetItem(expression)
         item.setData(Qt.ItemDataRole.UserRole, expression)
