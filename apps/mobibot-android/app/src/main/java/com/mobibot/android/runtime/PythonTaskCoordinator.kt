@@ -40,7 +40,12 @@ class PythonTaskCoordinator(context: Context) {
     @Volatile
     private var lastScriptTaskOutcome: PythonScriptTaskOutcome? = null
 
+    @Volatile
+    private var scriptTaskActive = false
+
     fun hasActiveTask(): Boolean = activeToken != null
+
+    fun hasActiveScriptTask(): Boolean = scriptTaskActive
 
     @Synchronized
     fun takeLastScriptTaskOutcome(): PythonScriptTaskOutcome? {
@@ -296,6 +301,7 @@ class PythonTaskCoordinator(context: Context) {
         }
         val token = PythonCancellationToken()
         lastScriptTaskOutcome = null
+        scriptTaskActive = true
         activeToken = token
         try {
             executor.execute {
@@ -318,11 +324,16 @@ class PythonTaskCoordinator(context: Context) {
                 } finally {
                     synchronized(this) {
                         if (activeToken === token) activeToken = null
+                        scriptTaskActive = false
                     }
                 }
             }
         } catch (error: RejectedExecutionException) {
             if (activeToken === token) activeToken = null
+            scriptTaskActive = false
+            lastScriptTaskOutcome = PythonScriptTaskOutcome(
+                false, error.message ?: error.javaClass.simpleName
+            )
             onError(error)
         }
     }
