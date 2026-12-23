@@ -1,0 +1,43 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from mobibot.recording import OperationRecorder
+from mobibot.semantic_adb import AdbSemanticSession
+
+
+class TransportTest(unittest.TestCase):
+    def test_fragmented_transport(self):
+        recorder = OperationRecorder()
+        recorder.start("phone", 100, 200, "portrait")
+        session = "00000000-0000-4000-8000-000000000001"
+        page = dict(version=1, source="accessibility_semantic", session_id=session,
+                    coordinate_precision="estimated_view_bounds_or_semantic_only",
+                    replayable=False, dropped_events=0, lost_since_cursor=0,
+                    next_cursor=1, has_more=False,
+                    events=[dict(sequence=1, source="accessibility_semantic",
+                                 action="view_clicked", package_name="app",
+                                 device_serial="android-local", screen_width=100,
+                                 screen_height=200, orientation="portrait",
+                                 coordinate_kind="none", confidence="semantic_only",
+                                 elapsed_realtime_ns=99)])
+        payload = json.dumps(page).encode()
+        data = b"OKAYOKAY" + session.encode() + len(payload).to_bytes(4, "big") + payload
+        with patch("socket.create_connection") as connect:
+            sock = connect.return_value
+            sock.recv.side_effect = [bytes([n]) for n in data] + [b""]
+            bridge = AdbSemanticSession(recorder, "0123456789000000")
+            self.assertEqual(bridge.poll()[0].device_serial, "phone")
+            sock.sendall.assert_any_call(b"0014host:transport:phone")
+            with self.assertRaises(ConnectionError):
+                bridge.poll()
+            sock.close.assert_called_once()
+
+    def test_denied(self):
+        recorder = OperationRecorder()
+        recorder.start("phone", 100, 200)
+        with patch("socket.create_connection") as connect:
+            connect.return_value.recv.return_value = b"FAIL"
+            with self.assertRaises(ConnectionError):
+                AdbSemanticSession(recorder, "0" * 16)
+            connect.return_value.close.assert_called_once()

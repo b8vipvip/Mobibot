@@ -134,7 +134,7 @@ class AndroidNativeDeviceBridge {
     }
 
     companion object {
-        private val semanticEventSource: RecordingEventSource =
+        internal val semanticEventSource =
             AccessibilitySemanticEventSource()
     }
 

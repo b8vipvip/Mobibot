@@ -190,4 +190,42 @@ class AccessibilitySemanticEventSourceTest {
         source.start("device-invalid")
     }
 
+
+    @Test
+    fun readsBoundedPagesAndRejectsStaleCallbacks() {
+        var listener: ((AccessibilitySemanticEvent) -> Unit)? = null
+        var lifecycle: ((Boolean) -> Unit)? = null
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = { listener = it },
+            setServiceLifecycleListener = { lifecycle = it },
+            buffer = AccessibilitySemanticEventBuffer(2),
+        )
+        source.start("a")
+        val id = source.activeSessionId()!!
+        val emit = listener!!
+        val revoke = lifecycle!!
+        repeat(3) { emit(event()) }
+        fun read(cursor: Long) = JSONObject(source.readBatch("a", id, cursor, 1))
+        val first = read(0)
+        assertEquals(1, first.getInt("lost_since_cursor"))
+        assertEquals(2, first.getInt("next_cursor"))
+        assertTrue(first.getBoolean("has_more"))
+        assertFalse(first.getBoolean("replayable"))
+        assertEquals(2, read(0).getJSONArray("events").getJSONObject(0).getInt("sequence"))
+        assertFalse(read(2).getBoolean("has_more"))
+        assertEquals(0, read(3).getJSONArray("events").length())
+        assertTrue(runCatching { read(4) }.isFailure)
+        assertTrue(runCatching { source.readBatch("b", id, 0, 1) }.isFailure)
+        assertTrue(runCatching { source.readBatch("a", id, 0, 129) }.isFailure)
+        revoke(false)
+        assertTrue(runCatching { read(0) }.isFailure)
+        source.start("a")
+        emit(event())
+        revoke(false)
+        assertTrue(source.isRecording())
+        assertTrue(runCatching { read(0) }.isFailure)
+        assertEquals(0, JSONObject(source.stop()).getJSONArray("events").length())
+    }
 }

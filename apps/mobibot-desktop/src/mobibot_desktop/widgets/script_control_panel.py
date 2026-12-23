@@ -6,8 +6,12 @@ import json
 import threading
 import time
 from pathlib import Path
+from queue import Empty, Queue
 
-from PySide6.QtCore import QThread, Qt, Signal
+from mobibot.semantic import SemanticReceiver
+from mobibot.semantic_adb import AdbSemanticSession
+
+from PySide6.QtCore import QThread, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
@@ -139,6 +143,44 @@ class _ScriptRunThread(QThread):
             self.completed.emit("脚本执行完成。", True)
 
 
+class PhoneLink:
+    """一次连接独享队列，界面确认后才请求下一页。"""
+
+    def __init__(self, snapshot, code: str) -> None:
+        self.desktop = snapshot.session_id
+        self.cancel = threading.Event()
+        self.pages = Queue(maxsize=1)
+        self.acks = Queue(maxsize=1)
+        self.receiver = None
+        threading.Thread(target=self._run, args=(snapshot, code), daemon=True).start()
+
+    def _run(self, snapshot, code: str) -> None:
+        transport = None
+        try:
+            local = OperationRecorder()
+            local.start(snapshot.device_serial, snapshot.screen_width,
+                        snapshot.screen_height, snapshot.orientation)
+            transport = AdbSemanticSession(local, code)
+            cursor = 0
+            while not self.cancel.is_set():
+                page = transport.read_page(cursor)
+                self.pages.put_nowait((transport.android_session, page))
+                while not self.cancel.is_set():
+                    try:
+                        cursor = self.acks.get(timeout=0.1)
+                        break
+                    except Empty:
+                        continue
+                if not page["has_more"]:
+                    self.cancel.wait(0.4)
+        except Exception:
+            if not self.cancel.is_set() and self.pages.empty():
+                self.pages.put_nowait(None)
+        finally:
+            if transport is not None:
+                transport.close()
+
+
 class ScriptControlPanel(QGroupBox):
     """把触控面板成功执行的操作录制为脚本，并支持回放。"""
 
@@ -195,6 +237,14 @@ class ScriptControlPanel(QGroupBox):
         ):
             record_row.addWidget(button)
         layout.addWidget(self.record_status_label)
+        self._link = None
+        self._seen_sessions = set()
+        self._phone_timer = QTimer(self)
+        self._phone_timer.setInterval(50)
+        self._phone_timer.timeout.connect(self._receive_phone)
+        self.phone_button = QPushButton("连接手机语义录制")
+        self.phone_button.clicked.connect(self._toggle_phone)
+        layout.addWidget(self.phone_button)
         layout.addLayout(record_row)
 
         file_row = QHBoxLayout()
@@ -354,6 +404,7 @@ class ScriptControlPanel(QGroupBox):
                 or not device.is_ready
             )
         ):
+            self._disconnect_phone()
             self._operation_recorder.clear()
             self._recorder = None
             self._recording_paused = False
@@ -427,6 +478,7 @@ class ScriptControlPanel(QGroupBox):
         if not self.is_recording:
             return
         try:
+            self._disconnect_phone()
             self._operation_recorder.pause()
         except RuntimeError as exc:
             self.status_changed.emit(f"暂停录制失败：{exc}")
@@ -458,10 +510,12 @@ class ScriptControlPanel(QGroupBox):
             and self._recorder is None
             and self._script is None
         ):
+            self._disconnect_phone()
             self._operation_recorder.clear()
             self.event_timeline_table.setRowCount(0)
             self.status_changed.emit("当前没有可清空的录制记录。")
             return
+        self._disconnect_phone()
         self._operation_recorder.clear()
         self._pending_observation_elapsed_ms = 0
         self.event_timeline_table.setRowCount(0)
@@ -618,7 +672,7 @@ class ScriptControlPanel(QGroupBox):
                 else None
             )
             if wait_step is not None:
-                self._recorder.record("wait", seconds=event.elapsed_ms / 1000)
+                self._recorder.record("wait", seconds=replay_elapsed_ms / 1000)
             self._recorder.record(step.action, **step.params)
         except (TypeError, ValueError, RuntimeError) as exc:
             self.status_changed.emit(f"录制动作失败：{exc}")
@@ -641,6 +695,77 @@ class ScriptControlPanel(QGroupBox):
             f"可回放：{'是' if event.replayable else '否'}。"
         )
         self._update_controls()
+
+    def _toggle_phone(self) -> None:
+        if self._link is not None:
+            self._disconnect_phone()
+            return
+        if not self.is_recording:
+            return
+        snapshot = self._operation_recorder.snapshot()
+        code, accepted = QInputDialog.getText(
+            self, "连接手机语义录制", "请在手机启动新的语义录制并允许共享，输入 16 位配对码",
+            QLineEdit.EchoMode.Password,
+        )
+        if not accepted or not self.is_recording:
+            return
+        if self._operation_recorder.snapshot().session_id != snapshot.session_id:
+            return
+        if len(code) != 16 or not code.isascii() or not code.isdigit():
+            self.status_changed.emit("配对码必须为 16 位数字。")
+            return
+        link = PhoneLink(snapshot, code)
+        self._link = link
+        self.phone_button.setText("取消连接")
+        self._phone_timer.start()
+        self.destroyed.connect(lambda *_args, cancel=link.cancel: cancel.set())
+
+    def _disconnect_phone(self) -> None:
+        if self._link is not None:
+            self._link.cancel.set()
+            self._link = None
+        self._phone_timer.stop()
+        self.phone_button.setText("连接手机语义录制")
+
+    def _receive_phone(self) -> None:
+        # 等待更早派发的桌面操作完成，避免其时间戳落后于手机观察。
+        if self._action_pending:
+            return
+        link = self._link
+        if link is None:
+            return
+        try:
+            item = link.pages.get_nowait()
+        except Empty:
+            return
+        try:
+            if item is None or not self.is_recording:
+                raise RuntimeError
+            android, page = item
+            if link.receiver is None:
+                if android in self._seen_sessions:
+                    raise ValueError
+                link.receiver = SemanticReceiver(self._operation_recorder, android)
+            receiver = link.receiver
+            events = receiver.accept(page, desktop_session=link.desktop)
+            self._seen_sessions.add(android)
+            for event in events:
+                self._pending_observation_elapsed_ms += event.elapsed_ms
+                self._append_event_timeline_row(
+                    str(event.params["semantic_action"]), event.source,
+                    event.coordinate_precision, event.replayable,
+                )
+            self.phone_button.setText(
+                f"断开手机共享（收到 {receiver.cursor - receiver.lost}，丢失 {receiver.lost}）"
+            )
+            link.acks.put_nowait(receiver.cursor)
+        except (RuntimeError, ValueError, TypeError, KeyError):
+            self._disconnect_phone()
+            self.status_changed.emit("手机共享已断开，请检查设备并用新的手机录制会话配对。")
+
+    def closeEvent(self, event) -> None:
+        self._disconnect_phone()
+        super().closeEvent(event)
 
     def record_semantic_observation(
         self,
@@ -711,6 +836,7 @@ class ScriptControlPanel(QGroupBox):
     def stop_recording(self) -> None:
         if not self.has_recording_session or self._recorder is None:
             return
+        self._disconnect_phone()
         self._script = self._recorder.stop()
         try:
             self._operation_recorder.stop()
@@ -1116,6 +1242,7 @@ class ScriptControlPanel(QGroupBox):
         self._conditional_breakpoints.clear()
         self.variable_table.setRowCount(0)
         self._recorder = None
+        self._disconnect_phone()
         self._operation_recorder.clear()
         self._recording_paused = False
         self.record_status_label.setText("录制状态：已载入脚本（非录制会话）")
@@ -1261,6 +1388,7 @@ class ScriptControlPanel(QGroupBox):
         self.record_button.setEnabled(
             ready and not running and not session_active and not self._action_pending
         )
+        self.phone_button.setEnabled(recording)
         self.pause_record_button.setEnabled(recording and not self._action_pending)
         self.resume_record_button.setEnabled(
             session_active and self._recording_paused and not self._action_pending

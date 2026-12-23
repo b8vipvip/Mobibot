@@ -602,6 +602,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 isEnabled = false
                 semanticRecordingStatus.text = "正在停止并整理语义事件……"
+                sharing?.close()
                 coordinator.stopSemanticEventRecording(
                     onResult = { payload ->
                         postUi {
@@ -1083,6 +1084,34 @@ class MainActivity : Activity() {
         content.addView(semanticRecordingStatus)
         content.addView(startSemanticRecordingButton)
         content.addView(stopSemanticRecordingButton)
+        content.addView(Button(this).apply {
+            val prompt = "允许 ADB 桌面读取本次录制（含已录包名、控件范围和滚动信息）"
+            text = prompt
+            setOnClickListener {
+                val current = sharing
+                if (current != null) {
+                    current.close()
+                    sharing = null
+                    text = prompt
+                } else {
+                    try {
+                        val channel = com.mobibot.android.accessibility.SemanticSocket()
+                        sharing = channel
+                        text = "一次性配对码 ${channel.code}（60 秒内连接）· 点击停止共享"
+                        channel.start {
+                            runOnUiThread {
+                                if (sharing === channel) {
+                                    sharing = null
+                                    text = prompt
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                        semanticRecordingStatus.text = "无法共享，请先启动语义录制并检查连接"
+                    }
+                }
+            }
+        })
         content.addView(recordingNameInput)
         content.addView(recordingStatus)
         content.addView(startRecordingButton!!)
@@ -1195,7 +1224,10 @@ class MainActivity : Activity() {
         }
     }
 
+    private var sharing: com.mobibot.android.accessibility.SemanticSocket? = null
+
     override fun onDestroy() {
+        sharing?.close()
         activityDestroyed = true
         coordinator.cancelActive()
         coordinator.shutdown()

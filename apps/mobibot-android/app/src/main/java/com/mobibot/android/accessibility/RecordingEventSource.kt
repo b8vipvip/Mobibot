@@ -48,6 +48,7 @@ class AccessibilitySemanticEventSource(
         replayable = false,
     )
 
+    private var session: String? = null
     private var activeDeviceSerial: String? = null
     private var initialScreenSize: Pair<Int, Int>? = null
 
@@ -62,32 +63,53 @@ class AccessibilitySemanticEventSource(
         }
         activeDeviceSerial = deviceSerial
         initialScreenSize = size[0] to size[1]
-        buffer.start()
-        setListener { event -> appendForActiveSession(event) }
+        val id = buffer.start()
+        session = id
+        setListener { event -> appendForActiveSession(id, event) }
         setServiceLifecycleListener { connected ->
-            if (!connected) stopForReason("accessibility_service_revoked")
+            if (!connected) revoke(id)
         }
     }
 
     @Synchronized
-    private fun appendForActiveSession(event: AccessibilitySemanticEvent) {
-        if (!buffer.isRecording()) return
-        val serial = activeDeviceSerial ?: return
-        val expected = initialScreenSize ?: return
+    private fun revoke(id: String) {
+        if (session == id) stopForReason("accessibility_service_revoked")
+    }
+
+    @Synchronized
+    internal fun activeSessionId(): String? = session
+
+    @Synchronized
+    internal fun readBatch(serial: String, id: String, after: Long, limit: Int): String {
+        check(serial == activeDeviceSerial && id == session) { "设备或录制会话不匹配" }
+        check(currentSize() != null) { "屏幕配置已失效" }
+        return buffer.readBatch(id, after, limit)
+    }
+
+    private fun currentSize(): IntArray? {
+        val expected = initialScreenSize ?: return null
         val size = try {
             screenSize()
         } catch (_: RuntimeException) {
             stopForReason("screen_size_unavailable")
-            return
+            return null
         }
         if (size.size < 2 || size[0] <= 0 || size[1] <= 0) {
             stopForReason("screen_size_unavailable")
-            return
+            return null
         }
         if ((size[0] to size[1]) != expected) {
             stopForReason("screen_configuration_changed")
-            return
+            return null
         }
+        return size
+    }
+
+    @Synchronized
+    private fun appendForActiveSession(id: String, event: AccessibilitySemanticEvent) {
+        if (session != id || !buffer.isRecording()) return
+        val serial = activeDeviceSerial ?: return
+        val size = currentSize() ?: return
         val orientation = if (size[0] >= size[1]) "landscape" else "portrait"
         buffer.append(
             event.copy(
@@ -105,6 +127,7 @@ class AccessibilitySemanticEventSource(
         setListener(null)
         setServiceLifecycleListener(null)
         buffer.stop(reason)
+        session = null
         activeDeviceSerial = null
         initialScreenSize = null
     }
@@ -114,6 +137,7 @@ class AccessibilitySemanticEventSource(
         setServiceLifecycleListener(null)
         setListener(null)
         val result = AccessibilitySemanticEventBuffer.toJson(buffer.stop())
+        session = null
         activeDeviceSerial = null
         initialScreenSize = null
         return result
@@ -124,6 +148,7 @@ class AccessibilitySemanticEventSource(
         setServiceLifecycleListener(null)
         setListener(null)
         buffer.clear()
+        session = null
         activeDeviceSerial = null
         initialScreenSize = null
     }
