@@ -177,6 +177,7 @@ def test_safe_expression_evaluator_supports_read_only_arithmetic_and_lookup() ->
     assert safe_evaluate_expression("count + offset * 2", {"count": 3}, {"offset": 4}) == 11
     assert safe_evaluate_expression("items[1]", {"items": [10, 20, 30]}) == 20
     assert safe_evaluate_expression("ready and count >= 2", {"ready": True, "count": 3}) is True
+    assert safe_evaluate_expression("False and missing_name", {}) is False
     assert safe_evaluate_expression("'yes' if ready else 'no'", {"ready": False}) == "no"
 
 
