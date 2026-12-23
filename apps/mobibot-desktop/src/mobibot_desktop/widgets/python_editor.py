@@ -442,6 +442,19 @@ class PythonEditorPanel(QWidget):
         self.variable_tree.setToolTip("调试暂停时显示局部变量和全局变量快照；快照为只读")
         self.variable_tree.hide()
         layout.addWidget(self.variable_tree)
+        expression_row = QHBoxLayout()
+        self.expression_input = QLineEdit()
+        self.expression_input.setPlaceholderText("调试表达式（只读安全子集，例如 count + 1 或 items[0]）")
+        self.expression_button = QPushButton("求值")
+        self.expression_button.setEnabled(False)
+        self.expression_result = QLabel("")
+        self.expression_result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.expression_button.clicked.connect(self._evaluate_debug_expression)
+        self.expression_input.returnPressed.connect(self._evaluate_debug_expression)
+        expression_row.addWidget(self.expression_input, 2)
+        expression_row.addWidget(self.expression_button)
+        expression_row.addWidget(self.expression_result, 3)
+        layout.addLayout(expression_row)
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
         self.output.setMaximumBlockCount(1500)
@@ -512,6 +525,19 @@ class PythonEditorPanel(QWidget):
             self.running_changed.emit(False)
             self.status_changed.emit(f"启动调试器失败：{exc}")
 
+    def _evaluate_debug_expression(self) -> None:
+        session = self._debug_session
+        expression = self.expression_input.text().strip()
+        if session is None or session.is_finished or not expression:
+            return
+        self.expression_button.setEnabled(False)
+        self.expression_result.setText("正在求值……")
+        try:
+            session.evaluate_expression(expression)
+        except Exception as exc:
+            self.expression_button.setEnabled(True)
+            self.expression_result.setText(f"求值请求失败：{exc}")
+
     def _navigate_call_stack(self, item) -> None:
         line = item.data(Qt.ItemDataRole.UserRole)
         if line is not None:
@@ -563,7 +589,16 @@ class PythonEditorPanel(QWidget):
                 f"全局变量：\n{event.get('globals', {})!r}"
             )
             self._set_debug_controls(active=True, paused=True)
+            self.expression_button.setEnabled(True)
             self.status_changed.emit(f"Python 调试已在第 {line} 行暂停。")
+            return
+        if kind == "expression_result":
+            self.expression_button.setEnabled(True)
+            self.expression_result.setText(f"{event.get('expression')} = {event.get('result')}")
+            return
+        if kind == "expression_error":
+            self.expression_button.setEnabled(True)
+            self.expression_result.setText(f"求值失败：{event.get('message')}")
             return
         if kind == "exception":
             self.output.setPlainText(
@@ -584,6 +619,8 @@ class PythonEditorPanel(QWidget):
         self.variable_tree.clear()
         self.variable_tree.hide()
         self._set_debug_controls(active=False, paused=False)
+        self.expression_button.setEnabled(False)
+        self.expression_result.clear()
         self.editor.setReadOnly(False)
         self.running_changed.emit(False)
 
