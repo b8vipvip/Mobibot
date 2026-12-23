@@ -21,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.ByteArrayOutputStream
+import java.lang.ref.WeakReference
 import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.AndroidProjectArchive
@@ -1087,52 +1088,60 @@ class MainActivity : Activity() {
                 resumeScriptButton?.isEnabled = false
                 stepScriptButton?.isEnabled = false
                 status.text = "正在校验并执行本机 Python 脚本……"
-                PythonTaskForegroundService.start(this@MainActivity)
+                val appContext = applicationContext
+                val activityReference = WeakReference(this@MainActivity)
+                PythonTaskForegroundService.start(appContext)
                 coordinator.runScript(
                     scriptJson = source,
                     projectAssetsJson = currentProjectAssetsJson(),
                     onProgress = { event ->
                         PythonTaskForegroundService.update(
-                            this@MainActivity, "脚本执行进度：${event.take(150)}"
+                            appContext, "脚本执行进度：${event.take(150)}"
                         )
-                        postUi {
-                            val progress = try {
-                                JSONObject(event)
-                            } catch (_: Throwable) {
-                                null
-                            }
-                            val hitBreakpoint = progress?.optString("type") == "breakpoint"
-                            status.text = if (hitBreakpoint) {
-                                resumeScriptButton?.isEnabled = true
-                                stepScriptButton?.isEnabled = true
-                                pauseScriptButton?.isEnabled = false
-                                "命中断点，脚本已暂停：第 ${progress.optInt("index")} 步 / ${progress.optInt("total")} 步（${progress.optString("action")}）"
-                            } else {
-                                pauseScriptButton?.isEnabled = true
-                                "脚本执行进度：\\n$event"
+                        activityReference.get()?.let { activity ->
+                            activity.postUi {
+                                val progress = try {
+                                    JSONObject(event)
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                val hitBreakpoint = progress?.optString("type") == "breakpoint"
+                                activity.status.text = if (hitBreakpoint) {
+                                    activity.resumeScriptButton?.isEnabled = true
+                                    activity.stepScriptButton?.isEnabled = true
+                                    activity.pauseScriptButton?.isEnabled = false
+                                    "命中断点，脚本已暂停：第 ${progress.optInt("index")} 步 / ${progress.optInt("total")} 步（${progress.optString("action")}）"
+                                } else {
+                                    activity.pauseScriptButton?.isEnabled = true
+                                    "脚本执行进度：\\n$event"
+                                }
                             }
                         }
                     },
                     onCompleted = { result ->
-                        PythonTaskForegroundService.stop(this@MainActivity)
-                        postUi {
-                            status.text = "脚本执行结束：\\n$result"
-                            runButton.isEnabled = true
-                            cancelButton.isEnabled = false
-                            pauseScriptButton?.isEnabled = false
-                            resumeScriptButton?.isEnabled = false
-                            stepScriptButton?.isEnabled = false
+                        PythonTaskForegroundService.stop(appContext)
+                        activityReference.get()?.let { activity ->
+                            activity.postUi {
+                                activity.status.text = "脚本执行结束：\\n$result"
+                                activity.runButton.isEnabled = true
+                                activity.cancelButton.isEnabled = false
+                                activity.pauseScriptButton?.isEnabled = false
+                                activity.resumeScriptButton?.isEnabled = false
+                                activity.stepScriptButton?.isEnabled = false
+                            }
                         }
                     },
                     onError = { error ->
-                        PythonTaskForegroundService.stop(this@MainActivity)
-                        postUi {
-                            status.text = "脚本执行失败：${error.message}"
-                            runButton.isEnabled = true
-                            cancelButton.isEnabled = false
-                            pauseScriptButton?.isEnabled = false
-                            resumeScriptButton?.isEnabled = false
-                            stepScriptButton?.isEnabled = false
+                        PythonTaskForegroundService.stop(appContext)
+                        activityReference.get()?.let { activity ->
+                            activity.postUi {
+                                activity.status.text = "脚本执行失败：${error.message}"
+                                activity.runButton.isEnabled = true
+                                activity.cancelButton.isEnabled = false
+                                activity.pauseScriptButton?.isEnabled = false
+                                activity.resumeScriptButton?.isEnabled = false
+                                activity.stepScriptButton?.isEnabled = false
+                            }
                         }
                     },
                 )
