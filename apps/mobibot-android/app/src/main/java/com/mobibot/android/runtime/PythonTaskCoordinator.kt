@@ -2,6 +2,7 @@ package com.mobibot.android.runtime
 
 import android.content.Context
 import java.util.concurrent.Executors
+import org.json.JSONObject
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -42,6 +43,11 @@ class PythonTaskCoordinator(context: Context) {
 
     @Volatile
     private var scriptTaskActive = false
+
+    @Volatile
+    private var scriptPaused = false
+
+    fun isScriptPaused(): Boolean = scriptPaused
 
     fun hasActiveTask(): Boolean = activeToken != null
 
@@ -302,12 +308,18 @@ class PythonTaskCoordinator(context: Context) {
         val token = PythonCancellationToken()
         lastScriptTaskOutcome = null
         scriptTaskActive = true
+        scriptPaused = false
         activeToken = token
         try {
             executor.execute {
                 try {
                     val sink = object : PythonProgressSink {
                         override fun onProgress(payload: String) {
+                            scriptPaused = try {
+                                JSONObject(payload).optString("type") == "breakpoint"
+                            } catch (_: Throwable) {
+                                scriptPaused
+                            }
                             onProgress(payload)
                         }
                     }
@@ -325,12 +337,14 @@ class PythonTaskCoordinator(context: Context) {
                     synchronized(this) {
                         if (activeToken === token) activeToken = null
                         scriptTaskActive = false
+                        scriptPaused = false
                     }
                 }
             }
         } catch (error: RejectedExecutionException) {
             if (activeToken === token) activeToken = null
             scriptTaskActive = false
+            scriptPaused = false
             lastScriptTaskOutcome = PythonScriptTaskOutcome(
                 false, error.message ?: error.javaClass.simpleName
             )
