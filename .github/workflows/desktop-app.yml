@@ -76,9 +76,10 @@ jobs:
       - name: 写入构建信息并打包
         shell: pwsh
         run: |
+          $version = python -c "import tomllib; print(tomllib.load(open('apps/mobibot-desktop/pyproject.toml', 'rb'))['project']['version'])"
           @"
           产品：Mobibot Windows 桌面工作台
-          版本：0.1.0
+          版本：$version
           构建提交：$env:GITHUB_SHA
           "@ | Set-Content -Encoding UTF8 ".\dist\Mobibot\BUILD_INFO.txt"
           Compress-Archive -Path ".\dist\Mobibot" -DestinationPath ".\dist\Mobibot-Windows-x64.zip" -Force
