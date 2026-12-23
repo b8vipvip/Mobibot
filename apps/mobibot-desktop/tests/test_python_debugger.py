@@ -225,3 +225,71 @@ def test_debugger_evaluates_expression_against_paused_frame(tmp_path: Path) -> N
         assert session.wait(3)
     finally:
         session.command("stop")
+
+
+def test_conditional_breakpoint_skips_when_condition_is_false(tmp_path: Path) -> None:
+    events: list[dict] = []
+    lock = threading.Lock()
+    def emit(event):
+        with lock:
+            events.append(event)
+    source = "count = 1\ncount = 2\ncount = 3\n"
+    session = PythonDebugSession(
+        source, str(tmp_path / "conditional.py"), {2, 3}, emit,
+        {2: "count > 10"},
+    )
+    session.start()
+    try:
+        paused = _wait_event(events, lock, "paused")
+        assert paused["line"] == 3
+        assert paused["locals"]["count"] == "2"
+        session.command("continue")
+        assert session.wait(3)
+        _wait_event(events, lock, "finished")
+    finally:
+        session.command("stop")
+
+
+def test_conditional_breakpoint_pauses_when_condition_is_true(tmp_path: Path) -> None:
+    events: list[dict] = []
+    lock = threading.Lock()
+    def emit(event):
+        with lock:
+            events.append(event)
+    source = "count = 1\ncount = 2\ncount = 3\n"
+    session = PythonDebugSession(
+        source, str(tmp_path / "conditional_true.py"), {2, 3}, emit,
+        {2: "count == 1"},
+    )
+    session.start()
+    try:
+        paused = _wait_event(events, lock, "paused")
+        assert paused["line"] == 2
+        session.command("continue")
+        assert _wait_event(events, lock, "paused")["line"] == 3
+        session.command("continue")
+        assert session.wait(3)
+    finally:
+        session.command("stop")
+
+
+def test_conditional_breakpoint_reports_invalid_condition_and_pauses(tmp_path: Path) -> None:
+    events: list[dict] = []
+    lock = threading.Lock()
+    def emit(event):
+        with lock:
+            events.append(event)
+    session = PythonDebugSession(
+        "count = 1\ncount = 2\n", str(tmp_path / "conditional_error.py"),
+        {2}, emit, {2: "unknown_name > 1"},
+    )
+    session.start()
+    try:
+        error = _wait_event(events, lock, "breakpoint_condition_error")
+        assert error["line"] == 2
+        paused = _wait_event(events, lock, "paused")
+        assert paused["line"] == 2
+        session.command("continue")
+        assert session.wait(3)
+    finally:
+        session.command("stop")
