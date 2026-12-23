@@ -954,10 +954,23 @@ class ScreenInspectorPanel(QGroupBox):
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
+            deleted_path = self._template_library.file_path(sha256)
             self._template_library.delete(sha256)
         except (OSError, ValueError) as exc:
             self.status_changed.emit(f"删除模板资源失败：{exc}")
             return
+        if self._template_path:
+            try:
+                active_path = Path(self._template_path).resolve()
+            except OSError:
+                active_path = None
+            if active_path == deleted_path.resolve():
+                self._template_payload = None
+                self._template_path = ""
+                self.template_path_label.setText("未选择模板图片")
+                self.find_image_button.setEnabled(False)
+                self.import_template_button.setEnabled(False)
+                self._invalidate_image_search()
         self._refresh_template_library()
         self.status_changed.emit(f"已从资源库删除模板“{asset.name}”。")
 
