@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from copy import deepcopy
 import threading
 import time
@@ -15,6 +16,7 @@ from mobibot.semantic_adb import AdbSemanticSession
 from PySide6.QtCore import QThread, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QFileDialog,
     QDialog,
     QDialogButtonBox,
@@ -271,7 +273,15 @@ class ScriptControlPanel(QGroupBox):
         self.pause_run_button.clicked.connect(self.pause_script)
         self.resume_run_button.clicked.connect(self.resume_script)
         self.step_run_button.clicked.connect(self.step_script)
+        self._scheduled = None
+        self._delay_timer = QTimer(self)
+        self._delay_timer.setInterval(250)
+        self._delay_timer.timeout.connect(self._delay_tick)
+        self.delay_button = QPushButton("延时运行")
+        self.delay_button.clicked.connect(self._toggle_delay)
+        self.script_name_input.textChanged.connect(self._cancel_delay)
         run_row.addWidget(self.run_button)
+        run_row.addWidget(self.delay_button)
         run_row.addWidget(self.pause_run_button)
         run_row.addWidget(self.resume_run_button)
         run_row.addWidget(self.step_run_button)
@@ -807,6 +817,7 @@ class ScriptControlPanel(QGroupBox):
             self.status_changed.emit("手机共享已断开，请检查设备并用新的手机录制会话配对。")
 
     def closeEvent(self, event) -> None:
+        self._cancel_delay()
         self._disconnect_phone()
         super().closeEvent(event)
 
@@ -1383,6 +1394,7 @@ class ScriptControlPanel(QGroupBox):
             self.status_changed.emit(f"保存脚本失败：{exc}")
             return
         self._script = script
+        self._cancel_delay()
         self._saved_script_snapshot = (script.name, snapshot)
         self._script_directory = target.parent
         self.status_changed.emit(f"脚本已保存：{target}")
@@ -1442,7 +1454,66 @@ class ScriptControlPanel(QGroupBox):
         self.status_changed.emit(f"已载入脚本：{script.name}（{len(script.steps)} 步）")
         self._update_controls()
 
+    def _delay_target(self):
+        if (self._device is None or not self._device.is_ready
+                or self._script is None or not self._script.steps
+                or self._run_thread is not None or self.has_recording_session
+                or self._action_pending):
+            return None
+        return (self._device.serial, self._device.screen_size, id(self._script),
+                self._script_directory, self.script_name_input.text())
+
+    def _cancel_delay(self) -> None:
+        if self._scheduled is None:
+            return
+        self._scheduled = None
+        self._delay_timer.stop()
+        self.delay_button.setText("延时运行")
+        self.delay_button.setEnabled(self._delay_target() is not None)
+        self.status_changed.emit("延时运行已取消。")
+
+    def _toggle_delay(self) -> None:
+        if self._scheduled is not None:
+            self._cancel_delay()
+            return
+        target = self._delay_target()
+        if target is None:
+            return
+        seconds, accepted = QInputDialog.getInt(
+            self, "单次延时运行", f"设备 {target[0]}，脚本 {target[4]}，延时秒数：",
+            30, 1, 86400,
+        )
+        if not accepted or target != self._delay_target():
+            return
+        self._scheduled = (target, time.monotonic() + seconds)
+        self._delay_timer.start()
+        self._delay_tick()
+
+    def _delay_tick(self) -> None:
+        if self._scheduled is None:
+            return
+        target, deadline = self._scheduled
+        remaining = deadline - time.monotonic()
+        if target != self._delay_target() or remaining < -2:
+            self._cancel_delay()
+            return
+        if remaining > 0:
+            self.delay_button.setText(f"取消延时（{math.ceil(remaining)} 秒）")
+            return
+        if QApplication.activeModalWidget() is not None or not self.isVisible():
+            self._cancel_delay()
+            return
+        self._scheduled = None
+        self._delay_timer.stop()
+        self.delay_button.setText("延时运行")
+        self.run_script()
+
+    def hideEvent(self, event) -> None:
+        self._cancel_delay()
+        super().hideEvent(event)
+
     def run_script(self) -> None:
+        self._cancel_delay()
         if self._device is None or not self._device.is_ready:
             self.status_changed.emit("请先选择已连接并授权的手机。")
             return
@@ -1608,6 +1679,9 @@ class ScriptControlPanel(QGroupBox):
             ready and self._script is not None and not session_active and not running
             and not self._action_pending
         )
+        if self._scheduled is not None and self._scheduled[0] != self._delay_target():
+            self._cancel_delay()
+        self.delay_button.setEnabled(self._delay_target() is not None)
         self.stop_run_button.setEnabled(active)
         paused = (
             active

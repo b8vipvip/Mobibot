@@ -1423,3 +1423,62 @@ def test_flow_remove_entire_script_and_restore(monkeypatch) -> None:
     assert panel._steps == steps and panel._flow_ranges[6] == (0, 6)
     panel.close()
     app.quit()
+
+
+def _delay_panel(monkeypatch):
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone("delay-device"))
+    assert panel._commit_step_changes([ScriptStep("wait", {"seconds": 1})], 0)
+    monkeypatch.setattr(QInputDialog, "getInt", lambda *args: (30, True))
+    panel.delay_button.click()
+    assert panel._scheduled is not None
+    return panel
+
+
+def test_delay_runs_once_and_stops_timer(monkeypatch) -> None:
+    import time
+
+    app = QApplication.instance() or QApplication([])
+    panel = _delay_panel(monkeypatch)
+    calls = []
+    monkeypatch.setattr(panel, "run_script", lambda: calls.append(True))
+    monkeypatch.setattr(panel, "isVisible", lambda: True)
+    panel._scheduled = (panel._scheduled[0], time.monotonic())
+    panel._delay_tick()
+    panel._delay_tick()
+    assert calls == [True] and not panel._delay_timer.isActive()
+    panel.close()
+    app.quit()
+
+
+def test_delay_device_edit_and_busy_cancel(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = _delay_panel(monkeypatch)
+    panel.set_device(_ready_phone("delay-device"))
+    assert panel._scheduled is not None
+    panel.set_device(_ready_phone("different"))
+    assert panel._scheduled is None
+    panel.delay_button.click()
+    assert panel._scheduled is not None
+    panel.copy_step()
+    assert panel._scheduled is None
+    panel.delay_button.click()
+    panel.set_action_pending(True)
+    assert panel._scheduled is None and not panel.delay_button.isEnabled()
+    panel.close()
+    app.quit()
+
+
+def test_delay_cancel_and_expired_callback(monkeypatch) -> None:
+    import time
+
+    app = QApplication.instance() or QApplication([])
+    panel = _delay_panel(monkeypatch)
+    panel.delay_button.click()
+    assert panel._scheduled is None
+    panel.delay_button.click()
+    panel._scheduled = (panel._scheduled[0], time.monotonic() - 10)
+    panel._delay_tick()
+    assert panel._scheduled is None and not panel._delay_timer.isActive()
+    panel.close()
+    app.quit()
