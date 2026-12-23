@@ -35,6 +35,7 @@ class AndroidProjectStore(private val directory: File) {
         val target = projectFile(name)
         val temporary = File.createTempFile(".mobibot-project-", ".tmp", directory)
         var backup: File? = null
+        var preserveBackup = false
         try {
             FileOutputStream(temporary).use { output ->
                 AndroidProjectArchive.write(output, project)
@@ -47,14 +48,18 @@ class AndroidProjectStore(private val directory: File) {
                 }
             }
             if (!temporary.renameTo(target)) {
-                backup?.renameTo(target)
-                throw IOException("保存项目失败，请检查设备存储空间")
+                val restored = backup?.renameTo(target) ?: true
+                if (!restored) preserveBackup = true
+                throw IOException(
+                    if (restored) "保存项目失败，已恢复旧项目"
+                    else "保存项目失败，旧项目备份保留在：${backup?.name}",
+                )
             }
             backup?.delete()
             return storedProject(name, target)
         } finally {
             temporary.delete()
-            backup?.delete()
+            if (!preserveBackup) backup?.delete()
         }
     }
 
@@ -67,7 +72,7 @@ class AndroidProjectStore(private val directory: File) {
         if (file.length() <= 0L || file.length() > MAX_ARCHIVE_BYTES) {
             throw IOException("项目包为空或超过大小限制")
         }
-        return FileInputStream(file).use(AndroidProjectArchive::read)
+        return FileInputStream(file).use { AndroidProjectArchive.read(it) }
     }
 
     fun export(name: String, output: OutputStream) {
