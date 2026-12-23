@@ -1,0 +1,94 @@
+"""安全加载 Android 完整项目包中的视觉模板资源。"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import re
+from collections.abc import Mapping
+
+_VALID_NAME = re.compile(r"^[\u4e00-\u9fffA-Za-z0-9_-]{1,40}$")
+_VALID_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+_MAX_ASSET_BYTES = 5 * 1024 * 1024
+_MAX_ASSETS = 100
+_MAX_TOTAL_BYTES = 20 * 1024 * 1024
+_MAX_JSON_BYTES = 28 * 1024 * 1024
+
+
+class ProjectAssetLoader:
+    """按资源文件名读取项目图片字节，供 ScriptRunner 的 asset_loader 使用。"""
+
+    def __init__(self, assets: Mapping[str, bytes]) -> None:
+        self._assets = dict(assets)
+
+    @classmethod
+    def from_json(cls, payload: str) -> ProjectAssetLoader:
+        """从 Kotlin 宿主传入的 JSON/Base64 清单构建受限资源加载器。"""
+        if not isinstance(payload, str):
+            raise TypeError("项目资源清单必须是 JSON 字符串")
+        if len(payload.encode("utf-8")) > _MAX_JSON_BYTES:
+            raise ValueError("项目资源清单超过大小限制")
+        try:
+            items = json.loads(payload)
+        except (json.JSONDecodeError, UnicodeError) as exc:
+            raise ValueError("项目资源清单 JSON 格式无效") from exc
+        if not isinstance(items, list) or len(items) > _MAX_ASSETS:
+            raise ValueError("项目资源清单必须是最多 100 项的数组")
+
+        assets: dict[str, bytes] = {}
+        total_bytes = 0
+        for index, item in enumerate(items):
+            if not isinstance(item, dict):
+                raise ValueError(f"第 {index + 1} 项项目资源格式无效")
+            name = item.get("name")
+            extension = item.get("extension")
+            encoded = item.get("contentBase64")
+            if not isinstance(name, str) or not _VALID_NAME.fullmatch(name):
+                raise ValueError(f"第 {index + 1} 项项目资源名称无效")
+            if not isinstance(extension, str) or extension.lower() not in _VALID_EXTENSIONS:
+                raise ValueError(f"项目资源扩展名无效：{name}")
+            if not isinstance(encoded, str) or not encoded:
+                raise ValueError(f"项目资源 Base64 内容为空：{name}")
+            filename = f"{name}{extension.lower()}"
+            if filename in assets:
+                raise ValueError(f"项目资源文件名重复：{filename}")
+            try:
+                content = base64.b64decode(encoded, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise ValueError(f"项目资源 Base64 内容无效：{filename}") from exc
+            if not content or len(content) > _MAX_ASSET_BYTES:
+                raise ValueError(f"项目资源为空或超过 5 MiB：{filename}")
+            total_bytes += len(content)
+            if total_bytes > _MAX_TOTAL_BYTES:
+                raise ValueError("项目资源解码后总大小不能超过 20 MiB")
+            assets[filename] = content
+        return cls(assets)
+
+    def __len__(self) -> int:
+        return len(self._assets)
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return tuple(sorted(self._assets))
+
+    def __call__(self, resource_name: str) -> bytes:
+        """读取模板资源；仅允许文件名或 assets/<文件名>，拒绝任意路径。"""
+        if not isinstance(resource_name, str) or not resource_name:
+            raise ValueError("项目资源名称不能为空")
+        if resource_name.startswith("assets/"):
+            resource_name = resource_name[len("assets/"):]
+        if (
+            resource_name in {".", ".."}
+            or "/" in resource_name
+            or "\\" in resource_name
+            or not re.fullmatch(
+                r"[\u4e00-\u9fffA-Za-z0-9_-]{1,40}\.(png|jpg|jpeg|bmp|webp)",
+                resource_name,
+            )
+        ):
+            raise ValueError("项目资源引用必须是安全的资源文件名")
+        try:
+            return self._assets[resource_name]
+        except KeyError as exc:
+            raise FileNotFoundError(f"项目中不存在模板资源：{resource_name}") from exc
