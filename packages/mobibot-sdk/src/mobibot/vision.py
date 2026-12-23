@@ -59,19 +59,24 @@ def find_color(
     tolerance: int = 0,
     region: tuple[int, int, int, int] | None = None,
     max_results: int = 100,
+    mode: str = "channel",
 ) -> list[ColorMatch]:
-    """在 PNG 截图中按逐通道容差查找颜色，按从上到下、从左到右返回。
+    """在 PNG 截图中查找目标颜色，按从上到下、从左到右返回。
 
+    mode="channel" 时 tolerance 是每个 RGB 通道允许的最大绝对误差（0～255）；
+    mode="euclidean" 时 tolerance 是 RGB 三维欧氏距离上限（0～442）。
     region 为 (x, y, width, height)，坐标使用原始截图像素。
-    tolerance 是每个 RGB 通道允许的最大绝对误差，不是综合色差。
     """
     _validate_rgb(target_rgb)
+    if mode not in ("channel", "euclidean"):
+        raise ValueError("找色模式必须是 channel 或 euclidean")
+    max_tolerance = 255 if mode == "channel" else 442
     if (
         isinstance(tolerance, bool)
         or not isinstance(tolerance, int)
-        or not 0 <= tolerance <= 255
+        or not 0 <= tolerance <= max_tolerance
     ):
-        raise ValueError("颜色容差必须是 0～255 的整数")
+        raise ValueError(f"当前找色模式的容差必须是 0～{max_tolerance} 的整数")
     if (
         isinstance(max_results, bool)
         or not isinstance(max_results, int)
@@ -105,7 +110,16 @@ def find_color(
     for y in range(top, top + height):
         for x in range(left, left + width):
             actual = pixels.getpixel((x, y))
-            if all(abs(actual[i] - target_rgb[i]) <= tolerance for i in range(3)):
+            if mode == "channel":
+                matched = all(
+                    abs(actual[i] - target_rgb[i]) <= tolerance for i in range(3)
+                )
+            else:
+                distance_squared = sum(
+                    (actual[i] - target_rgb[i]) ** 2 for i in range(3)
+                )
+                matched = distance_squared <= tolerance * tolerance
+            if matched:
                 matches.append(ColorMatch(x=x, y=y, rgb=actual))
                 if len(matches) >= max_results:
                     return matches
