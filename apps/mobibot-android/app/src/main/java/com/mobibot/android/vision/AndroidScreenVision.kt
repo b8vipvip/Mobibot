@@ -165,7 +165,10 @@ object AndroidScreenVision {
                     .toInt().coerceAtLeast(1)
                 val scaledHeight = kotlin.math.round(originalTemplateHeight * scale)
                     .toInt().coerceAtLeast(1)
-                if (scaledWidth > searchWidth || scaledHeight > searchHeight) continue
+                if (
+                    scaledWidth < 2 || scaledHeight < 2 ||
+                    scaledWidth > searchWidth || scaledHeight > searchHeight
+                ) continue
                 validScaleFound = true
                 val scaledTemplate = if (
                     scaledWidth == originalTemplateWidth &&
