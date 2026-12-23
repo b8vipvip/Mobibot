@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 import threading
 import time
 from pathlib import Path
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPushButton,
     QPlainTextEdit,
@@ -279,6 +281,16 @@ class ScriptControlPanel(QGroupBox):
         edit_row = QHBoxLayout()
         self.add_step_button = QPushButton("新增步骤")
         self.add_flow_button = QPushButton("新增流程块")
+        self.flow_button = QPushButton("流程块操作")
+        self._flow_ranges: dict[int, tuple[int, int]] = {}
+        self._flow_stack: list[tuple[int, int | None]] = []
+        menu = QMenu(self.flow_button)
+        for label, operation in (("定位到块首", "start"), ("定位到块尾", "end"),
+                                 ("复制整个流程块", "copy"), ("删除整个流程块", "delete")):
+            menu.addAction(label).triggered.connect(
+                lambda checked=False, op=operation: self._flow_operation(op)
+            )
+        self.flow_button.setMenu(menu)
         self.edit_step_button = QPushButton("编辑步骤")
         self.delete_step_button = QPushButton("删除步骤")
         self.move_step_up_button = QPushButton("上移")
@@ -296,7 +308,7 @@ class ScriptControlPanel(QGroupBox):
         self.toggle_breakpoint_button.clicked.connect(self.toggle_breakpoint)
         self.conditional_breakpoint_button.clicked.connect(self.toggle_conditional_breakpoint)
         for button in (
-            self.add_step_button, self.add_flow_button, self.edit_step_button,
+            self.add_step_button, self.add_flow_button, self.flow_button, self.edit_step_button,
             self.delete_step_button, self.move_step_up_button, self.move_step_down_button,
             self.copy_step_button, self.toggle_breakpoint_button,
             self.conditional_breakpoint_button,
@@ -886,7 +898,25 @@ class ScriptControlPanel(QGroupBox):
             else "● " if index in self._breakpoints
             else "○ "
         )
-        item = QListWidgetItem(f"{marker}{index + 1}. {step.action}    {step.params}")
+        if index == 0:
+            self._flow_ranges.clear()
+            self._flow_stack.clear()
+        depth = len(self._flow_stack)
+        if step.action in ("repeat", "if"):
+            self._flow_stack.append((index, None))
+        elif step.action == "else" and self._flow_stack:
+            depth -= 1
+            self._flow_stack[-1] = (self._flow_stack[-1][0], index)
+        elif step.action in ("end_repeat", "end_if") and self._flow_stack:
+            depth -= 1
+            start, branch = self._flow_stack.pop()
+            self._flow_ranges[start] = self._flow_ranges[index] = (start, index)
+            if branch is not None:
+                self._flow_ranges[branch] = (start, index)
+        indent = "│  " * min(depth, 12)
+        if depth > 12:
+            indent += f"第{depth}层 "
+        item = QListWidgetItem(f"{marker}{index + 1}. {indent}{step.action}    {step.params}")
         item.setData(Qt.ItemDataRole.UserRole, index)
         self.step_list.addItem(item)
         self.step_list.scrollToBottom()
@@ -928,6 +958,8 @@ class ScriptControlPanel(QGroupBox):
         self._commit_step_changes(steps, index + 1)
 
     def _refresh_step_list(self, selected: int | None = None) -> None:
+        self._flow_ranges.clear()
+        self._flow_stack.clear()
         self.step_list.clear()
         for index, step in enumerate(self._steps):
             self._append_step(index, step)
@@ -1039,6 +1071,38 @@ class ScriptControlPanel(QGroupBox):
         steps = list(self._steps)
         steps.insert(insert_at, step)
         self._commit_step_changes(steps, insert_at)
+
+    def _flow_operation(self, operation: str) -> None:
+        if self.has_recording_session or self._run_thread is not None:
+            return
+        bounds = self._flow_ranges.get(self.step_list.currentRow())
+        if bounds is None:
+            return
+        start, end = bounds
+        if operation in ("start", "end"):
+            row = start if operation == "start" else end
+            self.step_list.setCurrentRow(row)
+            self.step_list.scrollToItem(self.step_list.item(row))
+            return
+        if operation == "copy":
+            if len(self._steps) + end - start + 1 > 10000:
+                self.status_changed.emit("复制后将超过 10000 步，已取消复制。")
+                return
+            steps = list(self._steps)
+            steps[end + 1:end + 1] = deepcopy(steps[start:end + 1])
+            self._commit_step_changes(steps, end + 1)
+        elif operation == "delete":
+            original = self._script
+            answer = QMessageBox.question(
+                self, "删除整个流程块",
+                f"确认删除第 {start + 1} 至 {end + 1} 步及其中所有嵌套动作？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes or self._script is not original:
+                return
+            steps = self._steps[:start] + self._steps[end + 1:]
+            self._commit_step_changes(steps, min(start, len(steps) - 1) if steps else None)
 
     def add_flow_block(self) -> None:
         if self.is_recording or self._run_thread is not None:
@@ -1488,6 +1552,7 @@ class ScriptControlPanel(QGroupBox):
         self.redo_steps_button.setEnabled(editable and bool(self._redo_steps))
         self.add_step_button.setEnabled(editable)
         self.add_flow_button.setEnabled(editable)
+        self.flow_button.setEnabled(editable and self.step_list.currentRow() in self._flow_ranges)
         self.edit_step_button.setEnabled(editable and has_selection)
         self.delete_step_button.setEnabled(editable and has_selection)
         self.copy_step_button.setEnabled(editable and has_selection)
