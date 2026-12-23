@@ -1053,6 +1053,7 @@ class MainActivity : Activity() {
                 PythonTaskForegroundService.start(this@MainActivity)
                 coordinator.runScript(
                     scriptJson = source,
+                    projectAssetsJson = currentProjectAssetsJson(),
                     onProgress = { event ->
                         PythonTaskForegroundService.update(
                             this@MainActivity, "脚本执行进度：${event.take(150)}"
@@ -1399,6 +1400,15 @@ class MainActivity : Activity() {
             ?.assets
             .orEmpty()
         return AndroidProjectBundle(name, source, assets)
+    }
+
+    private fun currentProjectAssetsJson(): String {
+        val currentName = scriptNameInput.text.toString().trim()
+        val assets = activeProject
+            ?.takeIf { it.scriptName == currentName }
+            ?.assets
+            .orEmpty()
+        return AndroidProjectAssetPayload.encode(assets)
     }
 
     private fun applyProject(project: AndroidProjectBundle) {
