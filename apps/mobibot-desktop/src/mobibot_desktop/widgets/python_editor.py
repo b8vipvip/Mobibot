@@ -1067,6 +1067,7 @@ class PythonEditorPanel(QWidget):
         self.file_label.setText("未保存的脚本")
         self.editor.clear()
         self.editor.clear_breakpoints()
+        self._breakpoint_conditions.clear()
         self.editor.document().setModified(False)
         self.status_changed.emit("已新建 Python 脚本。")
 
