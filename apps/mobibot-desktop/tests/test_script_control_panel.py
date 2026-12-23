@@ -1482,3 +1482,59 @@ def test_delay_cancel_and_expired_callback(monkeypatch) -> None:
     assert panel._scheduled is None and not panel._delay_timer.isActive()
     panel.close()
     app.quit()
+
+
+def test_stop_cancels_delay_and_late_timer(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = _delay_panel(monkeypatch)
+    calls = []
+    monkeypatch.setattr(panel, "run_script", lambda: calls.append(True))
+    panel.set_device(_ready_phone("delay-device"))
+    assert panel.stop_run_button.isEnabled()
+    panel.stop_run_button.click()
+    panel._delay_tick()
+    assert not calls and not panel._delay_timer.isActive()
+    assert panel._scheduled is None and panel._delay_snapshot is None
+    assert not panel.stop_run_button.isEnabled()
+    panel.close()
+    app.quit()
+
+
+def test_delay_rejects_parameter_mutation(monkeypatch) -> None:
+    import time
+
+    app = QApplication.instance() or QApplication([])
+    panel = _delay_panel(monkeypatch)
+    calls = []
+    monkeypatch.setattr(panel, "run_script", lambda: calls.append(True))
+    monkeypatch.setattr(panel, "isVisible", lambda: True)
+    panel.current_script.steps[0].params["seconds"] = 9
+    panel._scheduled = (panel._scheduled[0], time.monotonic())
+    panel._delay_tick()
+    assert not calls and panel._scheduled is None
+    assert panel._delay_snapshot is None
+    panel.close()
+    app.quit()
+
+
+def test_delay_dialog_rejects_transient_disconnect_or_manual_input(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = _delay_panel(monkeypatch)
+    panel.stop_script()
+
+    def reconnect(*args):
+        panel.set_device(None)
+        panel.set_device(_ready_phone("delay-device"))
+        return 30, True
+
+    def manual_input(*args):
+        panel.set_action_pending(True)
+        panel.set_action_pending(False)
+        return 30, True
+
+    for event in (reconnect, manual_input):
+        monkeypatch.setattr(QInputDialog, "getInt", event)
+        panel.delay_button.click()
+        assert panel._scheduled is None and not panel._delay_timer.isActive()
+    panel.close()
+    app.quit()
