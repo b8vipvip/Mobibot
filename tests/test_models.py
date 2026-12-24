@@ -7,10 +7,10 @@ from mobibot.models import ScreenFrame
 
 def png_header(width: int, height: int) -> bytes:
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    scanline = b"\\x00" + b"\\x00" * (width * 3)
+    scanline = b"\x00" + b"\x00" * (width * 3)
     raw = scanline * height
     return (
-        b"\\x89PNG\\r\\n\\x1a\\n"
+        b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", ihdr)
         + chunk(b"IDAT", zlib.compress(raw))
         + chunk(b"IEND", b"")
@@ -43,7 +43,7 @@ def test_screen_frame_accepts_consistent_png_metadata():
 
 def test_screen_frame_rejects_header_only_png_fixture():
     with pytest.raises(ValueError, match="完整 PNG"):
-        ScreenFrame(1, 1.0, 10, 20, b"\\x89PNG\\r\\n\\x1a\\n" + b"\\x00" * 16)
+        ScreenFrame(1, 1.0, 10, 20, b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
 
 
 def test_screen_frame_accepts_valid_full_ihdr():
