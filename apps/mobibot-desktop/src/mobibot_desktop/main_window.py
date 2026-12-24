@@ -251,7 +251,8 @@ class MainWindow(QMainWindow):
         # 才能区分原投屏设备暂时离线与用户主动切换到另一台设备。
         if selected_serial is None:
             panel = getattr(self, "device_panel", None)
-            row = panel.device_table.currentRow() if panel is not None else -1
+            table = getattr(panel, "device_table", None)
+            row = table.currentRow() if table is not None else -1
             devices = getattr(panel, "devices", [])
             if 0 <= row < len(devices):
                 selected_serial = devices[row].serial
@@ -301,11 +302,11 @@ class MainWindow(QMainWindow):
             reconnect_same_device = selected_serial in (None, previous_serial)
             if reconnect_same_device:
                 self._pending_device_reconnect_serial = previous_serial
-                self.device_panel.set_reconnect_target(previous_serial)
+                self._set_device_reconnect_target(previous_serial)
             else:
                 self._pending_device_reconnect_serial = None
                 self._reconnect_start_scheduled = False
-                self.device_panel.clear_reconnect_target()
+                self._clear_device_reconnect_target()
             self._mirroring_serial = None
             self.touch_overlay.hide()
             if self._window_host is not None:
@@ -352,8 +353,19 @@ class MainWindow(QMainWindow):
             self._schedule_device_reconnect(pending_reconnect)
         self._update_mirroring_controls()
 
+    def _set_device_reconnect_target(self, serial: str | None) -> None:
+        setter = getattr(self.device_panel, "set_reconnect_target", None)
+        if callable(setter):
+            setter(serial)
+
+    def _clear_device_reconnect_target(self) -> None:
+        clearer = getattr(self.device_panel, "clear_reconnect_target", None)
+        if callable(clearer):
+            clearer()
+
     def _schedule_device_reconnect(self, serial: str) -> bool:
         """只在原序列号设备重新就绪后启动；延迟回调再次核对设备，防止切换竞态。"""
+
         if getattr(self, "_closing", False) or self.scrcpy.is_running:
             return False
         device = self.device_panel.selected_device
