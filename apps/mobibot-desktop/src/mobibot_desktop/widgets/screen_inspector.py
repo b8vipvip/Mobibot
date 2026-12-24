@@ -354,7 +354,11 @@ class ScreenImageView(QLabel):
         }
 
     def load_annotation_project_data(self, data: object) -> None:
-        if not isinstance(data, dict) or data.get("schema_version") != 1:
+        if (
+            not isinstance(data, dict)
+            or type(data.get("schema_version")) is not int
+            or data.get("schema_version") != 1
+        ):
             raise ValueError("不支持的截图标注文件版本")
         if self._image.isNull():
             raise ValueError("请先获取与标注文件对应的手机截图")
@@ -369,7 +373,11 @@ class ScreenImageView(QLabel):
                 raise ValueError("标注项目格式无效")
             kind = raw.get("kind")
             coords = [raw.get(key) for key in ("x1", "y1", "x2", "y2")]
-            if kind not in {"rectangle", "arrow", "text"} or any(type(value) is not int for value in coords):
+            if (
+                not isinstance(kind, str)
+                or kind not in {"rectangle", "arrow", "text"}
+                or any(type(value) is not int for value in coords)
+            ):
                 raise ValueError("标注类型或坐标格式无效")
             x1, y1, x2, y2 = coords
             if not (0 <= x1 < self._image.width() and 0 <= y1 < self._image.height()):
@@ -379,7 +387,12 @@ class ScreenImageView(QLabel):
             elif kind == "arrow":
                 valid = 0 <= x2 < self._image.width() and 0 <= y2 < self._image.height() and (x1, y1) != (x2, y2)
             else:
-                valid = x2 == x1 and y2 == y1 and isinstance(raw.get("text"), str) and 0 < len(raw["text"].strip()) <= 500
+                valid = (
+                    x2 == x1
+                    and y2 == y1
+                    and isinstance(raw.get("text"), str)
+                    and 0 < len(raw["text"].strip()) <= 500
+                )
             if not valid:
                 raise ValueError("标注坐标或文字内容无效")
             parsed.append(ScreenshotAnnotation(kind, x1, y1, x2, y2, raw.get("text", "")))
@@ -1173,7 +1186,9 @@ class ScreenInspectorPanel(QGroupBox):
         if not path.lower().endswith(".json"):
             path += ".json"
         try:
-            Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            Path(path).write_text(
+                json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
         except OSError as exc:
             self.status_changed.emit(f"保存标注项目失败：{exc}")
             return
