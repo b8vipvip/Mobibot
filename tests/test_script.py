@@ -96,9 +96,9 @@ def test_script_runner_executes_double_tap_action_with_default_and_custom_interv
         ],
     )
 
-    result = runner.run(script)
+    results = runner.run(script)
 
-    assert result["status"] == "completed"
+    assert results == [None, None]
     assert phone.calls == [
         ("double_tap", 10, 20, 0.1),
         ("double_tap", 30, 40, 0.25),
