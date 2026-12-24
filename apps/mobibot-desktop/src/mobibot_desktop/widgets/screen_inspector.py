@@ -1156,12 +1156,12 @@ class ScreenInspectorPanel(QGroupBox):
         self.undo_annotation_button.setEnabled(self.image_view.can_undo_annotation)
         self.redo_annotation_button.setEnabled(self.image_view.can_redo_annotation)
         self.status_changed.emit(
-            f"已添加标注 #{len(self.image_view.annotations)}：({x}, {y}, {width}, {height})"
+            f"已添加标注 #{len(self.image_view.annotation_items)}：({x}, {y}, {width}, {height})"
         )
 
     def _undo_annotation(self) -> None:
         self.image_view.undo_annotation()
-        self.clear_annotations_button.setEnabled(bool(self.image_view.annotations))
+        self.clear_annotations_button.setEnabled(bool(self.image_view.annotation_items))
         self.undo_annotation_button.setEnabled(self.image_view.can_undo_annotation)
         self.redo_annotation_button.setEnabled(self.image_view.can_redo_annotation)
         self.status_changed.emit("已撤销最近一次截图标注。")
@@ -1242,8 +1242,8 @@ class ScreenInspectorPanel(QGroupBox):
         if self.image_view.image.isNull():
             self.status_changed.emit("请先获取手机截图。")
             return
-        if not self.image_view.annotations:
-            self.status_changed.emit("请先切换到矩形标注模式并添加标注。")
+        if not self.image_view.annotation_items:
+            self.status_changed.emit("请先添加截图标注。")
             return
         path, _ = QFileDialog.getSaveFileName(
             self, "导出标注截图", "mobibot-annotations.png", "PNG 图片 (*.png)"
