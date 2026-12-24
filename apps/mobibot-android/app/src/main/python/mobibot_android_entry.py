@@ -130,8 +130,13 @@ def stream_screen(
     next_frame_at = time.monotonic()
     while not cancellation.isCancelled():
         frame = capture(phone.serial, jpeg_quality)
-        if not isinstance(frame, bytes) or not frame.startswith(b"\xff\xd8"):
-            raise ValueError("Android 实时预览返回了无效 JPEG 帧")
+        if (
+            not isinstance(frame, bytes)
+            or len(frame) < 4
+            or not frame.startswith(b"\xff\xd8")
+            or not frame.endswith(b"\xff\xd9")
+        ):
+            raise ValueError("Android 实时预览返回了不完整或无效 JPEG 帧")
         progress.onFrame(base64.b64encode(frame).decode("ascii"))
         frames += 1
         next_frame_at += interval
