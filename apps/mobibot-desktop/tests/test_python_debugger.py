@@ -295,18 +295,19 @@ def test_conditional_breakpoint_reports_invalid_condition_and_pauses(tmp_path: P
         session.command("stop")
 
 
-def test_debugger_step_skips_external_module_frames(tmp_path: Path) -> None:
+def test_debugger_step_skips_external_module_frames(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.syspath_prepend(str(tmp_path))
     helper = tmp_path / "helper_module.py"
     helper.write_text(
-        "def calculate():\\n    external_value = 41\\n    return external_value + 1\\n",
+        "def calculate():\n    external_value = 41\n    return external_value + 1\n",
         encoding="utf-8",
     )
     source_path = tmp_path / "main_script.py"
     source = (
-        "import helper_module\\n"
-        "start = 1\\n"
-        "result = helper_module.calculate()\\n"
-        "after = result + 1\\n"
+        "import helper_module\n"
+        "start = 1\n"
+        "result = helper_module.calculate()\n"
+        "after = result + 1\n"
     )
     events: list[dict] = []
     lock = threading.Lock()
@@ -367,7 +368,7 @@ def test_debugger_rejects_resume_and_evaluation_commands_while_running(tmp_path:
         with lock:
             events.append(event)
 
-    source = "first = 1\\nsecond = 2\\nthird = 3\\n"
+    source = "first = 1\nsecond = 2\nthird = 3\n"
     session = PythonDebugSession(source, str(tmp_path / "commands.py"), {1, 3}, emit)
     session.start()
     try:
@@ -391,7 +392,7 @@ def test_debugger_accepts_only_one_pending_resume_command(tmp_path: Path) -> Non
             events.append(event)
 
     session = PythonDebugSession(
-        "first = 1\\nsecond = 2\\n",
+        "first = 1\nsecond = 2\n",
         str(tmp_path / "duplicate_commands.py"),
         {1},
         emit,
