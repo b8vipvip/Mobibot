@@ -58,16 +58,46 @@ class AndroidProjectDraftStore(private val directory: File) {
     fun load(): AndroidProjectBundle? {
         val file = draftFile()
         val backup = File(directory, ".active-draft.backup")
-        val source = when {
-            file.isFile -> file
-            backup.isFile && backup.renameTo(file) -> file
-            backup.isFile -> backup
-            else -> return null
+        if (!file.isFile && backup.isFile) {
+            val restored = readDraft(backup)
+            if (!backup.renameTo(file)) throw IOException("无法恢复项目草稿备份")
+            return restored
         }
-        if (source.length() <= 0L || source.length() > MAX_DRAFT_BYTES) {
+        if (!file.isFile) return null
+        val active = try {
+            readDraft(file)
+        } catch (activeError: IOException) {
+            if (!backup.isFile) throw activeError
+            val restored = try {
+                readDraft(backup)
+            } catch (backupError: IOException) {
+                activeError.addSuppressed(backupError)
+                throw activeError
+            }
+            val corrupt = File(directory, ".active-draft.corrupt")
+            if (corrupt.exists() && !corrupt.delete()) {
+                throw IOException("无法保留损坏的项目草稿", activeError)
+            }
+            if (!file.renameTo(corrupt)) throw IOException("无法隔离损坏的项目草稿", activeError)
+            if (!backup.renameTo(file)) {
+                corrupt.renameTo(file)
+                throw IOException("无法恢复有效项目草稿备份", activeError)
+            }
+            return restored
+        }
+        if (backup.exists()) backup.delete()
+        return active
+    }
+
+    private fun readDraft(file: File): AndroidProjectBundle {
+        if (file.length() <= 0L || file.length() > MAX_DRAFT_BYTES) {
             throw IOException("项目草稿为空或超过大小限制")
         }
-        return FileInputStream(source).use { AndroidProjectArchive.read(it) }
+        return try {
+            FileInputStream(file).use { AndroidProjectArchive.read(it) }
+        } catch (error: IllegalArgumentException) {
+            throw IOException("项目草稿包校验失败", error)
+        }
     }
 
     fun clear(): Boolean {
