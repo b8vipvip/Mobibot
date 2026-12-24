@@ -90,4 +90,43 @@ class AndroidProjectStoreTest {
         }
         assertTrue(store.list().isEmpty())
     }
+    @Test
+    fun restoresProjectWhenProcessStopsAfterMovingActiveFileToBackup() {
+        val project = AndroidProjectBundle("recover-me", """{"version":1,"steps":[]}""", emptyList())
+        store.save(project)
+        val active = File(root, "projects/recover-me.mobiproj")
+        val backup = File(root, "projects/.recover-me.mobiproj.backup")
+        assertTrue(active.renameTo(backup))
+
+        assertEquals(project.scriptContent, store.load("recover-me").scriptContent)
+        assertTrue(active.isFile)
+        assertFalse(backup.exists())
+    }
+
+    @Test
+    fun projectListRestoresValidBackupLeftByInterruptedReplacement() {
+        val project = AndroidProjectBundle("list-recover", """{"version":1}""", emptyList())
+        store.save(project)
+        val active = File(root, "projects/list-recover.mobiproj")
+        val backup = File(root, "projects/.list-recover.mobiproj.backup")
+        assertTrue(active.renameTo(backup))
+
+        assertEquals(listOf("list-recover"), store.list().map { it.name })
+        assertTrue(active.isFile)
+        assertFalse(backup.exists())
+    }
+
+    @Test
+    fun deleteRemovesInterruptedProjectBackupAsWellAsActiveFile() {
+        val project = AndroidProjectBundle("delete-me", """{"version":1}""", emptyList())
+        store.save(project)
+        val active = File(root, "projects/delete-me.mobiproj")
+        val backup = File(root, "projects/.delete-me.mobiproj.backup")
+        assertTrue(active.renameTo(backup))
+
+        assertTrue(store.delete("delete-me"))
+        assertFalse(backup.exists())
+        assertTrue(store.list().isEmpty())
+    }
+
 }
