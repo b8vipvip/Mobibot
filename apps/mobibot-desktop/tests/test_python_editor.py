@@ -386,7 +386,7 @@ def test_run_python_sdk_utf8_and_working_directory(tmp_path, monkeypatch):
 
 def test_run_python_traceback_location(tmp_path, monkeypatch):
     app = _app()
-    panel = _run_panel(tmp_path, monkeypatch, "x = 1\\ny = x / 0\\n")
+    panel = _run_panel(tmp_path, monkeypatch, "x = 1\ny = x / 0\n")
     panel.resize(900, 600)
     panel.show()
     app.processEvents()
