@@ -24,6 +24,7 @@ _REPLAY_SAFE_ACTIONS = {
 }
 _ACTION_FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "tap": ({"x", "y"}, set()),
+    "double_tap": ({"x", "y"}, {"interval"}),
     "long_press": ({"x", "y", "duration"}, set()),
     "swipe": ({"x1", "y1", "x2", "y2", "duration"}, set()),
     "text": ({"value"}, set()),
@@ -90,12 +91,18 @@ def _validate_step(action: str, params: Mapping[str, Any]) -> None:
     if unknown:
         raise ValueError(f"{action} 包含未知参数：{', '.join(sorted(unknown))}")
 
-    if action in {"tap", "long_press"}:
+    if action in {"tap", "double_tap", "long_press"}:
         _coordinate(params["x"], "x")
         _coordinate(params["y"], "y")
     elif action == "swipe":
         for key in ("x1", "y1", "x2", "y2"):
             _coordinate(params[key], key)
+
+    if action == "double_tap":
+        interval = params.get("interval", 0.1)
+        _positive_number(interval, "interval")
+        if interval < 0.05 or interval > 1.0:
+            raise ValueError("double_tap.interval 必须在 0.05～1.0 秒之间")
 
     if action in {"long_press", "swipe"}:
         _positive_number(params["duration"], "duration")
@@ -661,6 +668,10 @@ class ScriptRunner:
     ) -> Any:
         if action == "tap":
             return self.phone.tap(params["x"], params["y"])
+        if action == "double_tap":
+            return self.phone.double_tap(
+                params["x"], params["y"], interval=params.get("interval", 0.1)
+            )
         if action == "long_press":
             return self.phone.long_press(
                 params["x"], params["y"], duration=params["duration"]
