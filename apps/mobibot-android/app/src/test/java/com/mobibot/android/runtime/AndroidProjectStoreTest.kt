@@ -177,4 +177,33 @@ class AndroidProjectStoreTest {
         assertFalse(backup.exists())
     }
 
+    @Test
+    fun listRecoversValidBackupWhenActiveProjectIsCorrupted() {
+        val project = AndroidProjectBundle("list-corrupt-recovery", """{"version":1}""", emptyList())
+        store.save(project)
+        val active = File(root, "projects/list-corrupt-recovery.mobiproj")
+        val backup = File(root, "projects/.list-corrupt-recovery.mobiproj.backup")
+        assertTrue(active.copyTo(backup).exists())
+        active.writeText("not-a-zip", Charsets.UTF_8)
+
+        val listed = store.list()
+
+        assertEquals(listOf("list-corrupt-recovery"), listed.map { it.name })
+        assertEquals(project.scriptContent, store.load("list-corrupt-recovery").scriptContent)
+        assertTrue(File(root, "projects/.list-corrupt-recovery.mobiproj.corrupt").isFile)
+        assertFalse(backup.exists())
+    }
+
+    @Test
+    fun listHidesProjectWhenBothActiveArchiveAndBackupAreInvalid() {
+        val active = File(root, "projects/broken-list.mobiproj")
+        val backup = File(root, "projects/.broken-list.mobiproj.backup")
+        active.writeText("invalid-active", Charsets.UTF_8)
+        backup.writeText("invalid-backup", Charsets.UTF_8)
+
+        assertTrue(store.list().isEmpty())
+        assertTrue(active.isFile)
+        assertTrue(backup.isFile)
+    }
+
 }
