@@ -303,8 +303,11 @@ def test_phone_from_backend_uses_platform_backend_without_adb() -> None:
     assert phone.adb is None
     assert backend.calls == [
         ("ready",),
+        ("screen_size",),
         ("tap", 12, 34),
+        ("screen_size",),
         ("swipe", 1, 2, 3, 4, 250),
+        ("screen_size",),
         ("swipe", 10, 20, 10, 20, 1200),
         ("press", "KEYCODE_HOME"),
         ("text", "你好 世界"),
