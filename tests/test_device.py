@@ -344,10 +344,18 @@ def test_phone_long_press_rejects_duration_above_android_gesture_limit(duration)
 
 
 def test_phone_swipe_accepts_exact_android_gesture_duration_limit():
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
     phone.swipe(1, 2, 3, 4, duration=10.0)
-    assert adb.shell.call_args.args[-1] == "10000"
+    adb.shell.assert_called_with(
+        "phone-1", "input", "swipe", "1", "2", "3", "4", "10000"
+    )
 
 
 def test_phone_long_press_accepts_exact_android_gesture_duration_limit():
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
     phone.long_press(1, 2, duration=10.0)
-    assert adb.shell.call_args.args[-1] == "10000"
+    adb.shell.assert_called_with(
+        "phone-1", "input", "swipe", "1", "2", "1", "2", "10000"
+    )
