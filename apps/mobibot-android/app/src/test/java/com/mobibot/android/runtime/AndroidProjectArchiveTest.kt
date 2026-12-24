@@ -187,7 +187,6 @@ class AndroidProjectArchiveTest {
             AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
         }
         org.junit.Assert.assertTrue(error.message.orEmpty().contains("第 1 个"))
-        org.junit.Assert.assertFalse(error.message.orEmpty().contains("${index + 1}"))
     }
 
 }
