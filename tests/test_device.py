@@ -322,6 +322,28 @@ def test_phone_from_backend_uses_platform_backend_without_adb() -> None:
 
 
 
+def test_phone_supported_keycodes_adb_backend_does_not_claim_closed_set():
+    assert Phone(ready_adb(), "phone-1").supported_keycodes() is None
+
+
+def test_phone_supported_keycodes_validates_backend_contract():
+    class Backend:
+        serial = "test"
+        def ensure_ready(self): pass
+        def supported_keycodes(self): return ["KEYCODE_HOME", "KEYCODE_BACK"]
+    assert Phone.from_backend(Backend()).supported_keycodes() == ("KEYCODE_HOME", "KEYCODE_BACK")
+
+
+@pytest.mark.parametrize("values", [["HOME", "HOME"], ["HOME", 1], "HOME"])
+def test_phone_supported_keycodes_rejects_invalid_backend_values(values):
+    class Backend:
+        serial = "test"
+        def ensure_ready(self): pass
+        def supported_keycodes(self): return values
+    with pytest.raises(TypeError, match="按键能力"):
+        Phone.from_backend(Backend()).supported_keycodes()
+
+
 def test_phone_capabilities_report_adb_backend_features():
     phone = Phone(ready_adb(), "phone-1")
 

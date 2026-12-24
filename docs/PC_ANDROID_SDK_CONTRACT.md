@@ -41,8 +41,8 @@
 
 ### 3.1 按键集合
 
-- PC ADB 后端把 keycode 交给 `adb shell input keyevent`。
-- Android 原生后端只支持 HOME、BACK、RECENTS、NOTIFICATIONS、QUICK_SETTINGS 五类系统动作。
+- PC ADB 后端把 keycode 交给 `adb shell input keyevent`，`Phone.supported_keycodes()` 返回 `None`，表示不声明封闭集合。
+- Android 原生后端通过 `Phone.supported_keycodes()` 返回五项 canonical keycode：HOME、BACK、RECENTS、NOTIFICATIONS、QUICK_SETTINGS。旧版宿主桥接不支持查询时返回 `None`.
 - 其它 keycode 在 Android 原生端会抛出“不支持的系统按键”。
 
 调用方需要先按平台能力选择按键；不能假设 ENTER、方向键、音量键等在 Android AccessibilityService 中可用。

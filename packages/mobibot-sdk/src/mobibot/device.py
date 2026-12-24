@@ -97,6 +97,18 @@ class Phone:
         """从起点拖动到终点；坐标使用设备当前逻辑屏幕像素。"""
         self.swipe(x1, y1, x2, y2, duration=duration)
 
+    def supported_keycodes(self) -> tuple[str, ...] | None:
+        """返回后端明确支持的系统按键；None 表示不声明封闭集合。"""
+        provider = getattr(self.backend, "supported_keycodes", None)
+        if not callable(provider):
+            return None
+        values = provider()
+        if values is None:
+            return None
+        if (not isinstance(values, (tuple, list)) or any(not isinstance(v, str) or not v for v in values) or len(set(values)) != len(values)):
+            raise TypeError("设备后端按键能力必须是无重复字符串序列或 None")
+        return tuple(values)
+
     def press(self, keycode: str) -> None:
         if not keycode or not keycode.replace("_", "").isalnum():
             raise ValueError("按键名称格式不正确")
