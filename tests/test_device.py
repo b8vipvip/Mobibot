@@ -333,12 +333,14 @@ def test_phone_capabilities_report_adb_backend_features():
 
 @pytest.mark.parametrize("duration", [10.001, 10.5, 60])
 def test_phone_swipe_rejects_duration_above_android_gesture_limit(duration):
+    phone = Phone(ready_adb(), "phone-1")
     with pytest.raises(ValueError, match="不能超过 10 秒"):
         phone.swipe(1, 2, 3, 4, duration=duration)
 
 
 @pytest.mark.parametrize("duration", [10.001, 10.5, 60])
 def test_phone_long_press_rejects_duration_above_android_gesture_limit(duration):
+    phone = Phone(ready_adb(), "phone-1")
     with pytest.raises(ValueError, match="不能超过 10 秒"):
         phone.long_press(1, 2, duration=duration)
 
