@@ -140,3 +140,14 @@ def test_find_image_dimension_guard_rejects_invalid_or_oversized_images(
 
 def test_find_image_dimension_guard_accepts_exact_pixel_limit() -> None:
     _validate_image_dimensions(4096, 4096, "找图截图")
+
+
+def test_find_image_rejects_oversized_screenshot_and_template_before_opencv_decode() -> None:
+    oversized = _png(Image.new("RGB", (4097, 4097), (20, 20, 20)))
+    source, template = _sample()
+
+    with pytest.raises(ValueError, match="像素上限"):
+        find_image(oversized, template)
+
+    with pytest.raises(ValueError, match="像素上限"):
+        find_image(source, oversized)
