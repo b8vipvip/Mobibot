@@ -379,9 +379,14 @@ class ScreenImageView(QLabel):
                 self._image.width(), self._image.height(), self._display_rect, start, end
             )
             if region is not None:
-                if self._annotation_mode:
+                if self._annotation_mode and self._annotation_tool == "rectangle":
                     self.add_annotation(region)
                     self.annotation_added.emit(*region)
+                elif self._annotation_mode and self._annotation_tool == "arrow":
+                    first = self.map_to_image(self._image.width(), self._image.height(), self._display_rect, start)
+                    last = self.map_to_image(self._image.width(), self._image.height(), self._display_rect, end)
+                    if first is not None and last is not None and first != last:
+                        self.add_arrow_annotation(first, last)
                 else:
                     self._selected_region = region
                     self.region_selected.emit(*region)
@@ -391,7 +396,9 @@ class ScreenImageView(QLabel):
         mapped = self.map_to_image(
             self._image.width(), self._image.height(), self._display_rect, end
         )
-        if mapped is not None and not self._annotation_mode:
+        if mapped is not None and self._annotation_mode and self._annotation_tool == "text":
+            self.annotation_text_requested.emit(*mapped)
+        elif mapped is not None and not self._annotation_mode:
             x, y = mapped
             self.pixel_selected.emit(x, y, self._image.pixelColor(x, y))
         self.update()
@@ -431,15 +438,22 @@ class ScreenImageView(QLabel):
             painter.drawRect(rect)
         painter.setPen(QPen(Qt.GlobalColor.red, 2))
         painter.setFont(QFont("Microsoft YaHei", 10, QFont.Weight.Bold))
-        for index, (x, y, width, height) in enumerate(self._annotations, start=1):
-            annotation_rect = QRectF(
-                self._display_rect.x() + x * scale_x,
-                self._display_rect.y() + y * scale_y,
-                width * scale_x,
-                height * scale_y,
-            )
-            painter.drawRect(annotation_rect)
-            painter.drawText(annotation_rect.topLeft() + QPointF(4, 16), str(index))
+        for index, item in enumerate(self._annotations, start=1):
+            first = QPointF(self._display_rect.x() + item.x1 * scale_x, self._display_rect.y() + item.y1 * scale_y)
+            last = QPointF(self._display_rect.x() + item.x2 * scale_x, self._display_rect.y() + item.y2 * scale_y)
+            if item.kind == "rectangle":
+                painter.drawRect(QRectF(first, last).normalized())
+                painter.drawText(first + QPointF(4, 16), str(index))
+            elif item.kind == "arrow":
+                painter.drawLine(first, last)
+                import math
+                angle = math.atan2(last.y() - first.y(), last.x() - first.x())
+                for delta in (-0.45, 0.45):
+                    point = QPointF(last.x() - 12 * math.cos(angle + delta), last.y() - 12 * math.sin(angle + delta))
+                    painter.drawLine(last, point)
+                painter.drawText(first + QPointF(4, -4), str(index))
+            elif item.kind == "text":
+                painter.drawText(first + QPointF(4, -4), f"{index}. {item.text}")
         painter.setPen(QPen(Qt.GlobalColor.green, 2))
         for match in self._image_matches:
             match_rect = QRectF(
