@@ -81,7 +81,7 @@ class Phone:
         self.backend.swipe(x1, y1, x2, y2, duration_ms)
 
     def long_press(self, x: int, y: int, *, duration: float = 1.0) -> None:
-        """在指定屏幕坐标长按；时长由 Android input swipe 模拟。"""
+        """在指定屏幕坐标长按；具体手势由当前设备后端实现。"""
         self._validate_point(x, y)
         duration_ms = self._duration_ms(duration, "长按时长")
         self.backend.swipe(x, y, x, y, duration_ms)
@@ -230,6 +230,8 @@ class Phone:
             raise TypeError(f"{label}必须是有限数字")
         if duration <= 0:
             raise ValueError(f"{label}必须大于 0")
+        if duration > 10.0:
+            raise ValueError(f"{label}不能超过 10 秒（Android 手势上限为 10000 毫秒）")
         return max(1, round(duration * 1000))
 
     @staticmethod
