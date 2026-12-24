@@ -1766,3 +1766,30 @@ def test_add_step_dialog_includes_drag_action(monkeypatch) -> None:
     assert panel.current_script.steps[-1].action == "drag"
     panel.close()
     app.quit()
+
+
+def test_run_failure_keeps_traceback_when_workspace_screenshot_fails(
+    tmp_path, monkeypatch
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel._script_directory = tmp_path
+
+    class NullScreenshot:
+        def isNull(self):
+            return True
+
+    monkeypatch.setattr(panel, "grab", lambda: NullScreenshot())
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+
+    panel._on_run_failed("RuntimeError: screenshot unavailable")
+
+    reports = list(tmp_path.glob("mobibot-run-error-*.txt"))
+    assert len(reports) == 1
+    assert "未能生成" in reports[0].read_text(encoding="utf-8")
+    assert "RuntimeError: screenshot unavailable" in reports[0].read_text(encoding="utf-8")
+    assert "截图未能生成" in statuses[-1]
+    assert not list(tmp_path.glob("mobibot-run-error-*.png"))
+    panel.close()
+    app.quit()
