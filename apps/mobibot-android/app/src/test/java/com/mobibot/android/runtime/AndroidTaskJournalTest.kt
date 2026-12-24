@@ -378,4 +378,40 @@ class AndroidTaskJournalTest {
         }
     }
 
+    @Test
+    fun rejectsTaskJournalWithMalformedUtf8InsteadOfReplacingInvalidBytes() {
+        val directory = Files.createTempDirectory("mobibot-task-invalid-utf8").toFile()
+        try {
+            File(directory, "active-task.json").writeBytes(byteArrayOf(0xC3.toByte(), 0x28))
+
+            assertThrows(IOException::class.java) {
+                AndroidTaskJournal(directory).load()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun restoresValidBackupWhenActiveTaskJournalContainsMalformedUtf8() {
+        val directory = Files.createTempDirectory("mobibot-task-invalid-utf8-backup").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("demo", """{"steps":[]}""", 100L)
+            val active = File(directory, "active-task.json")
+            val backup = File(directory, ".active-task.backup")
+            assertTrue(active.copyTo(backup).exists())
+            active.writeBytes(byteArrayOf(0xC3.toByte(), 0x28))
+
+            val recovered = journal.load()
+
+            assertEquals(started.id, recovered?.id)
+            assertEquals(AndroidTaskJournal.STATUS_RUNNING, recovered?.status)
+            assertTrue(File(directory, ".active-task.corrupt").isFile)
+            assertFalse(backup.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
