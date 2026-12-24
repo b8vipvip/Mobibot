@@ -361,3 +361,34 @@ def test_android_script_runner_executes_double_tap_as_two_native_taps(monkeypatc
         ("tap", "android-local", 120, 300),
         ("tap", "android-local", 120, 300),
     ]
+
+
+def test_android_script_runner_executes_drag_action_through_native_swipe_bridge():
+    bridge = FakeBridge()
+    cancellation = FakeCancellation()
+    progress = FakeProgress(cancellation)
+    source = json.dumps(
+        {
+            "version": 1,
+            "name": "Android 拖动",
+            "steps": [
+                {
+                    "action": "drag",
+                    "params": {
+                        "x1": 10, "y1": 20, "x2": 30, "y2": 40, "duration": 0.5
+                    },
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+    result = json.loads(
+        ANDROID_ENTRY["run_script"](bridge, source, cancellation, progress)
+    )
+
+    assert result["status"] == "completed"
+    assert result["executed_steps"] == 1
+    assert bridge.actions == [
+        ("swipe", "android-local", 10, 20, 30, 40, 500),
+    ]
