@@ -55,9 +55,9 @@ def find_text(
     if (
         isinstance(max_results, bool)
         or not isinstance(max_results, int)
-        or max_results < 1
+        or not 1 <= max_results <= 500
     ):
-        raise ValueError("OCR 最大结果数必须是正整数")
+        raise ValueError("OCR 最大结果数必须是 1 到 500 之间的整数")
     if (
         isinstance(timeout, bool)
         or not isinstance(timeout, (int, float))
