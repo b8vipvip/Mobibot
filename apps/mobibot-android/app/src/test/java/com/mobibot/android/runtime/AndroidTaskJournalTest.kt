@@ -337,4 +337,45 @@ class AndroidTaskJournalTest {
         }
     }
 
+    @Test
+    fun restoresValidatedBackupWhenActiveJournalIsCorruptedAndPreservesEvidence() {
+        val directory = Files.createTempDirectory("mobibot-task-corrupt-active").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("demo", """{"steps":[]}""", 100L)
+            val active = File(directory, "active-task.json")
+            val backup = File(directory, ".active-task.backup")
+            assertTrue(active.copyTo(backup).exists())
+            active.writeText("{broken-json", Charsets.UTF_8)
+
+            val recovered = journal.load()
+
+            assertEquals(started.id, recovered?.id)
+            assertEquals(AndroidTaskJournal.STATUS_RUNNING, recovered?.status)
+            assertEquals(started.id, journal.load()?.id)
+            assertTrue(File(directory, ".active-task.corrupt").isFile)
+            assertFalse(backup.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun doesNotReplaceCorruptedActiveJournalWithInvalidBackup() {
+        val directory = Files.createTempDirectory("mobibot-task-corrupt-both").toFile()
+        try {
+            AndroidTaskJournal(directory)
+            File(directory, "active-task.json").writeText("{broken-active", Charsets.UTF_8)
+            File(directory, ".active-task.backup").writeText("{broken-backup", Charsets.UTF_8)
+
+            assertThrows(IOException::class.java) {
+                AndroidTaskJournal(directory).load()
+            }
+            assertTrue(File(directory, "active-task.json").isFile)
+            assertTrue(File(directory, ".active-task.backup").isFile)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
