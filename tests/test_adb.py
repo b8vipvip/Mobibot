@@ -64,7 +64,7 @@ def test_screenshot_rejects_non_png_output(run):
     run.return_value.stderr = b""
     run.return_value.returncode = 0
 
-    with pytest.raises(AdbCommandError, match="不是有效 PNG"):
+    with pytest.raises(AdbCommandError, match="不是完整有效 PNG"):
         client().screenshot("serial-1")
 
 
@@ -295,3 +295,14 @@ def test_get_screen_size_falls_back_when_display_service_is_unavailable(run):
     size = client().get_screen_size("serial-1")
 
     assert (size.width, size.height) == (1080, 2400)
+
+
+@patch("mobibot.adb.subprocess.run")
+def test_screenshot_rejects_header_only_png_output(run):
+    run.return_value.stdout = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    run.return_value.stderr = b""
+    run.return_value.returncode = 0
+
+    with pytest.raises(AdbCommandError, match="完整有效 PNG"):
+        client().screenshot("serial-1")
+

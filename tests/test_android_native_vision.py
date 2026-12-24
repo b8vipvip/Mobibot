@@ -19,6 +19,34 @@ ENTRYPOINT = (
 ENTRY = runpy.run_path(str(ENTRYPOINT))
 
 
+def png_fixture(
+    width: int = 1,
+    height: int = 1,
+    color: tuple[int, int, int] = (0, 0, 0),
+) -> bytes:
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+        )
+
+    rows = b"".join(b"\x00" + bytes(color) * width for _ in range(height))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+
+
 class ColorBridge:
     def __init__(self, payload=None):
         self.calls = []
@@ -108,7 +136,7 @@ class ImageBridge:
         return json.dumps(self.payload)
 
 
-PNG_TEMPLATE = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+PNG_TEMPLATE = png_fixture()
 
 
 def test_find_screen_image_returns_native_match_box():
@@ -281,3 +309,17 @@ def test_find_screen_image_rejects_non_finite_native_match_score():
     bridge.payload["matches"][0]["score"] = float("nan")
     with pytest.raises(ValueError, match="坐标或相似度无效"):
         ENTRY["find_screen_image"](bridge, PNG_TEMPLATE)
+
+
+def test_find_screen_image_rejects_header_only_template_before_bridge_call():
+    bridge = ImageBridge()
+    with pytest.raises(ValueError, match="PNG"):
+        ENTRY["find_screen_image"](
+            bridge, b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+        )
+    assert bridge.calls == []
+
+
+def test_find_screen_image_rejects_non_bytes_template_as_value_error():
+    with pytest.raises(ValueError, match="完整有效"):
+        ENTRY["find_screen_image"](ImageBridge(), "not bytes")

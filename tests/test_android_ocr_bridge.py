@@ -20,9 +20,35 @@ ENTRYPOINT = (
 ANDROID_ENTRY = runpy.run_path(str(ENTRYPOINT))
 
 
+def png_fixture(
+    width: int = 1,
+    height: int = 1,
+    color: tuple[int, int, int] = (0, 0, 0),
+) -> bytes:
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+        )
+
+    rows = b"".join(b"\x00" + bytes(color) * width for _ in range(height))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
 class FakeBridge:
     def __init__(self, result=None):
-        self.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+        self.screenshot_bytes = png_fixture(1080, 2400)
         self.result = result or json.dumps(
             {
                 "status": "recognized",
@@ -42,6 +68,9 @@ class FakeBridge:
 
     def screenshot(self, serial):
         return self.screenshot_bytes
+
+    def screen_size(self, serial):
+        return [1080, 2400]
 
     def recognize_text(self, serial, language, max_results):
         assert serial == "android-local"
@@ -155,7 +184,7 @@ def test_tap_screen_text_skips_ambiguous_target():
 
 def test_tap_screen_text_rejects_same_size_changed_screen():
     bridge = TapBridge()
-    bridge.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x01" * 16
+    bridge.screenshot_bytes = png_fixture(1080, 2400, (1, 2, 3))
     result = json.loads(ANDROID_ENTRY["tap_screen_text"](bridge, "登录"))
     assert result["status"] == "screen_changed"
     assert bridge.taps == []
@@ -166,5 +195,29 @@ def test_tap_screen_text_rejects_missing_fingerprint():
     payload.pop("image_sha256")
     bridge = TapBridge(json.dumps(payload))
     with pytest.raises(ValueError, match="截图指纹"):
+        ANDROID_ENTRY["tap_screen_text"](bridge, "登录")
+    assert bridge.taps == []
+
+
+def test_capture_screen_reports_valid_png_dimensions():
+    payload = json.loads(ANDROID_ENTRY["capture_screen"](FakeBridge()))
+    assert payload["status"] == "captured"
+    assert (payload["width"], payload["height"]) == (1080, 2400)
+
+
+def test_capture_screen_rejects_header_only_png():
+    bridge = FakeBridge()
+    bridge.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+    with pytest.raises(ValueError, match="完整有效|完整 PNG"):
+        ANDROID_ENTRY["capture_screen"](bridge)
+
+
+
+def test_tap_screen_text_rejects_header_only_screenshot_before_tapping():
+    bridge = TapBridge()
+    bridge.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+    with pytest.raises(ValueError, match="完整有效"):
         ANDROID_ENTRY["tap_screen_text"](bridge, "登录")
     assert bridge.taps == []

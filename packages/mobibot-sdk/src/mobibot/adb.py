@@ -216,10 +216,12 @@ class AdbClient:
     def screenshot(self, serial: str) -> bytes:
         output = self._run(["exec-out", "screencap", "-p"], serial=serial, binary=True)
         assert isinstance(output, bytes)
-        if not output.startswith(b"\x89PNG\r\n\x1a\n"):
+        try:
+            models.validate_png_payload(output)
+        except (TypeError, ValueError) as error:
             raise errors.AdbCommandError(
                 [self.executable, "-s", serial, "exec-out", "screencap", "-p"],
                 0,
-                "设备返回内容不是有效 PNG 图片",
-            )
+                f"设备返回内容不是完整有效 PNG 图片：{error}",
+            ) from error
         return output

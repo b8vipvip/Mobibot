@@ -10,10 +10,36 @@ from mobibot.ocr import TextMatch
 from mobibot.vision import ColorMatch, ImageMatch
 
 
+def png_fixture(
+    width: int = 1,
+    height: int = 1,
+    color: tuple[int, int, int] = (0, 0, 0),
+) -> bytes:
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+        )
+
+    rows = b"".join(b"\x00" + bytes(color) * width for _ in range(height))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
 def ready_bridge():
     bridge = Mock()
     bridge.screen_size.return_value = (1080, 2400)
-    bridge.screenshot.return_value = b"\x89PNG\r\n\x1a\nimage"
+    bridge.screenshot.return_value = png_fixture()
     bridge.is_app_installed.return_value = True
     bridge.launch_app.return_value = "launched"
     return bridge
@@ -29,7 +55,7 @@ def test_android_backend_adapts_phone_operations_without_adb():
     phone.long_press(10, 20, duration=1.2)
     phone.press("KEYCODE_HOME")
     phone.text("你好 世界")
-    assert phone.screenshot() == b"\x89PNG\r\n\x1a\nimage"
+    assert phone.screenshot() == png_fixture()
     assert phone.screen_size() == ScreenSize(1080, 2400)
     assert phone.is_app_installed("com.example.demo")
     assert phone.launch_app("com.example.demo") == "launched"
@@ -117,7 +143,7 @@ def test_android_backend_exposes_native_region_color_search_with_fingerprint():
 def test_android_backend_exposes_native_template_search_with_fingerprint():
     bridge = ready_bridge()
     fingerprint = "b" * 64
-    template = b"\x89PNG\r\n\x1a\nfixture"
+    template = png_fixture()
     bridge.find_image.return_value = json.dumps(
         {
             "status": "completed",
@@ -393,7 +419,7 @@ def test_android_backend_passes_euclidean_color_mode_and_extended_tolerance():
 def test_android_backend_passes_multiscale_template_options():
     bridge = ready_bridge()
     fingerprint = "2" * 64
-    template = b"\x89PNG\r\n\x1a\nfixture"
+    template = png_fixture()
     bridge.find_image.return_value = json.dumps(
         {
             "status": "completed",
@@ -430,7 +456,7 @@ def test_android_backend_rejects_invalid_color_mode_options(kwargs):
 def test_android_backend_rejects_invalid_multiscale_options(scales):
     backend = AndroidRuntimeBackend(ready_bridge())
     with unittest.TestCase().assertRaises(ValueError):
-        backend.find_image(b"\x89PNG\r\n\x1a\nfixture", scales=scales)
+        backend.find_image(png_fixture(), scales=scales)
 
 
 @pytest.mark.parametrize("operation", ["find_color", "find_image"])
@@ -454,7 +480,7 @@ def test_android_backend_rejects_non_hex_vision_fingerprints(operation):
         if operation == "find_color":
             backend.find_color((0, 0, 0))
         else:
-            backend.find_image(b"\x89PNG\r\n\x1a\nfixture")
+            backend.find_image(png_fixture())
 
 
 @pytest.mark.parametrize("operation", ["find_color", "find_image"])
@@ -474,7 +500,7 @@ def test_android_backend_rejects_vision_results_with_mismatched_screen_size(oper
         if operation == "find_color":
             backend.find_color((0, 0, 0))
         else:
-            backend.find_image(b"\x89PNG\r\n\x1a\nfixture")
+            backend.find_image(png_fixture())
 
 
 @pytest.mark.parametrize("operation", ["find_color", "find_image"])
@@ -496,4 +522,23 @@ def test_android_backend_rejects_vision_result_count_above_requested_limit(opera
         if operation == "find_color":
             backend.find_color((0, 0, 0), max_results=1)
         else:
-            backend.find_image(b"\x89PNG\r\n\x1a\nfixture", max_results=1)
+            backend.find_image(png_fixture(), max_results=1)
+
+
+def test_android_backend_rejects_header_only_screenshot():
+    bridge = ready_bridge()
+    bridge.screenshot.return_value = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    backend = AndroidRuntimeBackend(bridge)
+
+    with pytest.raises(ValueError, match="完整有效"):
+        backend.screenshot()
+
+
+def test_android_backend_rejects_header_only_image_template_before_bridge_call():
+    bridge = ready_bridge()
+    backend = AndroidRuntimeBackend(bridge)
+
+    with pytest.raises(ValueError, match="完整有效"):
+        backend.find_image(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+    bridge.find_image.assert_not_called()
+

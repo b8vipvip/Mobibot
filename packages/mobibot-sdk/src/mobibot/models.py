@@ -197,3 +197,18 @@ class ScreenFrame:
         if self.png[26] != 0 or self.png[27] != 0 or self.png[28] not in (0, 1):
             raise ValueError("PNG IHDR 的压缩、过滤和隔行参数无效")
         _validate_png_chunk_stream(self.png, color_type=color_type, bit_depth=bit_depth)
+
+
+def validate_png_payload(png: bytes) -> tuple[int, int]:
+    """Validate a complete PNG container and return its declared dimensions.
+
+    Reuses ScreenFrame's IHDR, chunk ordering, CRC, IDAT and IEND checks so raw
+    screenshot/template bytes cannot bypass the SDK's full-container validation.
+    """
+    if not isinstance(png, bytes):
+        raise TypeError("PNG 图像必须是 bytes")
+    if len(png) < 24 or png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
+        raise ValueError("PNG 图像数据不完整")
+    width, height = struct.unpack(">II", png[16:24])
+    ScreenFrame(1, 0.0, width, height, png)
+    return width, height

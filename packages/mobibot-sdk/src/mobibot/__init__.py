@@ -16,7 +16,7 @@ from .errors import (
     ScreenCaptureError,
 )
 from .geometry import ViewportTransform
-from .models import DeviceInfo, DeviceState, ScreenFrame, ScreenSize
+from .models import DeviceInfo, DeviceState, ScreenFrame, ScreenSize, validate_png_payload
 from .ocr import TextMatch, find_text
 from .project_assets import ProjectAssetLoader
 from .recording import (
@@ -58,6 +58,7 @@ __all__ = [
     "DeviceState",
     "ScreenSize",
     "ScreenFrame",
+    "validate_png_payload",
     "TextMatch",
     "find_text",
     "ProjectAssetLoader",

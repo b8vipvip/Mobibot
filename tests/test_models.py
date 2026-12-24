@@ -2,7 +2,7 @@ import struct
 import zlib
 
 import pytest
-from mobibot.models import ScreenFrame
+from mobibot.models import ScreenFrame, validate_png_payload
 
 
 def png_header(width: int, height: int) -> bytes:
@@ -136,3 +136,15 @@ def test_screen_frame_rejects_non_contiguous_idat_chunks():
     ancillary = chunk(b"tEXt", b"note\x00test")
     with pytest.raises(ValueError, match="必须连续"):
         ScreenFrame(1, 1.0, 10, 20, png[:ihdr_end] + idat + ancillary + idat + iend)
+
+
+def test_validate_png_payload_returns_dimensions_for_complete_png():
+    png = png_header(720, 1600)
+
+    assert validate_png_payload(png) == (720, 1600)
+
+
+def test_validate_png_payload_rejects_header_only_png():
+    with pytest.raises(ValueError, match="完整"):
+        validate_png_payload(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+

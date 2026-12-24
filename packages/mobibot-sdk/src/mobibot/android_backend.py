@@ -9,10 +9,10 @@ import time
 from collections.abc import Iterable
 from typing import Protocol
 
-from .models import ScreenSize
+from .models import ScreenSize, validate_png_payload
 from .ocr import TextMatch
 from .recording import OperationRecorder, RecordedAction, RecordingSnapshot
-from .vision import ColorMatch, ImageMatch
+from .vision import ColorMatch, ImageMatch, _validate_image_dimensions
 
 
 class AndroidDeviceBridge(Protocol):
@@ -148,6 +148,11 @@ class AndroidRuntimeBackend:
         image = self.bridge.screenshot(self.serial)
         if not isinstance(image, bytes):
             raise TypeError("Android 屏幕桥接必须返回 PNG 字节")
+        try:
+            width, height = validate_png_payload(image)
+            _validate_image_dimensions(width, height, "Android 屏幕截图")
+        except (TypeError, ValueError) as error:
+            raise ValueError("Android 屏幕桥接必须返回完整有效的 PNG 图片") from error
         return image
 
     def recognize_text(
@@ -333,8 +338,11 @@ class AndroidRuntimeBackend:
         max_results: int = 20,
         scales: tuple[float, ...] = (1.0,),
     ) -> list[ImageMatch]:
-        if not isinstance(template, bytes) or not template.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise ValueError("找图模板必须是有效 PNG 图片字节")
+        try:
+            template_width, template_height = validate_png_payload(template)
+            _validate_image_dimensions(template_width, template_height, "找图模板")
+        except (TypeError, ValueError) as error:
+            raise ValueError("找图模板必须是完整有效的 PNG 图片") from error
         if (
             isinstance(threshold, bool)
             or not isinstance(threshold, (int, float))
