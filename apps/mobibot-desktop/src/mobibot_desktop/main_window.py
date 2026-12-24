@@ -354,12 +354,14 @@ class MainWindow(QMainWindow):
         self._update_mirroring_controls()
 
     def _set_device_reconnect_target(self, serial: str | None) -> None:
-        setter = getattr(self.device_panel, "set_reconnect_target", None)
+        panel = getattr(self, "device_panel", None)
+        setter = getattr(panel, "set_reconnect_target", None)
         if callable(setter):
             setter(serial)
 
     def _clear_device_reconnect_target(self) -> None:
-        clearer = getattr(self.device_panel, "clear_reconnect_target", None)
+        panel = getattr(self, "device_panel", None)
+        clearer = getattr(panel, "clear_reconnect_target", None)
         if callable(clearer):
             clearer()
 
