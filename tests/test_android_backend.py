@@ -569,3 +569,9 @@ def test_android_backend_rejects_scalar_keycode_bridge_response():
 
     with pytest.raises(TypeError, match="字符串序列"):
         Phone.from_backend(AndroidRuntimeBackend(bridge)).supported_keycodes()
+
+
+def test_android_backend_reports_replace_focused_text_semantics():
+    phone = Phone.from_backend(AndroidRuntimeBackend(ready_bridge()))
+
+    assert phone.text_input_semantics() == "replace_focused_text"
