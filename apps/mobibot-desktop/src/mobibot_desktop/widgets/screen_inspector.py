@@ -595,13 +595,13 @@ class ScreenInspectorPanel(QGroupBox):
             options.append(f"region={region!r}")
         x, y = match_xy
         return (
-            "from mobibot import find_color\\n"
+            "from mobibot import find_color\n"
             f"matches = find_color(phone.screenshot(), {target_rgb!r}, "
             + ", ".join(options)
-            + ")\\n"
-            + f"target = next((item for item in matches if item.x == {x} and item.y == {y}), None)\\n"
-            + "if target is not None:\\n"
-            + "    phone.tap(target.x, target.y)\\n"
+            + ")\n"
+            + f"target = next((item for item in matches if item.x == {x} and item.y == {y}), None)\n"
+            + "if target is not None:\n"
+            + "    phone.tap(target.x, target.y)\n"
         )
 
     @staticmethod
