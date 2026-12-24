@@ -8,6 +8,16 @@ from typing import Any
 
 from .models import ScreenFrame
 
+_MAX_VISION_PIXELS = 16_777_216
+
+
+def _validate_image_dimensions(width: int, height: int, label: str) -> None:
+    """Match the Android decoder's 16 Mi-pixel allocation ceiling."""
+    if width <= 0 or height <= 0:
+        raise ValueError(f"{label}尺寸无效")
+    if width * height > _MAX_VISION_PIXELS:
+        raise ValueError(f"{label}超过视觉处理像素上限（{_MAX_VISION_PIXELS}），请先缩小图片")
+
 
 @dataclass(frozen=True, slots=True)
 class ColorMatch:
@@ -32,9 +42,10 @@ def _load_rgb(image: bytes | ScreenFrame) -> Any:
         raise ValueError("输入必须是有效 PNG 图片数据或 ScreenFrame")
     try:
         with Image.open(BytesIO(payload)) as source:
+            _validate_image_dimensions(source.width, source.height, "找色截图")
             source.load()
             return source.convert("RGB")
-    except (OSError, UnidentifiedImageError) as exc:
+    except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
         raise ValueError("无法解码输入的 PNG 图片") from exc
 
 
@@ -142,12 +153,18 @@ def _decode_bgr(payload: bytes, *, label: str) -> tuple[Any, Any]:
     try:
         import cv2
         import numpy as np
+        from PIL import Image
     except ImportError as exc:
         raise RuntimeError(
             "找图功能需要安装视觉依赖，请执行 pip install 'mobibot[vision]'"
         ) from exc
     if not isinstance(payload, bytes) or not payload:
         raise ValueError(f"{label}必须是非空图片字节")
+    try:
+        with Image.open(BytesIO(payload)) as source:
+            _validate_image_dimensions(source.width, source.height, label)
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise ValueError(f"无法读取{label}尺寸") from exc
     image = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError(f"无法解码{label}")
