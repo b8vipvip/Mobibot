@@ -55,7 +55,7 @@ class DeviceInfo:
         return self.state is DeviceState.DEVICE
 
 
-def _validate_png_chunk_stream(png: bytes) -> None:
+def _validate_png_chunk_stream(png: bytes, *, color_type: int, bit_depth: int) -> None:
     """校验完整 PNG 的 chunk 边界、CRC、顺序及结束标记。"""
     offset = 8
     chunk_index = 0
@@ -117,6 +117,25 @@ def _validate_png_chunk_stream(png: bytes) -> None:
 
     if not seen_idat or not seen_iend or offset != len(png):
         raise ValueError("PNG 缺少完整 IDAT 或 IEND chunk")
+    if color_type == 3 and not seen_plte:
+        raise ValueError("索引颜色 PNG 必须包含 PLTE chunk")
+    if color_type in (0, 4) and seen_plte:
+        raise ValueError("灰度 PNG 不允许包含 PLTE chunk")
+    if seen_plte and color_type == 3:
+        palette_length = _png_palette_length(png)
+        if palette_length // 3 > 2**bit_depth:
+            raise ValueError("PNG PLTE 项数超过位深度允许范围")
+
+
+def _png_palette_length(png: bytes) -> int:
+    offset = 8
+    while offset < len(png):
+        length = struct.unpack(">I", png[offset : offset + 4])[0]
+        chunk_type = png[offset + 4 : offset + 8]
+        if chunk_type == b"PLTE":
+            return length
+        offset += length + 12
+    return 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +197,6 @@ class ScreenFrame:
                 raise ValueError("PNG 颜色类型与位深度组合无效")
             if self.png[26] != 0 or self.png[27] != 0 or self.png[28] not in (0, 1):
                 raise ValueError("PNG IHDR 的压缩、过滤和隔行参数无效")
-            if color_type == 3 and self.png[33:37] == b"PLTE":
-                pass
-            _validate_png_chunk_stream(self.png)
+            if self.width > 0x7FFFFFFF or self.height > 0x7FFFFFFF:
+                raise ValueError("PNG 图像尺寸超出规范范围")
+            _validate_png_chunk_stream(self.png, color_type=color_type, bit_depth=bit_depth)
