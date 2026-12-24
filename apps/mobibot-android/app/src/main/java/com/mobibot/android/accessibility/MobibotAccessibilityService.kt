@@ -93,7 +93,16 @@ class MobibotAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() {
+        semanticEventListener = null
+        val interruptionListener = serviceInterruptionListener
+        serviceInterruptionListener = null
+        try {
+            interruptionListener?.invoke()
+        } catch (_: RuntimeException) {
+            // A recording callback must not escape into Android's service lifecycle.
+        }
+    }
 
     override fun onUnbind(intent: Intent): Boolean {
         deactivate()
@@ -225,6 +234,9 @@ class MobibotAccessibilityService : AccessibilityService() {
         @Volatile
         private var serviceLifecycleListener: ((Boolean) -> Unit)? = null
 
+        @Volatile
+        private var serviceInterruptionListener: (() -> Unit)? = null
+
         /**
          * 仅在用户明确开始语义事件录制时设置；传 null 立即停止分发。
          * 事件不包含控件文本、contentDescription 或输入框内容。
@@ -244,6 +256,11 @@ class MobibotAccessibilityService : AccessibilityService() {
             } catch (_: RuntimeException) {
                 // A client callback must not break service lifecycle handling.
             }
+        }
+
+        /** Stops an active semantic recording when Android interrupts this service. */
+        fun setServiceInterruptionListener(listener: (() -> Unit)?) {
+            serviceInterruptionListener = listener
         }
 
         fun current(): MobibotAccessibilityService =
