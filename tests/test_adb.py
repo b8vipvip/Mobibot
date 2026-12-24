@@ -64,7 +64,7 @@ def test_screenshot_rejects_non_png_output(run):
     run.return_value.stderr = b""
     run.return_value.returncode = 0
 
-    with pytest.raises(AdbCommandError, match="不是有效 PNG"):
+    with pytest.raises(AdbCommandError, match="不是完整有效 PNG"):
         client().screenshot("serial-1")
 
 
