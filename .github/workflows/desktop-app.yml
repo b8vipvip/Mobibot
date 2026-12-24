@@ -54,7 +54,7 @@ jobs:
       - name: 安装桌面端与打包依赖
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ./packages/mobibot-sdk
+          python -m pip install -e ".[vision,ocr]"
           python -m pip install -e "./apps/mobibot-desktop[build]"
 
       - name: 构建 Windows 便携版
@@ -65,6 +65,30 @@ jobs:
           --collect-all cv2 --collect-all PIL
           --collect-submodules mobibot --collect-submodules mobibot_desktop
           apps/mobibot-desktop/src/mobibot_desktop/__main__.py
+
+      - name: 准备独立 Python 脚本运行环境
+        shell: pwsh
+        run: |
+          $base = python -c "import sys; print(sys.base_prefix)"
+          $runtime = Join-Path (Resolve-Path ".\\dist\\Mobibot").Path "runtime"
+          New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+          Copy-Item (Join-Path $base "python.exe") $runtime
+          foreach ($name in @("python3.dll", "python312.dll", "vcruntime140.dll", "vcruntime140_1.dll", "LICENSE.txt")) {
+            $source = Join-Path $base $name
+            if (Test-Path $source) { Copy-Item $source $runtime }
+          }
+          $dllResult = robocopy (Join-Path $base "DLLs") (Join-Path $runtime "DLLs") /E
+          if ($LASTEXITCODE -ge 8) { throw "复制 Python DLLs 失败：$LASTEXITCODE" }
+          $libResult = robocopy (Join-Path $base "Lib") (Join-Path $runtime "Lib") /E /XD (Join-Path $base "Lib\\site-packages")
+          if ($LASTEXITCODE -ge 8) { throw "复制 Python 标准库失败：$LASTEXITCODE" }
+          $sitePackages = Join-Path $runtime "Lib\\site-packages"
+          New-Item -ItemType Directory -Force -Path $sitePackages | Out-Null
+          @(".","DLLs","Lib","Lib\\site-packages","import site") |
+            Set-Content -Encoding ASCII (Join-Path $runtime "python312._pth")
+          python -m pip install --disable-pip-version-check --no-compile --no-warn-script-location --target $sitePackages ".[vision,ocr]"
+          $runtimePython = Join-Path $runtime "python.exe"
+          & $runtimePython -c "import mobibot, cv2, PIL, pytesseract; print('Mobibot script runtime OK')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 启动与关闭冒烟测试
         shell: pwsh

@@ -38,3 +38,10 @@ mobibot-desktop
 - ADB 缺失、设备未授权和离线状态均以中文显示，不伪造连接成功。
 
 此版本是桌面工作台骨架，不代表已完成投屏或真实设备触控验收。
+
+
+## Windows 安装版 Python 脚本运行环境
+
+Windows 便携版和安装版在 `runtime/python.exe` 中附带独立 CPython 运行时，以及 Mobibot SDK 的视觉/OCR Python 依赖。脚本编辑器在打包版中使用该解释器启动用户脚本，不依赖用户另外安装 Python，也不会错误地再次启动 Mobibot GUI 主程序。开发环境仍使用当前 Python 解释器；断点调试在桌面进程内执行，使用现有断点和单步调试器。
+
+该运行时与桌面 GUI 的 PyInstaller 环境隔离；用户脚本仍以当前 Windows 用户权限执行。运行前会显示执行确认，只有可信脚本才应运行。Tesseract OCR 引擎和 Android ADB 等外部系统程序仍需按对应功能单独安装/配置。
