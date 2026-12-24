@@ -47,6 +47,10 @@ class AdbBackend:
     def press(self, keycode: str) -> None:
         self.adb.shell(self.serial, "input", "keyevent", keycode)
 
+    def supported_keycodes(self) -> frozenset[str] | None:
+        """ADB forwards keycodes to Android; no closed allowlist is declared."""
+        return None
+
     def text(self, value: str) -> None:
         encoded = quote(value, safe="-_.~").replace("%20", "%s")
         self.adb.shell(self.serial, "input", "text", encoded)
