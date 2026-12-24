@@ -10,6 +10,19 @@ import java.util.concurrent.TimeUnit
 import java.security.MessageDigest
 
 /**
+ * Run resource cleanup only after an asynchronous ML Kit task has stopped
+ * reading its InputImage. A direct executor keeps cleanup deterministic.
+ */
+internal fun releaseAfterTaskCompletion(
+    task: com.google.android.gms.tasks.Task<*>,
+    release: () -> Unit,
+) {
+    task.addOnCompleteListener(java.util.concurrent.Executor { command -> command.run() }) {
+        release()
+    }
+}
+
+/**
  * On-device OCR using the bundled ML Kit Chinese model (Chinese + Latin text).
  * All processing stays on the device; the caller must invoke this off the UI thread.
  */
@@ -39,6 +52,7 @@ object AndroidTextRecognition {
 
         val bitmap = decodeVisionBitmap(png, "OCR 输入图片")
         var cropped: android.graphics.Bitmap? = null
+        var releaseDeferred = false
         try {
             val (left, top, width, height) = resolveRegion(
                 bitmap.width, bitmap.height, regionX, regionY, regionWidth, regionHeight
@@ -51,11 +65,13 @@ object AndroidTextRecognition {
                 android.graphics.Bitmap.createBitmap(bitmap, left, top, width, height)
                     .also { cropped = it }
             }
-            val result = Tasks.await(
-                recognizer.process(InputImage.fromBitmap(inputBitmap, 0)),
-                15,
-                TimeUnit.SECONDS,
-            )
+            val processingTask = recognizer.process(InputImage.fromBitmap(inputBitmap, 0))
+            releaseAfterTaskCompletion(processingTask) {
+                cropped?.recycle()
+                bitmap.recycle()
+            }
+            releaseDeferred = true
+            val result = Tasks.await(processingTask, 15, TimeUnit.SECONDS)
             val items = JSONArray()
             var count = 0
             for (block in result.textBlocks) {
@@ -89,8 +105,10 @@ object AndroidTextRecognition {
                 .put("items", items)
                 .toString()
         } finally {
-            cropped?.recycle()
-            bitmap.recycle()
+            if (!releaseDeferred) {
+                cropped?.recycle()
+                bitmap.recycle()
+            }
         }
     }
 
