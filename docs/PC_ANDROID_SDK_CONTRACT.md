@@ -24,7 +24,7 @@
 
 | 项目 | 统一约束 | 代码证据 |
 |---|---|---|
-| 手势时长 | Android 手势 1～10,000 ms；Python `Phone` 的上限修复由 PR #266 验收中 | Android `MobibotAccessibilityService.swipe()`；PR #266 |
+| 手势时长 | Android 手势 1～10,000 ms；Python `Phone` 的上限由 PR #266 统一并已合并 | Android `MobibotAccessibilityService.swipe()`；PR #266 |
 | 找色结果数 | 1～5,000 | PR #261 |
 | 找图结果数 | 1～20 | PR #261 |
 | OCR 结果数 | 1～500 | PR #263 |
@@ -56,13 +56,13 @@
 ### 3.3 坐标边界
 
 - Android AccessibilityService 在执行 tap/swipe 前校验坐标必须落在当前逻辑屏幕范围内。
-- Python `Phone._validate_point()` 目前只拒绝负数，ADB 后端可能把屏幕外坐标继续交给系统输入命令。
+- Python `Phone._validate_points()` 已在 PR #268 中按每次手势读取的当前屏幕尺寸统一校验坐标上界；屏幕旋转后不复用旧尺寸。
 - 这是仍待统一的契约差异。修复时需评估屏幕尺寸查询成本、旋转后的缓存失效，以及坐标空间转换；不能用长期缓存的旧屏幕尺寸阻止有效操作。
 
 ### 3.4 OCR
 
 - Android ML Kit 当前支持 `zh`、`zh-CN`、`chi_sim`、`chi_sim+eng`、`eng`；不支持的语言会显式拒绝。
-- Android ML Kit 不提供与 Tesseract 等价的置信度值，因此 Android 原生识别要求 `min_confidence=0)，返回项的 confidence 不可伪造。
+- Android ML Kit 不提供与 Tesseract 等价的置信度值，因此 Android 原生识别要求 `min_confidence=0`；返回项的 confidence 不可伪造。
 - PC 使用本机安装的 Tesseract 语言包，支持范围取决于本机环境。
 - 两端统一 max_results 上限为 500，但识别模型、语言覆盖和结果置信度仍不同。
 
@@ -81,7 +81,7 @@
 
 ## 4. 当前未完成项
 
-1. 统一 tap/swipe/long_press/drag 的屏幕坐标上界检查，并处理屏幕旋转与逻辑坐标变化。
+1. 已完成 tap/swipe/long_press/drag 的屏幕坐标上界检查，并按每次手势读取当前尺寸；仍需真实设备验证旋转、外接显示器和折叠形态变化。
 2. 为 Android 原生后端公开更细的按键能力说明，避免只用 `press: true` 表示所有 keycode 都支持。
 3. 进一步明确文本输入能力和焦点要求的 API 文档及错误类型。
 4. 建立 PC Tesseract 与 Android ML Kit 的代表性截图样本集，评估 OCR 准确率、召回率、耗时和语言覆盖。
@@ -98,4 +98,4 @@
 - PR #263：PC/Android OCR 结果数量上限一致。
 - PR #264：Python OCR 图片像素上限与 Android 对齐。
 - PR #265：PNG 完整性校验贯穿 ADB、Android 后端和 Python 入口。
-- PR #266：PC/Android 手势时长上限一致（待 CI 合并）。
+- PR #266：PC/Android 手势时长上限一致。
