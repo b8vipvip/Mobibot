@@ -208,6 +208,7 @@ class AndroidTaskJournalTest {
             assertThrows(IOException::class.java) {
                 journal.updateProgress(started.id, """{"type":"step","index":1}""", 120L)
             }
+            journal.finish(other.id, AndroidTaskJournal.STATUS_SUCCEEDED, "完成", 115L)
             assertThrows(IOException::class.java) {
                 journal.updateProgress(other.id, """{"type":"step","index":1}""", 120L)
             }
