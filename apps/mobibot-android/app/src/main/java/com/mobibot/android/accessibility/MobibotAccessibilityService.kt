@@ -120,6 +120,7 @@ class MobibotAccessibilityService : AccessibilityService() {
             semanticEventListener = null
             val lifecycleListener = serviceLifecycleListener
             serviceLifecycleListener = null
+            serviceInterruptionListener = null
             try {
                 lifecycleListener?.invoke(false)
             } catch (_: RuntimeException) {
