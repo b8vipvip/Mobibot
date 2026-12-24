@@ -677,3 +677,32 @@ def test_ocr_code_generation_uses_parameters_from_the_completed_search() -> None
     compile(emitted[0], "<grab-ocr>", "exec")
     panel.close()
     app.processEvents()
+
+
+def test_color_matches_are_drawn_and_selected_match_is_highlighted() -> None:
+    from mobibot import ColorMatch
+
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    view = ScreenImageView()
+    view.resize(400, 300)
+    from PySide6.QtGui import QImage
+
+    image = QImage(100, 100, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    view.set_image(image)
+    matches = [
+        ColorMatch(12, 34, (17, 34, 51)),
+        ColorMatch(56, 78, (17, 34, 51)),
+    ]
+
+    view.set_color_matches(matches, selected=(56, 78))
+
+    assert view._color_matches == matches
+    assert view._selected_color_point == (56, 78)
+    view.set_color_matches([])
+    assert view._color_matches == []
+    assert view._selected_color_point is None
+    view.close()
+    app.processEvents()
