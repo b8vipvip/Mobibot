@@ -29,6 +29,11 @@ class FakePhone:
     ) -> None:
         self.calls.append(("swipe", x1, y1, x2, y2, duration))
 
+    def drag(
+        self, x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.5
+    ) -> None:
+        self.calls.append(("drag", x1, y1, x2, y2, duration))
+
     def text(self, value: str) -> None:
         self.calls.append(("text", value))
 
@@ -113,6 +118,20 @@ def test_script_runner_executes_double_tap_action_with_default_and_custom_interv
 def test_script_step_rejects_invalid_double_tap_interval(params):
     with pytest.raises(ValueError):
         ScriptStep("double_tap", params)
+
+
+def test_script_runner_executes_drag_action_with_duration():
+    phone = FakePhone()
+    runner = ScriptRunner(phone)  # type: ignore[arg-type]
+    script = AutomationScript(
+        "拖动流程",
+        [ScriptStep("drag", {"x1": 10, "y1": 20, "x2": 30, "y2": 40, "duration": 0.6})],
+    )
+
+    results = runner.run(script)
+
+    assert results == [None]
+    assert phone.calls == [("drag", 10, 20, 30, 40, 0.6)]
 
 
 def test_runner_wraps_action_failure_with_step_number() -> None:
