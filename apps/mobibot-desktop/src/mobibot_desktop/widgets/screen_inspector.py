@@ -615,7 +615,7 @@ class ScreenInspectorPanel(QGroupBox):
             options.append(f"region={region!r}")
         x, y = match_xy
         return (
-            "from mobibot import find_color\n"
+            "from mobibot.vision import find_color\n"
             f"matches = find_color(phone.screenshot(), {target_rgb!r}, "
             + ", ".join(options)
             + ")\n"
