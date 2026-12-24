@@ -151,18 +151,24 @@ class AndroidProjectStore(private val directory: File) {
                     }
                 }
             }
+        val canonicalDirectory = directory.canonicalFile
         return directory.listFiles()
             .orEmpty()
-            .filter {
-                val name = it.name.removeSuffix(".mobiproj")
-                it.isFile &&
-                    it.name.endsWith(".mobiproj") &&
-                    VALID_NAME.matches(name) &&
-                    name !in invalidBackupNames &&
-                    it.length() in 1..MAX_ARCHIVE_BYTES.toLong()
-            }
-            .map { file ->
-                storedProject(file.name.removeSuffix(".mobiproj"), file)
+            .mapNotNull { file ->
+                if (!file.isFile || !file.name.endsWith(".mobiproj")) return@mapNotNull null
+                val name = file.name.removeSuffix(".mobiproj")
+                if (!VALID_NAME.matches(name) || name in invalidBackupNames) return@mapNotNull null
+                if (file.length() !in 1..MAX_ARCHIVE_BYTES.toLong()) return@mapNotNull null
+                val canonicalFile = try {
+                    file.canonicalFile
+                } catch (_: IOException) {
+                    return@mapNotNull null
+                }
+                // Do not show symlinks to external files or aliases of another
+                // project file: the displayed project name must identify its own
+                // direct child in the managed project directory.
+                if (canonicalFile != File(canonicalDirectory, file.name)) return@mapNotNull null
+                storedProject(name, file)
             }
             .sortedByDescending { it.modifiedAtMillis }
     }
