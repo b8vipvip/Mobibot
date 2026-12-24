@@ -414,8 +414,6 @@ class AndroidTaskJournalTest {
         }
     }
 
-}
-
 
     @Test
     fun formatsTaskFailureWithStackTraceAndEnforcesJournalMessageLimit() {
@@ -457,3 +455,4 @@ class AndroidTaskJournalTest {
             directory.deleteRecursively()
         }
     }
+}
