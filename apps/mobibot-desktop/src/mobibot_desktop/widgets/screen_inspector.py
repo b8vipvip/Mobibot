@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from mobibot import AdbClient, DeviceInfo, Phone, TextMatch, find_text
@@ -124,6 +125,16 @@ class _OCRSearchThread(QThread):
             self.completed.emit(matches, "")
 
 
+@dataclass(frozen=True)
+class ScreenshotAnnotation:
+    kind: str
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+    text: str = ""
+
+
 class ScreenImageView(QLabel):
     """按比例显示截图，支持像素拾取和矩形区域选择。"""
 
@@ -131,6 +142,8 @@ class ScreenImageView(QLabel):
     pixel_selected = Signal(int, int, object)
     region_selected = Signal(int, int, int, int)
     annotation_added = Signal(int, int, int, int)
+    annotation_text_requested = Signal(int, int)
+    annotation_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -140,8 +153,9 @@ class ScreenImageView(QLabel):
         self._current_point: QPointF | None = None
         self._selected_region: tuple[int, int, int, int] | None = None
         self._annotation_mode = False
-        self._annotations: list[tuple[int, int, int, int]] = []
-        self._redo_annotations: list[tuple[int, int, int, int]] = []
+        self._annotation_tool = "rectangle"
+        self._annotations: list[ScreenshotAnnotation] = []
+        self._redo_annotations: list[ScreenshotAnnotation] = []
         self._image_matches: list[ImageMatch] = []
         self._text_matches: list[TextMatch] = []
         self.setMinimumSize(360, 260)
@@ -226,12 +240,26 @@ class ScreenImageView(QLabel):
 
     @property
     def annotations(self) -> tuple[tuple[int, int, int, int], ...]:
+        return tuple(
+            (item.x1, item.y1, item.x2 - item.x1, item.y2 - item.y1)
+            for item in self._annotations
+            if item.kind == "rectangle"
+        )
+
+    @property
+    def annotation_items(self) -> tuple[ScreenshotAnnotation, ...]:
         return tuple(self._annotations)
 
     def set_annotation_mode(self, enabled: bool) -> None:
         self._annotation_mode = bool(enabled)
         self._press_point = None
         self._current_point = None
+        self.update()
+
+    def set_annotation_tool(self, tool: str) -> None:
+        if tool not in {"rectangle", "arrow", "text"}:
+            raise ValueError("不支持的截图标注工具")
+        self._annotation_tool = tool
         self.update()
 
     @property
@@ -241,6 +269,12 @@ class ScreenImageView(QLabel):
     @property
     def can_redo_annotation(self) -> bool:
         return bool(self._redo_annotations)
+
+    def _append_annotation(self, item: ScreenshotAnnotation) -> None:
+        self._annotations.append(item)
+        self._redo_annotations.clear()
+        self.annotation_changed.emit()
+        self.update()
 
     def add_annotation(self, bounds: tuple[int, int, int, int]) -> None:
         x, y, width, height = bounds
@@ -254,14 +288,39 @@ class ScreenImageView(QLabel):
             or y + height > self._image.height()
         ):
             raise ValueError("标注矩形必须位于截图范围内且宽高大于零")
-        self._annotations.append(bounds)
-        self._redo_annotations.clear()
-        self.update()
+        self._append_annotation(ScreenshotAnnotation("rectangle", x, y, x + width, y + height))
+
+    def add_arrow_annotation(self, start: tuple[int, int], end: tuple[int, int]) -> None:
+        x1, y1 = start
+        x2, y2 = end
+        if (
+            self._image.isNull()
+            or min(x1, y1, x2, y2) < 0
+            or max(x1, x2) >= self._image.width()
+            or max(y1, y2) >= self._image.height()
+            or (x1 == x2 and y1 == y2)
+        ):
+            raise ValueError("箭头起点和终点必须位于截图范围内且不能重合")
+        self._append_annotation(ScreenshotAnnotation("arrow", x1, y1, x2, y2))
+
+    def add_text_annotation(self, x: int, y: int, text: str) -> None:
+        value = text.strip()
+        if (
+            self._image.isNull()
+            or x < 0
+            or y < 0
+            or x >= self._image.width()
+            or y >= self._image.height()
+            or not value
+        ):
+            raise ValueError("文字标注需要有效截图坐标和非空文字")
+        self._append_annotation(ScreenshotAnnotation("text", x, y, x, y, value))
 
     def undo_annotation(self) -> bool:
         if not self._annotations:
             return False
         self._redo_annotations.append(self._annotations.pop())
+        self.annotation_changed.emit()
         self.update()
         return True
 
@@ -269,12 +328,14 @@ class ScreenImageView(QLabel):
         if not self._redo_annotations:
             return False
         self._annotations.append(self._redo_annotations.pop())
+        self.annotation_changed.emit()
         self.update()
         return True
 
     def clear_annotations(self) -> None:
         self._annotations.clear()
         self._redo_annotations.clear()
+        self.annotation_changed.emit()
         self.update()
 
     def _render_image(self) -> None:
@@ -343,9 +404,18 @@ class ScreenImageView(QLabel):
                 self._image.width(), self._image.height(), self._display_rect, start, end
             )
             if region is not None:
-                if self._annotation_mode:
+                if self._annotation_mode and self._annotation_tool == "rectangle":
                     self.add_annotation(region)
                     self.annotation_added.emit(*region)
+                elif self._annotation_mode and self._annotation_tool == "arrow":
+                    first = self.map_to_image(
+                        self._image.width(), self._image.height(), self._display_rect, start
+                    )
+                    last = self.map_to_image(
+                        self._image.width(), self._image.height(), self._display_rect, end
+                    )
+                    if first is not None and last is not None and first != last:
+                        self.add_arrow_annotation(first, last)
                 else:
                     self._selected_region = region
                     self.region_selected.emit(*region)
@@ -355,7 +425,9 @@ class ScreenImageView(QLabel):
         mapped = self.map_to_image(
             self._image.width(), self._image.height(), self._display_rect, end
         )
-        if mapped is not None and not self._annotation_mode:
+        if mapped is not None and self._annotation_mode and self._annotation_tool == "text":
+            self.annotation_text_requested.emit(*mapped)
+        elif mapped is not None and not self._annotation_mode:
             x, y = mapped
             self.pixel_selected.emit(x, y, self._image.pixelColor(x, y))
         self.update()
@@ -395,15 +467,31 @@ class ScreenImageView(QLabel):
             painter.drawRect(rect)
         painter.setPen(QPen(Qt.GlobalColor.red, 2))
         painter.setFont(QFont("Microsoft YaHei", 10, QFont.Weight.Bold))
-        for index, (x, y, width, height) in enumerate(self._annotations, start=1):
-            annotation_rect = QRectF(
-                self._display_rect.x() + x * scale_x,
-                self._display_rect.y() + y * scale_y,
-                width * scale_x,
-                height * scale_y,
+        for index, item in enumerate(self._annotations, start=1):
+            first = QPointF(
+                self._display_rect.x() + item.x1 * scale_x,
+                self._display_rect.y() + item.y1 * scale_y,
             )
-            painter.drawRect(annotation_rect)
-            painter.drawText(annotation_rect.topLeft() + QPointF(4, 16), str(index))
+            last = QPointF(
+                self._display_rect.x() + item.x2 * scale_x,
+                self._display_rect.y() + item.y2 * scale_y,
+            )
+            if item.kind == "rectangle":
+                painter.drawRect(QRectF(first, last).normalized())
+                painter.drawText(first + QPointF(4, 16), str(index))
+            elif item.kind == "arrow":
+                painter.drawLine(first, last)
+                import math
+                angle = math.atan2(last.y() - first.y(), last.x() - first.x())
+                for delta in (-0.45, 0.45):
+                    point = QPointF(
+                        last.x() - 12 * math.cos(angle + delta),
+                        last.y() - 12 * math.sin(angle + delta),
+                    )
+                    painter.drawLine(last, point)
+                painter.drawText(first + QPointF(4, -4), str(index))
+            elif item.kind == "text":
+                painter.drawText(first + QPointF(4, -4), f"{index}. {item.text}")
         painter.setPen(QPen(Qt.GlobalColor.green, 2))
         for match in self._image_matches:
             match_rect = QRectF(
@@ -492,13 +580,21 @@ class ScreenInspectorPanel(QGroupBox):
         toolbar.addWidget(self.image_size_label)
         self.interaction_mode_combo = QComboBox()
         self.interaction_mode_combo.addItem("像素拾取 / 区域框选", "inspect")
-        self.interaction_mode_combo.addItem("矩形标注", "annotate")
+        self.interaction_mode_combo.addItem("截图标注", "annotate")
         self.interaction_mode_combo.currentIndexChanged.connect(
             lambda _index: self.image_view.set_annotation_mode(
                 self.interaction_mode_combo.currentData() == "annotate"
             )
         )
         toolbar.addWidget(self.interaction_mode_combo)
+        self.annotation_tool_combo = QComboBox()
+        self.annotation_tool_combo.addItem("矩形", "rectangle")
+        self.annotation_tool_combo.addItem("箭头", "arrow")
+        self.annotation_tool_combo.addItem("文字", "text")
+        self.annotation_tool_combo.currentIndexChanged.connect(
+            lambda _index: self.image_view.set_annotation_tool(self.annotation_tool_combo.currentData())
+        )
+        toolbar.addWidget(self.annotation_tool_combo)
         self.export_annotations_button = QPushButton("导出标注截图")
         self.export_annotations_button.clicked.connect(self._export_annotated_screenshot)
         self.export_annotations_button.setEnabled(False)
@@ -524,6 +620,8 @@ class ScreenInspectorPanel(QGroupBox):
         self.image_view.pixel_selected.connect(self._select_pixel)
         self.image_view.region_selected.connect(self._select_region)
         self.image_view.annotation_added.connect(self._on_annotation_added)
+        self.image_view.annotation_text_requested.connect(self._request_annotation_text)
+        self.image_view.annotation_changed.connect(self._sync_annotation_controls)
         content.addWidget(self.image_view, 3)
 
         side_widget = QWidget()
@@ -949,6 +1047,21 @@ class ScreenInspectorPanel(QGroupBox):
         self.copy_python_button.setEnabled(False)
         self.status_changed.emit("截图已更新，可拾取像素或拖动框选区域。")
 
+    def _sync_annotation_controls(self) -> None:
+        has_annotations = bool(self.image_view.annotation_items)
+        self.clear_annotations_button.setEnabled(has_annotations)
+        self.export_annotations_button.setEnabled(not self.image_view.image.isNull())
+        self.undo_annotation_button.setEnabled(self.image_view.can_undo_annotation)
+        self.redo_annotation_button.setEnabled(self.image_view.can_redo_annotation)
+
+    def _request_annotation_text(self, x: int, y: int) -> None:
+        text, accepted = QInputDialog.getText(self, "添加文字标注", "输入标注文字：")
+        if accepted and text.strip():
+            try:
+                self.image_view.add_text_annotation(x, y, text)
+            except ValueError as exc:
+                self.status_changed.emit(str(exc))
+
     def _on_annotation_added(
         self, x: int, y: int, width: int, height: int
     ) -> None:
@@ -1000,11 +1113,25 @@ class ScreenInspectorPanel(QGroupBox):
         painter.setPen(QPen(Qt.GlobalColor.red, max(2, output.width() // 500)))
         font = QFont("Microsoft YaHei", max(10, output.width() // 100), QFont.Weight.Bold)
         painter.setFont(font)
-        for index, (x, y, width, height) in enumerate(
-            self.image_view.annotations, start=1
-        ):
-            painter.drawRect(x, y, width, height)
-            painter.drawText(x + 4, y + max(14, output.width() // 60), str(index))
+        for index, item in enumerate(self.image_view.annotation_items, start=1):
+            if item.kind == "rectangle":
+                painter.drawRect(item.x1, item.y1, item.x2 - item.x1, item.y2 - item.y1)
+                painter.drawText(item.x1 + 4, item.y1 + max(14, output.width() // 60), str(index))
+            elif item.kind == "arrow":
+                painter.drawLine(item.x1, item.y1, item.x2, item.y2)
+                import math
+                angle = math.atan2(item.y2 - item.y1, item.x2 - item.x1)
+                head = max(10, output.width() // 100)
+                for delta in (-0.45, 0.45):
+                    painter.drawLine(
+                        item.x2,
+                        item.y2,
+                        round(item.x2 - head * math.cos(angle + delta)),
+                        round(item.y2 - head * math.sin(angle + delta)),
+                    )
+                painter.drawText(item.x1 + 4, item.y1 - 4, str(index))
+            elif item.kind == "text":
+                painter.drawText(item.x1 + 4, item.y1 - 4, f"{index}. {item.text}")
         painter.end()
         if not output.save(path, "PNG"):
             self.status_changed.emit("导出标注截图失败，请检查目标路径和权限。")
