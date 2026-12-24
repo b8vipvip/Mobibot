@@ -6,7 +6,7 @@ import math
 import re
 import struct
 import time
-from typing import Literal
+import typing
 from collections.abc import Iterator
 
 from .adb import AdbClient
@@ -19,7 +19,7 @@ from .errors import (
 from .models import ScreenFrame, ScreenSize
 
 
-TextInputSemantics = Literal["insert_at_cursor", "replace_focused_text"]
+TextInputSemantics = typing.Literal["insert_at_cursor", "replace_focused_text"]
 
 
 class Phone:
