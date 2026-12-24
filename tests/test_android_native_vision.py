@@ -108,7 +108,7 @@ class ImageBridge:
         return json.dumps(self.payload)
 
 
-PNG_TEMPLATE = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+PNG_TEMPLATE = png_fixture()
 
 
 def test_find_screen_image_returns_native_match_box():
