@@ -425,7 +425,9 @@ class AndroidTaskJournalTest {
 
         val rendered = AndroidTaskJournal.formatFailure(createFailure())
         assertTrue(rendered.contains("IllegalStateException: 脚本运行失败"))
-        assertTrue(rendered.contains("formatsTaskFailureWithStackTraceAndEnforcesJournalMessageLimit"))
+        assertTrue(
+            rendered.contains("formatsTaskFailureWithStackTraceAndEnforcesJournalMessageLimit")
+        )
         assertTrue(rendered.length <= 5_000)
 
         val oversized = AndroidTaskJournal.formatFailure(
