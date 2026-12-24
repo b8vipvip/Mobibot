@@ -31,10 +31,10 @@ def png_fixture(width: int = 1, height: int = 1, color: tuple[int, int, int] = (
             + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
         )
 
-    rows = b"".join(b"\\x00" + bytes(color) * width for _ in range(height))
+    rows = b"".join(b"\x00" + bytes(color) * width for _ in range(height))
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     return (
-        b"\\x89PNG\\r\\n\\x1a\\n"
+        b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", ihdr)
         + chunk(b"IDAT", zlib.compress(rows))
         + chunk(b"IEND", b"")
@@ -203,7 +203,7 @@ def test_capture_screen_reports_valid_png_dimensions():
 
 def test_capture_screen_rejects_header_only_png():
     bridge = FakeBridge()
-    bridge.screenshot_bytes = b"\\x89PNG\\r\\n\\x1a\\n" + b"\\x00" * 16
+    bridge.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
     with pytest.raises(ValueError, match="完整有效|完整 PNG"):
         ANDROID_ENTRY["capture_screen"](bridge)
