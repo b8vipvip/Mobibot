@@ -27,6 +27,27 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
+ * ImageReader 的 RGBA_8888 plane 必须能完整复制到按行填充的 ARGB_8888 Bitmap。
+ * 返回填充后的 bitmap 宽度；布局、步幅或缓冲区长度不匹配时拒绝该帧。
+ */
+internal fun capturePaddedBitmapWidth(
+    imageWidth: Int,
+    imageHeight: Int,
+    pixelStride: Int,
+    rowStride: Int,
+    bufferRemaining: Int,
+): Int? {
+    if (imageWidth <= 0 || imageHeight <= 0 || pixelStride != 4 || rowStride <= 0) return null
+    if (rowStride % pixelStride != 0) return null
+    if (rowStride.toLong() < imageWidth.toLong() * pixelStride) return null
+    val requiredBytes = rowStride.toLong() * imageHeight.toLong()
+    if (requiredBytes > bufferRemaining.toLong()) return null
+    val paddedWidth = rowStride / pixelStride
+    if (paddedWidth < imageWidth) return null
+    return paddedWidth
+}
+
+/**
  * 用户在系统投屏授权界面明确同意后启动的屏幕采集前台服务。
  * 仅在授权有效期间采集屏幕，停止服务即释放投影、虚拟显示和图像读取器。
  */
@@ -245,11 +266,13 @@ class MediaProjectionCaptureService : Service() {
 
     private fun imageToPng(image: Image): ByteArray? {
         val plane = image.planes.firstOrNull() ?: return null
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
-        if (pixelStride <= 0 || rowStride <= 0) return null
-        val paddedWidth = rowStride / pixelStride
-        if (paddedWidth < image.width) return null
+        val paddedWidth = capturePaddedBitmapWidth(
+            image.width,
+            image.height,
+            plane.pixelStride,
+            plane.rowStride,
+            plane.buffer.remaining(),
+        ) ?: return null
         val bitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
         return try {
             bitmap.copyPixelsFromBuffer(plane.buffer)
@@ -310,11 +333,13 @@ class MediaProjectionCaptureService : Service() {
 
     private fun imageToJpeg(image: Image, quality: Int): ByteArray? {
         val plane = image.planes.firstOrNull() ?: return null
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
-        if (pixelStride <= 0 || rowStride <= 0) return null
-        val paddedWidth = rowStride / pixelStride
-        if (paddedWidth < image.width) return null
+        val paddedWidth = capturePaddedBitmapWidth(
+            image.width,
+            image.height,
+            plane.pixelStride,
+            plane.rowStride,
+            plane.buffer.remaining(),
+        ) ?: return null
         val bitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
         return try {
             bitmap.copyPixelsFromBuffer(plane.buffer)
