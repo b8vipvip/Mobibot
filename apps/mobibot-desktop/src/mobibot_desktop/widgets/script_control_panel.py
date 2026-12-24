@@ -1084,7 +1084,7 @@ class ScriptControlPanel(QGroupBox):
             "set_variable": {"name": "username", "value": "小明"},
         }
         raw, accepted = QInputDialog.getMultiLineText(
-            self, "编辑步骤参数", "JSON 参数：",
+            self, "编辑步骤参数", "JSON 参数：按键动作会按 Phone.supported_keycodes() 校验当前后端能力；None 表示后端未声明封闭集合。",
             json.dumps(examples[action], ensure_ascii=False, indent=2),
         )
         if not accepted:
