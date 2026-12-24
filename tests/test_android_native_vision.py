@@ -319,3 +319,7 @@ def test_find_screen_image_rejects_header_only_template_before_bridge_call():
         )
     assert bridge.calls == []
 
+
+def test_find_screen_image_rejects_non_bytes_template_as_value_error():
+    with pytest.raises(ValueError, match="完整有效"):
+        ENTRY["find_screen_image"](ImageBridge(), "not bytes")
