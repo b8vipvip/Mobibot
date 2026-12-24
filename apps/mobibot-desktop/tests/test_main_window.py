@@ -1208,7 +1208,12 @@ def test_disconnected_mirroring_device_reconnects_only_after_same_serial_returns
     callbacks = []
     monkeypatch.setattr(QTimer, "singleShot", lambda delay, callback: callbacks.append(callback))
     started = []
-    window.start_mirroring = lambda: started.append(window.device_panel.selected_device.serial)
+
+    def start_reconnected():
+        window._reconnect_start_scheduled = False
+        started.append(window.device_panel.selected_device.serial)
+
+    window.start_mirroring = start_reconnected
 
     window._on_scrcpy_finished(0, QProcess.ExitStatus.NormalExit)
 
@@ -1277,6 +1282,7 @@ def test_switching_to_another_device_cancels_pending_auto_reconnect() -> None:
     window.device_panel.reconnect_target = "phone-old"
 
     new_device = SimpleNamespace(serial="phone-new", is_ready=True, screen_size=None)
+    window.device_panel.selected_device = new_device
     window._on_device_selected(new_device)
 
     assert window._pending_device_reconnect_serial is None
