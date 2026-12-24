@@ -116,3 +116,14 @@
 ## 脚本异常诊断产物
 
 结构化脚本运行发生未处理异常时，桌面端会在脚本目录保存完整 traceback 文本报告，并尝试保存当前 Mobibot 脚本工作区 PNG 截图。截图仅覆盖 Mobibot 自身面板，不截取桌面其它应用；若截图生成失败，仍保留完整异常报告。用户可将 TXT 与同时间戳 PNG 一并用于问题排查。
+
+
+## 2026-12-24 自动化契约守卫
+
+`tests/test_backend_contract_matrix.py` 将本报告中的关键接口差异锁定为自动化契约：
+- PC ADB 与 Android 原生后端都必须实现 `DeviceBackend` 的全部必需方法。
+- Android Python 后端调用的桥接方法必须声明在 `AndroidDeviceBridge` Protocol 中；`supported_keycodes` 是显式可选扩展，旧宿主缺少该方法时按 `None` 兼容。
+- CI 精确核对两端 capability 矩阵，以及 `insert_at_cursor` / `replace_focused_text` 文本输入语义。
+- `Phone.capabilities()` 返回后端能力清单的防御性副本，调用方修改返回字典不会污染后端真实能力。
+
+该测试只验证静态接口和模拟桥接契约，不替代 Android/Windows 真机输入、权限及视觉识别验收。
