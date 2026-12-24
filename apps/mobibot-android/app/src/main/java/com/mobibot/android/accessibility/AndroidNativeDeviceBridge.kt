@@ -80,7 +80,11 @@ class AndroidNativeDeviceBridge {
 
     fun screenshot_jpeg(serial: String, quality: Int): ByteArray {
         require(serial.isNotBlank()) { "设备标识不能为空" }
-        return MediaProjectionCaptureService.current().captureJpeg(quality = quality)
+        // Keep cancellation responsive even when the display stops producing frames.
+        return MediaProjectionCaptureService.current().captureJpeg(
+            timeoutMs = PREVIEW_FRAME_TIMEOUT_MS,
+            quality = quality,
+        )
     }
 
     fun recognize_text(
@@ -141,6 +145,7 @@ class AndroidNativeDeviceBridge {
     }
 
     companion object {
+        private const val PREVIEW_FRAME_TIMEOUT_MS = 150L
         internal val semanticEventSource =
             AccessibilitySemanticEventSource()
     }
