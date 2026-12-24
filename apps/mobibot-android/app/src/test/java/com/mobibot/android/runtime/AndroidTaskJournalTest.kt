@@ -181,4 +181,56 @@ class AndroidTaskJournalTest {
         }
     }
 
+    @Test
+    fun refusesToPersistProgressWhenActiveRecordIsMissing() {
+        val directory = Files.createTempDirectory("mobibot-task-missing-progress").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("demo", """{"steps":[]}""", 100L)
+            assertTrue(File(directory, "active-task.json").delete())
+
+            assertThrows(IOException::class.java) {
+                journal.updateProgress(started.id, """{"type":"step","index":1}""", 150L)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun refusesToPersistProgressForReplacedOrFinishedTask() {
+        val directory = Files.createTempDirectory("mobibot-task-stale-progress").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("demo", """{"steps":[]}""", 100L)
+            val other = journal.start("other", """{"steps":[]}""", 110L)
+
+            assertThrows(IOException::class.java) {
+                journal.updateProgress(started.id, """{"type":"step","index":1}""", 120L)
+            }
+            journal.finish(other.id, AndroidTaskJournal.STATUS_SUCCEEDED, "完成", 115L)
+            assertThrows(IOException::class.java) {
+                journal.updateProgress(other.id, """{"type":"step","index":1}""", 120L)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun refusesToPersistProgressAfterTaskHasFinished() {
+        val directory = Files.createTempDirectory("mobibot-task-finished-progress").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("demo", """{"steps":[]}""", 100L)
+            journal.finish(started.id, AndroidTaskJournal.STATUS_SUCCEEDED, "完成", 110L)
+
+            assertThrows(IOException::class.java) {
+                journal.updateProgress(started.id, """{"type":"step","index":2}""", 120L)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
