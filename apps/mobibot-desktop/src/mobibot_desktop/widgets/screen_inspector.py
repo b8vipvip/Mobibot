@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
+import tempfile
 
 from mobibot import AdbClient, DeviceInfo, Phone, TextMatch, find_text
 from mobibot.errors import MobibotError
@@ -1192,17 +1194,29 @@ class ScreenInspectorPanel(QGroupBox):
         if not path.lower().endswith(".json"):
             path += ".json"
         target = Path(path)
-        temporary = target.with_name(f".{target.name}.tmp")
+        temporary_path: str | None = None
         try:
-            temporary.write_text(
-                json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-            temporary.replace(target)
+            # 同目录唯一临时文件避免并发保存互相覆盖；fsync 后关闭文件再原子替换。
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=target.parent,
+                prefix=f".{target.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as temporary:
+                temporary_path = temporary.name
+                temporary.write(json.dumps(data, ensure_ascii=False, indent=2))
+                temporary.flush()
+                os.fsync(temporary.fileno())
+            os.replace(temporary_path, target)
+            temporary_path = None
         except OSError as exc:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                pass
+            if temporary_path is not None:
+                try:
+                    Path(temporary_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
             self.status_changed.emit(f"保存标注项目失败：{exc}")
             return
         self.status_changed.emit(f"标注项目已保存：{path}")

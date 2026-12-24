@@ -993,3 +993,37 @@ def test_annotation_project_load_rejects_oversized_file_without_mutation(
     assert statuses and "超过 256 KiB" in statuses[-1]
     panel.close()
     app.processEvents()
+
+
+def test_annotation_project_replace_failure_preserves_existing_file_and_cleans_temp(
+    monkeypatch, tmp_path
+) -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication, QFileDialog
+    from mobibot_desktop.widgets import screen_inspector
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    image = QImage(20, 10, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    panel.image_view.set_image(image)
+    target = tmp_path / "annotations.json"
+    target.write_text("previous valid project", encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(target), ""))
+    real_replace = screen_inspector.os.replace
+
+    def fail_replace(source, destination):
+        raise PermissionError("simulated destination lock")
+
+    monkeypatch.setattr(screen_inspector.os, "replace", fail_replace)
+    statuses: list[str] = []
+    panel.status_changed.connect(statuses.append)
+
+    panel._save_annotation_project()
+
+    assert target.read_text(encoding="utf-8") == "previous valid project"
+    assert list(tmp_path.glob(".annotations.json.*.tmp")) == []
+    assert statuses and "保存标注项目失败" in statuses[-1]
+    monkeypatch.setattr(screen_inspector.os, "replace", real_replace)
+    panel.close()
+    app.processEvents()
