@@ -6,7 +6,8 @@ import math
 import re
 import struct
 import time
-from typing import Iterator, Literal
+from typing import Literal
+from collections.abc import Iterator
 
 from .adb import AdbClient
 from .adb_backend import AdbBackend
