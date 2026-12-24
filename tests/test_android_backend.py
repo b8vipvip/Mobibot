@@ -10,7 +10,11 @@ from mobibot.ocr import TextMatch
 from mobibot.vision import ColorMatch, ImageMatch
 
 
-def png_fixture(width: int = 1, height: int = 1, color: tuple[int, int, int] = (0, 0, 0)) -> bytes:
+def png_fixture(
+    width: int = 1,
+    height: int = 1,
+    color: tuple[int, int, int] = (0, 0, 0),
+) -> bytes:
     import struct
     import zlib
 
