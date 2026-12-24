@@ -203,6 +203,7 @@ class AndroidTaskJournalTest {
         try {
             val journal = AndroidTaskJournal(directory)
             val started = journal.start("demo", """{"steps":[]}""", 100L)
+            journal.finish(started.id, AndroidTaskJournal.STATUS_SUCCEEDED, "已完成", 105L)
             val other = journal.start("other", """{"steps":[]}""", 110L)
 
             assertThrows(IOException::class.java) {
@@ -255,6 +256,7 @@ class AndroidTaskJournalTest {
         try {
             val journal = AndroidTaskJournal(directory)
             val started = journal.start("first", """{"steps":[]}""", 100L)
+            journal.finish(started.id, AndroidTaskJournal.STATUS_SUCCEEDED, "首次完成", 105L)
             val replacement = journal.start("second", """{"steps":[]}""", 110L)
 
             assertThrows(IOException::class.java) {
