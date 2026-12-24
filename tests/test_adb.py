@@ -299,7 +299,7 @@ def test_get_screen_size_falls_back_when_display_service_is_unavailable(run):
 
 @patch("mobibot.adb.subprocess.run")
 def test_screenshot_rejects_header_only_png_output(run):
-    run.return_value.stdout = b"\\x89PNG\\r\\n\\x1a\\n" + b"\\x00" * 16
+    run.return_value.stdout = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
     run.return_value.stderr = b""
     run.return_value.returncode = 0
 
