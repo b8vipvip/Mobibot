@@ -160,4 +160,21 @@ class AndroidProjectStoreTest {
         assertTrue(backup.isFile)
     }
 
+    @Test
+    fun saveRecoversValidBackupBeforeReplacingCorruptedActiveProject() {
+        val original = AndroidProjectBundle("save-recovery", """{"version":1}""", emptyList())
+        store.save(original)
+        val active = File(root, "projects/save-recovery.mobiproj")
+        val backup = File(root, "projects/.save-recovery.mobiproj.backup")
+        assertTrue(active.copyTo(backup).exists())
+        active.writeText("{invalid-project", Charsets.UTF_8)
+
+        val replacement = AndroidProjectBundle("save-recovery", """{"version":2}""", emptyList())
+        store.save(replacement)
+
+        assertEquals(replacement.scriptContent, store.load("save-recovery").scriptContent)
+        assertTrue(File(root, "projects/.save-recovery.mobiproj.corrupt").isFile)
+        assertFalse(backup.exists())
+    }
+
 }
