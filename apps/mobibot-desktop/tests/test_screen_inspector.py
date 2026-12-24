@@ -595,3 +595,114 @@ def test_color_matching_mode_updates_tolerance_range() -> None:
     assert panel.tolerance_input.value() == 255
     panel.close()
     app.processEvents()
+
+
+def test_build_color_python_snippet_preserves_search_options_and_selected_pixel() -> None:
+    snippet = ScreenInspectorPanel.build_color_python_snippet(
+        target_rgb=(17, 34, 51),
+        tolerance=12,
+        mode="euclidean",
+        match_xy=(123, 456),
+        region=(10, 20, 300, 400),
+    )
+
+    assert "find_color(phone.screenshot(), (17, 34, 51)" in snippet
+    assert "tolerance=12" in snippet
+    assert "mode='euclidean'" in snippet
+    assert "region=(10, 20, 300, 400)" in snippet
+    assert "item.x == 123 and item.y == 456" in snippet
+    assert "phone.tap(target.x, target.y)" in snippet
+    compile(snippet, "<grab-color>", "exec")
+
+
+def test_selected_color_result_generates_code_using_original_search_parameters() -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    emitted: list[str] = []
+    panel.code_generated.connect(emitted.append)
+    panel._color_search_options = ((17, 34, 51), 22, "channel", (2, 3, 40, 50))
+    panel._apply_color_results(
+        [SimpleNamespace(x=123, y=456, rgb=(18, 35, 52))], ""
+    )
+
+    panel.color_results.setCurrentRow(0)
+    assert panel.copy_color_result_button.isEnabled()
+
+    # 搜索完成后用户可能改变控件；生成代码必须仍使用当次搜索的参数。
+    panel.target_color_input.setText("#ABCDEF")
+    panel.tolerance_input.setValue(99)
+    panel.color_mode_combo.setCurrentIndex(1)
+    panel._region_bounds = (0, 0, 1, 1)
+    panel._copy_color_result()
+
+    assert len(emitted) == 1
+    assert "(17, 34, 51)" in emitted[0]
+    assert "tolerance=22" in emitted[0]
+    assert "mode='channel'" in emitted[0]
+    assert "region=(2, 3, 40, 50)" in emitted[0]
+    assert "item.x == 123 and item.y == 456" in emitted[0]
+    assert app.clipboard().text() == emitted[0]
+    panel.close()
+    app.processEvents()
+
+
+def test_ocr_code_generation_uses_parameters_from_the_completed_search() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from mobibot import TextMatch
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    emitted: list[str] = []
+    panel.code_generated.connect(emitted.append)
+    panel._ocr_search_options = ("chi_sim+eng", 72, (10, 20, 300, 400))
+    panel._apply_text_results([TextMatch("立即登录", 20, 30, 80, 24, 98.0)], "")
+    panel.text_results.setCurrentRow(0)
+
+    # 搜索完成后修改界面参数，不能改变已经返回的结果所对应的搜索条件。
+    panel.ocr_language_input.setText("eng")
+    panel.ocr_confidence_input.setValue(10)
+    panel._region_bounds = (0, 0, 5, 5)
+    panel._copy_text_result()
+
+    assert len(emitted) == 1
+    assert "language='chi_sim+eng'" in emitted[0]
+    assert "min_confidence=72" in emitted[0]
+    assert "region=(10, 20, 300, 400)" in emitted[0]
+    assert "立即登录" in emitted[0]
+    compile(emitted[0], "<grab-ocr>", "exec")
+    panel.close()
+    app.processEvents()
+
+
+def test_color_matches_are_drawn_and_selected_match_is_highlighted() -> None:
+    from mobibot.vision import ColorMatch
+
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    view = ScreenImageView()
+    view.resize(400, 300)
+    from PySide6.QtGui import QImage
+
+    image = QImage(100, 100, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    view.set_image(image)
+    matches = [
+        ColorMatch(12, 34, (17, 34, 51)),
+        ColorMatch(56, 78, (17, 34, 51)),
+    ]
+
+    view.set_color_matches(matches, selected=(56, 78))
+
+    assert view._color_matches == matches
+    assert view._selected_color_point == (56, 78)
+    view.set_color_matches([])
+    assert view._color_matches == []
+    assert view._selected_color_point is None
+    view.close()
+    app.processEvents()
