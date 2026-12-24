@@ -888,3 +888,57 @@ def test_screenshot_arrow_and_text_annotations_validate_and_share_history() -> N
     assert view.annotation_items == ()
     view.close()
     app.processEvents()
+
+
+def test_annotation_project_round_trip_and_dimension_validation() -> None:
+    import copy
+
+    import pytest
+
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    source = ScreenImageView()
+    target = ScreenImageView()
+    image = QImage(120, 80, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    source.set_image(image)
+    target.set_image(image)
+
+    source.add_annotation((1, 2, 30, 20))
+    source.add_arrow_annotation((5, 6), (90, 60))
+    source.add_text_annotation(20, 25, "点击登录")
+    data = source.annotation_project_data()
+    target.load_annotation_project_data(data)
+
+    assert target.annotations == ((1, 2, 30, 20),)
+    assert [item.kind for item in target.annotation_items] == [
+        "rectangle", "arrow", "text"
+    ]
+    assert target.annotation_items[2].text == "点击登录"
+    assert target.can_undo_annotation is True
+    assert target.can_redo_annotation is False
+
+    original = target.annotation_items
+    wrong_size = copy.deepcopy(data)
+    wrong_size["screenshot_width"] = 121
+    with pytest.raises(ValueError, match="尺寸"):
+        target.load_annotation_project_data(wrong_size)
+    assert target.annotation_items == original
+
+    invalid_kind = copy.deepcopy(data)
+    invalid_kind["annotations"][0]["kind"] = []
+    with pytest.raises(ValueError, match="类型或坐标"):
+        target.load_annotation_project_data(invalid_kind)
+    assert target.annotation_items == original
+
+    invalid_text = copy.deepcopy(data)
+    invalid_text["annotations"][2]["text"] = " " * 501
+    with pytest.raises(ValueError, match="坐标或文字"):
+        target.load_annotation_project_data(invalid_text)
+    assert target.annotation_items == original
+
+    target.close()
+    source.close()
+    app.processEvents()
