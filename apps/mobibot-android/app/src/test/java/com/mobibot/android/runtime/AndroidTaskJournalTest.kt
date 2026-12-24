@@ -233,4 +233,56 @@ class AndroidTaskJournalTest {
         }
     }
 
+    @Test
+    fun refusesToFinishWhenActiveRecordIsMissing() {
+        val directory = Files.createTempDirectory("mobibot-task-missing-finish").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("demo", """{"steps":[]}""", 100L)
+            assertTrue(File(directory, "active-task.json").delete())
+
+            assertThrows(IOException::class.java) {
+                journal.finish(started.id, AndroidTaskJournal.STATUS_SUCCEEDED, "完成", 150L)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun refusesToFinishAReplacedTask() {
+        val directory = Files.createTempDirectory("mobibot-task-replaced-finish").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("first", """{"steps":[]}""", 100L)
+            val replacement = journal.start("second", """{"steps":[]}""", 110L)
+
+            assertThrows(IOException::class.java) {
+                journal.finish(started.id, AndroidTaskJournal.STATUS_SUCCEEDED, "过期完成", 150L)
+            }
+            assertEquals(AndroidTaskJournal.STATUS_RUNNING, journal.load()?.status)
+            assertEquals(replacement.id, journal.load()?.id)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun refusesToOverwriteAnAlreadyFinishedTask() {
+        val directory = Files.createTempDirectory("mobibot-task-finished-overwrite").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("demo", """{"steps":[]}""", 100L)
+            journal.finish(started.id, AndroidTaskJournal.STATUS_SUCCEEDED, "首次完成", 110L)
+
+            assertThrows(IOException::class.java) {
+                journal.finish(started.id, AndroidTaskJournal.STATUS_FAILED, "重复失败", 120L)
+            }
+            assertEquals(AndroidTaskJournal.STATUS_SUCCEEDED, journal.load()?.status)
+            assertEquals("首次完成", journal.load()?.message)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }

@@ -87,8 +87,14 @@ class AndroidTaskJournal(private val directory: File) {
         require(status in setOf(STATUS_SUCCEEDED, STATUS_FAILED, STATUS_CANCELLED)) {
             "无效的任务结束状态"
         }
-        val current = load() ?: return
-        if (current.id != id || current.status != STATUS_RUNNING) return
+        val current = load()
+            ?: throw IOException("任务记录不存在，无法安全持久化结束状态")
+        if (current.id != id) {
+            throw IOException("任务记录 ID 已变化，拒绝结束过期任务")
+        }
+        if (current.status != STATUS_RUNNING) {
+            throw IOException("任务已不处于运行状态，拒绝覆盖结束状态")
+        }
         write(current.copy(
             status = status,
             updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
