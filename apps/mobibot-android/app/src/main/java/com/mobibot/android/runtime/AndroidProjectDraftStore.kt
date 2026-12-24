@@ -22,8 +22,10 @@ class AndroidProjectDraftStore(private val directory: File) {
 
     fun save(project: AndroidProjectBundle) {
         val target = draftFile()
-        val temporary = File.createTempFile(".mobibot-draft-", ".tmp", directory)
         val backup = File(directory, ".active-draft.backup")
+        // Validate and recover any previous interrupted write before replacing it.
+        if (backup.exists()) load()
+        val temporary = File.createTempFile(".mobibot-draft-", ".tmp", directory)
         var preserveBackup = false
         try {
             FileOutputStream(temporary).use { output ->
