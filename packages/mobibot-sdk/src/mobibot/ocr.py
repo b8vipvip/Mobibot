@@ -12,6 +12,7 @@ from io import BytesIO
 from typing import Any
 
 from .models import ScreenFrame
+from .vision import _validate_image_dimensions
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,9 +83,10 @@ def find_text(
 
     try:
         with Image.open(BytesIO(payload)) as source:
+            _validate_image_dimensions(source.width, source.height, "OCR 截图")
             source.load()
             screenshot = source.convert("RGB")
-    except (OSError, UnidentifiedImageError) as exc:
+    except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
         raise ValueError("无法解码 OCR 输入的 PNG 图片") from exc
 
     image_width, image_height = screenshot.size
