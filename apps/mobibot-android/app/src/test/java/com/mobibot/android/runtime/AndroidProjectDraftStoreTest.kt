@@ -110,4 +110,27 @@ class AndroidProjectDraftStoreTest {
         }
     }
 
+    @Test
+    fun saveRecoversValidBackupBeforeReplacingCorruptedActiveDraft() {
+        val directory = Files.createTempDirectory("mobibot-draft-save-recovery").toFile()
+        try {
+            val original = AndroidProjectBundle("draft-save", """{"version":1}""", emptyList())
+            val store = AndroidProjectDraftStore(directory)
+            store.save(original)
+            val active = File(directory, "active.mobiproj")
+            val backup = File(directory, ".active-draft.backup")
+            assertTrue(active.copyTo(backup).exists())
+            active.writeText("{invalid-draft", Charsets.UTF_8)
+
+            val replacement = AndroidProjectBundle("draft-save", """{"version":2}""", emptyList())
+            store.save(replacement)
+
+            assertEquals(replacement.scriptContent, store.load()?.scriptContent)
+            assertTrue(File(directory, ".active-draft.corrupt").isFile)
+            assertFalse(backup.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
