@@ -1,9 +1,12 @@
 package com.mobibot.android.runtime
 
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -75,5 +78,25 @@ class AndroidScriptStoreTest {
 
         assertEquals(updated, store.load("demo"))
         assertEquals(1, store.list().size)
+    }
+    @Test
+    fun listIgnoresInvalidNamesAndSymlinksOutsideScriptDirectory() {
+        val scriptsDirectory = File(root, "scripts")
+        File(scriptsDirectory, "bad name.json").writeText("""{"steps":[]}""")
+        File(scriptsDirectory, ".hidden.json").writeText("""{"steps":[]}""")
+        val outside = File(root, "outside.json")
+        outside.writeText("""{"steps":[{"action":"external"}]}""")
+        Files.createSymbolicLink(File(scriptsDirectory, "external.json").toPath(), outside.toPath())
+        store.save("valid_script", """{"steps":[]}""")
+
+        assertEquals(listOf("valid_script"), store.list().map { it.name })
+        assertThrows(IllegalArgumentException::class.java) { store.load("external") }
+    }
+
+    @Test
+    fun rejectsMalformedUtf8InsteadOfSilentlyReplacingScriptBytes() {
+        File(root, "scripts/bad-utf8.json").writeBytes(byteArrayOf(0xC3.toByte(), 0x28))
+
+        assertThrows(IOException::class.java) { store.load("bad-utf8") }
     }
 }

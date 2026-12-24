@@ -3,6 +3,8 @@ package com.mobibot.android.runtime
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 
 data class StoredAndroidScript(
     val name: String,
@@ -54,7 +56,16 @@ class AndroidScriptStore(private val directory: File) {
         if (length <= 0L || length > MAX_SCRIPT_BYTES) {
             throw IOException("脚本文件为空或超过 1 MiB 限制")
         }
-        return file.readText(Charsets.UTF_8)
+        val bytes = file.readBytes()
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString()
+        } catch (error: java.nio.charset.CharacterCodingException) {
+            throw IOException("脚本文件不是有效的 UTF-8 文本", error)
+        }
     }
 
     fun delete(name: String): Boolean {
@@ -63,11 +74,20 @@ class AndroidScriptStore(private val directory: File) {
     }
 
     fun list(): List<StoredAndroidScript> {
+        val canonicalDirectory = directory.canonicalFile
         return directory.listFiles()
             .orEmpty()
-            .filter { it.isFile && it.name.endsWith(".json") && it.length() in 1..MAX_SCRIPT_BYTES.toLong() }
-            .map { file ->
-                StoredAndroidScript(file.name.removeSuffix(".json"), file.name, file.lastModified())
+            .mapNotNull { file ->
+                if (!file.isFile || !file.name.endsWith(".json")) return@mapNotNull null
+                val name = file.name.removeSuffix(".json")
+                if (!VALID_NAME.matches(name)) return@mapNotNull null
+                if (file.length() !in 1..MAX_SCRIPT_BYTES.toLong()) return@mapNotNull null
+
+                // A symlink can make a seemingly local script name resolve outside the
+                // script directory (or alias a different script). Never enumerate it.
+                val expectedPath = File(canonicalDirectory, file.name)
+                if (file.canonicalFile != expectedPath) return@mapNotNull null
+                StoredAndroidScript(name, file.name, file.lastModified())
             }
             .sortedByDescending { it.modifiedAtMillis }
     }
