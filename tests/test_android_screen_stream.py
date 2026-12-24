@@ -111,3 +111,31 @@ def test_stream_screen_rejects_truncated_or_malformed_jpeg_frames(frame):
             FakeProgress(),
             fps=5,
         )
+
+
+def test_stream_screen_discards_frame_when_cancelled_during_capture():
+    class ManualCancellation:
+        cancelled = False
+
+        def isCancelled(self):
+            return self.cancelled
+
+    cancellation = ManualCancellation()
+
+    class CancellingBridge(FakeBridge):
+        def screenshot_jpeg(self, serial, quality):
+            cancellation.cancelled = True
+            return self.frame
+
+    progress = FakeProgress()
+    with patch.object(time, "sleep", lambda _delay: None):
+        result = ANDROID_ENTRY["stream_screen"](
+            CancellingBridge(frame=b"\xff\xd8jpeg-frame\xff\xd9"),
+            cancellation,
+            progress,
+            fps=5,
+            jpeg_quality=65,
+        )
+
+    assert json.loads(result) == {"status": "cancelled", "frames": 0, "fps_limit": 5}
+    assert progress.frames == []
