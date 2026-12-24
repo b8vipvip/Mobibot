@@ -27,6 +27,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
+ * Bound screen capture dimensions before allocating an ImageReader or Bitmap.
+ * The limit matches Android vision decoding (16 Mi pixels).
+ */
+internal fun isSupportedCaptureDimensions(width: Int, height: Int): Boolean =
+    width > 0 && height > 0 && width.toLong() * height.toLong() <= 16_777_216L
+
+/**
  * ImageReader 的 RGBA_8888 plane 必须能完整复制到按行填充的 ARGB_8888 Bitmap。
  * 返回填充后的 bitmap 宽度；布局、步幅或缓冲区长度不匹配时拒绝该帧。
  */
@@ -181,7 +188,9 @@ class MediaProjectionCaptureService : Service() {
         (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
         val width = metrics.widthPixels
         val height = metrics.heightPixels
-        require(width > 0 && height > 0) { "无法读取有效屏幕尺寸" }
+        require(isSupportedCaptureDimensions(width, height)) {
+            "屏幕尺寸无效或超过采集像素上限（16777216）"
+        }
 
         captureWidth = width
         captureHeight = height
@@ -246,7 +255,11 @@ class MediaProjectionCaptureService : Service() {
             metrics.heightPixels == captureHeight &&
             metrics.densityDpi == captureDensityDpi
         ) return
-        if (metrics.widthPixels <= 0 || metrics.heightPixels <= 0) return
+        if (!isSupportedCaptureDimensions(metrics.widthPixels, metrics.heightPixels)) {
+            stopCapture()
+            stopSelf()
+            return
+        }
 
         val replacement = createImageReader(metrics.widthPixels, metrics.heightPixels)
         val previous = imageReader

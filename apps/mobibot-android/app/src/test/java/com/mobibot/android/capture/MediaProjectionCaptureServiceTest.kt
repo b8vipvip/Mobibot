@@ -59,4 +59,19 @@ class MediaProjectionCaptureServiceTest {
         assertNull(capturePaddedBitmapWidth(100, -1, 4, 400, 80_000))
         assertNull(capturePaddedBitmapWidth(1, Int.MAX_VALUE, 4, Int.MAX_VALUE - 3, Int.MAX_VALUE))
     }
+    @Test
+    fun acceptsSupportedScreenCaptureDimensions() {
+        assertEquals(true, isSupportedCaptureDimensions(4_096, 4_096))
+        assertEquals(true, isSupportedCaptureDimensions(1080, 2400))
+    }
+
+    @Test
+    fun rejectsInvalidOrOversizedScreenCaptureDimensionsWithoutOverflow() {
+        assertEquals(false, isSupportedCaptureDimensions(0, 100))
+        assertEquals(false, isSupportedCaptureDimensions(100, 0))
+        assertEquals(false, isSupportedCaptureDimensions(-1, 100))
+        assertEquals(false, isSupportedCaptureDimensions(4_097, 4_097))
+        assertEquals(false, isSupportedCaptureDimensions(Int.MAX_VALUE, Int.MAX_VALUE))
+    }
+
 }
