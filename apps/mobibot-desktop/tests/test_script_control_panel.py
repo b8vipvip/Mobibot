@@ -571,7 +571,7 @@ def test_recorded_code_preview_reflects_deleted_steps_and_merged_waits(monkeypat
     assert "phone.tap(10, 20)" not in emitted[0]
     assert "phone.tap(30, 40)" in emitted[0]
     assert "time.sleep(0.6)" in emitted[0]
-    assert "\\n" not in emitted[0]
+    assert "\n" not in emitted[0]
     panel.close()
     app.quit()
 
@@ -1553,9 +1553,9 @@ def test_run_failure_saves_full_traceback_report(tmp_path) -> None:
 
     panel._on_run_completed("设备连接中断", False)
     panel._on_run_failed(
-        "Traceback (most recent call last):\\n"
-        '  File "runner.py", line 42, in run\\n'
-        "RuntimeError: 设备连接中断\\n"
+        "Traceback (most recent call last):\n"
+        '  File "runner.py", line 42, in run\n'
+        "RuntimeError: 设备连接中断\n"
     )
 
     reports = list(tmp_path.glob("mobibot-run-error-*.txt"))
