@@ -274,19 +274,23 @@ class MediaProjectionCaptureService : Service() {
             plane.buffer.remaining(),
         ) ?: return null
         val bitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
+        var cropped: Bitmap? = null
         return try {
             bitmap.copyPixelsFromBuffer(plane.buffer)
-            val cropped = if (paddedWidth == image.width) {
+            val outputBitmap = if (paddedWidth == image.width) {
                 bitmap
             } else {
                 Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
             }
+            cropped = outputBitmap
             ByteArrayOutputStream().use { output ->
-                check(cropped.compress(Bitmap.CompressFormat.PNG, 100, output)) { "屏幕帧 PNG 编码失败" }
-                if (cropped !== bitmap) cropped.recycle()
+                check(outputBitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                    "屏幕帧 PNG 编码失败"
+                }
                 output.toByteArray()
             }
         } finally {
+            if (cropped != null && cropped !== bitmap) cropped.recycle()
             bitmap.recycle()
         }
     }
@@ -341,18 +345,20 @@ class MediaProjectionCaptureService : Service() {
             plane.buffer.remaining(),
         ) ?: return null
         val bitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
+        var cropped: Bitmap? = null
         return try {
             bitmap.copyPixelsFromBuffer(plane.buffer)
-            val cropped = if (paddedWidth == image.width) bitmap
+            val outputBitmap = if (paddedWidth == image.width) bitmap
                 else Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
+            cropped = outputBitmap
             ByteArrayOutputStream().use { output ->
-                check(cropped.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
+                check(outputBitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
                     "屏幕帧 JPEG 编码失败"
                 }
-                if (cropped !== bitmap) cropped.recycle()
                 output.toByteArray()
             }
         } finally {
+            if (cropped != null && cropped !== bitmap) cropped.recycle()
             bitmap.recycle()
         }
     }
