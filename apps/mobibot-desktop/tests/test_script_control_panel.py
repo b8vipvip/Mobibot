@@ -1604,6 +1604,7 @@ def test_script_run_thread_emits_traceback_for_unhandled_exception(monkeypatch, 
     def fail_phone(*args, **kwargs):
         raise RuntimeError("ADB 初始化失败")
 
+    monkeypatch.setattr(script_control_panel, "AdbClient", lambda: object())
     monkeypatch.setattr(script_control_panel, "Phone", fail_phone)
     thread = script_control_panel._ScriptRunThread(
         "test-device",
