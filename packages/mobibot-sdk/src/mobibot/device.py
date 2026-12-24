@@ -127,7 +127,9 @@ class Phone:
         return frozenset(normalized)
 
     def press(self, keycode: str) -> None:
-        if not keycode or not keycode.replace("_", "").isalnum():
+        if not isinstance(keycode, str):
+            raise TypeError("按键名称必须是字符串")
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", keycode):
             raise ValueError("按键名称格式不正确")
         self.backend.press(keycode)
 
