@@ -1,8 +1,6 @@
 # ruff: noqa: I001
 import json
 import runpy
-import struct
-import zlib
 from pathlib import Path
 
 import pytest
