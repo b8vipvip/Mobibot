@@ -75,14 +75,14 @@ class Phone:
     def swipe(
         self, x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.3
     ) -> None:
-        self._validate_points((x1, y1), (x2, y2))
         duration_ms = self._duration_ms(duration, "滑动时长")
+        self._validate_points((x1, y1), (x2, y2))
         self.backend.swipe(x1, y1, x2, y2, duration_ms)
 
     def long_press(self, x: int, y: int, *, duration: float = 1.0) -> None:
         """在指定屏幕坐标长按；具体手势由当前设备后端实现。"""
-        self._validate_points((x, y))
         duration_ms = self._duration_ms(duration, "长按时长")
+        self._validate_points((x, y))
         self.backend.swipe(x, y, x, y, duration_ms)
 
     def drag(
