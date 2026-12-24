@@ -110,6 +110,10 @@ class AndroidRuntimeBackend:
         self.bridge.press(self.serial, keycode)
         self._record_operation(RecordedAction.PRESS, {"keycode": keycode}, timestamp_ns)
 
+    def text_input_semantics(self) -> str:
+        """Android ACTION_SET_TEXT replaces the focused node's entire text."""
+        return "replace_focused_text"
+
     def text(self, value: str) -> None:
         timestamp_ns = time.monotonic_ns()
         self.bridge.text(self.serial, value)

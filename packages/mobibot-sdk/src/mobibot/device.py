@@ -133,6 +133,24 @@ class Phone:
             raise ValueError("按键名称格式不正确")
         self.backend.press(keycode)
 
+    def text_input_semantics(self) -> str | None:
+        """查询文本输入方式；None 表示旧版或自定义后端未声明语义。
+
+        insert_at_cursor：在当前光标/选区位置输入；
+        replace_focused_text：替换当前焦点输入控件的全部文本。
+        """
+        provider = getattr(self.backend, "text_input_semantics", None)
+        if not callable(provider):
+            return None
+        semantics = provider()
+        if semantics is None:
+            return None
+        if not isinstance(semantics, str):
+            raise TypeError("设备后端文本输入语义必须是字符串或 None")
+        if semantics not in ("insert_at_cursor", "replace_focused_text"):
+            raise TypeError("设备后端文本输入语义必须是受支持的标识或 None")
+        return semantics
+
     def text(self, value: str) -> None:
         if not isinstance(value, str):
             raise TypeError("输入内容必须是字符串")

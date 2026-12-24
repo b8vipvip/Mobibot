@@ -51,6 +51,10 @@ class AdbBackend:
     def press(self, keycode: str) -> None:
         self.adb.shell(self.serial, "input", "keyevent", keycode)
 
+    def text_input_semantics(self) -> str:
+        """ADB input text sends characters at the active cursor/selection."""
+        return "insert_at_cursor"
+
     def text(self, value: str) -> None:
         encoded = quote(value, safe="-_.~").replace("%20", "%s")
         self.adb.shell(self.serial, "input", "text", encoded)
