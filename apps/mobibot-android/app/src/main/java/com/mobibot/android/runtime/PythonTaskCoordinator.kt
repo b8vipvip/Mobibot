@@ -441,7 +441,11 @@ class PythonTaskCoordinator(context: Context) {
             scriptTaskActive = false
             scriptPaused = false
             try {
-                journal.finish(taskId, AndroidTaskJournal.STATUS_FAILED, AndroidTaskJournal.formatFailure(error))
+                journal.finish(
+                    taskId,
+                    AndroidTaskJournal.STATUS_FAILED,
+                    AndroidTaskJournal.formatFailure(error),
+                )
             } catch (_: Throwable) {
                 // 保留 running 记录供下次启动标记为中断。
             }
