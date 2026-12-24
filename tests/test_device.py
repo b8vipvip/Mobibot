@@ -331,7 +331,9 @@ def test_phone_supported_keycodes_validates_backend_contract():
         serial = "test"
         def ensure_ready(self): pass
         def supported_keycodes(self): return ["KEYCODE_HOME", "KEYCODE_BACK"]
-    assert Phone.from_backend(Backend()).supported_keycodes() == ("KEYCODE_HOME", "KEYCODE_BACK")
+    assert Phone.from_backend(Backend()).supported_keycodes() == (
+        "KEYCODE_HOME", "KEYCODE_BACK"
+    )
 
 
 @pytest.mark.parametrize("values", [["HOME", "HOME"], ["HOME", 1], "HOME"])

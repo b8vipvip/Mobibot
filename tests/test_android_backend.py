@@ -47,9 +47,13 @@ def ready_bridge():
 
 def test_android_backend_exposes_canonical_supported_keycodes():
     bridge = ready_bridge()
-    bridge.supported_keycodes.return_value = ["KEYCODE_HOME", "KEYCODE_BACK", "KEYCODE_RECENTS", "KEYCODE_NOTIFICATIONS", "KEYCODE_QUICK_SETTINGS"]
+    expected = [
+        "KEYCODE_HOME", "KEYCODE_BACK", "KEYCODE_RECENTS",
+        "KEYCODE_NOTIFICATIONS", "KEYCODE_QUICK_SETTINGS",
+    ]
+    bridge.supported_keycodes.return_value = expected
     phone = Phone.from_backend(AndroidRuntimeBackend(bridge))
-    assert phone.supported_keycodes() == ("KEYCODE_HOME", "KEYCODE_BACK", "KEYCODE_RECENTS", "KEYCODE_NOTIFICATIONS", "KEYCODE_QUICK_SETTINGS")
+    assert phone.supported_keycodes() == tuple(expected)
     bridge.supported_keycodes.assert_called_once_with("android-local")
 
 

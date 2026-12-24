@@ -105,7 +105,11 @@ class Phone:
         values = provider()
         if values is None:
             return None
-        if (not isinstance(values, (tuple, list)) or any(not isinstance(v, str) or not v for v in values) or len(set(values)) != len(values)):
+        if (
+            not isinstance(values, (tuple, list))
+            or any(not isinstance(value, str) or not value for value in values)
+            or len(set(values)) != len(values)
+        ):
             raise TypeError("设备后端按键能力必须是无重复字符串序列或 None")
         return tuple(values)
 

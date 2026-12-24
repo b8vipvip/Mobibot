@@ -95,7 +95,10 @@ class AndroidRuntimeBackend:
             result = tuple(values)
         except TypeError as error:
             raise TypeError("Android 按键桥接必须返回字符串序列或 None") from error
-        if any(not isinstance(v, str) or not v for v in result) or len(set(result)) != len(result):
+        if (
+            any(not isinstance(value, str) or not value for value in result)
+            or len(set(result)) != len(result)
+        ):
             raise TypeError("Android 按键桥接返回了无效或重复的按键名称")
         return result
 
