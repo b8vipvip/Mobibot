@@ -356,6 +356,9 @@ class ScreenInspectorPanel(QGroupBox):
         self._color_search_revision = 0
         self._image_search_revision = 0
         self._color_thread = None
+        self._color_matches: list[ColorMatch] = []
+        self._selected_color_match: ColorMatch | None = None
+        self._color_search_options: tuple[tuple[int, int, int], int, str, tuple[int, int, int, int] | None] | None = None
         self._template_payload: bytes | None = None
         self._template_path = ""
         app_data = QStandardPaths.writableLocation(
@@ -443,7 +446,12 @@ class ScreenInspectorPanel(QGroupBox):
         side.addWidget(self.find_color_button)
         self.color_results = QListWidget()
         self.color_results.setMaximumHeight(150)
+        self.color_results.currentRowChanged.connect(self._select_color_result)
         side.addWidget(self.color_results)
+        self.copy_color_result_button = QPushButton("生成并插入找色定位代码")
+        self.copy_color_result_button.clicked.connect(self._copy_color_result)
+        self.copy_color_result_button.setEnabled(False)
+        side.addWidget(self.copy_color_result_button)
 
         ocr_form = QFormLayout()
         self.ocr_language_input = QLineEdit("chi_sim+eng")
@@ -566,6 +574,30 @@ class ScreenInspectorPanel(QGroupBox):
         return ""
 
     @staticmethod
+    def build_color_python_snippet(
+        *,
+        target_rgb: tuple[int, int, int],
+        tolerance: int,
+        mode: str,
+        match_xy: tuple[int, int],
+        region: tuple[int, int, int, int] | None = None,
+    ) -> str:
+        """将已选找色结果转换为可重复执行的定位与点击代码。"""
+        options = [f"tolerance={tolerance}", f"mode={mode!r}"]
+        if region is not None:
+            options.append(f"region={region!r}")
+        x, y = match_xy
+        return (
+            "from mobibot import find_color\\n"
+            f"matches = find_color(phone.screenshot(), {target_rgb!r}, "
+            + ", ".join(options)
+            + ")\\n"
+            + f"target = next((item for item in matches if item.x == {x} and item.y == {y}), None)\\n"
+            + "if target is not None:\\n"
+            + "    phone.tap(target.x, target.y)\\n"
+        )
+
+    @staticmethod
     def parse_target_rgb(value: str) -> tuple[int, int, int]:
         text = value.strip()
         if text.startswith("#"):
@@ -626,6 +658,9 @@ class ScreenInspectorPanel(QGroupBox):
         """设备身份变化时清除旧截图及其所有派生坐标/匹配结果。"""
         self._screenshot_revision += 1
         self._color_search_revision = -1
+        self._color_matches = []
+        self._selected_color_match = None
+        self._color_search_options = None
         self._image_search_revision = -1
         self._ocr_search_revision = -1
         self._png_payload = None
@@ -649,6 +684,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._text_matches = []
         self._selected_text_match = None
         self.color_results.clear()
+        self.copy_color_result_button.setEnabled(False)
         self.image_results.clear()
         self.text_results.clear()
         self.image_view.set_image_matches([])
@@ -713,6 +749,10 @@ class ScreenInspectorPanel(QGroupBox):
         self._last_region = ""
         self._region_bounds = None
         self.color_results.clear()
+        self._color_matches = []
+        self._selected_color_match = None
+        self._color_search_options = None
+        self.copy_color_result_button.setEnabled(False)
         self.image_results.clear()
         self.text_results.clear()
         self._image_matches = []
@@ -774,6 +814,9 @@ class ScreenInspectorPanel(QGroupBox):
         if bounds != self._region_bounds:
             self._region_bounds = bounds
             self._color_search_revision = -1
+            self._color_matches = []
+            self._selected_color_match = None
+            self.copy_color_result_button.setEnabled(False)
             self.color_results.clear()
             self._invalidate_image_search()
             self._invalidate_text_search()
@@ -834,6 +877,9 @@ class ScreenInspectorPanel(QGroupBox):
             return
         self.find_color_button.setEnabled(False)
         self.color_results.clear()
+        self._color_matches = []
+        self._selected_color_match = None
+        self.copy_color_result_button.setEnabled(False)
         scope = "当前框选区域" if self._region_bounds else "整张截图"
         mode = self.color_mode_combo.currentData()
         mode_label = "逐通道" if mode == "channel" else "综合色差"
@@ -850,10 +896,43 @@ class ScreenInspectorPanel(QGroupBox):
         )
         self._color_thread = thread
         self._color_search_revision = self._screenshot_revision
+        self._color_search_options = (
+            target_rgb, self.tolerance_input.value(), mode, self._region_bounds
+        )
         thread.completed.connect(self._apply_color_results)
         thread.finished.connect(self._color_search_finished)
         thread.finished.connect(thread.deleteLater)
         thread.start()
+
+    def _select_color_result(self, row: int) -> None:
+        if row < 0 or row >= len(self._color_matches):
+            self._selected_color_match = None
+            self.copy_color_result_button.setEnabled(False)
+            return
+        self._selected_color_match = self._color_matches[row]
+        self.copy_color_result_button.setEnabled(True)
+        match = self._selected_color_match
+        self.status_changed.emit(
+            f"选中找色结果：({match.x}, {match.y}) RGB{match.rgb}"
+        )
+
+    def _copy_color_result(self) -> None:
+        if self._selected_color_match is None or self._color_search_options is None:
+            return
+        from PySide6.QtWidgets import QApplication
+
+        target_rgb, tolerance, mode, region = self._color_search_options
+        match = self._selected_color_match
+        snippet = self.build_color_python_snippet(
+            target_rgb=target_rgb,
+            tolerance=tolerance,
+            mode=mode,
+            match_xy=(match.x, match.y),
+            region=region,
+        )
+        QApplication.clipboard().setText(snippet)
+        self.code_generated.emit(snippet)
+        self.status_changed.emit("找色定位代码已复制并插入 Python 编辑器；未自动执行。")
 
     def _color_search_finished(self) -> None:
         self._color_thread = None
@@ -866,6 +945,9 @@ class ScreenInspectorPanel(QGroupBox):
             self.status_changed.emit(f"找色失败：{error}")
             return
         self.color_results.clear()
+        self._color_matches = list(matches)
+        self._selected_color_match = None
+        self.copy_color_result_button.setEnabled(False)
         for match in matches:
             red, green, blue = match.rgb
             self.color_results.addItem(
@@ -1053,6 +1135,7 @@ class ScreenInspectorPanel(QGroupBox):
 
     def _invalidate_text_search(self) -> None:
         self._ocr_search_revision = -1
+        self._ocr_search_options = None
         self._text_matches = []
         self._selected_text_match = None
         self.text_results.clear()
@@ -1150,6 +1233,9 @@ class ScreenInspectorPanel(QGroupBox):
         )
         self._ocr_thread = thread
         self._ocr_search_revision = self._screenshot_revision
+        self._ocr_search_options = (
+            language, self.ocr_confidence_input.value(), self._region_bounds
+        )
         thread.completed.connect(self._apply_text_results)
         thread.finished.connect(self._text_search_finished)
         thread.finished.connect(thread.deleteLater)
@@ -1203,8 +1289,16 @@ class ScreenInspectorPanel(QGroupBox):
             f"language={language!r}",
             f"min_confidence={self.ocr_confidence_input.value()}",
         ]
-        if self._region_bounds is not None:
-            options.append(f"region={self._region_bounds!r}")
+        search_options = getattr(self, "_ocr_search_options", None)
+        if search_options is not None:
+            language, min_confidence, region = search_options
+        else:
+            language = self.ocr_language_input.text().strip() or "chi_sim+eng"
+            min_confidence = self.ocr_confidence_input.value()
+            region = self._region_bounds
+        options = [f"language={language!r}", f"min_confidence={min_confidence}"]
+        if region is not None:
+            options.append(f"region={region!r}")
         snippet = (
             "from mobibot import find_text\n"
             "matches = find_text(phone.screenshot(), "
