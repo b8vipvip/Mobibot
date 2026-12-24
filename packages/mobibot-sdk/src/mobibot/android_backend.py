@@ -84,6 +84,16 @@ class AndroidRuntimeBackend:
                 "duration": duration_ms / 1000,
             }, timestamp_ns)
 
+    def supported_keycodes(self) -> frozenset[str]:
+        """Canonical system keycodes accepted by MobibotAccessibilityService."""
+        return frozenset({
+            "KEYCODE_HOME",
+            "KEYCODE_BACK",
+            "KEYCODE_RECENTS",
+            "KEYCODE_NOTIFICATIONS",
+            "KEYCODE_QUICK_SETTINGS",
+        })
+
     def press(self, keycode: str) -> None:
         timestamp_ns = time.monotonic_ns()
         self.bridge.press(self.serial, keycode)
