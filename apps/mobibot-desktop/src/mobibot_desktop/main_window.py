@@ -261,9 +261,7 @@ class MainWindow(QMainWindow):
         if pending_serial is not None and selected_serial is not None and selected_serial != pending_serial:
             self._pending_device_reconnect_serial = None
             self._reconnect_start_scheduled = False
-            clear_target = getattr(self.device_panel, "clear_reconnect_target", None)
-            if callable(clear_target):
-                clear_target()
+            self._clear_device_reconnect_target()
 
         previous_device = getattr(self.touch_controls, "_device", None)
         rotation_changed = (
