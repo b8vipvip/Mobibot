@@ -478,3 +478,27 @@ def test_phone_press_rejects_malformed_keycode_names(keycode):
 
     with pytest.raises(ValueError, match="按键名称格式"):
         phone.press(keycode)
+
+
+def test_phone_reports_adb_text_input_semantics_without_reading_field_content():
+    phone = Phone(ready_adb(), "phone-1")
+
+    assert phone.text_input_semantics() == "insert_at_cursor"
+
+
+def test_phone_returns_none_when_legacy_backend_does_not_declare_text_semantics():
+    class LegacyBackend:
+        serial = "legacy"
+        def ensure_ready(self): pass
+        def text(self, value): pass
+
+    phone = Phone.from_backend(LegacyBackend())
+    assert phone.text_input_semantics() is None
+
+
+def test_phone_rejects_unknown_backend_text_input_semantics():
+    phone = Phone(ready_adb(), "phone-1")
+    phone.backend.text_input_semantics = lambda: "append_or_replace"
+
+    with pytest.raises(TypeError, match="文本输入语义"):
+        phone.text_input_semantics()
