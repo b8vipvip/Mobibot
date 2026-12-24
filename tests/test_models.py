@@ -2,7 +2,7 @@ import struct
 import zlib
 
 import pytest
-from mobibot.models import ScreenFrame
+from mobibot.models import ScreenFrame, validate_png_payload
 
 
 def png_header(width: int, height: int) -> bytes:
@@ -146,5 +146,5 @@ def test_validate_png_payload_returns_dimensions_for_complete_png():
 
 def test_validate_png_payload_rejects_header_only_png():
     with pytest.raises(ValueError, match="完整"):
-        validate_png_payload(b"\\x89PNG\\r\\n\\x1a\\n" + b"\\x00" * 16)
+        validate_png_payload(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
 
