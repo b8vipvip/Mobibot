@@ -361,3 +361,10 @@ def test_phone_long_press_accepts_exact_android_gesture_duration_limit():
     adb.shell.assert_called_with(
         "phone-1", "input", "swipe", "1", "2", "1", "2", "10000"
     )
+
+
+@pytest.mark.parametrize("duration", [10.001, 10.5, 60])
+def test_phone_drag_rejects_duration_above_android_gesture_limit(duration):
+    phone = Phone(ready_adb(), "phone-1")
+    with pytest.raises(ValueError, match="不能超过 10 秒"):
+        phone.drag(1, 2, 3, 4, duration=duration)
