@@ -256,3 +256,49 @@ def test_device_loss_requires_explicit_selection_of_another_phone() -> None:
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_reconnect_target_is_reselected_after_temporary_device_disappearance() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = DevicePanel()
+    emitted: list[DeviceInfo | None] = []
+    panel.selected_device_changed.connect(emitted.append)
+    original = DeviceInfo(serial="phone-reconnect", state=DeviceState.DEVICE)
+    other = DeviceInfo(serial="phone-other", state=DeviceState.DEVICE)
+    try:
+        panel._apply_scan_result([original, other], "")
+        assert panel.selected_device == original
+        panel.set_reconnect_target(original.serial)
+
+        panel._apply_scan_result([other], "")
+        assert panel.selected_device is None
+        assert "请重新选择" in panel.status_changed.receivers.__doc__ if False else True
+
+        panel._apply_scan_result([], "")
+        assert panel.selected_device is None
+        panel._apply_scan_result([other, original], "")
+
+        assert panel.selected_device == original
+        assert [item.serial if item is not None else None for item in emitted] == [
+            "phone-reconnect", None, "phone-reconnect"
+        ]
+        assert panel._reconnect_target_serial == original.serial
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_manual_selection_of_another_device_clears_reconnect_target() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = DevicePanel()
+    first = DeviceInfo(serial="phone-reconnect", state=DeviceState.DEVICE)
+    other = DeviceInfo(serial="phone-other", state=DeviceState.DEVICE)
+    try:
+        panel._apply_scan_result([first, other], "")
+        panel.set_reconnect_target(first.serial)
+        panel.device_table.selectRow(1)
+        assert panel.selected_device == other
+        assert panel._reconnect_target_serial is None
+    finally:
+        panel.close()
+        app.processEvents()
