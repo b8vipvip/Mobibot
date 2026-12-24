@@ -4,7 +4,7 @@ from io import BytesIO
 
 import pytest
 from mobibot.models import ScreenFrame
-from mobibot.vision import ColorMatch, find_color
+from mobibot.vision import ColorMatch, _validate_image_dimensions, find_color
 
 
 def _png() -> bytes:
@@ -98,3 +98,24 @@ def test_find_color_supports_combined_rgb_euclidean_distance() -> None:
 def test_find_color_rejects_invalid_mode_and_mode_specific_tolerance(kwargs) -> None:
     with pytest.raises(ValueError):
         find_color(_png(), (255, 0, 0), **kwargs)
+
+@pytest.mark.parametrize("width,height", [(0, 10), (10, 0), (-1, 10), (4097, 4097)])
+def test_vision_image_dimension_guard_rejects_invalid_or_oversized_images(
+    width: int, height: int
+) -> None:
+    with pytest.raises(ValueError, match="尺寸无效|像素上限"):
+        _validate_image_dimensions(width, height, "测试图片")
+
+
+def test_vision_image_dimension_guard_accepts_android_pixel_limit() -> None:
+    _validate_image_dimensions(4096, 4096, "测试图片")
+
+
+def test_find_color_rejects_oversized_png_before_loading_pixel_data() -> None:
+    from PIL import Image
+
+    oversized = BytesIO()
+    Image.new("RGB", (4097, 4097), (0, 0, 0)).save(oversized, format="PNG")
+
+    with pytest.raises(ValueError, match="像素上限"):
+        find_color(oversized.getvalue(), (0, 0, 0))
