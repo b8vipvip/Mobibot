@@ -387,10 +387,17 @@ def test_run_python_sdk_utf8_and_working_directory(tmp_path, monkeypatch):
 def test_run_python_traceback_location(tmp_path, monkeypatch):
     app = _app()
     panel = _run_panel(tmp_path, monkeypatch, "x = 1\ny = x / 0\n")
+    panel.resize(900, 600)
+    panel.show()
+    app.processEvents()
     panel.run_python()
     _wait_python(panel)
     assert "ZeroDivisionError" in panel.output.toPlainText()
     assert panel.editor.textCursor().blockNumber() == 1
+    snapshots = list(tmp_path.glob("中文 脚本.run-error-*.png"))
+    assert len(snapshots) == 1
+    assert snapshots[0].stat().st_size > 0
+    assert "运行异常截图" in panel.output.toPlainText()
     panel.close()
     app.processEvents()
 
