@@ -293,3 +293,114 @@ def test_conditional_breakpoint_reports_invalid_condition_and_pauses(tmp_path: P
         assert session.wait(3)
     finally:
         session.command("stop")
+
+
+def test_debugger_step_skips_external_module_frames(tmp_path: Path) -> None:
+    helper = tmp_path / "helper_module.py"
+    helper.write_text(
+        "def calculate():\\n    external_value = 41\\n    return external_value + 1\\n",
+        encoding="utf-8",
+    )
+    source_path = tmp_path / "main_script.py"
+    source = (
+        "import helper_module\\n"
+        "start = 1\\n"
+        "result = helper_module.calculate()\\n"
+        "after = result + 1\\n"
+    )
+    events: list[dict] = []
+    lock = threading.Lock()
+
+    def emit(event: dict) -> None:
+        with lock:
+            events.append(event)
+
+    session = PythonDebugSession(source, str(source_path), {2}, emit)
+    session.start()
+    try:
+        first = _wait_event(events, lock, "paused")
+        assert first["filename"] == str(source_path.resolve())
+        assert first["line"] == 2
+        session.command("step")
+        assert _wait_event(events, lock, "paused")["line"] == 3
+        session.command("step")
+        next_pause = _wait_event(events, lock, "paused")
+        assert next_pause["filename"] == str(source_path.resolve())
+        assert next_pause["line"] == 4
+        assert [frame["filename"] for frame in next_pause["stack"]] == [
+            str(source_path.resolve())
+        ]
+        session.command("continue")
+        assert session.wait(3)
+    finally:
+        session.command("stop")
+
+
+def test_debugger_snapshot_never_calls_user_repr_and_bounds_containers() -> None:
+    class Dangerous:
+        def __init__(self):
+            self.called = False
+
+        def __repr__(self):
+            self.called = True
+            raise AssertionError("repr must not be called")
+
+    dangerous = Dangerous()
+    snapshot = PythonDebugSession._snapshot({
+        "dangerous": dangerous,
+        "items": [1, dangerous, 3],
+        "large": list(range(100)),
+        "long_text": "x" * 1000,
+    })
+    assert dangerous.called is False
+    assert "对象预览已禁用" in snapshot["dangerous"]
+    assert "对象预览已禁用" in snapshot["items"]
+    assert snapshot["large"].count(",") < 25
+    assert len(snapshot["long_text"]) < 300
+
+
+def test_debugger_rejects_resume_and_evaluation_commands_while_running(tmp_path: Path) -> None:
+    events: list[dict] = []
+    lock = threading.Lock()
+
+    def emit(event: dict) -> None:
+        with lock:
+            events.append(event)
+
+    source = "first = 1\\nsecond = 2\\nthird = 3\\n"
+    session = PythonDebugSession(source, str(tmp_path / "commands.py"), {1, 3}, emit)
+    session.start()
+    try:
+        assert _wait_event(events, lock, "paused")["line"] == 1
+        assert session.command("continue") is True
+        assert session.command("step") is False
+        assert session.evaluate_expression("first + 1") is False
+        assert _wait_event(events, lock, "paused")["line"] == 3
+        assert session.command("continue") is True
+        assert session.wait(3)
+    finally:
+        session.command("stop")
+
+
+def test_debugger_accepts_only_one_pending_resume_command(tmp_path: Path) -> None:
+    events: list[dict] = []
+    lock = threading.Lock()
+
+    def emit(event: dict) -> None:
+        with lock:
+            events.append(event)
+
+    session = PythonDebugSession(
+        "first = 1\\nsecond = 2\\n",
+        str(tmp_path / "duplicate_commands.py"),
+        {1},
+        emit,
+    )
+    session.start()
+    try:
+        _wait_event(events, lock, "paused")
+        assert session.command("continue") is True
+        assert session.command("continue") is False
+        assert session.wait(3)
+    finally:
+        session.command("stop")
