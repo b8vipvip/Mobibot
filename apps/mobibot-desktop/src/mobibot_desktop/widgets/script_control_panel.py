@@ -7,6 +7,7 @@ import math
 from copy import deepcopy
 import threading
 import time
+import traceback
 from pathlib import Path
 from queue import Empty, Queue
 
@@ -80,6 +81,7 @@ class _ScriptRunThread(QThread):
     breakpoint_hit = Signal(int, str)
     variables_changed = Signal(dict)
     step_result = Signal(int, str, str, float, str)
+    failed = Signal(str)
 
     def __init__(
         self,
@@ -143,6 +145,7 @@ class _ScriptRunThread(QThread):
             self.completed.emit(str(exc), False)
         except Exception as exc:
             self.completed.emit(str(exc), False)
+            self.failed.emit(traceback.format_exc())
         else:
             self.completed.emit("脚本执行完成。", True)
 
@@ -1587,6 +1590,7 @@ class ScriptControlPanel(QGroupBox):
         thread.variables_changed.connect(self._on_variables_changed)
         thread.step_result.connect(self._on_step_result)
         thread.completed.connect(self._on_run_completed)
+        thread.failed.connect(self._on_run_failed)
         thread.finished.connect(self._on_run_finished)
         thread.finished.connect(thread.deleteLater)
         self.run_pending_changed.emit(True)
@@ -1634,6 +1638,24 @@ class ScriptControlPanel(QGroupBox):
 
     def _on_run_completed(self, message: str, success: bool) -> None:
         self.status_changed.emit(message if success else f"脚本未完成：{message}")
+
+    def _on_run_failed(self, traceback_text: str) -> None:
+        """将未被步骤日志覆盖的运行异常保存为本地诊断报告。"""
+        report = (
+            "Mobibot 脚本运行异常诊断报告\\n"
+            f"脚本名称：{self._script.name if self._script is not None else '未命名脚本'}\\n"
+            f"发生时间：{time.strftime('%Y-%m-%d %H:%M:%S')}\\n"
+            "\\n"
+            "完整 Python traceback：\\n"
+            f"{traceback_text}"
+        )
+        target = self._script_directory / f"mobibot-run-error-{time.time_ns()}.txt"
+        try:
+            write_utf8_atomically(target, report)
+        except (OSError, ValueError) as exc:
+            self.status_changed.emit(f"脚本运行失败，诊断报告保存失败：{exc}")
+            return
+        self.status_changed.emit(f"脚本运行异常，完整诊断报告已保存：{target}")
 
     def _on_run_finished(self) -> None:
         self._run_thread = None
