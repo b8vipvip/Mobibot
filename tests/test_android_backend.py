@@ -59,7 +59,7 @@ def test_android_backend_exposes_canonical_supported_keycodes():
 
 def test_android_backend_supports_older_bridge_without_keycode_discovery():
     bridge = ready_bridge()
-    del bridge.supported_keycodes
+    bridge.supported_keycodes = None
     assert Phone.from_backend(AndroidRuntimeBackend(bridge)).supported_keycodes() is None
 
 

@@ -91,10 +91,9 @@ class AndroidRuntimeBackend:
         values = provider(self.serial)
         if values is None:
             return None
-        try:
-            result = tuple(values)
-        except TypeError as error:
-            raise TypeError("Android 按键桥接必须返回字符串序列或 None") from error
+        if not isinstance(values, (tuple, list)):
+            raise TypeError("Android 按键桥接必须返回字符串序列或 None")
+        result = tuple(values)
         if (
             any(not isinstance(value, str) or not value for value in result)
             or len(set(result)) != len(result)
