@@ -668,13 +668,13 @@ class PythonEditorPanel(QWidget):
             group.setExpanded(title == "局部变量")
         self.variable_tree.setVisible(self.variable_tree.topLevelItemCount() > 0)
 
-    def _save_debug_exception_snapshot(self) -> Path | None:
+    def _save_debug_exception_snapshot(self, kind: str = "debug-error") -> Path | None:
         """异常时保存当前编辑器工作区截图，不包含桌面其他应用。"""
         if self._file_path is None:
             return None
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         target = self._file_path.with_name(
-            f"{self._file_path.stem}.debug-error-{timestamp}.png"
+            f"{self._file_path.stem}.{kind}-{timestamp}.png"
         )
         try:
             pixmap = self.grab()
@@ -989,6 +989,10 @@ class PythonEditorPanel(QWidget):
                         message += f"，已定位第 {number} 行"
                     break
         self.output.appendPlainText(message)
+        if not self._stopping and state is not None and code != 0:
+            snapshot = self._save_debug_exception_snapshot("run-error")
+            if snapshot is not None:
+                self.output.appendPlainText(f"\\n运行异常截图：{snapshot}")
         self.process = None
         process.deleteLater()
         self._lock_python(False)
