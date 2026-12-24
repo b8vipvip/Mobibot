@@ -272,6 +272,8 @@ class ScreenImageView(QLabel):
         return bool(self._redo_annotations)
 
     def _append_annotation(self, item: ScreenshotAnnotation) -> None:
+        if len(self._annotations) >= 1000:
+            raise ValueError("单张截图最多允许 1000 项标注")
         self._annotations.append(item)
         self._redo_annotations.clear()
         self.annotation_changed.emit()
@@ -313,8 +315,9 @@ class ScreenImageView(QLabel):
             or x >= self._image.width()
             or y >= self._image.height()
             or not value
+            or len(value) > 500
         ):
-            raise ValueError("文字标注需要有效截图坐标和非空文字")
+            raise ValueError("文字标注需要有效截图坐标和 1～500 字符的文字")
         self._append_annotation(ScreenshotAnnotation("text", x, y, x, y, value))
 
     def undo_annotation(self) -> bool:
