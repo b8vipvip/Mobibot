@@ -293,6 +293,9 @@ class AndroidTaskJournalTest {
         try {
             val journal = AndroidTaskJournal(directory)
             val started = journal.start("previous", """{"steps":[]}""", 100L)
+            assertThrows(IOException::class.java) {
+                journal.start("next", """{"steps":[]}""", 105L)
+            }
             journal.recoverInterrupted(110L)
 
             assertThrows(IOException::class.java) {
