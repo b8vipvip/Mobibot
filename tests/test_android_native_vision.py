@@ -27,19 +27,23 @@ class ColorBridge:
             "width": 1080,
             "height": 2400,
             "count": 1,
+            "image_sha256": "a" * 64,
             "matches": [{"x": 12, "y": 30, "r": 255, "g": 0, "b": 0}],
         }
 
     def ensure_ready(self, serial):
         self.serial = serial
 
+    def screen_size(self, serial):
+        return [1080, 2400]
+
     def find_color(
         self, serial, red, green, blue, tolerance, max_results,
-        region_x, region_y, region_width, region_height,
+        region_x, region_y, region_width, region_height, mode,
     ):
         self.calls.append(
             (serial, red, green, blue, tolerance, max_results,
-             region_x, region_y, region_width, region_height)
+             region_x, region_y, region_width, region_height, mode)
         )
         return json.dumps(self.payload)
 
@@ -49,7 +53,7 @@ def test_find_screen_color_calls_native_bridge_and_returns_pixel_coordinates():
     result = json.loads(ENTRY["find_screen_color"](bridge, (255, 0, 0), tolerance=5))
     assert result["status"] == "completed"
     assert result["matches"][0]["x"] == 12
-    assert bridge.calls == [("android-local", 255, 0, 0, 5, 100, -1, -1, -1, -1)]
+    assert bridge.calls == [("android-local", 255, 0, 0, 5, 100, -1, -1, -1, -1, "channel")]
 
 
 @pytest.mark.parametrize("rgb", [(256, 0, 0), (-1, 0, 0), (True, 0, 0), [255, 0, 0]])
@@ -83,19 +87,23 @@ class ImageBridge:
             "width": 1080,
             "height": 2400,
             "count": 1,
+            "image_sha256": "b" * 64,
             "matches": [{"x": 30, "y": 40, "width": 20, "height": 12, "score": 0.98}],
         }
 
     def ensure_ready(self, serial):
         self.serial = serial
 
+    def screen_size(self, serial):
+        return [1080, 2400]
+
     def find_image(
         self, serial, template_png, threshold, max_results,
-        region_x, region_y, region_width, region_height,
+        region_x, region_y, region_width, region_height, scales,
     ):
         self.calls.append(
             (serial, template_png, threshold, max_results,
-             region_x, region_y, region_width, region_height)
+             region_x, region_y, region_width, region_height, scales)
         )
         return json.dumps(self.payload)
 
@@ -107,7 +115,7 @@ def test_find_screen_image_returns_native_match_box():
     bridge = ImageBridge()
     result = json.loads(ENTRY["find_screen_image"](bridge, PNG_TEMPLATE))
     assert result["matches"][0]["x"] == 30
-    assert bridge.calls == [("android-local", PNG_TEMPLATE, 0.9, 5, -1, -1, -1, -1)]
+    assert bridge.calls == [("android-local", PNG_TEMPLATE, 0.9, 20, -1, -1, -1, -1, [1.0])]
 
 
 @pytest.mark.parametrize("template", [b"", b"not png"])
@@ -121,8 +129,14 @@ def test_find_screen_image_rejects_invalid_template(template):
     {"threshold": 1.1},
     {"threshold": True},
     {"max_results": 0},
-    {"max_results": 11},
+    {"max_results": 21},
     {"max_results": True},
+    {"scales": ()},
+    {"scales": (0.1,)},
+    {"scales": (4.1,)},
+    {"scales": (float("nan"),)},
+    {"scales": (True,)},
+    {"scales": [1.0]},
 ])
 def test_find_screen_image_rejects_invalid_options(kwargs):
     with pytest.raises(ValueError):
@@ -135,6 +149,7 @@ def test_find_screen_image_rejects_invalid_native_coordinates():
         "width": 1080,
         "height": 2400,
         "count": 1,
+        "image_sha256": "b" * 64,
         "matches": [{"x": -1, "y": 0, "width": 10, "height": 10, "score": 0.99}],
     }
     with pytest.raises(ValueError, match="坐标或相似度无效"):
@@ -154,7 +169,7 @@ def test_find_screen_color_passes_region_to_native_bridge():
         )
     )
     assert result["status"] == "completed"
-    assert bridge.calls[0][-4:] == (100, 200, 300, 400)
+    assert bridge.calls[0][-5:-1] == (100, 200, 300, 400)
 
 
 def test_find_screen_image_passes_region_to_native_bridge():
@@ -162,7 +177,7 @@ def test_find_screen_image_passes_region_to_native_bridge():
     ENTRY["find_screen_image"](
         bridge, PNG_TEMPLATE, region=(10, 20, 200, 300)
     )
-    assert bridge.calls[0][-4:] == (10, 20, 200, 300)
+    assert bridge.calls[0][-5:-1] == (10, 20, 200, 300)
 
 
 @pytest.mark.parametrize(
@@ -194,7 +209,75 @@ def test_find_screen_color_rejects_out_of_bounds_native_match():
         "width": 1080,
         "height": 2400,
         "count": 1,
+        "image_sha256": "a" * 64,
         "matches": [{"x": 1080, "y": 0, "r": 255, "g": 0, "b": 0}],
     }
     with pytest.raises(ValueError, match="坐标或颜色值无效"):
         ENTRY["find_screen_color"](ColorBridge(payload), (255, 0, 0))
+
+
+def test_find_screen_color_passes_euclidean_mode_and_extended_tolerance():
+    bridge = ColorBridge()
+    ENTRY["find_screen_color"](
+        bridge, (10, 20, 30), tolerance=300, mode="euclidean"
+    )
+    assert bridge.calls[0][-1] == "euclidean"
+
+
+def test_find_screen_image_passes_deduplicated_multiscale_options():
+    bridge = ImageBridge()
+    ENTRY["find_screen_image"](
+        bridge, PNG_TEMPLATE, scales=(0.8, 1.0, 1.0, 1.2)
+    )
+    assert bridge.calls[0][-1] == [0.8, 1.0, 1.2]
+
+
+@pytest.mark.parametrize("bridge_type", [ColorBridge, ImageBridge])
+def test_android_entry_vision_rejects_result_dimensions_different_from_device(bridge_type):
+    bridge = bridge_type()
+    bridge.payload["width"] = 2400
+    bridge.payload["height"] = 1080
+    operation = (
+        ENTRY["find_screen_color"]
+        if bridge_type is ColorBridge
+        else ENTRY["find_screen_image"]
+    )
+    args = (bridge, (255, 0, 0)) if bridge_type is ColorBridge else (bridge, PNG_TEMPLATE)
+    with pytest.raises(ValueError, match="尺寸与设备"):
+        operation(*args)
+
+
+def test_android_entry_vision_rejects_results_exceeding_requested_limit():
+    bridge = ColorBridge()
+    bridge.payload["count"] = 2
+    bridge.payload["matches"] *= 2
+    with pytest.raises(ValueError, match="无效结果"):
+        ENTRY["find_screen_color"](bridge, (255, 0, 0), max_results=1)
+
+
+def test_android_entry_vision_requires_native_frame_fingerprint():
+    bridge = ImageBridge()
+    bridge.payload.pop("image_sha256")
+    with pytest.raises(ValueError, match="截图指纹"):
+        ENTRY["find_screen_image"](bridge, PNG_TEMPLATE)
+
+
+@pytest.mark.parametrize("kwargs", [{"mode": "unknown"}, {"mode": "euclidean", "tolerance": 443}])
+def test_find_screen_color_rejects_invalid_mode_options(kwargs):
+    with pytest.raises(ValueError):
+        ENTRY["find_screen_color"](ColorBridge(), (0, 0, 0), **kwargs)
+
+
+def test_find_screen_image_rejects_results_exceeding_requested_limit():
+    bridge = ImageBridge()
+    bridge.payload["count"] = 2
+    bridge.payload["matches"] *= 2
+    with pytest.raises(ValueError, match="无效结果"):
+        ENTRY["find_screen_image"](bridge, PNG_TEMPLATE, max_results=1)
+
+
+def test_find_screen_image_rejects_non_finite_native_match_score():
+    bridge = ImageBridge()
+    bridge.payload["matches"][0]["score"] = float("nan")
+    with pytest.raises(ValueError, match="坐标或相似度无效"):
+        ENTRY["find_screen_image"](bridge, PNG_TEMPLATE)
