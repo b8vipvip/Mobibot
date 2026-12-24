@@ -42,6 +42,10 @@ def ready_bridge():
     bridge.screenshot.return_value = png_fixture()
     bridge.is_app_installed.return_value = True
     bridge.launch_app.return_value = "launched"
+    bridge.supported_keycodes.return_value = [
+        "KEYCODE_HOME", "KEYCODE_BACK", "KEYCODE_RECENTS",
+        "KEYCODE_NOTIFICATIONS", "KEYCODE_QUICK_SETTINGS",
+    ]
     return bridge
 
 
@@ -583,3 +587,34 @@ def test_android_text_semantics_query_does_not_read_or_mutate_focused_field():
 
     assert phone.text_input_semantics() == "replace_focused_text"
     bridge.text.assert_not_called()
+
+
+def test_android_backend_rejects_unsupported_key_before_bridge_call():
+    bridge = ready_bridge()
+    phone = Phone.from_backend(AndroidRuntimeBackend(bridge))
+
+    with pytest.raises(ValueError, match="不支持按键 ENTER") as error:
+        phone.press("ENTER")
+
+    assert "KEYCODE_HOME" in str(error.value)
+    bridge.press.assert_not_called()
+
+
+@pytest.mark.parametrize("keycode", ["BACK", "KEYCODE_BACK", "home", "KEYCODE_HOME"])
+def test_android_backend_accepts_supported_keycode_and_short_alias(keycode):
+    bridge = ready_bridge()
+    phone = Phone.from_backend(AndroidRuntimeBackend(bridge))
+
+    phone.press(keycode)
+
+    bridge.press.assert_called_once_with("android-local", keycode)
+
+
+def test_android_backend_without_keycode_discovery_keeps_legacy_passthrough():
+    bridge = ready_bridge()
+    bridge.supported_keycodes = None
+    phone = Phone.from_backend(AndroidRuntimeBackend(bridge))
+
+    phone.press("ENTER")
+
+    bridge.press.assert_called_once_with("android-local", "ENTER")
