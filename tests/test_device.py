@@ -180,17 +180,17 @@ def png_header(width: int, height: int) -> bytes:
 
 def test_iter_screenshots_yields_frames_with_dimensions_and_sequence():
     adb = ready_adb()
-    adb.screenshot.return_value = png_header(720, 1600)
+    adb.screenshot.return_value = png_header(1080, 2400)
     phone = Phone(adb, "phone-1")
 
     frames = list(phone.iter_screenshots(fps=30, max_frames=2))
 
     assert [frame.sequence for frame in frames] == [1, 2]
     assert [(frame.width, frame.height) for frame in frames] == [
-        (720, 1600),
-        (720, 1600),
+        (1080, 2400),
+        (1080, 2400),
     ]
-    assert all(frame.png == png_header(720, 1600) for frame in frames)
+    assert all(frame.png == png_header(1080, 2400) for frame in frames)
     assert all(frame.captured_at > 0 for frame in frames)
     assert adb.screenshot.call_count == 2
 
@@ -200,7 +200,7 @@ def test_iter_screenshots_rejects_invalid_png_header():
     adb.screenshot.return_value = b"\x89PNG\r\n\x1a\nnot-an-ihdr"
     phone = Phone(adb, "phone-1")
 
-    with pytest.raises(ScreenCaptureError, match="完整 PNG|IHDR"):
+    with pytest.raises(ScreenCaptureError, match="PNG 图像不完整或无效"):
         next(phone.iter_screenshots(max_frames=1))
 
 
@@ -529,3 +529,27 @@ def test_phone_rejects_unknown_backend_text_input_semantics(semantics):
 
     with pytest.raises(TypeError, match="文本输入语义"):
         phone.text_input_semantics()
+
+
+def test_iter_screenshots_rejects_frame_from_stale_display_orientation():
+    adb = ready_adb()
+    adb.screenshot.return_value = png_header(720, 1600)
+    # The captured frame is portrait, but the current display is landscape.
+    adb.get_screen_size.return_value = ScreenSize(2400, 1080)
+    phone = Phone(adb, "phone-1")
+
+    with pytest.raises(ScreenCaptureError, match="截图尺寸与当前逻辑屏幕尺寸不一致"):
+        next(phone.iter_screenshots(max_frames=1))
+
+    assert adb.screenshot.call_count == 1
+
+
+def test_iter_screenshots_accepts_frame_after_display_rotation():
+    adb = ready_adb()
+    adb.screenshot.return_value = png_header(2400, 1080)
+    adb.get_screen_size.return_value = ScreenSize(2400, 1080)
+    phone = Phone(adb, "phone-1")
+
+    frame = next(phone.iter_screenshots(max_frames=1))
+
+    assert (frame.width, frame.height) == (2400, 1080)

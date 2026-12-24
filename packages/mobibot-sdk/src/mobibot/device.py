@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import re
-import struct
 import time
 from collections.abc import Iterator
 
@@ -15,7 +14,7 @@ from .errors import (
     AppNotFoundError,
     ScreenCaptureError,
 )
-from .models import ScreenFrame, ScreenSize
+from .models import ScreenFrame, ScreenSize, validate_png_payload
 
 
 class Phone:
@@ -251,11 +250,19 @@ class Phone:
                 time.sleep(delay)
 
             png = self.screenshot()
-            if len(png) < 24 or png[12:16] != b"IHDR":
-                raise ScreenCaptureError("设备返回的 PNG 缺少有效 IHDR 图像头")
-            width, height = struct.unpack(">II", png[16:24])
-            if width <= 0 or height <= 0:
-                raise ScreenCaptureError("设备返回的 PNG 图像尺寸无效")
+            try:
+                width, height = validate_png_payload(png)
+            except (TypeError, ValueError) as error:
+                raise ScreenCaptureError("设备返回的 PNG 图像不完整或无效") from error
+
+            # A rotation/display-mode change can occur between capture and
+            # metadata reads. Never publish a frame whose coordinate space is
+            # stale relative to the device's current logical display.
+            size = self.screen_size()
+            if (width, height) != (size.width, size.height):
+                raise ScreenCaptureError(
+                    "设备截图尺寸与当前逻辑屏幕尺寸不一致；请在屏幕稳定后重新采集"
+                )
 
             sequence += 1
             yield ScreenFrame(
