@@ -35,7 +35,7 @@ def png_fixture(width: int = 1, height: int = 1, color: tuple[int, int, int] = (
 def ready_bridge():
     bridge = Mock()
     bridge.screen_size.return_value = (1080, 2400)
-    bridge.screenshot.return_value = b"\x89PNG\r\n\x1a\nimage"
+    bridge.screenshot.return_value = png_fixture()
     bridge.is_app_installed.return_value = True
     bridge.launch_app.return_value = "launched"
     return bridge
