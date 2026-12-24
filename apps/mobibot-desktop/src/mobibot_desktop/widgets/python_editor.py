@@ -992,7 +992,7 @@ class PythonEditorPanel(QWidget):
         if not self._stopping and state is not None and code != 0:
             snapshot = self._save_debug_exception_snapshot("run-error")
             if snapshot is not None:
-                self.output.appendPlainText(f"\\n运行异常截图：{snapshot}")
+                self.output.appendPlainText(f"\n运行异常截图：{snapshot}")
         self.process = None
         process.deleteLater()
         self._lock_python(False)
