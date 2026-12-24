@@ -33,33 +33,41 @@ class AndroidProjectStore(private val directory: File) {
     fun save(project: AndroidProjectBundle): StoredAndroidProject {
         val name = validateName(project.scriptName)
         val target = projectFile(name)
+        val backup = projectBackupFile(name)
+        // Resolve a previous interrupted replacement before starting another save;
+        // never discard the only valid backup just because the active file exists.
+        if (backup.exists()) load(name)
         val temporary = File.createTempFile(".mobibot-project-", ".tmp", directory)
-        var backup: File? = null
         var preserveBackup = false
         try {
             FileOutputStream(temporary).use { output ->
                 AndroidProjectArchive.write(output, project)
                 output.fd.sync()
             }
+            if (!target.exists() && backup.exists() && !backup.renameTo(target)) {
+                throw IOException("无法恢复上一次项目备份")
+            }
             if (target.exists()) {
-                backup = File.createTempFile(".mobibot-backup-", ".tmp", directory)
-                if (!backup.delete() || !target.renameTo(backup)) {
+                if (backup.exists() && !backup.delete()) {
+                    throw IOException("无法清理旧项目备份")
+                }
+                if (!target.renameTo(backup)) {
                     throw IOException("无法安全备份旧项目")
                 }
             }
             if (!temporary.renameTo(target)) {
-                val restored = backup?.renameTo(target) ?: true
+                val restored = !backup.exists() || backup.renameTo(target)
                 if (!restored) preserveBackup = true
                 throw IOException(
                     if (restored) "保存项目失败，已恢复旧项目"
-                    else "保存项目失败，旧项目备份保留在：${backup?.name}",
+                    else "保存项目失败，旧项目备份保留在：${backup.name}",
                 )
             }
-            backup?.delete()
+            if (backup.exists() && !backup.delete()) preserveBackup = true
             return storedProject(name, target)
         } finally {
             temporary.delete()
-            if (!preserveBackup) backup?.delete()
+            if (!preserveBackup && backup.exists()) backup.delete()
         }
     }
 
@@ -67,12 +75,49 @@ class AndroidProjectStore(private val directory: File) {
         save(AndroidProjectArchive.read(input))
 
     fun load(name: String): AndroidProjectBundle {
-        val file = projectFile(validateName(name))
+        val safeName = validateName(name)
+        val file = projectFile(safeName)
+        val backup = projectBackupFile(safeName)
+        if (!file.isFile && backup.isFile) {
+            val restored = readProject(backup)
+            if (!backup.renameTo(file)) throw IOException("无法恢复项目备份")
+            return restored
+        }
         if (!file.isFile) throw IOException("项目不存在")
+        val active = try {
+            readProject(file)
+        } catch (activeError: IOException) {
+            if (!backup.isFile) throw activeError
+            val restored = try {
+                readProject(backup)
+            } catch (backupError: IOException) {
+                activeError.addSuppressed(backupError)
+                throw activeError
+            }
+            val corrupt = File(directory, ".$safeName.mobiproj.corrupt")
+            if (corrupt.exists() && !corrupt.delete()) {
+                throw IOException("无法保留损坏项目文件", activeError)
+            }
+            if (!file.renameTo(corrupt)) throw IOException("无法隔离损坏项目文件", activeError)
+            if (!backup.renameTo(file)) {
+                corrupt.renameTo(file)
+                throw IOException("无法恢复有效项目备份", activeError)
+            }
+            return restored
+        }
+        if (backup.exists()) backup.delete()
+        return active
+    }
+
+    private fun readProject(file: File): AndroidProjectBundle {
         if (file.length() <= 0L || file.length() > MAX_ARCHIVE_BYTES) {
             throw IOException("项目包为空或超过大小限制")
         }
-        return FileInputStream(file).use { AndroidProjectArchive.read(it) }
+        return try {
+            FileInputStream(file).use { AndroidProjectArchive.read(it) }
+        } catch (error: IllegalArgumentException) {
+            throw IOException("项目包校验失败", error)
+        }
     }
 
     fun export(name: String, output: OutputStream) {
@@ -80,12 +125,32 @@ class AndroidProjectStore(private val directory: File) {
     }
 
     fun delete(name: String): Boolean {
-        val file = projectFile(validateName(name))
-        return !file.exists() || file.delete()
+        val safeName = validateName(name)
+        val file = projectFile(safeName)
+        val backup = projectBackupFile(safeName)
+        val targetDeleted = !file.exists() || file.delete()
+        val backupDeleted = !backup.exists() || backup.delete()
+        return targetDeleted && backupDeleted
     }
 
-    fun list(): List<StoredAndroidProject> =
-        directory.listFiles()
+    fun list(): List<StoredAndroidProject> {
+        directory.listFiles().orEmpty()
+            .filter { it.isFile && it.name.startsWith(".") && it.name.endsWith(".mobiproj.backup") }
+            .forEach { backup ->
+                val name = backup.name.removePrefix(".").removeSuffix(".mobiproj.backup")
+                if (VALID_NAME.matches(name)) {
+                    val target = projectFile(name)
+                    if (!target.exists()) {
+                        try {
+                            readProject(backup)
+                            backup.renameTo(target)
+                        } catch (_: IOException) {
+                            // Keep an invalid backup for diagnosis; it is not listed as a project.
+                        }
+                    }
+                }
+            }
+        return directory.listFiles()
             .orEmpty()
             .filter {
                 it.isFile &&
@@ -96,6 +161,10 @@ class AndroidProjectStore(private val directory: File) {
                 storedProject(file.name.removeSuffix(".mobiproj"), file)
             }
             .sortedByDescending { it.modifiedAtMillis }
+    }
+
+    private fun projectBackupFile(name: String): File =
+        File(directory, ".$name.mobiproj.backup")
 
     private fun storedProject(name: String, file: File) = StoredAndroidProject(
         name = name,

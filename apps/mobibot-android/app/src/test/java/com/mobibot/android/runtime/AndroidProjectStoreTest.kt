@@ -3,10 +3,12 @@ package com.mobibot.android.runtime
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 
@@ -90,4 +92,89 @@ class AndroidProjectStoreTest {
         }
         assertTrue(store.list().isEmpty())
     }
+    @Test
+    fun restoresProjectWhenProcessStopsAfterMovingActiveFileToBackup() {
+        val project = AndroidProjectBundle("recover-me", """{"version":1,"steps":[]}""", emptyList())
+        store.save(project)
+        val active = File(root, "projects/recover-me.mobiproj")
+        val backup = File(root, "projects/.recover-me.mobiproj.backup")
+        assertTrue(active.renameTo(backup))
+
+        assertEquals(project.scriptContent, store.load("recover-me").scriptContent)
+        assertTrue(active.isFile)
+        assertFalse(backup.exists())
+    }
+
+    @Test
+    fun projectListRestoresValidBackupLeftByInterruptedReplacement() {
+        val project = AndroidProjectBundle("list-recover", """{"version":1}""", emptyList())
+        store.save(project)
+        val active = File(root, "projects/list-recover.mobiproj")
+        val backup = File(root, "projects/.list-recover.mobiproj.backup")
+        assertTrue(active.renameTo(backup))
+
+        assertEquals(listOf("list-recover"), store.list().map { it.name })
+        assertTrue(active.isFile)
+        assertFalse(backup.exists())
+    }
+
+    @Test
+    fun deleteRemovesInterruptedProjectBackupAsWellAsActiveFile() {
+        val project = AndroidProjectBundle("delete-me", """{"version":1}""", emptyList())
+        store.save(project)
+        val active = File(root, "projects/delete-me.mobiproj")
+        val backup = File(root, "projects/.delete-me.mobiproj.backup")
+        assertTrue(active.renameTo(backup))
+
+        assertTrue(store.delete("delete-me"))
+        assertFalse(backup.exists())
+        assertTrue(store.list().isEmpty())
+    }
+
+    @Test
+    fun restoresValidatedBackupWhenActiveProjectIsCorruptedAndPreservesEvidence() {
+        val project = AndroidProjectBundle("corrupt-recovery", """{"version":1}""", emptyList())
+        store.save(project)
+        val active = File(root, "projects/corrupt-recovery.mobiproj")
+        val backup = File(root, "projects/.corrupt-recovery.mobiproj.backup")
+        assertTrue(active.copyTo(backup).exists())
+        active.writeText("{invalid-project", Charsets.UTF_8)
+
+        val restored = store.load("corrupt-recovery")
+
+        assertEquals(project.scriptContent, restored.scriptContent)
+        assertTrue(active.isFile)
+        assertTrue(File(root, "projects/.corrupt-recovery.mobiproj.corrupt").isFile)
+        assertFalse(backup.exists())
+    }
+
+    @Test
+    fun keepsBothProjectFilesWhenActiveAndBackupAreInvalid() {
+        val active = File(root, "projects/broken.mobiproj")
+        val backup = File(root, "projects/.broken.mobiproj.backup")
+        active.writeText("{invalid-active", Charsets.UTF_8)
+        backup.writeText("{invalid-backup", Charsets.UTF_8)
+
+        assertThrows(IOException::class.java) { store.load("broken") }
+        assertTrue(active.isFile)
+        assertTrue(backup.isFile)
+    }
+
+    @Test
+    fun saveRecoversValidBackupBeforeReplacingCorruptedActiveProject() {
+        val original = AndroidProjectBundle("save-recovery", """{"version":1}""", emptyList())
+        store.save(original)
+        val active = File(root, "projects/save-recovery.mobiproj")
+        val backup = File(root, "projects/.save-recovery.mobiproj.backup")
+        assertTrue(active.copyTo(backup).exists())
+        active.writeText("{invalid-project", Charsets.UTF_8)
+
+        val replacement = AndroidProjectBundle("save-recovery", """{"version":2}""", emptyList())
+        store.save(replacement)
+
+        assertEquals(replacement.scriptContent, store.load("save-recovery").scriptContent)
+        assertTrue(File(root, "projects/.save-recovery.mobiproj.corrupt").isFile)
+        assertFalse(backup.exists())
+    }
+
 }
