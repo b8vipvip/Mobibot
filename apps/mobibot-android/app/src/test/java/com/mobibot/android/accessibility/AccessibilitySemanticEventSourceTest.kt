@@ -228,4 +228,30 @@ class AccessibilitySemanticEventSourceTest {
         assertTrue(runCatching { read(0) }.isFailure)
         assertEquals(0, JSONObject(source.stop()).getJSONArray("events").length())
     }
+    @Test
+    fun serviceInterruptionStopsRecordingAndDetachesAllListeners() {
+        var listener: ((AccessibilitySemanticEvent) -> Unit)? = null
+        var lifecycleListener: ((Boolean) -> Unit)? = null
+        var interruptionListener: (() -> Unit)? = null
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = { listener = it },
+            setServiceLifecycleListener = { lifecycleListener = it },
+            setServiceInterruptionListener = { interruptionListener = it },
+        )
+
+        source.start("device-interrupted")
+        listener?.invoke(event())
+        interruptionListener?.invoke()
+
+        assertFalse(source.isRecording())
+        assertNull(listener)
+        assertNull(lifecycleListener)
+        assertNull(interruptionListener)
+        val payload = JSONObject(source.stop())
+        assertEquals("accessibility_service_interrupted", payload.getString("stop_reason"))
+        assertEquals(1, payload.getJSONArray("events").length())
+    }
+
 }
