@@ -80,9 +80,9 @@ def find_color(
     if (
         isinstance(max_results, bool)
         or not isinstance(max_results, int)
-        or max_results < 1
+        or not 1 <= max_results <= 5000
     ):
-        raise ValueError("最大结果数必须是正整数")
+        raise ValueError("最大结果数必须是 1 到 5000 之间的整数")
 
     pixels = _load_rgb(image)
     image_width, image_height = pixels.size
@@ -182,9 +182,9 @@ def find_image(
     if (
         isinstance(max_results, bool)
         or not isinstance(max_results, int)
-        or max_results < 1
+        or not 1 <= max_results <= 20
     ):
-        raise ValueError("最大结果数必须是正整数")
+        raise ValueError("最大结果数必须是 1 到 20 之间的整数")
     if (
         not isinstance(scales, tuple)
         or not scales
