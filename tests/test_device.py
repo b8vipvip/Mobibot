@@ -336,7 +336,10 @@ def test_phone_supported_keycodes_validates_backend_contract():
     )
 
 
-@pytest.mark.parametrize("values", [["HOME", "HOME"], ["HOME", 1], "HOME"])
+@pytest.mark.parametrize(
+    "values",
+    [["HOME", "HOME"], ["HOME", 1], "HOME", ["bad key"], ["HOME", "home"]],
+)
 def test_phone_supported_keycodes_rejects_invalid_backend_values(values):
     class Backend:
         serial = "test"
