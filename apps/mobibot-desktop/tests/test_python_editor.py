@@ -861,3 +861,30 @@ def test_editor_rejects_invalid_watch_metadata_safely(tmp_path: Path) -> None:
     assert any("读取断点配置失败" in status for status in statuses)
     panel.close()
     app.processEvents()
+
+
+def test_script_interpreter_uses_bundled_runtime_when_frozen(tmp_path):
+    from mobibot_desktop.widgets.python_editor import PythonEditorPanel
+
+    executable = tmp_path / "Mobibot.exe"
+    executable.touch()
+    runtime = tmp_path / "runtime" / "python.exe"
+    runtime.parent.mkdir()
+    runtime.touch()
+
+    assert PythonEditorPanel._resolve_script_interpreter(
+        executable, frozen=True
+    ) == runtime
+    assert PythonEditorPanel._resolve_script_interpreter(
+        executable, frozen=False
+    ) == executable.resolve()
+
+
+def test_frozen_script_interpreter_missing_is_detectable(tmp_path):
+    from mobibot_desktop.widgets.python_editor import PythonEditorPanel
+
+    executable = tmp_path / "Mobibot.exe"
+    executable.touch()
+    interpreter = PythonEditorPanel._resolve_script_interpreter(executable, frozen=True)
+    assert interpreter == tmp_path / "runtime" / "python.exe"
+    assert not interpreter.is_file()
