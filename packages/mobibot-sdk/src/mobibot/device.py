@@ -6,7 +6,6 @@ import math
 import re
 import struct
 import time
-import typing
 from collections.abc import Iterator
 
 from .adb import AdbClient
@@ -17,9 +16,6 @@ from .errors import (
     ScreenCaptureError,
 )
 from .models import ScreenFrame, ScreenSize
-
-
-TextInputSemantics = typing.Literal["insert_at_cursor", "replace_focused_text"]
 
 
 class Phone:
@@ -137,7 +133,7 @@ class Phone:
             raise ValueError("按键名称格式不正确")
         self.backend.press(keycode)
 
-    def text_input_semantics(self) -> TextInputSemantics | None:
+    def text_input_semantics(self) -> str | None:
         """查询文本输入方式；None 表示旧版或自定义后端未声明语义。
 
         insert_at_cursor：在当前光标/选区位置输入；
