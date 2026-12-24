@@ -374,6 +374,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._image_thread: _ImageSearchThread | None = None
         self._ocr_thread: _OCRSearchThread | None = None
         self._ocr_search_revision = 0
+        self._ocr_search_options: tuple[str, int, tuple[int, int, int, int] | None] | None = None
         self._text_matches: list[TextMatch] = []
         self._selected_text_match: TextMatch | None = None
         self._image_matches: list[ImageMatch] = []
@@ -667,9 +668,9 @@ class ScreenInspectorPanel(QGroupBox):
         self._color_search_options = None
         self._color_matches = []
         self._selected_color_match = None
-        self._color_search_options = None
         self._image_search_revision = -1
         self._ocr_search_revision = -1
+        self._ocr_search_options = None
         self._png_payload = None
         self.image_view.set_image(QImage())
         self.image_size_label.setText("尚无截图")
@@ -766,6 +767,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._selected_image_match = None
         self._text_matches = []
         self._selected_text_match = None
+        self._ocr_search_options = None
         self.image_view.set_image_matches([])
         self.image_view.set_text_matches([])
         self.copy_image_result_button.setEnabled(False)
