@@ -134,27 +134,31 @@ class AndroidProjectStore(private val directory: File) {
     }
 
     fun list(): List<StoredAndroidProject> {
+        val invalidBackupNames = mutableSetOf<String>()
         directory.listFiles().orEmpty()
             .filter { it.isFile && it.name.startsWith(".") && it.name.endsWith(".mobiproj.backup") }
             .forEach { backup ->
                 val name = backup.name.removePrefix(".").removeSuffix(".mobiproj.backup")
                 if (VALID_NAME.matches(name)) {
-                    val target = projectFile(name)
-                    if (!target.exists()) {
-                        try {
-                            readProject(backup)
-                            backup.renameTo(target)
-                        } catch (_: IOException) {
-                            // Keep an invalid backup for diagnosis; it is not listed as a project.
-                        }
+                    try {
+                        // Use the same validation and recovery path as an explicit open:
+                        // a corrupt active archive must not shadow a valid backup.
+                        load(name)
+                    } catch (_: IOException) {
+                        // Keep both files for diagnosis, but do not present an invalid
+                        // active/backup pair as a healthy project in the project picker.
+                        invalidBackupNames += name
                     }
                 }
             }
         return directory.listFiles()
             .orEmpty()
             .filter {
+                val name = it.name.removeSuffix(".mobiproj")
                 it.isFile &&
                     it.name.endsWith(".mobiproj") &&
+                    VALID_NAME.matches(name) &&
+                    name !in invalidBackupNames &&
                     it.length() in 1..MAX_ARCHIVE_BYTES.toLong()
             }
             .map { file ->
