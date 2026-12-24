@@ -192,6 +192,8 @@ class ScreenImageView(QLabel):
         self._selected_region = None
         self._image_matches = []
         self._text_matches = []
+        self._color_matches: list[ColorMatch] = []
+        self._selected_color_point: tuple[int, int] | None = None
         # QLabel.setPixmap 不会在后续 QImage 变为空时自动清除旧 pixmap。
         # 设备切换时必须先清空控件，避免界面仍显示上一台手机的截图。
         self.clear()
@@ -207,6 +209,13 @@ class ScreenImageView(QLabel):
 
     def set_text_matches(self, matches: list[TextMatch]) -> None:
         self._text_matches = matches
+        self.update()
+
+    def set_color_matches(
+        self, matches: list[ColorMatch], selected: tuple[int, int] | None = None
+    ) -> None:
+        self._color_matches = list(matches)
+        self._selected_color_point = selected
         self.update()
 
     def _render_image(self) -> None:
@@ -325,6 +334,17 @@ class ScreenImageView(QLabel):
                 match.height * scale_y,
             )
             painter.drawRect(match_rect)
+        painter.setPen(QPen(Qt.GlobalColor.magenta, 2))
+        for match in self._color_matches:
+            center_x = self._display_rect.x() + (match.x + 0.5) * scale_x
+            center_y = self._display_rect.y() + (match.y + 0.5) * scale_y
+            painter.drawEllipse(QPointF(center_x, center_y), 4, 4)
+        if self._selected_color_point is not None:
+            x, y = self._selected_color_point
+            center_x = self._display_rect.x() + (x + 0.5) * scale_x
+            center_y = self._display_rect.y() + (y + 0.5) * scale_y
+            painter.setPen(QPen(Qt.GlobalColor.yellow, 3))
+            painter.drawEllipse(QPointF(center_x, center_y), 7, 7)
         painter.setPen(QPen(Qt.GlobalColor.cyan, 2))
         for match in self._text_matches:
             text_rect = QRectF(
@@ -697,6 +717,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.text_results.clear()
         self.image_view.set_image_matches([])
         self.image_view.set_text_matches([])
+        self.image_view.set_color_matches([])
         self.copy_button.setEnabled(False)
         self.copy_region_button.setEnabled(False)
         self.copy_python_button.setEnabled(False)
@@ -770,6 +791,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._ocr_search_options = None
         self.image_view.set_image_matches([])
         self.image_view.set_text_matches([])
+        self.image_view.set_color_matches([])
         self.copy_image_result_button.setEnabled(False)
         self.copy_text_result_button.setEnabled(False)
         self.copy_python_button.setEnabled(False)
@@ -826,6 +848,7 @@ class ScreenInspectorPanel(QGroupBox):
             self._color_search_options = None
             self._color_matches = []
             self._selected_color_match = None
+            self.image_view.set_color_matches([])
             self.copy_color_result_button.setEnabled(False)
             self.color_results.clear()
             self._invalidate_image_search()
@@ -918,8 +941,12 @@ class ScreenInspectorPanel(QGroupBox):
         if row < 0 or row >= len(self._color_matches):
             self._selected_color_match = None
             self.copy_color_result_button.setEnabled(False)
+            self.image_view.set_color_matches(self._color_matches)
             return
         self._selected_color_match = self._color_matches[row]
+        self.image_view.set_color_matches(
+            self._color_matches, (self._selected_color_match.x, self._selected_color_match.y)
+        )
         self.copy_color_result_button.setEnabled(True)
         match = self._selected_color_match
         self.status_changed.emit(
@@ -957,6 +984,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.color_results.clear()
         self._color_matches = list(matches)
         self._selected_color_match = None
+        self.image_view.set_color_matches(self._color_matches)
         self.copy_color_result_button.setEnabled(False)
         for match in matches:
             red, green, blue = match.rgb
