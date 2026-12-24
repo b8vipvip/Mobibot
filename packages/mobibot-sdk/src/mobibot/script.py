@@ -27,6 +27,7 @@ _ACTION_FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "double_tap": ({"x", "y"}, {"interval"}),
     "long_press": ({"x", "y", "duration"}, set()),
     "swipe": ({"x1", "y1", "x2", "y2", "duration"}, set()),
+    "drag": ({"x1", "y1", "x2", "y2", "duration"}, set()),
     "text": ({"value"}, set()),
     "press": ({"keycode"}, set()),
     "wait": ({"seconds"}, set()),
@@ -94,7 +95,7 @@ def _validate_step(action: str, params: Mapping[str, Any]) -> None:
     if action in {"tap", "double_tap", "long_press"}:
         _coordinate(params["x"], "x")
         _coordinate(params["y"], "y")
-    elif action == "swipe":
+    elif action in {"swipe", "drag"}:
         for key in ("x1", "y1", "x2", "y2"):
             _coordinate(params[key], key)
 
@@ -104,7 +105,7 @@ def _validate_step(action: str, params: Mapping[str, Any]) -> None:
         if interval < 0.05 or interval > 1.0:
             raise ValueError("double_tap.interval 必须在 0.05～1.0 秒之间")
 
-    if action in {"long_press", "swipe"}:
+    if action in {"long_press", "swipe", "drag"}:
         _positive_number(params["duration"], "duration")
     elif action == "wait":
         _positive_number(params["seconds"], "seconds", allow_zero=True)
@@ -678,6 +679,11 @@ class ScriptRunner:
             )
         if action == "swipe":
             return self.phone.swipe(
+                params["x1"], params["y1"], params["x2"], params["y2"],
+                duration=params["duration"],
+            )
+        if action == "drag":
+            return self.phone.drag(
                 params["x1"], params["y1"], params["x2"], params["y2"],
                 duration=params["duration"],
             )
