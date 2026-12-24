@@ -53,7 +53,7 @@ def test_android_backend_exposes_canonical_supported_keycodes():
     ]
     bridge.supported_keycodes.return_value = expected
     phone = Phone.from_backend(AndroidRuntimeBackend(bridge))
-    assert phone.supported_keycodes() == tuple(expected)
+    assert phone.supported_keycodes() == frozenset(expected)
     bridge.supported_keycodes.assert_called_once_with("android-local")
 
 
