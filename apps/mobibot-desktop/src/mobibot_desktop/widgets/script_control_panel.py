@@ -1642,11 +1642,11 @@ class ScriptControlPanel(QGroupBox):
     def _on_run_failed(self, traceback_text: str) -> None:
         """将未被步骤日志覆盖的运行异常保存为本地诊断报告。"""
         report = (
-            "Mobibot 脚本运行异常诊断报告\\n"
-            f"脚本名称：{self._script.name if self._script is not None else '未命名脚本'}\\n"
-            f"发生时间：{time.strftime('%Y-%m-%d %H:%M:%S')}\\n"
-            "\\n"
-            "完整 Python traceback：\\n"
+            "Mobibot 脚本运行异常诊断报告\n"
+            f"脚本名称：{self._script.name if self._script is not None else '未命名脚本'}\n"
+            f"发生时间：{time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+            "\n"
+            "完整 Python traceback：\n"
             f"{traceback_text}"
         )
         target = self._script_directory / f"mobibot-run-error-{time.time_ns()}.txt"
