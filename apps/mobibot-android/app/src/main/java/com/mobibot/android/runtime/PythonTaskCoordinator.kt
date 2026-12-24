@@ -419,7 +419,7 @@ class PythonTaskCoordinator(context: Context) {
                     }
                     try {
                         journal.finish(
-                            taskId, taskStatus, error.message ?: error.javaClass.simpleName
+                            taskId, taskStatus, AndroidTaskJournal.formatFailure(error)
                         )
                     } catch (_: Throwable) {
                         // 任务执行结果仍通过回调报告；启动记录保留供下次启动诊断。
@@ -441,7 +441,7 @@ class PythonTaskCoordinator(context: Context) {
             scriptTaskActive = false
             scriptPaused = false
             try {
-                journal.finish(taskId, AndroidTaskJournal.STATUS_FAILED, error.message ?: "任务执行器拒绝任务")
+                journal.finish(taskId, AndroidTaskJournal.STATUS_FAILED, AndroidTaskJournal.formatFailure(error))
             } catch (_: Throwable) {
                 // 保留 running 记录供下次启动标记为中断。
             }
