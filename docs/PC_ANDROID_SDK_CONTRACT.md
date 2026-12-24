@@ -7,8 +7,8 @@
 | 能力 | Windows/PC（ADB） | Android 原生运行时 | 当前结论 |
 |---|---|---|---|
 | 点击、滑动、长按、拖动 | ADB `input` 命令 | AccessibilityService 手势 | API 与坐标范围校验已统一；真机行为仍需验收 |
-| 按键 | ADB `input keyevent`，转发 Android keycode | 仅 HOME、BACK、RECENTS、NOTIFICATIONS、QUICK_SETTINGS | **平台差异** |
-| 文本输入 | ADB `input text` | 对当前焦点输入节点执行 Accessibility `ACTION_SET_TEXT` | **平台差异** |
+| 按键 | ADB `input keyevent`，转发 Android keycode | 仅 HOME、BACK、RECENTS、NOTIFICATIONS、QUICK_SETTINGS | **平台差异；可通过 `Phone.supported_keycodes()` 查询** |
+| 文本输入 | ADB `input text`，按当前光标位置输入 | 对当前焦点输入节点执行 Accessibility `ACTION_SET_TEXT`，替换输入框全文 | **平台差异；焦点和替换语义不同** |
 | 截图 | `adb exec-out screencap -p` | MediaProjection，需要用户授权 | 采集路径不同；PNG 校验已统一 |
 | 屏幕尺寸 | ADB display/wm 信息 | Android DisplayMetrics | 返回统一逻辑像素尺寸 |
 | 应用安装检查 | `pm path` | Android PackageManager | API 相同 |
@@ -50,14 +50,15 @@
 ### 3.2 文本输入焦点
 
 - PC ADB 使用系统输入命令。
-- Android 原生端必须存在可访问的焦点输入节点；没有焦点控件时会明确失败。
-- 不应把“PC 可以输入任意文本”解释为 Android 一定可以在任意窗口输入。
+- Android 原生端必须存在可访问的焦点输入节点；没有焦点控件或控件拒绝 `ACTION_SET_TEXT` 时会明确失败。
+- Android `ACTION_SET_TEXT` 会替换焦点输入框的全部文本，不等同于 ADB 在当前光标位置输入字符；密码框和安全输入控件也可能拒绝设置。
+- 不应把“PC 可以输入任意文本”解释为 Android 一定可以在任意窗口输入，也不能假设两端的光标/选区语义一致。
 
 ### 3.3 坐标边界
 
 - Android AccessibilityService 在执行 tap/swipe 前校验坐标必须落在当前逻辑屏幕范围内。
-- Python `Phone._validate_points()` 的当前屏幕尺寸校验正在 PR #268 中实现；每次手势读取一次尺寸，避免屏幕旋转后继续使用旧坐标空间。
-- PR #268 合并后，两端的坐标输入范围将在 SDK 层统一；仍需在真实设备上验证外接显示器和折叠形态变化。
+- Python `Phone._validate_points()` 已在 PR #268 合并：每次手势读取一次当前逻辑屏幕尺寸，swipe/drag 的起点和终点共享同一尺寸快照。
+- 不使用长期缓存；屏幕旋转或显示模式变化后下一次手势立即使用新尺寸。仍需真实设备验证外接显示器和折叠形态变化。
 
 ### 3.4 OCR
 
@@ -81,9 +82,9 @@
 
 ## 4. 当前未完成项
 
-1. PR #268 正在统一 tap/swipe/long_press/drag 的屏幕坐标上界检查；合并后仍需真实设备验证旋转、外接显示器和折叠形态变化。
-2. 为 Android 原生后端公开更细的按键能力说明，避免只用 `press: true` 表示所有 keycode 都支持。
-3. 进一步明确文本输入能力和焦点要求的 API 文档及错误类型。
+1. 真实设备验证 tap/swipe/long_press/drag 的坐标边界在旋转、外接显示器和折叠形态变化下的行为。
+2. 让桌面工作台/脚本编辑体验使用 `Phone.supported_keycodes()`，避免只用 `press: true` 表示所有 keycode 都支持。
+3. 评估并明确 PC 光标插入与 Android 全文替换的文本输入语义；若要统一，需设计不读取/泄露已有敏感文本的方案。
 4. 建立 PC Tesseract 与 Android ML Kit 的代表性截图样本集，评估 OCR 准确率、召回率、耗时和语言覆盖。
 5. 建立找色/找图跨平台截图回归集，评估阈值、尺度、颜色模式、旋转和设备密度下的结果一致性。
 6. 真实 Android 设备验收仍统一安排在首个正式版发布后；Mock/CI 不能代替设备实测。
@@ -100,5 +101,4 @@
 - PR #265：PNG 完整性校验贯穿 ADB、Android 后端和 Python 入口。
 - PR #266：PC/Android 手势时长上限一致。
 - PR #268：PC/Android 手势坐标上界按当前逻辑屏幕尺寸统一。
-- PR #270：新增 Android 原生按键能力发现 API。
-- PR #270：增加按键能力查询接口，避免调用方误判 Android 原生后端的按键支持范围。
+- PR #270：新增 Android 原生按键能力发现 API及 `Phone.supported_keycodes()` 查询接口。
