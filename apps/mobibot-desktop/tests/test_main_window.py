@@ -704,6 +704,7 @@ def test_manual_input_waits_until_script_finished_signal(monkeypatch) -> None:
         variables_changed = Signal(dict)
         step_result = Signal(int, str, bool, str)
         completed = Signal(str, bool)
+        failed = Signal(str)
         finished = Signal()
 
         def __init__(self, *args):

@@ -1,5 +1,7 @@
 """桌面脚本录制面板测试。"""
 
+import threading
+
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog
 
 from mobibot import DeviceInfo, DeviceState, OperationRecorder, ScreenSize
@@ -814,6 +816,7 @@ def test_script_launch_and_edit_stay_locked_until_pending_finished_signal(monkey
         variables_changed = Signal(dict)
         step_result = Signal(int, str, bool, str)
         completed = Signal(str, bool)
+        failed = Signal(str)
         finished = Signal()
 
         def __init__(self, *args):
@@ -1536,5 +1539,131 @@ def test_delay_dialog_rejects_transient_disconnect_or_manual_input(monkeypatch) 
         monkeypatch.setattr(QInputDialog, "getInt", event)
         panel.delay_button.click()
         assert panel._scheduled is None and not panel._delay_timer.isActive()
+    panel.close()
+    app.quit()
+
+
+def test_run_failure_saves_full_traceback_report(tmp_path) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel._script_directory = tmp_path
+    panel._script = AutomationScript(
+        name="诊断测试脚本",
+        steps=[ScriptStep(action="wait", params={"seconds": 0.1})],
+    )
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+
+    panel._on_run_completed("设备连接中断", False)
+    panel._on_run_failed(
+        "Traceback (most recent call last):\n"
+        '  File "runner.py", line 42, in run\n'
+        "RuntimeError: 设备连接中断\n"
+    )
+
+    reports = list(tmp_path.glob("mobibot-run-error-*.txt"))
+    assert len(reports) == 1
+    content = reports[0].read_text(encoding="utf-8")
+    assert "诊断测试脚本" in content
+    assert 'File "runner.py", line 42' in content
+    assert "RuntimeError: 设备连接中断" in content
+    assert str(reports[0]) in statuses[-1]
+    panel.close()
+    app.quit()
+
+
+def test_run_failure_report_write_error_does_not_raise(tmp_path, monkeypatch) -> None:
+    from mobibot_desktop.widgets import script_control_panel
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel._script_directory = tmp_path
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+
+    def fail_write(*args, **kwargs):
+        raise OSError("只读目录")
+
+    monkeypatch.setattr(script_control_panel, "write_utf8_atomically", fail_write)
+    panel._on_run_failed("RuntimeError: boom")
+    assert "诊断报告保存失败" in statuses[-1]
+    panel.close()
+    app.quit()
+
+
+def test_script_run_thread_emits_traceback_for_unhandled_exception(monkeypatch, tmp_path) -> None:
+    from mobibot_desktop.widgets import script_control_panel
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    script = AutomationScript(
+        name="线程异常测试",
+        steps=[ScriptStep(action="wait", params={"seconds": 0.1})],
+    )
+
+    def fail_phone(*args, **kwargs):
+        raise RuntimeError("ADB 初始化失败")
+
+    monkeypatch.setattr(script_control_panel, "AdbClient", lambda: object())
+    monkeypatch.setattr(script_control_panel, "Phone", fail_phone)
+    thread = script_control_panel._ScriptRunThread(
+        "test-device",
+        script,
+        tmp_path,
+        threading.Event(),
+        ScriptExecutionControl(),
+        panel,
+    )
+    completed = []
+    failures = []
+    thread.completed.connect(lambda message, success: completed.append((message, success)))
+    thread.failed.connect(failures.append)
+    thread.run()
+
+    assert completed == [("ADB 初始化失败", False)]
+    assert len(failures) == 1
+    assert "Traceback (most recent call last)" in failures[0]
+    assert "RuntimeError: ADB 初始化失败" in failures[0]
+    panel.close()
+    app.quit()
+
+
+def test_user_cancelled_script_does_not_emit_failure_traceback(monkeypatch, tmp_path) -> None:
+    from mobibot.errors import ScriptCancelledError
+    from mobibot_desktop.widgets import script_control_panel
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    script = AutomationScript(
+        name="用户取消测试",
+        steps=[ScriptStep(action="wait", params={"seconds": 0.1})],
+    )
+
+    class CancelledRunner:
+        def __init__(self, phone) -> None:
+            pass
+
+        def run(self, *args, **kwargs) -> None:
+            raise ScriptCancelledError("用户停止脚本")
+
+    monkeypatch.setattr(script_control_panel, "AdbClient", lambda: object())
+    monkeypatch.setattr(script_control_panel, "Phone", lambda *args: object())
+    monkeypatch.setattr(script_control_panel, "ScriptRunner", CancelledRunner)
+    thread = script_control_panel._ScriptRunThread(
+        "test-device",
+        script,
+        tmp_path,
+        threading.Event(),
+        ScriptExecutionControl(),
+        panel,
+    )
+    completed = []
+    failures = []
+    thread.completed.connect(lambda message, success: completed.append((message, success)))
+    thread.failed.connect(failures.append)
+    thread.run()
+
+    assert completed == [("用户停止脚本", False)]
+    assert failures == []
     panel.close()
     app.quit()
