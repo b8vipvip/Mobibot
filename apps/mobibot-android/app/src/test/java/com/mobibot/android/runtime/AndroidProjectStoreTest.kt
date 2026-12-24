@@ -3,6 +3,8 @@ package com.mobibot.android.runtime
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
 import java.io.IOException
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -204,6 +206,21 @@ class AndroidProjectStoreTest {
         assertTrue(store.list().isEmpty())
         assertTrue(active.isFile)
         assertTrue(backup.isFile)
+    }
+
+    @Test
+    fun listIgnoresInvalidNamesAndSymlinksOutsideProjectDirectory() {
+        val projectsDirectory = File(root, "projects")
+        File(projectsDirectory, "bad name.mobiproj").writeText("invalid")
+        val outside = File(root, "outside.mobiproj")
+        FileOutputStream(outside).use { AndroidProjectArchive.write(
+            it, AndroidProjectBundle("outside", """{"version":1}""", emptyList())
+        ) }
+        Files.createSymbolicLink(File(projectsDirectory, "external.mobiproj").toPath(), outside.toPath())
+        store.save(AndroidProjectBundle("valid-project", """{"version":1}""", emptyList()))
+
+        assertEquals(listOf("valid-project"), store.list().map { it.name })
+        assertThrows(IllegalArgumentException::class.java) { store.load("external") }
     }
 
 }
