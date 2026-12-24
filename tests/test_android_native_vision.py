@@ -35,10 +35,10 @@ def png_fixture(
             + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
         )
 
-    rows = b"".join(b"\\x00" + bytes(color) * width for _ in range(height))
+    rows = b"".join(b"\x00" + bytes(color) * width for _ in range(height))
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     return (
-        b"\\x89PNG\\r\\n\\x1a\\n"
+        b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", ihdr)
         + chunk(b"IDAT", zlib.compress(rows))
         + chunk(b"IEND", b"")
