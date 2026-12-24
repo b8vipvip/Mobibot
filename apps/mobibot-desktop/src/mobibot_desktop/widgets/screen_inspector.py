@@ -387,6 +387,9 @@ class ScreenInspectorPanel(QGroupBox):
         ) = None
         self._template_payload: bytes | None = None
         self._template_path = ""
+        self._image_search_options: (
+            tuple[str, float, tuple[int, int, int, int] | None] | None
+        ) = None
         app_data = QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.AppDataLocation
         ) or str(Path.home() / ".mobibot")
@@ -555,6 +558,10 @@ class ScreenInspectorPanel(QGroupBox):
         self.copy_image_result_button.clicked.connect(self._copy_image_result)
         self.copy_image_result_button.setEnabled(False)
         side.addWidget(self.copy_image_result_button)
+        self.generate_image_script_button = QPushButton("生成并插入找图操作代码")
+        self.generate_image_script_button.clicked.connect(self._generate_image_script)
+        self.generate_image_script_button.setEnabled(False)
+        side.addWidget(self.generate_image_script_button)
         side.addStretch(1)
         side_scroll = QScrollArea()
         side_scroll.setWidgetResizable(True)
@@ -599,6 +606,34 @@ class ScreenInspectorPanel(QGroupBox):
                 f"region = {region!r}\n"
             )
         return ""
+
+    @staticmethod
+    def build_image_python_snippet(
+        *,
+        template_path: str,
+        threshold: float,
+        match_bounds: tuple[int, int, int, int],
+        region: tuple[int, int, int, int] | None = None,
+    ) -> str:
+        """根据所选模板命中结果生成可复现的找图与点击脚本。"""
+        x, y, width, height = match_bounds
+        return (
+            "from pathlib import Path\n"
+            "from mobibot.vision import find_image\n\n"
+            f"template = Path({template_path!r}).read_bytes()\n"
+            "matches = find_image(\n"
+            "    phone.screenshot(), template,\n"
+            f"    threshold={threshold!r}, region={region!r},\n"
+            ")\n"
+            "target = next((\n"
+            "    item for item in matches\n"
+            f"    if (item.x, item.y, item.width, item.height) == ({x}, {y}, {width}, {height})\n"
+            "), None)\n"
+            "if target is not None:\n"
+            "    phone.tap(target.x + target.width // 2, target.y + target.height // 2)\n"
+            "else:\n"
+            "    print('未找到所选模板匹配位置')\n"
+        )
 
     @staticmethod
     def build_color_python_snippet(
@@ -689,6 +724,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._color_matches = []
         self._selected_color_match = None
         self._image_search_revision = -1
+        self._image_search_options = None
         self._ocr_search_revision = -1
         self._ocr_search_options = None
         self._png_payload = None
@@ -722,6 +758,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.copy_region_button.setEnabled(False)
         self.copy_python_button.setEnabled(False)
         self.copy_image_result_button.setEnabled(False)
+        self.generate_image_script_button.setEnabled(False)
         self.copy_text_result_button.setEnabled(False)
         self.find_color_button.setEnabled(False)
         self.find_image_button.setEnabled(False)
@@ -786,6 +823,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.text_results.clear()
         self._image_matches = []
         self._selected_image_match = None
+        self._image_search_options = None
         self._text_matches = []
         self._selected_text_match = None
         self._ocr_search_options = None
@@ -793,6 +831,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.image_view.set_text_matches([])
         self.image_view.set_color_matches([])
         self.copy_image_result_button.setEnabled(False)
+        self.generate_image_script_button.setEnabled(False)
         self.copy_text_result_button.setEnabled(False)
         self.copy_python_button.setEnabled(False)
         self.status_changed.emit("截图已更新，可拾取像素或拖动框选区域。")
@@ -1166,6 +1205,7 @@ class ScreenInspectorPanel(QGroupBox):
 
     def _invalidate_image_search(self) -> None:
         self._image_search_revision = -1
+        self._image_search_options = None
         self._image_matches = []
         self.image_results.clear()
         self.image_view.set_image_matches([])
@@ -1238,6 +1278,9 @@ class ScreenInspectorPanel(QGroupBox):
         )
         self._image_thread = thread
         self._image_search_revision = self._screenshot_revision
+        self._image_search_options = (
+            self._template_path, self.image_threshold_input.value(), self._region_bounds
+        )
         thread.completed.connect(self._apply_image_results)
         thread.finished.connect(self._image_search_finished)
         thread.finished.connect(thread.deleteLater)
@@ -1375,6 +1418,7 @@ class ScreenInspectorPanel(QGroupBox):
         if row < 0 or row >= len(self._image_matches):
             self._selected_image_match = None
             self.copy_image_result_button.setEnabled(False)
+            self.generate_image_script_button.setEnabled(False)
             self.copy_python_button.setEnabled(
                 self._selected_pixel is not None or self._region_bounds is not None
             )
@@ -1382,12 +1426,33 @@ class ScreenInspectorPanel(QGroupBox):
         self._selected_image_match = self._image_matches[row]
         self._selected_pixel = None
         self.copy_image_result_button.setEnabled(True)
+        self.generate_image_script_button.setEnabled(True)
         self.copy_python_button.setEnabled(True)
         match = self._selected_image_match
         self.status_changed.emit(
             f"选中找图结果：({match.x}, {match.y}, {match.width}, {match.height}) "
             f"相似度 {match.score:.3f}"
         )
+
+    def _generate_image_script(self) -> None:
+        if self._selected_image_match is None or self._image_search_options is None:
+            return
+        template_path, threshold, region = self._image_search_options
+        if not template_path:
+            self.status_changed.emit("当前模板没有可复用的文件路径，请重新选择或保存模板。")
+            return
+        match = self._selected_image_match
+        snippet = self.build_image_python_snippet(
+            template_path=template_path,
+            threshold=threshold,
+            match_bounds=(match.x, match.y, match.width, match.height),
+            region=region,
+        )
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.clipboard().setText(snippet)
+        self.code_generated.emit(snippet)
+        self.status_changed.emit("找图操作代码已复制并插入 Python 编辑器；未自动执行。")
 
     def _copy_image_result(self) -> None:
         if self._selected_image_match is None:
