@@ -114,8 +114,9 @@ object AndroidProjectArchive {
 
         val manifestBytes = entries["manifest.json"]
             ?: throw IllegalArgumentException("项目包缺少 manifest.json")
+        val manifestText = decodeUtf8(manifestBytes, "项目包清单")
         val manifest = try {
-            JSONObject(String(manifestBytes, Charsets.UTF_8))
+            JSONObject(manifestText)
         } catch (error: Exception) {
             throw IllegalArgumentException("项目包清单格式无效", error)
         }
@@ -128,7 +129,7 @@ object AndroidProjectArchive {
         val scriptBytes = entries[scriptPath]
             ?: throw IllegalArgumentException("项目包缺少主脚本")
         require(scriptBytes.isNotEmpty()) { "项目主脚本为空" }
-        val scriptContent = decodeUtf8(scriptBytes)
+        val scriptContent = decodeUtf8(scriptBytes, "项目脚本")
 
         val rawAssets = manifest.optJSONArray("assets")
             ?: throw IllegalArgumentException("项目资源清单格式无效")
@@ -193,14 +194,14 @@ object AndroidProjectArchive {
         return output.toByteArray()
     }
 
-    private fun decodeUtf8(bytes: ByteArray): String {
+    private fun decodeUtf8(bytes: ByteArray, label: String): String {
         val decoder = Charsets.UTF_8.newDecoder()
             .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
             .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
         return try {
             decoder.decode(java.nio.ByteBuffer.wrap(bytes)).toString()
         } catch (error: Exception) {
-            throw IllegalArgumentException("项目脚本不是有效 UTF-8 文本", error)
+            throw IllegalArgumentException("$label 不是有效 UTF-8 文本", error)
         }
     }
 
