@@ -1,5 +1,7 @@
 """桌面脚本录制面板测试。"""
 
+import threading
+
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog
 
 from mobibot import DeviceInfo, DeviceState, OperationRecorder, ScreenSize
