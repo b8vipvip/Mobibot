@@ -168,35 +168,32 @@ class ScreenFrame:
         if not isinstance(self.png, bytes):
             raise TypeError("屏幕帧必须使用 PNG 字节数据")
         if (
-            len(self.png) < 24
+            len(self.png) < 33
             or self.png[:8] != b"\x89PNG\r\n\x1a\n"
             or self.png[12:16] != b"IHDR"
         ):
-            raise ValueError("屏幕帧必须包含有效 PNG 图像头")
+            raise ValueError("屏幕帧必须包含完整 PNG 图像数据")
         png_width, png_height = struct.unpack(">II", self.png[16:24])
         if (png_width, png_height) != (self.width, self.height):
             raise ValueError("屏幕帧元数据尺寸与 PNG 图像头不一致")
-        # Keep the historical 24-byte header-only fixture compatibility.
-        # Real/complete PNG payloads must pass the complete chunk-stream checks.
-        if len(self.png) >= 33:
-            if self.png[8:12] != struct.pack(">I", 13):
-                raise ValueError("PNG IHDR 数据长度必须是 13")
-            ihdr = self.png[12:29]
-            expected_crc = struct.unpack(">I", self.png[29:33])[0]
-            if zlib.crc32(ihdr) != expected_crc:
-                raise ValueError("PNG IHDR 校验和无效")
-            bit_depth, color_type = self.png[24], self.png[25]
-            valid_depths = {
-                0: (1, 2, 4, 8, 16),
-                2: (8, 16),
-                3: (1, 2, 4, 8),
-                4: (8, 16),
-                6: (8, 16),
-            }
-            if color_type not in valid_depths or bit_depth not in valid_depths[color_type]:
-                raise ValueError("PNG 颜色类型与位深度组合无效")
-            if self.png[26] != 0 or self.png[27] != 0 or self.png[28] not in (0, 1):
-                raise ValueError("PNG IHDR 的压缩、过滤和隔行参数无效")
-            if self.width > 0x7FFFFFFF or self.height > 0x7FFFFFFF:
-                raise ValueError("PNG 图像尺寸超出规范范围")
-            _validate_png_chunk_stream(self.png, color_type=color_type, bit_depth=bit_depth)
+        if self.width > 0x7FFFFFFF or self.height > 0x7FFFFFFF:
+            raise ValueError("PNG 图像尺寸超出规范范围")
+        if self.png[8:12] != struct.pack(">I", 13):
+            raise ValueError("PNG IHDR 数据长度必须是 13")
+        ihdr = self.png[12:29]
+        expected_crc = struct.unpack(">I", self.png[29:33])[0]
+        if zlib.crc32(ihdr) != expected_crc:
+            raise ValueError("PNG IHDR 校验和无效")
+        bit_depth, color_type = self.png[24], self.png[25]
+        valid_depths = {
+            0: (1, 2, 4, 8, 16),
+            2: (8, 16),
+            3: (1, 2, 4, 8),
+            4: (8, 16),
+            6: (8, 16),
+        }
+        if color_type not in valid_depths or bit_depth not in valid_depths[color_type]:
+            raise ValueError("PNG 颜色类型与位深度组合无效")
+        if self.png[26] != 0 or self.png[27] != 0 or self.png[28] not in (0, 1):
+            raise ValueError("PNG IHDR 的压缩、过滤和隔行参数无效")
+        _validate_png_chunk_stream(self.png, color_type=color_type, bit_depth=bit_depth)
