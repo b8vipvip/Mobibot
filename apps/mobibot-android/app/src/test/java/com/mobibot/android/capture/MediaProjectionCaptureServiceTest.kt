@@ -74,4 +74,20 @@ class MediaProjectionCaptureServiceTest {
         assertEquals(false, isSupportedCaptureDimensions(Int.MAX_VALUE, Int.MAX_VALUE))
     }
 
+    @Test
+    fun rejectsRowPaddingThatWouldExceedBitmapAllocationLimit() {
+        val width = 4_096
+        val height = 4_096
+        val rowStride = (width + 1) * 4
+        assertNull(
+            capturePaddedBitmapWidth(
+                imageWidth = width,
+                imageHeight = height,
+                pixelStride = 4,
+                rowStride = rowStride,
+                bufferRemaining = rowStride * height,
+            ),
+        )
+    }
+
 }
