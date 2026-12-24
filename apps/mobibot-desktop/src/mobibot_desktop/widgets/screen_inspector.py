@@ -542,13 +542,21 @@ class ScreenInspectorPanel(QGroupBox):
         toolbar.addWidget(self.image_size_label)
         self.interaction_mode_combo = QComboBox()
         self.interaction_mode_combo.addItem("像素拾取 / 区域框选", "inspect")
-        self.interaction_mode_combo.addItem("矩形标注", "annotate")
+        self.interaction_mode_combo.addItem("截图标注", "annotate")
         self.interaction_mode_combo.currentIndexChanged.connect(
             lambda _index: self.image_view.set_annotation_mode(
                 self.interaction_mode_combo.currentData() == "annotate"
             )
         )
         toolbar.addWidget(self.interaction_mode_combo)
+        self.annotation_tool_combo = QComboBox()
+        self.annotation_tool_combo.addItem("矩形", "rectangle")
+        self.annotation_tool_combo.addItem("箭头", "arrow")
+        self.annotation_tool_combo.addItem("文字", "text")
+        self.annotation_tool_combo.currentIndexChanged.connect(
+            lambda _index: self.image_view.set_annotation_tool(self.annotation_tool_combo.currentData())
+        )
+        toolbar.addWidget(self.annotation_tool_combo)
         self.export_annotations_button = QPushButton("导出标注截图")
         self.export_annotations_button.clicked.connect(self._export_annotated_screenshot)
         self.export_annotations_button.setEnabled(False)
@@ -574,6 +582,8 @@ class ScreenInspectorPanel(QGroupBox):
         self.image_view.pixel_selected.connect(self._select_pixel)
         self.image_view.region_selected.connect(self._select_region)
         self.image_view.annotation_added.connect(self._on_annotation_added)
+        self.image_view.annotation_text_requested.connect(self._request_annotation_text)
+        self.image_view.annotation_changed.connect(self._sync_annotation_controls)
         content.addWidget(self.image_view, 3)
 
         side_widget = QWidget()
@@ -999,6 +1009,21 @@ class ScreenInspectorPanel(QGroupBox):
         self.copy_python_button.setEnabled(False)
         self.status_changed.emit("截图已更新，可拾取像素或拖动框选区域。")
 
+    def _sync_annotation_controls(self) -> None:
+        has_annotations = bool(self.image_view.annotation_items)
+        self.clear_annotations_button.setEnabled(has_annotations)
+        self.export_annotations_button.setEnabled(not self.image_view.image.isNull())
+        self.undo_annotation_button.setEnabled(self.image_view.can_undo_annotation)
+        self.redo_annotation_button.setEnabled(self.image_view.can_redo_annotation)
+
+    def _request_annotation_text(self, x: int, y: int) -> None:
+        text, accepted = QInputDialog.getText(self, "添加文字标注", "输入标注文字：")
+        if accepted and text.strip():
+            try:
+                self.image_view.add_text_annotation(x, y, text)
+            except ValueError as exc:
+                self.status_changed.emit(str(exc))
+
     def _on_annotation_added(
         self, x: int, y: int, width: int, height: int
     ) -> None:
@@ -1050,11 +1075,20 @@ class ScreenInspectorPanel(QGroupBox):
         painter.setPen(QPen(Qt.GlobalColor.red, max(2, output.width() // 500)))
         font = QFont("Microsoft YaHei", max(10, output.width() // 100), QFont.Weight.Bold)
         painter.setFont(font)
-        for index, (x, y, width, height) in enumerate(
-            self.image_view.annotations, start=1
-        ):
-            painter.drawRect(x, y, width, height)
-            painter.drawText(x + 4, y + max(14, output.width() // 60), str(index))
+        for index, item in enumerate(self.image_view.annotation_items, start=1):
+            if item.kind == "rectangle":
+                painter.drawRect(item.x1, item.y1, item.x2 - item.x1, item.y2 - item.y1)
+                painter.drawText(item.x1 + 4, item.y1 + max(14, output.width() // 60), str(index))
+            elif item.kind == "arrow":
+                painter.drawLine(item.x1, item.y1, item.x2, item.y2)
+                import math
+                angle = math.atan2(item.y2 - item.y1, item.x2 - item.x1)
+                head = max(10, output.width() // 100)
+                for delta in (-0.45, 0.45):
+                    painter.drawLine(item.x2, item.y2, round(item.x2 - head * math.cos(angle + delta)), round(item.y2 - head * math.sin(angle + delta)))
+                painter.drawText(item.x1 + 4, item.y1 - 4, str(index))
+            elif item.kind == "text":
+                painter.drawText(item.x1 + 4, item.y1 - 4, f"{index}. {item.text}")
         painter.end()
         if not output.save(path, "PNG"):
             self.status_changed.emit("导出标注截图失败，请检查目标路径和权限。")
