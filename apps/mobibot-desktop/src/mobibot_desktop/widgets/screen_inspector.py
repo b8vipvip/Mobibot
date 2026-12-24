@@ -240,7 +240,11 @@ class ScreenImageView(QLabel):
 
     @property
     def annotations(self) -> tuple[tuple[int, int, int, int], ...]:
-        return tuple((item.x1, item.y1, item.x2 - item.x1, item.y2 - item.y1) for item in self._annotations if item.kind == "rectangle")
+        return tuple(
+            (item.x1, item.y1, item.x2 - item.x1, item.y2 - item.y1)
+            for item in self._annotations
+            if item.kind == "rectangle"
+        )
 
     @property
     def annotation_items(self) -> tuple[ScreenshotAnnotation, ...]:
@@ -274,20 +278,41 @@ class ScreenImageView(QLabel):
 
     def add_annotation(self, bounds: tuple[int, int, int, int]) -> None:
         x, y, width, height = bounds
-        if (self._image.isNull() or x < 0 or y < 0 or width <= 0 or height <= 0 or x + width > self._image.width() or y + height > self._image.height()):
+        if (
+            self._image.isNull()
+            or x < 0
+            or y < 0
+            or width <= 0
+            or height <= 0
+            or x + width > self._image.width()
+            or y + height > self._image.height()
+        ):
             raise ValueError("标注矩形必须位于截图范围内且宽高大于零")
         self._append_annotation(ScreenshotAnnotation("rectangle", x, y, x + width, y + height))
 
     def add_arrow_annotation(self, start: tuple[int, int], end: tuple[int, int]) -> None:
         x1, y1 = start
         x2, y2 = end
-        if (self._image.isNull() or min(x1, y1, x2, y2) < 0 or max(x1, x2) >= self._image.width() or max(y1, y2) >= self._image.height() or (x1 == x2 and y1 == y2)):
+        if (
+            self._image.isNull()
+            or min(x1, y1, x2, y2) < 0
+            or max(x1, x2) >= self._image.width()
+            or max(y1, y2) >= self._image.height()
+            or (x1 == x2 and y1 == y2)
+        ):
             raise ValueError("箭头起点和终点必须位于截图范围内且不能重合")
         self._append_annotation(ScreenshotAnnotation("arrow", x1, y1, x2, y2))
 
     def add_text_annotation(self, x: int, y: int, text: str) -> None:
         value = text.strip()
-        if self._image.isNull() or x < 0 or y < 0 or x >= self._image.width() or y >= self._image.height() or not value:
+        if (
+            self._image.isNull()
+            or x < 0
+            or y < 0
+            or x >= self._image.width()
+            or y >= self._image.height()
+            or not value
+        ):
             raise ValueError("文字标注需要有效截图坐标和非空文字")
         self._append_annotation(ScreenshotAnnotation("text", x, y, x, y, value))
 
@@ -383,8 +408,12 @@ class ScreenImageView(QLabel):
                     self.add_annotation(region)
                     self.annotation_added.emit(*region)
                 elif self._annotation_mode and self._annotation_tool == "arrow":
-                    first = self.map_to_image(self._image.width(), self._image.height(), self._display_rect, start)
-                    last = self.map_to_image(self._image.width(), self._image.height(), self._display_rect, end)
+                    first = self.map_to_image(
+                        self._image.width(), self._image.height(), self._display_rect, start
+                    )
+                    last = self.map_to_image(
+                        self._image.width(), self._image.height(), self._display_rect, end
+                    )
                     if first is not None and last is not None and first != last:
                         self.add_arrow_annotation(first, last)
                 else:
@@ -439,8 +468,14 @@ class ScreenImageView(QLabel):
         painter.setPen(QPen(Qt.GlobalColor.red, 2))
         painter.setFont(QFont("Microsoft YaHei", 10, QFont.Weight.Bold))
         for index, item in enumerate(self._annotations, start=1):
-            first = QPointF(self._display_rect.x() + item.x1 * scale_x, self._display_rect.y() + item.y1 * scale_y)
-            last = QPointF(self._display_rect.x() + item.x2 * scale_x, self._display_rect.y() + item.y2 * scale_y)
+            first = QPointF(
+                self._display_rect.x() + item.x1 * scale_x,
+                self._display_rect.y() + item.y1 * scale_y,
+            )
+            last = QPointF(
+                self._display_rect.x() + item.x2 * scale_x,
+                self._display_rect.y() + item.y2 * scale_y,
+            )
             if item.kind == "rectangle":
                 painter.drawRect(QRectF(first, last).normalized())
                 painter.drawText(first + QPointF(4, 16), str(index))
@@ -449,7 +484,10 @@ class ScreenImageView(QLabel):
                 import math
                 angle = math.atan2(last.y() - first.y(), last.x() - first.x())
                 for delta in (-0.45, 0.45):
-                    point = QPointF(last.x() - 12 * math.cos(angle + delta), last.y() - 12 * math.sin(angle + delta))
+                    point = QPointF(
+                        last.x() - 12 * math.cos(angle + delta),
+                        last.y() - 12 * math.sin(angle + delta),
+                    )
                     painter.drawLine(last, point)
                 painter.drawText(first + QPointF(4, -4), str(index))
             elif item.kind == "text":
@@ -1085,7 +1123,12 @@ class ScreenInspectorPanel(QGroupBox):
                 angle = math.atan2(item.y2 - item.y1, item.x2 - item.x1)
                 head = max(10, output.width() // 100)
                 for delta in (-0.45, 0.45):
-                    painter.drawLine(item.x2, item.y2, round(item.x2 - head * math.cos(angle + delta)), round(item.y2 - head * math.sin(angle + delta)))
+                    painter.drawLine(
+                        item.x2,
+                        item.y2,
+                        round(item.x2 - head * math.cos(angle + delta)),
+                        round(item.y2 - head * math.sin(angle + delta)),
+                    )
                 painter.drawText(item.x1 + 4, item.y1 - 4, str(index))
             elif item.kind == "text":
                 painter.drawText(item.x1 + 4, item.y1 - 4, f"{index}. {item.text}")
