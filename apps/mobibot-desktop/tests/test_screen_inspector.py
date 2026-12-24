@@ -706,3 +706,55 @@ def test_color_matches_are_drawn_and_selected_match_is_highlighted() -> None:
     assert view._selected_color_point is None
     view.close()
     app.processEvents()
+
+
+def test_build_image_python_snippet_preserves_match_and_search_parameters() -> None:
+    snippet = ScreenInspectorPanel.build_image_python_snippet(
+        template_path="C:/Mobibot/templates/login button.png",
+        threshold=0.87,
+        match_bounds=(12, 34, 56, 78),
+        region=(5, 6, 700, 800),
+    )
+
+    assert "from mobibot.vision import find_image" in snippet
+    assert "C:/Mobibot/templates/login button.png" in snippet
+    assert "threshold=0.87" in snippet
+    assert "region=(5, 6, 700, 800)" in snippet
+    assert "(item.x, item.y, item.width, item.height) == (12, 34, 56, 78)" in snippet
+    assert "phone.tap(target.x + target.width // 2" in snippet
+    compile(snippet, "<grab-image>", "exec")
+
+
+def test_selected_image_result_generates_script_with_original_search_snapshot() -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    emitted: list[str] = []
+    panel.code_generated.connect(emitted.append)
+    panel._image_search_options = (
+        "C:/Mobibot/templates/original.png", 0.83, (10, 20, 300, 400)
+    )
+    panel._apply_image_results(
+        [SimpleNamespace(x=12, y=34, width=56, height=78, score=0.91)], ""
+    )
+    panel.image_results.setCurrentRow(0)
+    assert panel.generate_image_script_button.isEnabled()
+
+    # 搜索后改变模板、阈值和区域，不得污染本次命中对应的脚本参数。
+    panel._template_path = "C:/Mobibot/templates/changed.png"
+    panel.image_threshold_input.setValue(0.99)
+    panel._region_bounds = (0, 0, 1, 1)
+    panel._generate_image_script()
+
+    assert len(emitted) == 1
+    assert "original.png" in emitted[0]
+    assert "threshold=0.83" in emitted[0]
+    assert "region=(10, 20, 300, 400)" in emitted[0]
+    assert "(12, 34, 56, 78)" in emitted[0]
+    assert app.clipboard().text() == emitted[0]
+    compile(emitted[0], "<selected-image>", "exec")
+    panel.close()
+    app.processEvents()
