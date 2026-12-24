@@ -561,3 +561,11 @@ def test_android_backend_rejects_header_only_image_template_before_bridge_call()
         backend.find_image(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
     bridge.find_image.assert_not_called()
 
+
+
+def test_android_backend_rejects_scalar_keycode_bridge_response():
+    bridge = ready_bridge()
+    bridge.supported_keycodes.return_value = "KEYCODE_HOME"
+
+    with pytest.raises(TypeError, match="字符串序列"):
+        Phone.from_backend(AndroidRuntimeBackend(bridge)).supported_keycodes()
