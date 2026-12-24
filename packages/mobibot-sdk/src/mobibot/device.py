@@ -147,6 +147,20 @@ class Phone:
             raise TypeError("按键名称必须是字符串")
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", keycode):
             raise ValueError("按键名称格式不正确")
+        supported = self.supported_keycodes()
+        if supported is not None:
+            normalized = keycode.upper()
+            canonical = (
+                normalized
+                if normalized.startswith("KEYCODE_")
+                else f"KEYCODE_{normalized}"
+            )
+            if normalized not in supported and canonical not in supported:
+                available = "、".join(sorted(supported))
+                raise ValueError(
+                    f"当前设备后端不支持按键 {keycode}；"
+                    f"可用按键：{available or '无'}"
+                )
         self.backend.press(keycode)
 
     def text_input_semantics(self) -> str | None:
