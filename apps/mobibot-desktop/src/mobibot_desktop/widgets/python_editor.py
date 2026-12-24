@@ -989,7 +989,8 @@ class PythonEditorPanel(QWidget):
                         message += f"，已定位第 {number} 行"
                     break
         self.output.appendPlainText(message)
-        if not self._stopping and state is not None and code != 0:
+        if (not self._stopping and state is not None
+                and (code != 0 or state != QProcess.ExitStatus.NormalExit)):
             snapshot = self._save_debug_exception_snapshot("run-error")
             if snapshot is not None:
                 self.output.appendPlainText(f"\n运行异常截图：{snapshot}")
