@@ -223,3 +223,13 @@ def test_outside_bounds_and_invalid_confidence_do_not_consume_limit(monkeypatch,
     matches = find_text(_png(), region=region, max_results=1)
     assert [match.text for match in matches] == ["贴边"]
     assert (matches[0].x, matches[0].y) == ((110, 70) if region is None else (70, 40))
+
+
+def test_find_text_rejects_oversized_png_before_loading_pixel_data() -> None:
+    from PIL import Image
+
+    oversized = BytesIO()
+    Image.new("RGB", (4097, 4097), "white").save(oversized, format="PNG")
+
+    with pytest.raises(ValueError, match="像素上限"):
+        find_text(oversized.getvalue())
