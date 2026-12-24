@@ -328,3 +328,36 @@ def test_pending_breakpoint_can_be_toggled_before_script_starts():
     disabled = json.loads(ANDROID_ENTRY["control_script"]("toggle_breakpoint", 0))
     assert disabled["enabled"] is False
     assert disabled["pending"] is True
+
+
+def test_android_script_runner_executes_double_tap_as_two_native_taps(monkeypatch):
+    from mobibot import device as device_module
+
+    monkeypatch.setattr(device_module.time, "sleep", lambda _interval: None)
+    bridge = FakeBridge()
+    cancellation = FakeCancellation()
+    progress = FakeProgress(cancellation)
+    source = json.dumps(
+        {
+            "version": 1,
+            "name": "Android 双击",
+            "steps": [
+                {
+                    "action": "double_tap",
+                    "params": {"x": 120, "y": 300, "interval": 0.15},
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+    result = json.loads(
+        ANDROID_ENTRY["run_script"](bridge, source, cancellation, progress)
+    )
+
+    assert result["status"] == "completed"
+    assert result["executed_steps"] == 1
+    assert bridge.actions == [
+        ("tap", "android-local", 120, 300),
+        ("tap", "android-local", 120, 300),
+    ]
