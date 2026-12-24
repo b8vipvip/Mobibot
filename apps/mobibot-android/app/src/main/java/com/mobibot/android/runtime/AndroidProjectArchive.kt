@@ -97,12 +97,12 @@ object AndroidProjectArchive {
                 require(!entry.isDirectory) { "项目包不能包含目录条目" }
                 require(entries.size < MAX_ENTRIES) { "项目包文件数量超过限制" }
                 validateEntryPath(entry.name)
-                require(!entries.containsKey(entry.name)) { "项目包包含重复文件：\${entry.name}" }
+                require(!entries.containsKey(entry.name)) { "项目包包含重复文件：${entry.name}" }
                 val limit = when {
                     entry.name == "manifest.json" -> MAX_MANIFEST_BYTES
                     entry.name.startsWith("scripts/") -> MAX_SCRIPT_BYTES
                     entry.name.startsWith("assets/") -> MAX_ASSET_BYTES
-                    else -> throw IllegalArgumentException("项目包包含不支持的文件：\${entry.name}")
+                    else -> throw IllegalArgumentException("项目包包含不支持的文件：${entry.name}")
                 }
                 val bytes = readLimited(zip, limit)
                 totalBytes += bytes.size
@@ -139,7 +139,7 @@ object AndroidProjectArchive {
         val seenNames = mutableSetOf<String>()
         for (index in 0 until rawAssets.length()) {
             val item = rawAssets.optJSONObject(index)
-                ?: throw IllegalArgumentException("第 \${index + 1} 个项目资源清单无效")
+                ?: throw IllegalArgumentException("第 ${index + 1} 个项目资源清单无效")
             val name = validateName(item.optString("name"))
             val extension = validateExtension(item.optString("extension"))
             require(seenNames.add(name)) { "项目资源名称重复：$name" }

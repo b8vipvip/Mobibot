@@ -29,6 +29,7 @@ object AndroidScriptTransfer {
     }
 
     fun writeUtf8(output: OutputStream, content: String, maxBytes: Int = AndroidScriptStore.MAX_SCRIPT_BYTES) {
+        require(maxBytes > 0) { "文件大小限制必须大于 0" }
         val bytes = content.toByteArray(StandardCharsets.UTF_8)
         require(bytes.isNotEmpty()) { "脚本内容为空" }
         require(bytes.size <= maxBytes) { "脚本文件超过 ${maxBytes} 字节限制" }

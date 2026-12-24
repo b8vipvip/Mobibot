@@ -169,4 +169,24 @@ class AndroidProjectArchiveTest {
         }
     }
 
+
+    @Test
+    fun invalidAssetManifestErrorIncludesTheActualOneBasedIndex() {
+        val output = ByteArrayOutputStream()
+        val manifest = """{"format":"mobibot-project","version":1,"scriptName":"demo","scriptPath":"scripts/demo.json","assets":["not-an-object"]}"""
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write(manifest.toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("scripts/demo.json"))
+            zip.write("{}".toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
+        }
+        org.junit.Assert.assertTrue(error.message.orEmpty().contains("第 1 个"))
+    }
+
 }
