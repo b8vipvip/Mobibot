@@ -44,4 +44,15 @@ class AndroidScriptTransferTest {
             AndroidScriptTransfer.writeUtf8(ByteArrayOutputStream(), "123456789", maxBytes = 8)
         }
     }
+
+    @Test
+    fun rejectsNonPositiveOutputSizeLimit() {
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidScriptTransfer.writeUtf8(ByteArrayOutputStream(), "{}", maxBytes = 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidScriptTransfer.writeUtf8(ByteArrayOutputStream(), "{}", maxBytes = -1)
+        }
+    }
+
 }
