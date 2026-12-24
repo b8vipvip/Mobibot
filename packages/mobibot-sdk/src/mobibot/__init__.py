@@ -5,7 +5,7 @@ from .adb_backend import AdbBackend
 from .android_backend import AndroidDeviceBridge, AndroidRuntimeBackend
 from .automation import AutomationSession
 from .backend import DeviceBackend
-from .device import Phone, TextInputSemantics
+from .device import Phone
 from .errors import (
     AdbCommandError,
     AdbNotFoundError,
@@ -54,7 +54,6 @@ __all__ = [
     "RecordingEvent",
     "RecordingSnapshot",
     "Phone",
-    "TextInputSemantics",
     "DeviceInfo",
     "DeviceState",
     "ScreenSize",
