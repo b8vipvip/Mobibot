@@ -23,7 +23,7 @@ ANDROID_ENTRY = runpy.run_path(str(ENTRYPOINT))
 
 
 class FakeBridge:
-    def __init__(self, frame=b"\xff\xd8jpeg-frame"):
+    def __init__(self, frame=b"\xff\xd8jpeg-frame\xff\xd9"):
         self.frame = frame
         self.serials = []
 
@@ -85,9 +85,28 @@ def test_stream_screen_rejects_invalid_frame_rates(fps):
 
 
 def test_stream_screen_rejects_invalid_jpeg_frames():
-    with pytest.raises(ValueError, match="无效 JPEG"):
+    with pytest.raises(ValueError, match="不完整或无效 JPEG"):
         ANDROID_ENTRY["stream_screen"](
             FakeBridge(frame=b"not-a-jpeg"),
+            FakeCancellation(FakeProgress()),
+            FakeProgress(),
+            fps=5,
+        )
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        b"",
+        b"\xff\xd8",
+        b"\xff\xd8jpeg-frame",
+        b"\xff\xd9jpeg-frame\xff\xd9",
+    ],
+)
+def test_stream_screen_rejects_truncated_or_malformed_jpeg_frames(frame):
+    with pytest.raises(ValueError, match="不完整或无效 JPEG"):
+        ANDROID_ENTRY["stream_screen"](
+            FakeBridge(frame=frame),
             FakeCancellation(FakeProgress()),
             FakeProgress(),
             fps=5,
