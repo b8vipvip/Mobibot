@@ -36,6 +36,16 @@ class AndroidTaskJournal(private val directory: File) {
         private const val MAX_RECORD_BYTES = 128 * 1024
         private const val MAX_PROGRESS_CHARS = 1_000
         private const val MAX_MESSAGE_CHARS = 5_000
+
+        /** 保留本地任务失败的完整调用栈，但严格遵守单条记录大小上限。 */
+        fun formatFailure(error: Throwable): String {
+            val rendered = error.stackTraceToString()
+            return if (rendered.length <= MAX_MESSAGE_CHARS) {
+                rendered
+            } else {
+                rendered.take(MAX_MESSAGE_CHARS - 1) + "…"
+            }
+        }
     }
 
     init {
