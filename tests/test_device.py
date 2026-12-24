@@ -462,3 +462,19 @@ def test_phone_rejects_invalid_screen_dimensions_from_backend():
 
     with pytest.raises(TypeError, match="ScreenSize"):
         phone.tap(1, 1)
+
+
+@pytest.mark.parametrize("keycode", [None, 1, True, [], {}])
+def test_phone_press_rejects_non_string_keycodes(keycode):
+    phone = Phone(ready_adb(), "phone-1")
+
+    with pytest.raises(TypeError, match="按键名称必须是字符串"):
+        phone.press(keycode)
+
+
+@pytest.mark.parametrize("keycode", ["", "_HOME", "KEYCODE HOME", "HOME;id"])
+def test_phone_press_rejects_malformed_keycode_names(keycode):
+    phone = Phone(ready_adb(), "phone-1")
+
+    with pytest.raises(ValueError, match="按键名称格式"):
+        phone.press(keycode)
