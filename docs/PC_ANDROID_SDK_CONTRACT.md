@@ -51,6 +51,7 @@
 
 - PC ADB 使用系统输入命令。
 - Android 原生端必须存在可访问的焦点输入节点；没有焦点控件或控件拒绝 `ACTION_SET_TEXT` 时会明确失败。
+- `Phone.text_input_semantics()` 明确返回 `insert_at_cursor` 或 `replace_focused_text`；旧版后端返回 `None`，不推断行为。
 - Android `ACTION_SET_TEXT` 会替换焦点输入框的全部文本，不等同于 ADB 在当前光标位置输入字符；密码框和安全输入控件也可能拒绝设置。
 - 不应把“PC 可以输入任意文本”解释为 Android 一定可以在任意窗口输入，也不能假设两端的光标/选区语义一致。
 
@@ -84,7 +85,7 @@
 
 1. 真实设备验证 tap/swipe/long_press/drag 的坐标边界在旋转、外接显示器和折叠形态变化下的行为。
 2. 让桌面工作台/脚本编辑体验使用 `Phone.supported_keycodes()`，避免只用 `press: true` 表示所有 keycode 都支持。
-3. 评估并明确 PC 光标插入与 Android 全文替换的文本输入语义；若要统一，需设计不读取/泄露已有敏感文本的方案。
+3. 已通过 PR #271 增加 `Phone.text_input_semantics()` 明确区分 PC 光标插入与 Android 全文替换；若要统一实际输入行为，需另行设计不读取/泄露已有敏感文本的方案。
 4. 建立 PC Tesseract 与 Android ML Kit 的代表性截图样本集，评估 OCR 准确率、召回率、耗时和语言覆盖。
 5. 建立找色/找图跨平台截图回归集，评估阈值、尺度、颜色模式、旋转和设备密度下的结果一致性。
 6. 真实 Android 设备验收仍统一安排在首个正式版发布后；Mock/CI 不能代替设备实测。
@@ -102,3 +103,4 @@
 - PR #266：PC/Android 手势时长上限一致。
 - PR #268：PC/Android 手势坐标上界按当前逻辑屏幕尺寸统一。
 - PR #270：新增 Android 原生按键能力发现 API及 `Phone.supported_keycodes()` 查询接口。
+- PR #271：新增 `Phone.text_input_semantics()`，显式披露光标插入与焦点全文替换语义。
