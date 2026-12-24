@@ -99,3 +99,4 @@
 - PR #264：Python OCR 图片像素上限与 Android 对齐。
 - PR #265：PNG 完整性校验贯穿 ADB、Android 后端和 Python 入口。
 - PR #266：PC/Android 手势时长上限一致。
+- PR #270：增加按键能力查询接口，避免调用方误判 Android 原生后端的按键支持范围。
