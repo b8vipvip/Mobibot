@@ -481,7 +481,8 @@ def test_phone_press_rejects_malformed_keycode_names(keycode):
 
 
 def test_phone_reports_adb_text_input_semantics_without_reading_field_content():
-    phone = Phone(ready_adb(), "phone-1")
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
 
     assert phone.text_input_semantics() == "insert_at_cursor"
     adb.shell.assert_not_called()
