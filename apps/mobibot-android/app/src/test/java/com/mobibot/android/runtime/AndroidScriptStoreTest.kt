@@ -79,7 +79,6 @@ class AndroidScriptStoreTest {
         assertEquals(updated, store.load("demo"))
         assertEquals(1, store.list().size)
     }
-}
     @Test
     fun listIgnoresInvalidNamesAndSymlinksOutsideScriptDirectory() {
         val scriptsDirectory = File(root, "scripts")
@@ -100,4 +99,4 @@ class AndroidScriptStoreTest {
 
         assertThrows(IOException::class.java) { store.load("bad-utf8") }
     }
-
+}
