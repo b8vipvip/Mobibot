@@ -508,8 +508,8 @@ class PythonEditorPanel(QWidget):
             if not self.save_current():
                 return
         path = self._file_path.absolute()
-        if path.suffix.lower() != ".py" or getattr(sys, "frozen", False):
-            self.status_changed.emit("请使用 Python 环境打开并调试 .py 文件。")
+        if path.suffix.lower() != ".py":
+            self.status_changed.emit("请选择 Python .py 脚本进行调试。")
             return
         if not self.check_syntax():
             return
@@ -834,6 +834,14 @@ class PythonEditorPanel(QWidget):
     def set_code(self, source: str) -> None:
         self.editor.setPlainText(source)
 
+    @staticmethod
+    def _resolve_script_interpreter(executable: str | Path, *, frozen: bool) -> Path:
+        """返回脚本解释器；打包版使用随应用分发的独立 CPython。"""
+        current = Path(executable).resolve()
+        if frozen:
+            return current.parent / "runtime" / "python.exe"
+        return current
+
     def run_python(self) -> None:
         if self.process is not None or self._debug_session is not None or not self.can_run():
             self.status_changed.emit("请先结束录制、延时任务或其他设备操作。")
@@ -842,10 +850,18 @@ class PythonEditorPanel(QWidget):
             if not self.save_current():
                 return
         path = self._file_path.absolute()
-        if path.suffix.lower() != ".py" or getattr(sys, "frozen", False):
-            self.status_changed.emit("请使用 Python 环境打开并运行 .py 文件。")
+        if path.suffix.lower() != ".py":
+            self.status_changed.emit("请选择 Python .py 脚本。")
             return
         if not self.check_syntax():
+            return
+        frozen = bool(getattr(sys, "frozen", False))
+        interpreter = self._resolve_script_interpreter(sys.executable, frozen=frozen)
+        if not interpreter.is_file():
+            self.status_changed.emit(
+                "独立 Python 运行环境缺失，请重新安装完整的 Mobibot Windows 安装包。"
+                if frozen else f"找不到 Python 解释器：{interpreter}"
+            )
             return
         answer = QMessageBox.question(
             self, "确认运行 Python 脚本",
@@ -872,8 +888,9 @@ class PythonEditorPanel(QWidget):
         self.output.show()
         process.setWorkingDirectory(str(path.parent))
         env = QProcessEnvironment.systemEnvironment()
-        sdk = str(Path(mobibot.__file__).resolve().parent.parent)
-        env.insert("PYTHONPATH", os.pathsep.join(filter(None, [sdk, env.value("PYTHONPATH")])))
+        if not frozen:
+            sdk = str(Path(mobibot.__file__).resolve().parent.parent)
+            env.insert("PYTHONPATH", os.pathsep.join(filter(None, [sdk, env.value("PYTHONPATH")])))
         env.insert("PYTHONIOENCODING", "utf-8")
         process.setProcessEnvironment(env)
         process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
@@ -882,7 +899,7 @@ class PythonEditorPanel(QWidget):
         process.finished.connect(self._finish_python)
         process.errorOccurred.connect(self._process_error)
         self._lock_python(True)
-        process.start(sys.executable, ["-X", "utf8", "-u", str(path)])
+        process.start(str(interpreter), ["-X", "utf8", "-u", str(path)])
 
     def check_syntax(self) -> bool:
         """检查当前编辑器脚本语法；失败时显示诊断并定位错误行。"""
