@@ -1648,21 +1648,39 @@ class ScriptControlPanel(QGroupBox):
 
     def _on_run_failed(self, traceback_text: str) -> None:
         """将未被步骤日志覆盖的运行异常保存为本地诊断报告。"""
+        timestamp = time.time_ns()
+        screenshot_path = self._script_directory / f"mobibot-run-error-{timestamp}.png"
+        saved_screenshot: Path | None = None
+        try:
+            # 仅截取 Mobibot 脚本工作区，避免采集桌面其它应用或系统敏感内容。
+            screenshot = self.grab()
+            if not screenshot.isNull() and screenshot.save(str(screenshot_path), "PNG"):
+                saved_screenshot = screenshot_path
+        except (OSError, RuntimeError):
+            # 截图失败不应覆盖原始异常；完整 traceback 仍必须保存。
+            saved_screenshot = None
+
         report = (
             "Mobibot 脚本运行异常诊断报告\n"
             f"脚本名称：{self._script.name if self._script is not None else '未命名脚本'}\n"
             f"发生时间：{time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+            f"工作区截图：{saved_screenshot if saved_screenshot is not None else '未能生成'}\n"
             "\n"
             "完整 Python traceback：\n"
             f"{traceback_text}"
         )
-        target = self._script_directory / f"mobibot-run-error-{time.time_ns()}.txt"
+        target = self._script_directory / f"mobibot-run-error-{timestamp}.txt"
         try:
             write_utf8_atomically(target, report)
         except (OSError, ValueError) as exc:
             self.status_changed.emit(f"脚本运行失败，诊断报告保存失败：{exc}")
             return
-        self.status_changed.emit(f"脚本运行异常，完整诊断报告已保存：{target}")
+        screenshot_note = (
+            f"；工作区截图：{saved_screenshot}"
+            if saved_screenshot is not None
+            else "；工作区截图未能生成"
+        )
+        self.status_changed.emit(f"脚本运行异常，完整诊断报告已保存：{target}{screenshot_note}")
 
     def _on_run_finished(self) -> None:
         self._run_thread = None
