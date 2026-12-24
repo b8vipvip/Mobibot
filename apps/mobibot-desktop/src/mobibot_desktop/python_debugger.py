@@ -140,7 +140,12 @@ def safe_evaluate_expression(
             return evaluate(node.body if evaluate(node.test) else node.orelse)
         raise DebugExpressionError(f"不支持的表达式语法：{type(node).__name__}")
 
-    result = evaluate(root)
+    try:
+        result = evaluate(root)
+    except DebugExpressionError:
+        raise
+    except (ArithmeticError, TypeError, ValueError, KeyError, IndexError) as exc:
+        raise DebugExpressionError(f"表达式求值失败：{exc}") from exc
     try:
         rendered = repr(result)
     except Exception as exc:
