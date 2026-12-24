@@ -1056,3 +1056,31 @@ def test_annotation_creation_enforces_project_round_trip_limits() -> None:
     view.close()
     restored.close()
     app.processEvents()
+
+
+def test_annotation_text_dialog_enforces_500_character_limit(monkeypatch) -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    image = QImage(20, 20, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    panel.image_view.set_image(image)
+    observed: list[int] = []
+
+    def accept(dialog):
+        editor = dialog.findChild(QLineEdit)
+        assert editor is not None
+        observed.append(editor.maxLength())
+        dialog.setTextValue("标" * 600)
+        return QInputDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QInputDialog, "exec", accept)
+    panel._request_annotation_text(1, 1)
+
+    assert observed == [500]
+    assert len(panel.image_view.annotation_items) == 1
+    assert len(panel.image_view.annotation_items[0].text) == 500
+    panel.close()
+    app.processEvents()
