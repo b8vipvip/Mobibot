@@ -1084,3 +1084,47 @@ def test_annotation_text_dialog_enforces_500_character_limit(monkeypatch) -> Non
     assert len(panel.image_view.annotation_items[0].text) == 500
     panel.close()
     app.processEvents()
+
+
+def test_annotation_gesture_reports_limit_errors_without_raising() -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    view = ScreenImageView()
+    image = QImage(20, 20, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    view.set_image(image)
+    errors: list[str] = []
+    view.annotation_error.connect(errors.append)
+
+    def reject(_bounds):
+        raise ValueError("单张截图最多允许 1000 项标注")
+
+    view.add_annotation = reject
+    assert not view.add_gesture_rectangle((1, 1, 2, 2))
+    assert errors == ["单张截图最多允许 1000 项标注"]
+    view.close()
+    app.processEvents()
+
+
+def test_arrow_gesture_reports_limit_errors_without_raising() -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    view = ScreenImageView()
+    image = QImage(20, 20, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    view.set_image(image)
+    errors: list[str] = []
+    view.annotation_error.connect(errors.append)
+
+    def reject(_start, _end):
+        raise ValueError("单张截图最多允许 1000 项标注")
+
+    view.add_arrow_annotation = reject
+    assert not view.add_gesture_arrow((1, 1), (5, 5))
+    assert errors == ["单张截图最多允许 1000 项标注"]
+    view.close()
+    app.processEvents()
