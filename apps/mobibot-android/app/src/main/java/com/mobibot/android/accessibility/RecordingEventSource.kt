@@ -40,6 +40,9 @@ class AccessibilitySemanticEventSource(
     private val setServiceLifecycleListener: (((Boolean) -> Unit)?) -> Unit = { listener ->
         MobibotAccessibilityService.setServiceLifecycleListener(listener)
     },
+    private val setServiceInterruptionListener: (((() -> Unit)?) -> Unit = { listener ->
+        MobibotAccessibilityService.setServiceInterruptionListener(listener)
+    },
     private val buffer: AccessibilitySemanticEventBuffer = AccessibilitySemanticEventBuffer(),
 ) : RecordingEventSource {
     override val descriptor = RecordingEventSourceDescriptor(
@@ -66,6 +69,9 @@ class AccessibilitySemanticEventSource(
         val id = buffer.start()
         session = id
         setListener { event -> appendForActiveSession(id, event) }
+        setServiceInterruptionListener {
+            if (session == id) stopForReason("accessibility_service_interrupted")
+        }
         setServiceLifecycleListener { connected ->
             if (!connected) revoke(id)
         }
@@ -126,6 +132,7 @@ class AccessibilitySemanticEventSource(
         if (!buffer.isRecording()) return
         setListener(null)
         setServiceLifecycleListener(null)
+        setServiceInterruptionListener(null)
         buffer.stop(reason)
         session = null
         activeDeviceSerial = null
@@ -135,6 +142,7 @@ class AccessibilitySemanticEventSource(
     @Synchronized
     override fun stop(): String {
         setServiceLifecycleListener(null)
+        setServiceInterruptionListener(null)
         setListener(null)
         val result = AccessibilitySemanticEventBuffer.toJson(buffer.stop())
         session = null
@@ -146,6 +154,7 @@ class AccessibilitySemanticEventSource(
     @Synchronized
     override fun clear() {
         setServiceLifecycleListener(null)
+        setServiceInterruptionListener(null)
         setListener(null)
         buffer.clear()
         session = null
