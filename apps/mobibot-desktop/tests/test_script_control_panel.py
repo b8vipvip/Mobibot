@@ -1586,3 +1586,39 @@ def test_run_failure_report_write_error_does_not_raise(tmp_path, monkeypatch) ->
     assert "诊断报告保存失败" in statuses[-1]
     panel.close()
     app.quit()
+
+
+def test_script_run_thread_emits_traceback_for_unhandled_exception(monkeypatch, tmp_path) -> None:
+    from mobibot_desktop.widgets import script_control_panel
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    script = AutomationScript(
+        name="线程异常测试",
+        steps=[ScriptStep(action="wait", params={"seconds": 0.1})],
+    )
+
+    def fail_phone(*args, **kwargs):
+        raise RuntimeError("ADB 初始化失败")
+
+    monkeypatch.setattr(script_control_panel, "Phone", fail_phone)
+    thread = script_control_panel._ScriptRunThread(
+        "test-device",
+        script,
+        tmp_path,
+        threading.Event(),
+        ScriptExecutionControl(),
+        panel,
+    )
+    completed = []
+    failures = []
+    thread.completed.connect(lambda message, success: completed.append((message, success)))
+    thread.failed.connect(failures.append)
+    thread.run()
+
+    assert completed == [("ADB 初始化失败", False)]
+    assert len(failures) == 1
+    assert "Traceback (most recent call last)" in failures[0]
+    assert "RuntimeError: ADB 初始化失败" in failures[0]
+    panel.close()
+    app.quit()
