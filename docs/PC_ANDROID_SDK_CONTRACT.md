@@ -6,7 +6,7 @@
 
 | 能力 | Windows/PC（ADB） | Android 原生运行时 | 当前结论 |
 |---|---|---|---|
-| 点击、滑动、长按、拖动 | ADB `input` 命令 | AccessibilityService 手势 | API 相同；坐标上界校验仍有差异 |
+| 点击、滑动、长按、拖动 | ADB `input` 命令 | AccessibilityService 手势 | API 与坐标范围校验已统一；真机行为仍需验收 |
 | 按键 | ADB `input keyevent`，转发 Android keycode | 仅 HOME、BACK、RECENTS、NOTIFICATIONS、QUICK_SETTINGS | **平台差异** |
 | 文本输入 | ADB `input text` | 对当前焦点输入节点执行 Accessibility `ACTION_SET_TEXT` | **平台差异** |
 | 截图 | `adb exec-out screencap -p` | MediaProjection，需要用户授权 | 采集路径不同；PNG 校验已统一 |
@@ -99,4 +99,6 @@
 - PR #264：Python OCR 图片像素上限与 Android 对齐。
 - PR #265：PNG 完整性校验贯穿 ADB、Android 后端和 Python 入口。
 - PR #266：PC/Android 手势时长上限一致。
+- PR #268：PC/Android 手势坐标上界按当前逻辑屏幕尺寸统一。
+- PR #270：新增 Android 原生按键能力发现 API。
 - PR #270：增加按键能力查询接口，避免调用方误判 Android 原生后端的按键支持范围。
