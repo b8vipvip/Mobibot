@@ -54,6 +54,8 @@ def test_find_color_accepts_screen_frame() -> None:
         {"tolerance": -1},
         {"tolerance": 256},
         {"max_results": 0},
+        {"max_results": 5001},
+        {"max_results": True},
         {"region": (-1, 0, 2, 2)},
         {"region": (0, 0, 10, 2)},
     ],
