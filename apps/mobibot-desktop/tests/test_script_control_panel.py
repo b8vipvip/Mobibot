@@ -573,7 +573,7 @@ def test_recorded_code_preview_reflects_deleted_steps_and_merged_waits(monkeypat
     assert "phone.tap(10, 20)" not in emitted[0]
     assert "phone.tap(30, 40)" in emitted[0]
     assert "time.sleep(0.6)" in emitted[0]
-    assert "\n" not in emitted[0]
+    assert "\\n" not in emitted[0]
     panel.close()
     app.quit()
 
@@ -816,6 +816,7 @@ def test_script_launch_and_edit_stay_locked_until_pending_finished_signal(monkey
         variables_changed = Signal(dict)
         step_result = Signal(int, str, bool, str)
         completed = Signal(str, bool)
+        failed = Signal(str)
         finished = Signal()
 
         def __init__(self, *args):
