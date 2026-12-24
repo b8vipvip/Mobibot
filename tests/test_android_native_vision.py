@@ -1,6 +1,8 @@
 # ruff: noqa: I001
 import json
 import runpy
+import struct
+import zlib
 from pathlib import Path
 
 import pytest
@@ -281,3 +283,13 @@ def test_find_screen_image_rejects_non_finite_native_match_score():
     bridge.payload["matches"][0]["score"] = float("nan")
     with pytest.raises(ValueError, match="坐标或相似度无效"):
         ENTRY["find_screen_image"](bridge, PNG_TEMPLATE)
+
+
+def test_find_screen_image_rejects_header_only_template_before_bridge_call():
+    bridge = ImageBridge()
+    with pytest.raises(ValueError, match="PNG"):
+        ENTRY["find_screen_image"](
+            bridge, b"\\x89PNG\\r\\n\\x1a\\n" + b"\\x00" * 16
+        )
+    assert bridge.calls == []
+
