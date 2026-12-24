@@ -187,4 +187,42 @@ class RecordingScriptEditorTest {
         assertEquals(10_000, duplicated.length())
     }
 
+    @Test
+    fun acceptsSdkSupportedImageScalesWhenEditingRecordedImageActions() {
+        val imageScript = """
+            {"version":1,"steps":[
+              {"action":"tap_image","params":{"template":"button.png"}},
+              {"action":"wait_image","params":{"template":"button.png"}}
+            ]}
+        """.trimIndent()
+        val edited = JSONObject(
+            RecordingScriptEditor.updateStepParams(
+                imageScript, 0,
+                """{"template":"button.png","threshold":0.9,"scales":[0.8,1.0,1.2],"region":[0,0,100,100]}""",
+            ),
+        )
+        val params = edited.getJSONArray("steps").getJSONObject(0).getJSONObject("params")
+        assertEquals(3, params.getJSONArray("scales").length())
+        assertEquals(0.9, params.getDouble("threshold"), 0.0001)
+    }
+
+    @Test
+    fun acceptsSdkSupportedColorModeWhenEditingRecordedColorActions() {
+        val colorScript = """
+            {"version":1,"steps":[
+              {"action":"tap_color","params":{"rgb":[10,20,30]}},
+              {"action":"wait_color","params":{"rgb":[10,20,30]}}
+            ]}
+        """.trimIndent()
+        val edited = JSONObject(
+            RecordingScriptEditor.updateStepParams(
+                colorScript, 1,
+                """{"rgb":[10,20,30],"mode":"euclidean","tolerance":100,"timeout":5,"interval":0.2}""",
+            ),
+        )
+        val params = edited.getJSONArray("steps").getJSONObject(1).getJSONObject("params")
+        assertEquals("euclidean", params.getString("mode"))
+        assertEquals(100, params.getInt("tolerance"))
+    }
+
 }
