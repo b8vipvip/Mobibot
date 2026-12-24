@@ -1191,11 +1191,18 @@ class ScreenInspectorPanel(QGroupBox):
             return
         if not path.lower().endswith(".json"):
             path += ".json"
+        target = Path(path)
+        temporary = target.with_name(f".{target.name}.tmp")
         try:
-            Path(path).write_text(
+            temporary.write_text(
                 json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
             )
+            temporary.replace(target)
         except OSError as exc:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
             self.status_changed.emit(f"保存标注项目失败：{exc}")
             return
         self.status_changed.emit(f"标注项目已保存：{path}")
@@ -1207,7 +1214,10 @@ class ScreenInspectorPanel(QGroupBox):
         if not path:
             return
         try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            project_path = Path(path)
+            if project_path.stat().st_size > 256 * 1024:
+                raise ValueError("标注项目文件超过 256 KiB 限制")
+            data = json.loads(project_path.read_text(encoding="utf-8"))
             self.image_view.load_annotation_project_data(data)
         except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
             self.status_changed.emit(f"加载标注项目失败：{exc}")
