@@ -44,7 +44,7 @@ def png_fixture(width: int = 1, height: int = 1, color: tuple[int, int, int] = (
 
 class FakeBridge:
     def __init__(self, result=None):
-        self.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+        self.screenshot_bytes = png_fixture(1080, 2400)
         self.result = result or json.dumps(
             {
                 "status": "recognized",
@@ -203,7 +203,7 @@ def test_capture_screen_reports_valid_png_dimensions():
 
 def test_capture_screen_rejects_header_only_png():
     bridge = FakeBridge()
-    bridge.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    bridge.screenshot_bytes = png_fixture(1080, 2400, (1, 2, 3))
 
     with pytest.raises(ValueError, match="完整有效|完整 PNG"):
         ANDROID_ENTRY["capture_screen"](bridge)
