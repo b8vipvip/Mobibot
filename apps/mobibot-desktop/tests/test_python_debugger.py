@@ -405,3 +405,31 @@ def test_debugger_accepts_only_one_pending_resume_command(tmp_path: Path) -> Non
         assert session.wait(3)
     finally:
         session.command("stop")
+
+
+def test_debugger_expression_type_errors_do_not_terminate_paused_session(tmp_path: Path) -> None:
+    events: list[dict] = []
+    lock = threading.Lock()
+
+    def emit(event: dict) -> None:
+        with lock:
+            events.append(event)
+
+    session = PythonDebugSession(
+        "value = 1\nother = 2\n",
+        str(tmp_path / "bad_expression.py"),
+        {2},
+        emit,
+    )
+    session.start()
+    try:
+        _wait_event(events, lock, "paused")
+        assert session.evaluate_expression("{[]: 1}") is True
+        error = _wait_event(events, lock, "expression_error")
+        assert "表达式求值失败" in error["message"]
+        assert session.is_running
+        assert session.command("continue") is True
+        assert session.wait(3)
+        _wait_event(events, lock, "finished")
+    finally:
+        session.command("stop")
