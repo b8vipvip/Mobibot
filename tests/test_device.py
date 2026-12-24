@@ -322,6 +322,33 @@ def test_phone_from_backend_uses_platform_backend_without_adb() -> None:
 
 
 
+def test_phone_supported_keycodes_adb_backend_does_not_claim_closed_set():
+    assert Phone(ready_adb(), "phone-1").supported_keycodes() is None
+
+
+def test_phone_supported_keycodes_validates_backend_contract():
+    class Backend:
+        serial = "test"
+        def ensure_ready(self): pass
+        def supported_keycodes(self): return ["KEYCODE_HOME", "KEYCODE_BACK"]
+    assert Phone.from_backend(Backend()).supported_keycodes() == frozenset(
+        {"KEYCODE_HOME", "KEYCODE_BACK"}
+    )
+
+
+@pytest.mark.parametrize(
+    "values",
+    [["HOME", "HOME"], ["HOME", 1], "HOME", ["bad key"], ["HOME", "home"]],
+)
+def test_phone_supported_keycodes_rejects_invalid_backend_values(values):
+    class Backend:
+        serial = "test"
+        def ensure_ready(self): pass
+        def supported_keycodes(self): return values
+    with pytest.raises(TypeError, match="按键能力"):
+        Phone.from_backend(Backend()).supported_keycodes()
+
+
 def test_phone_capabilities_report_adb_backend_features():
     phone = Phone(ready_adb(), "phone-1")
 
@@ -435,3 +462,19 @@ def test_phone_rejects_invalid_screen_dimensions_from_backend():
 
     with pytest.raises(TypeError, match="ScreenSize"):
         phone.tap(1, 1)
+
+
+@pytest.mark.parametrize("keycode", [None, 1, True, [], {}])
+def test_phone_press_rejects_non_string_keycodes(keycode):
+    phone = Phone(ready_adb(), "phone-1")
+
+    with pytest.raises(TypeError, match="按键名称必须是字符串"):
+        phone.press(keycode)
+
+
+@pytest.mark.parametrize("keycode", ["", "_HOME", "KEYCODE HOME", "HOME;id"])
+def test_phone_press_rejects_malformed_keycode_names(keycode):
+    phone = Phone(ready_adb(), "phone-1")
+
+    with pytest.raises(ValueError, match="按键名称格式"):
+        phone.press(keycode)

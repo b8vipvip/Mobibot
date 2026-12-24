@@ -44,6 +44,10 @@ class AdbBackend:
             str(duration_ms),
         )
 
+    def supported_keycodes(self) -> None:
+        """ADB 接受 Android 平台自有 keycode，不声明封闭支持集合。"""
+        return None
+
     def press(self, keycode: str) -> None:
         self.adb.shell(self.serial, "input", "keyevent", keycode)
 

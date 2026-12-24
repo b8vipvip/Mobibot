@@ -43,6 +43,11 @@ class AndroidNativeDeviceBridge {
         MobibotAccessibilityService.current().swipe(x1, y1, x2, y2, duration_ms)
     }
 
+    fun supported_keycodes(serial: String): List<String> = listOf(
+        "KEYCODE_HOME", "KEYCODE_BACK", "KEYCODE_RECENTS",
+        "KEYCODE_NOTIFICATIONS", "KEYCODE_QUICK_SETTINGS",
+    )
+
     fun press(serial: String, keycode: String) {
         ensure_ready(serial)
         MobibotAccessibilityService.current().press(keycode)

@@ -45,6 +45,24 @@ def ready_bridge():
     return bridge
 
 
+def test_android_backend_exposes_canonical_supported_keycodes():
+    bridge = ready_bridge()
+    expected = [
+        "KEYCODE_HOME", "KEYCODE_BACK", "KEYCODE_RECENTS",
+        "KEYCODE_NOTIFICATIONS", "KEYCODE_QUICK_SETTINGS",
+    ]
+    bridge.supported_keycodes.return_value = expected
+    phone = Phone.from_backend(AndroidRuntimeBackend(bridge))
+    assert phone.supported_keycodes() == frozenset(expected)
+    bridge.supported_keycodes.assert_called_once_with("android-local")
+
+
+def test_android_backend_supports_older_bridge_without_keycode_discovery():
+    bridge = ready_bridge()
+    bridge.supported_keycodes = None
+    assert Phone.from_backend(AndroidRuntimeBackend(bridge)).supported_keycodes() is None
+
+
 def test_android_backend_adapts_phone_operations_without_adb():
     bridge = ready_bridge()
     backend = AndroidRuntimeBackend(bridge)
@@ -543,3 +561,11 @@ def test_android_backend_rejects_header_only_image_template_before_bridge_call()
         backend.find_image(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
     bridge.find_image.assert_not_called()
 
+
+
+def test_android_backend_rejects_scalar_keycode_bridge_response():
+    bridge = ready_bridge()
+    bridge.supported_keycodes.return_value = "KEYCODE_HOME"
+
+    with pytest.raises(TypeError, match="字符串序列"):
+        Phone.from_backend(AndroidRuntimeBackend(bridge)).supported_keycodes()

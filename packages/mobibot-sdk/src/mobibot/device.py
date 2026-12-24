@@ -97,8 +97,39 @@ class Phone:
         """从起点拖动到终点；坐标使用设备当前逻辑屏幕像素。"""
         self.swipe(x1, y1, x2, y2, duration=duration)
 
+    def supported_keycodes(self) -> frozenset[str] | None:
+        """返回规范化的后端按键 allowlist；None 表示不声明封闭集合。
+
+        None 不代表所有 Android keycode 都可用，只表示该后端不提供
+        有限 allowlist，最终仍由设备系统决定是否接受。
+        """
+        provider = getattr(self.backend, "supported_keycodes", None)
+        if not callable(provider):
+            return None
+        values = provider()
+        if values is None:
+            return None
+        if isinstance(values, (str, bytes)):
+            raise TypeError("设备后端按键能力必须是字符串集合或 None")
+        try:
+            items = tuple(values)
+        except TypeError as error:
+            raise TypeError("设备后端按键能力必须是可迭代字符串集合或 None") from error
+        if any(
+            not isinstance(value, str)
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", value)
+            for value in items
+        ):
+            raise TypeError("设备后端按键能力只能包含有效的按键名称字符串")
+        normalized = tuple(value.upper() for value in items)
+        if len(set(normalized)) != len(normalized):
+            raise TypeError("设备后端按键能力不能包含重复名称")
+        return frozenset(normalized)
+
     def press(self, keycode: str) -> None:
-        if not keycode or not keycode.replace("_", "").isalnum():
+        if not isinstance(keycode, str):
+            raise TypeError("按键名称必须是字符串")
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", keycode):
             raise ValueError("按键名称格式不正确")
         self.backend.press(keycode)
 

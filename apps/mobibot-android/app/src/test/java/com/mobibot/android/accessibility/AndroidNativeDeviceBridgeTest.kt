@@ -5,6 +5,15 @@ import org.junit.Test
 
 class AndroidNativeDeviceBridgeTest {
     @Test
+    fun exposesCanonicalSupportedSystemKeycodesWithoutAuthorization() {
+        val bridge = AndroidNativeDeviceBridge()
+        assertTrue(bridge.supported_keycodes("android-local") == listOf(
+            "KEYCODE_HOME", "KEYCODE_BACK", "KEYCODE_RECENTS",
+            "KEYCODE_NOTIFICATIONS", "KEYCODE_QUICK_SETTINGS",
+        ))
+    }
+
+    @Test
     fun rejectsBlankSerialBeforeCheckingService() {
         val bridge = AndroidNativeDeviceBridge()
         try {
