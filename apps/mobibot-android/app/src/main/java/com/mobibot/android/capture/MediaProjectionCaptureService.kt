@@ -34,6 +34,21 @@ internal fun isSupportedCaptureDimensions(width: Int, height: Int): Boolean =
     width > 0 && height > 0 && width.toLong() * height.toLong() <= 16_777_216L
 
 /**
+ * Ignore frames delivered by an old ImageReader after the default display has
+ * rotated and the virtual display has been resized.
+ */
+internal fun isCurrentCaptureFrame(
+    imageWidth: Int,
+    imageHeight: Int,
+    captureWidth: Int,
+    captureHeight: Int,
+): Boolean =
+    imageWidth > 0 &&
+        imageHeight > 0 &&
+        imageWidth == captureWidth &&
+        imageHeight == captureHeight
+
+/**
  * ImageReader 的 RGBA_8888 plane 必须能完整复制到按行填充的 ARGB_8888 Bitmap。
  * 返回填充后的 bitmap 宽度；布局、步幅或缓冲区长度不匹配时拒绝该帧。
  */
@@ -225,6 +240,14 @@ class MediaProjectionCaptureService : Service() {
             val frame = source.acquireLatestImage() ?: return@setOnImageAvailableListener
             frame.use { image ->
                 if (!captureRequested.get()) return@use
+                // ImageReader can still deliver a queued frame from the old
+                // surface while a display rotation is being applied.
+                if (!isCurrentCaptureFrame(
+                    image.width,
+                    image.height,
+                    captureWidth,
+                    captureHeight,
+                )) return@use
                 val format = captureFormat.get()
                 val frameBytes = (if (format == FORMAT_JPEG) {
                     imageToJpeg(image, captureQuality.get())

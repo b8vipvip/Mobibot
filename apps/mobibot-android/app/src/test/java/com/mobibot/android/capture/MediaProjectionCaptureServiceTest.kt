@@ -90,4 +90,24 @@ class MediaProjectionCaptureServiceTest {
         )
     }
 
+
+    @Test
+    fun acceptsOnlyFramesMatchingCurrentCaptureSurfaceDimensions() {
+        assertEquals(true, isCurrentCaptureFrame(1080, 2400, 1080, 2400))
+        assertEquals(true, isCurrentCaptureFrame(2400, 1080, 2400, 1080))
+    }
+
+    @Test
+    fun rejectsQueuedFramesFromPreviousDisplayOrientation() {
+        assertEquals(false, isCurrentCaptureFrame(1080, 2400, 2400, 1080))
+        assertEquals(false, isCurrentCaptureFrame(2400, 1080, 1080, 2400))
+    }
+
+    @Test
+    fun rejectsInvalidFrameOrCaptureDimensions() {
+        assertEquals(false, isCurrentCaptureFrame(0, 2400, 1080, 2400))
+        assertEquals(false, isCurrentCaptureFrame(1080, -1, 1080, 2400))
+        assertEquals(false, isCurrentCaptureFrame(1080, 2400, 0, 2400))
+    }
+
 }
