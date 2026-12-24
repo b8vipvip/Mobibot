@@ -851,3 +851,40 @@ def test_screenshot_annotations_support_undo_redo_and_new_edit_clears_redo() -> 
     assert view.can_redo_annotation is False
     view.close()
     app.processEvents()
+
+
+def test_screenshot_arrow_and_text_annotations_validate_and_share_history() -> None:
+    import pytest
+
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    view = ScreenImageView()
+    image = QImage(120, 80, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    view.set_image(image)
+
+    view.add_arrow_annotation((10, 12), (90, 60))
+    view.add_text_annotation(20, 25, "点击登录")
+    assert [item.kind for item in view.annotation_items] == ["arrow", "text"]
+    assert view.annotation_items[1].text == "点击登录"
+    assert view.can_undo_annotation is True
+
+    with pytest.raises(ValueError, match="箭头"):
+        view.add_arrow_annotation((10, 12), (10, 12))
+    with pytest.raises(ValueError, match="箭头"):
+        view.add_arrow_annotation((10, 12), (120, 80))
+    with pytest.raises(ValueError, match="文字标注"):
+        view.add_text_annotation(20, 25, "   ")
+    with pytest.raises(ValueError, match="文字标注"):
+        view.add_text_annotation(120, 80, "超出边界")
+
+    assert view.undo_annotation() is True
+    assert [item.kind for item in view.annotation_items] == ["arrow"]
+    assert view.redo_annotation() is True
+    assert [item.kind for item in view.annotation_items] == ["arrow", "text"]
+    view.clear_annotations()
+    assert view.annotation_items == ()
+    view.close()
+    app.processEvents()
