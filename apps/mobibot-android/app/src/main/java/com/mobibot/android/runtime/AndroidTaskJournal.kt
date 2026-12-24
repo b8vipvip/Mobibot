@@ -143,12 +143,43 @@ class AndroidTaskJournal(private val directory: File) {
     fun load(): AndroidTaskRecord? {
         val target = recordFile()
         val backup = File(directory, ".active-task.backup")
-        val source = when {
-            target.isFile -> target
-            backup.isFile && backup.renameTo(target) -> target
-            backup.isFile -> backup
-            else -> return null
+        if (target.isFile) {
+            val activeRecord = try {
+                readRecord(target)
+            } catch (activeError: IOException) {
+                if (!backup.isFile) throw activeError
+                val backupRecord = try {
+                    readRecord(backup)
+                } catch (backupError: IOException) {
+                    activeError.addSuppressed(backupError)
+                    throw activeError
+                }
+                // Keep the damaged active record for diagnosis instead of silently
+                // discarding it; restore only after the backup has fully validated.
+                val quarantine = File(directory, ".active-task.corrupt")
+                if (quarantine.exists() && !quarantine.delete()) {
+                    throw IOException("无法保留损坏的任务记录", activeError)
+                }
+                if (!target.renameTo(quarantine)) {
+                    throw IOException("无法隔离损坏的任务记录", activeError)
+                }
+                if (!backup.renameTo(target)) {
+                    quarantine.renameTo(target)
+                    throw IOException("无法恢复有效的任务记录备份", activeError)
+                }
+                return backupRecord
+            }
+            return activeRecord
         }
+        if (!backup.isFile) return null
+        val backupRecord = readRecord(backup)
+        if (!backup.renameTo(target)) {
+            throw IOException("无法恢复上一次任务记录")
+        }
+        return backupRecord
+    }
+
+    private fun readRecord(source: File): AndroidTaskRecord {
         if (source.length() <= 0L || source.length() > MAX_RECORD_BYTES) {
             throw IOException("任务记录为空或超过大小限制")
         }
