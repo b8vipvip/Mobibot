@@ -139,3 +139,57 @@ def test_stream_screen_discards_frame_when_cancelled_during_capture():
 
     assert json.loads(result) == {"status": "cancelled", "frames": 0, "fps_limit": 5}
     assert progress.frames == []
+
+
+def test_stream_screen_retries_temporary_frame_timeouts_until_frame_arrives():
+    class RecoveringBridge(FakeBridge):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def screenshot_jpeg(self, serial, quality):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("等待屏幕帧超时，请确认设备屏幕处于唤醒状态")
+            return super().screenshot_jpeg(serial, quality)
+
+    bridge = RecoveringBridge()
+    progress = FakeProgress()
+    cancellation = FakeCancellation(progress)
+
+    with patch.object(time, "sleep", lambda _delay: None):
+        result = ANDROID_ENTRY["stream_screen"](
+            bridge, cancellation, progress, fps=5, jpeg_quality=65
+        )
+
+    assert json.loads(result) == {"status": "cancelled", "frames": 2, "fps_limit": 5}
+    assert bridge.calls == 3
+    assert len(progress.frames) == 2
+
+
+def test_stream_screen_stops_after_cancellation_during_native_frame_timeout():
+    class ManualCancellation:
+        cancelled = False
+
+        def isCancelled(self):
+            return self.cancelled
+
+    cancellation = ManualCancellation()
+
+    class CancellingTimeoutBridge(FakeBridge):
+        def screenshot_jpeg(self, serial, quality):
+            cancellation.cancelled = True
+            raise RuntimeError("等待屏幕帧超时，请确认设备屏幕处于唤醒状态")
+
+    progress = FakeProgress()
+    with patch.object(time, "sleep", lambda _delay: None):
+        result = ANDROID_ENTRY["stream_screen"](
+            CancellingTimeoutBridge(),
+            cancellation,
+            progress,
+            fps=5,
+            jpeg_quality=65,
+        )
+
+    assert json.loads(result) == {"status": "cancelled", "frames": 0, "fps_limit": 5}
+    assert progress.frames == []
