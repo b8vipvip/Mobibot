@@ -84,7 +84,7 @@
 ## 4. 当前未完成项
 
 1. 真实设备验证 tap/swipe/long_press/drag 的坐标边界在旋转、外接显示器和折叠形态变化下的行为。
-2. 让桌面工作台/脚本编辑体验使用 `Phone.supported_keycodes()`，避免只用 `press: true` 表示所有 keycode 都支持。
+2. [x] 桌面工作台和脚本执行统一通过 `Phone.press()` 查询 `Phone.supported_keycodes()`；有限 allowlist 会在调用后端前拒绝不支持的 keycode，并列出当前可用项；ADB/旧版后端返回 `None` 时保持系统级透传，不误报所有按键均受支持。
 3. 已通过 PR #271 增加 `Phone.text_input_semantics()` 明确区分 PC 光标插入与 Android 全文替换；若要统一实际输入行为，需另行设计不读取/泄露已有敏感文本的方案。
 4. 建立 PC Tesseract 与 Android ML Kit 的代表性截图样本集，评估 OCR 准确率、召回率、耗时和语言覆盖。
 5. 建立找色/找图跨平台截图回归集，评估阈值、尺度、颜色模式、旋转和设备密度下的结果一致性。
@@ -104,3 +104,10 @@
 - PR #268：PC/Android 手势坐标上界按当前逻辑屏幕尺寸统一。
 - PR #270：新增 Android 原生按键能力发现 API及 `Phone.supported_keycodes()` 查询接口。
 - PR #271：新增 `Phone.text_input_semantics()`，显式披露光标插入与焦点全文替换语义。
+
+
+## 按键能力执行时校验（2026-12-24）
+- Python SDK 的 `Phone.press()` 在后端声明有限按键集合时，先校验 canonical keycode；支持 `BACK` 与 `KEYCODE_BACK` 等 Android 原生别名。
+- 不支持的按键在触发设备副作用前失败，并列出后端声明的可用按键。
+- ADB 和旧版自定义后端的 `supported_keycodes() == None` 仍保持兼容透传；None 不表示所有 keycode 一定可用。
+- 桌面 Python API 帮助与脚本步骤参数编辑器明确提示按键能力查询/校验语义。
