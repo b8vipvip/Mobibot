@@ -843,5 +843,11 @@ def test_screenshot_annotations_support_undo_redo_and_new_edit_clears_redo() -> 
     assert view.annotations == ()
     assert view.can_undo_annotation is False
     assert view.can_redo_annotation is False
+    view.add_annotation(first)
+    view.undo_annotation()
+    assert view.can_redo_annotation is True
+    view.set_image(image)
+    assert view.annotations == ()
+    assert view.can_redo_annotation is False
     view.close()
     app.processEvents()
