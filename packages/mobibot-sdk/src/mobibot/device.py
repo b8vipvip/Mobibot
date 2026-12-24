@@ -244,6 +244,7 @@ class Phone:
         interval = 1.0 / fps
         next_capture = time.monotonic()
         sequence = 0
+        stale_frames = 0
         while max_frames is None or sequence < max_frames:
             delay = next_capture - time.monotonic()
             if delay > 0:
@@ -260,10 +261,20 @@ class Phone:
             # stale relative to the device's current logical display.
             size = self.screen_size()
             if (width, height) != (size.width, size.height):
-                raise ScreenCaptureError(
-                    "设备截图尺寸与当前逻辑屏幕尺寸不一致；请在屏幕稳定后重新采集"
+                stale_frames += 1
+                if stale_frames >= 3:
+                    raise ScreenCaptureError(
+                        "连续 3 帧截图尺寸与当前逻辑屏幕尺寸不一致；请检查设备显示状态"
+                    )
+                # A rotation may rebuild the capture surface asynchronously.
+                # Drop the stale frame and retry at the requested cadence.
+                next_capture = max(
+                    next_capture + interval,
+                    time.monotonic() + interval,
                 )
+                continue
 
+            stale_frames = 0
             sequence += 1
             yield ScreenFrame(
                 sequence=sequence,

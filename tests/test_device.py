@@ -531,17 +531,38 @@ def test_phone_rejects_unknown_backend_text_input_semantics(semantics):
         phone.text_input_semantics()
 
 
-def test_iter_screenshots_rejects_frame_from_stale_display_orientation():
+def test_iter_screenshots_skips_stale_frame_and_recovers_after_rotation(monkeypatch):
+    from mobibot import device as device_module
+
     adb = ready_adb()
-    adb.screenshot.return_value = png_header(720, 1600)
-    # The captured frame is portrait, but the current display is landscape.
+    adb.screenshot.side_effect = [
+        png_header(720, 1600),
+        png_header(2400, 1080),
+    ]
+    # The capture surface returns one old portrait frame after rotation.
     adb.get_screen_size.return_value = ScreenSize(2400, 1080)
+    monkeypatch.setattr(device_module.time, "sleep", lambda _delay: None)
     phone = Phone(adb, "phone-1")
 
-    with pytest.raises(ScreenCaptureError, match="截图尺寸与当前逻辑屏幕尺寸不一致"):
+    frame = next(phone.iter_screenshots(max_frames=1))
+
+    assert (frame.width, frame.height) == (2400, 1080)
+    assert adb.screenshot.call_count == 2
+
+
+def test_iter_screenshots_fails_after_repeated_stale_display_frames(monkeypatch):
+    from mobibot import device as device_module
+
+    adb = ready_adb()
+    adb.screenshot.return_value = png_header(720, 1600)
+    adb.get_screen_size.return_value = ScreenSize(2400, 1080)
+    monkeypatch.setattr(device_module.time, "sleep", lambda _delay: None)
+    phone = Phone(adb, "phone-1")
+
+    with pytest.raises(ScreenCaptureError, match="连续 3 帧"):
         next(phone.iter_screenshots(max_frames=1))
 
-    assert adb.screenshot.call_count == 1
+    assert adb.screenshot.call_count == 3
 
 
 def test_iter_screenshots_accepts_frame_after_display_rotation():
