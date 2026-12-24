@@ -535,10 +535,7 @@ def test_phone_rejects_unknown_backend_text_input_semantics(semantics):
 def test_iter_screenshots_rejects_frame_from_stale_display_orientation():
     adb = ready_adb()
     adb.screenshot.return_value = png_header(720, 1600)
-    adb.get_screen_size.side_effect = [
-        ScreenSize(1080, 2400),  # constructor readiness
-        ScreenSize(2400, 1080),  # display rotated before frame validation
-    ]
+    adb.get_screen_size.return_value = ScreenSize(2400, 1080)  # display rotated before frame validation
     phone = Phone(adb, "phone-1")
 
     with pytest.raises(ScreenCaptureError, match="截图尺寸与当前逻辑屏幕尺寸不一致"):
@@ -550,10 +547,7 @@ def test_iter_screenshots_rejects_frame_from_stale_display_orientation():
 def test_iter_screenshots_accepts_frame_after_display_rotation():
     adb = ready_adb()
     adb.screenshot.return_value = png_header(2400, 1080)
-    adb.get_screen_size.side_effect = [
-        ScreenSize(1080, 2400),  # constructor readiness
-        ScreenSize(2400, 1080),  # current orientation at frame validation
-    ]
+    adb.get_screen_size.return_value = ScreenSize(2400, 1080)  # current orientation
     phone = Phone(adb, "phone-1")
 
     frame = next(phone.iter_screenshots(max_frames=1))
