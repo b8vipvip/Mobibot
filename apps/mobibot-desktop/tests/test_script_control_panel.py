@@ -1626,3 +1626,44 @@ def test_script_run_thread_emits_traceback_for_unhandled_exception(monkeypatch, 
     assert "RuntimeError: ADB 初始化失败" in failures[0]
     panel.close()
     app.quit()
+
+
+def test_user_cancelled_script_does_not_emit_failure_traceback(monkeypatch, tmp_path) -> None:
+    from mobibot.errors import ScriptCancelledError
+    from mobibot_desktop.widgets import script_control_panel
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    script = AutomationScript(
+        name="用户取消测试",
+        steps=[ScriptStep(action="wait", params={"seconds": 0.1})],
+    )
+
+    class CancelledRunner:
+        def __init__(self, phone) -> None:
+            pass
+
+        def run(self, *args, **kwargs) -> None:
+            raise ScriptCancelledError("用户停止脚本")
+
+    monkeypatch.setattr(script_control_panel, "AdbClient", lambda: object())
+    monkeypatch.setattr(script_control_panel, "Phone", lambda *args: object())
+    monkeypatch.setattr(script_control_panel, "ScriptRunner", CancelledRunner)
+    thread = script_control_panel._ScriptRunThread(
+        "test-device",
+        script,
+        tmp_path,
+        threading.Event(),
+        ScriptExecutionControl(),
+        panel,
+    )
+    completed = []
+    failures = []
+    thread.completed.connect(lambda message, success: completed.append((message, success)))
+    thread.failed.connect(failures.append)
+    thread.run()
+
+    assert completed == [("用户停止脚本", False)]
+    assert failures == []
+    panel.close()
+    app.quit()
