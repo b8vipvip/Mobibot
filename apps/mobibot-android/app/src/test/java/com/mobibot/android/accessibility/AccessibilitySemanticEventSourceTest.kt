@@ -195,17 +195,20 @@ class AccessibilitySemanticEventSourceTest {
     fun readsBoundedPagesAndRejectsStaleCallbacks() {
         var listener: ((AccessibilitySemanticEvent) -> Unit)? = null
         var lifecycle: ((Boolean) -> Unit)? = null
+        var interruption: (() -> Unit)? = null
         val source = AccessibilitySemanticEventSource(
             ensureReady = {},
             screenSize = { intArrayOf(1080, 2400) },
             setListener = { listener = it },
             setServiceLifecycleListener = { lifecycle = it },
+            setServiceInterruptionListener = { interruption = it },
             buffer = AccessibilitySemanticEventBuffer(2),
         )
         source.start("a")
         val id = source.activeSessionId()!!
         val emit = listener!!
         val revoke = lifecycle!!
+        val interrupt = interruption!!
         repeat(3) { emit(event()) }
         fun read(cursor: Long) = JSONObject(source.readBatch("a", id, cursor, 1))
         val first = read(0)
@@ -222,6 +225,7 @@ class AccessibilitySemanticEventSourceTest {
         revoke(false)
         assertTrue(runCatching { read(0) }.isFailure)
         source.start("a")
+        interrupt()
         emit(event())
         revoke(false)
         assertTrue(source.isRecording())
