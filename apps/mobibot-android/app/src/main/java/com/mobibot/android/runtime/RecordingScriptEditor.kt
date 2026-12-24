@@ -79,6 +79,7 @@ object RecordingScriptEditor {
     fun duplicateStep(source: String, index: Int): String {
         val document = JSONObject(source)
         val steps = document.getJSONArray("steps")
+        require(steps.length() < 10000) { "单个脚本最多允许 10000 个步骤" }
         require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
         val updated = JSONArray()
         for (stepIndex in 0 until steps.length()) {
