@@ -802,3 +802,52 @@ def test_annotation_mode_does_not_change_region_mode_default() -> None:
     assert view._annotation_mode is False
     view.close()
     app.processEvents()
+
+
+def test_screenshot_annotations_support_undo_redo_and_new_edit_clears_redo() -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    view = ScreenImageView()
+    image = QImage(120, 80, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    view.set_image(image)
+
+    first = (10, 12, 30, 24)
+    second = (50, 40, 60, 40)
+    third = (1, 2, 3, 4)
+    view.add_annotation(first)
+    view.add_annotation(second)
+    assert view.can_undo_annotation is True
+    assert view.can_redo_annotation is False
+
+    assert view.undo_annotation() is True
+    assert view.annotations == (first,)
+    assert view.can_redo_annotation is True
+    assert view.undo_annotation() is True
+    assert view.annotations == ()
+    assert view.can_undo_annotation is False
+    assert view.redo_annotation() is True
+    assert view.annotations == (first,)
+
+    view.add_annotation(third)
+    assert view.annotations == (first, third)
+    assert view.can_redo_annotation is False
+    assert view.redo_annotation() is False
+
+    assert view.undo_annotation() is True
+    assert view.redo_annotation() is True
+    assert view.annotations == (first, third)
+    view.clear_annotations()
+    assert view.annotations == ()
+    assert view.can_undo_annotation is False
+    assert view.can_redo_annotation is False
+    view.add_annotation(first)
+    view.undo_annotation()
+    assert view.can_redo_annotation is True
+    view.set_image(image)
+    assert view.annotations == ()
+    assert view.can_redo_annotation is False
+    view.close()
+    app.processEvents()
