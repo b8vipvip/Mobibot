@@ -9,7 +9,7 @@ from mobibot.errors import MobibotError
 from mobibot.vision import ColorMatch, ImageMatch, find_color, find_image
 from mobibot_desktop.template_library import TemplateLibrary
 from PySide6.QtCore import QPointF, QRectF, QStandardPaths, QThread, Signal, Qt
-from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPen, QPixmap
+from PySide6.QtGui import QFont, QImage, QMouseEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
@@ -130,6 +130,7 @@ class ScreenImageView(QLabel):
     pixel_hovered = Signal(int, int, object)
     pixel_selected = Signal(int, int, object)
     region_selected = Signal(int, int, int, int)
+    annotation_added = Signal(int, int, int, int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -138,6 +139,8 @@ class ScreenImageView(QLabel):
         self._press_point: QPointF | None = None
         self._current_point: QPointF | None = None
         self._selected_region: tuple[int, int, int, int] | None = None
+        self._annotation_mode = False
+        self._annotations: list[tuple[int, int, int, int]] = []
         self._image_matches: list[ImageMatch] = []
         self._text_matches: list[TextMatch] = []
         self.setMinimumSize(360, 260)
@@ -192,6 +195,7 @@ class ScreenImageView(QLabel):
         self._selected_region = None
         self._image_matches = []
         self._text_matches = []
+        self._annotations = []
         self._color_matches: list[ColorMatch] = []
         self._selected_color_point: tuple[int, int] | None = None
         # QLabel.setPixmap 不会在后续 QImage 变为空时自动清除旧 pixmap。
@@ -216,6 +220,35 @@ class ScreenImageView(QLabel):
     ) -> None:
         self._color_matches = list(matches)
         self._selected_color_point = selected
+        self.update()
+
+    @property
+    def annotations(self) -> tuple[tuple[int, int, int, int], ...]:
+        return tuple(self._annotations)
+
+    def set_annotation_mode(self, enabled: bool) -> None:
+        self._annotation_mode = bool(enabled)
+        self._press_point = None
+        self._current_point = None
+        self.update()
+
+    def add_annotation(self, bounds: tuple[int, int, int, int]) -> None:
+        x, y, width, height = bounds
+        if (
+            self._image.isNull()
+            or x < 0
+            or y < 0
+            or width <= 0
+            or height <= 0
+            or x + width > self._image.width()
+            or y + height > self._image.height()
+        ):
+            raise ValueError("标注矩形必须位于截图范围内且宽高大于零")
+        self._annotations.append(bounds)
+        self.update()
+
+    def clear_annotations(self) -> None:
+        self._annotations.clear()
         self.update()
 
     def _render_image(self) -> None:
@@ -284,15 +317,19 @@ class ScreenImageView(QLabel):
                 self._image.width(), self._image.height(), self._display_rect, start, end
             )
             if region is not None:
-                self._selected_region = region
-                self.region_selected.emit(*region)
+                if self._annotation_mode:
+                    self.add_annotation(region)
+                    self.annotation_added.emit(*region)
+                else:
+                    self._selected_region = region
+                    self.region_selected.emit(*region)
                 self.update()
                 event.accept()
                 return
         mapped = self.map_to_image(
             self._image.width(), self._image.height(), self._display_rect, end
         )
-        if mapped is not None:
+        if mapped is not None and not self._annotation_mode:
             x, y = mapped
             self.pixel_selected.emit(x, y, self._image.pixelColor(x, y))
         self.update()
@@ -323,8 +360,24 @@ class ScreenImageView(QLabel):
                 width * scale_x,
                 height * scale_y,
             )
-            painter.setPen(QPen(Qt.GlobalColor.yellow, 2))
+            painter.setPen(
+                QPen(
+                    Qt.GlobalColor.red if self._annotation_mode else Qt.GlobalColor.yellow,
+                    2,
+                )
+            )
             painter.drawRect(rect)
+        painter.setPen(QPen(Qt.GlobalColor.red, 2))
+        painter.setFont(QFont("Microsoft YaHei", 10, QFont.Weight.Bold))
+        for index, (x, y, width, height) in enumerate(self._annotations, start=1):
+            annotation_rect = QRectF(
+                self._display_rect.x() + x * scale_x,
+                self._display_rect.y() + y * scale_y,
+                width * scale_x,
+                height * scale_y,
+            )
+            painter.drawRect(annotation_rect)
+            painter.drawText(annotation_rect.topLeft() + QPointF(4, 16), str(index))
         painter.setPen(QPen(Qt.GlobalColor.green, 2))
         for match in self._image_matches:
             match_rect = QRectF(
@@ -411,6 +464,23 @@ class ScreenInspectorPanel(QGroupBox):
         self.image_size_label = QLabel("尚无截图")
         toolbar.addWidget(self.capture_button)
         toolbar.addWidget(self.image_size_label)
+        self.interaction_mode_combo = QComboBox()
+        self.interaction_mode_combo.addItem("像素拾取 / 区域框选", "inspect")
+        self.interaction_mode_combo.addItem("矩形标注", "annotate")
+        self.interaction_mode_combo.currentIndexChanged.connect(
+            lambda _index: self.image_view.set_annotation_mode(
+                self.interaction_mode_combo.currentData() == "annotate"
+            )
+        )
+        toolbar.addWidget(self.interaction_mode_combo)
+        self.export_annotations_button = QPushButton("导出标注截图")
+        self.export_annotations_button.clicked.connect(self._export_annotated_screenshot)
+        self.export_annotations_button.setEnabled(False)
+        toolbar.addWidget(self.export_annotations_button)
+        self.clear_annotations_button = QPushButton("清除标注")
+        self.clear_annotations_button.clicked.connect(self._clear_annotations)
+        self.clear_annotations_button.setEnabled(False)
+        toolbar.addWidget(self.clear_annotations_button)
         toolbar.addStretch(1)
         layout.addLayout(toolbar)
 
@@ -419,6 +489,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.image_view.pixel_hovered.connect(self._show_hover)
         self.image_view.pixel_selected.connect(self._select_pixel)
         self.image_view.region_selected.connect(self._select_region)
+        self.image_view.annotation_added.connect(self._on_annotation_added)
         content.addWidget(self.image_view, 3)
 
         side_widget = QWidget()
@@ -728,6 +799,9 @@ class ScreenInspectorPanel(QGroupBox):
         self._ocr_search_revision = -1
         self._ocr_search_options = None
         self._png_payload = None
+        self.image_view.clear_annotations()
+        self.export_annotations_button.setEnabled(False)
+        self.clear_annotations_button.setEnabled(False)
         self.image_view.set_image(QImage())
         self.image_size_label.setText("尚无截图")
         self.coordinate_value.setText("—")
@@ -802,6 +876,9 @@ class ScreenInspectorPanel(QGroupBox):
             return
         self._png_payload = payload
         self._screenshot_revision += 1
+        self.image_view.clear_annotations()
+        self.export_annotations_button.setEnabled(True)
+        self.clear_annotations_button.setEnabled(False)
         self._selected_pixel = None
         self.find_color_button.setEnabled(self._color_thread is None)
         self.find_image_button.setEnabled(
@@ -835,6 +912,50 @@ class ScreenInspectorPanel(QGroupBox):
         self.copy_text_result_button.setEnabled(False)
         self.copy_python_button.setEnabled(False)
         self.status_changed.emit("截图已更新，可拾取像素或拖动框选区域。")
+
+    def _on_annotation_added(
+        self, x: int, y: int, width: int, height: int
+    ) -> None:
+        self.clear_annotations_button.setEnabled(True)
+        self.status_changed.emit(
+            f"已添加标注 #{len(self.image_view.annotations)}：({x}, {y}, {width}, {height})"
+        )
+
+    def _clear_annotations(self) -> None:
+        self.image_view.clear_annotations()
+        self.clear_annotations_button.setEnabled(False)
+        self.status_changed.emit("已清除全部截图标注。")
+
+    def _export_annotated_screenshot(self) -> None:
+        if self.image_view.image.isNull():
+            self.status_changed.emit("请先获取手机截图。")
+            return
+        if not self.image_view.annotations:
+            self.status_changed.emit("请先切换到矩形标注模式并添加标注。")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出标注截图", "mobibot-annotations.png", "PNG 图片 (*.png)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        output = self.image_view.image.copy()
+        painter = QPainter(output)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(Qt.GlobalColor.red, max(2, output.width() // 500)))
+        font = QFont("Microsoft YaHei", max(10, output.width() // 100), QFont.Weight.Bold)
+        painter.setFont(font)
+        for index, (x, y, width, height) in enumerate(
+            self.image_view.annotations, start=1
+        ):
+            painter.drawRect(x, y, width, height)
+            painter.drawText(x + 4, y + max(14, output.width() // 60), str(index))
+        painter.end()
+        if not output.save(path, "PNG"):
+            self.status_changed.emit("导出标注截图失败，请检查目标路径和权限。")
+            return
+        self.status_changed.emit(f"标注截图已导出：{path}")
 
     def _show_hover(self, x: int, y: int, color) -> None:
         self._show_pixel(x, y, color, selected=False)

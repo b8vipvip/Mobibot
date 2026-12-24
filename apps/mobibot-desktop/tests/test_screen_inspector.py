@@ -758,3 +758,47 @@ def test_selected_image_result_generates_script_with_original_search_snapshot() 
     compile(emitted[0], "<selected-image>", "exec")
     panel.close()
     app.processEvents()
+
+
+def test_screenshot_annotation_bounds_clear_and_reset() -> None:
+    import pytest
+
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    view = ScreenImageView()
+    image = QImage(120, 80, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    view.set_image(image)
+
+    view.add_annotation((10, 12, 30, 24))
+    view.add_annotation((50, 40, 60, 40))
+    assert view.annotations == ((10, 12, 30, 24), (50, 40, 60, 40))
+
+    with pytest.raises(ValueError, match="标注矩形"):
+        view.add_annotation((100, 70, 30, 20))
+    with pytest.raises(ValueError, match="标注矩形"):
+        view.add_annotation((0, 0, 0, 10))
+
+    view.clear_annotations()
+    assert view.annotations == ()
+    view.add_annotation((1, 2, 3, 4))
+    view.set_image(QImage())
+    assert view.annotations == ()
+    view.close()
+    app.processEvents()
+
+
+def test_annotation_mode_does_not_change_region_mode_default() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    view = ScreenImageView()
+    assert view._annotation_mode is False
+    view.set_annotation_mode(True)
+    assert view._annotation_mode is True
+    view.set_annotation_mode(False)
+    assert view._annotation_mode is False
+    view.close()
+    app.processEvents()
