@@ -7,7 +7,6 @@ import hashlib
 import json
 import math
 import re
-import struct
 import sys
 import time
 from typing import Any
