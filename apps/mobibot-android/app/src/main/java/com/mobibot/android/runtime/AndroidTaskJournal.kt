@@ -29,6 +29,7 @@ class AndroidTaskJournal(private val directory: File) {
         const val STATUS_FAILED = "failed"
         const val STATUS_CANCELLED = "cancelled"
         const val STATUS_INTERRUPTED = "interrupted"
+        const val STATUS_ACKNOWLEDGED = "acknowledged"
         private const val MAX_RECORD_BYTES = 128 * 1024
         private const val MAX_PROGRESS_CHARS = 1_000
         private const val MAX_MESSAGE_CHARS = 5_000
@@ -47,6 +48,10 @@ class AndroidTaskJournal(private val directory: File) {
     fun start(scriptName: String?, scriptJson: String, nowMillis: Long = System.currentTimeMillis()): AndroidTaskRecord {
         require(scriptJson.isNotBlank()) { "脚本内容不能为空" }
         require(nowMillis >= 0L) { "任务启动时间无效" }
+        val existing = load()
+        if (existing?.status == STATUS_RUNNING || existing?.status == STATUS_INTERRUPTED) {
+            throw IOException("存在尚未确认的运行中断任务；请先查看并确认中断记录，禁止覆盖")
+        }
         val record = AndroidTaskRecord(
             id = UUID.randomUUID().toString(),
             scriptName = scriptName?.take(80),
@@ -99,6 +104,25 @@ class AndroidTaskJournal(private val directory: File) {
             status = status,
             updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
             message = message.take(MAX_MESSAGE_CHARS),
+        ))
+    }
+
+    /**
+     * Mark an interrupted task as reviewed only when the host has surfaced its
+     * recovery details to the user. This preserves the record until that point.
+     */
+    @Synchronized
+    fun acknowledgeInterrupted(id: String, nowMillis: Long = System.currentTimeMillis()) {
+        val current = load()
+            ?: throw IOException("中断任务记录不存在，无法确认")
+        if (current.id != id) throw IOException("任务记录 ID 已变化，拒绝确认过期任务")
+        if (current.status != STATUS_INTERRUPTED) {
+            throw IOException("任务并非待确认的中断状态")
+        }
+        write(current.copy(
+            status = STATUS_ACKNOWLEDGED,
+            updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
+            message = "用户已查看上次中断任务记录；任务未自动重放。",
         ))
     }
 
@@ -235,7 +259,8 @@ class AndroidTaskJournal(private val directory: File) {
             "任务脚本 SHA-256 无效"
         }
         require(record.status in setOf(
-            STATUS_RUNNING, STATUS_SUCCEEDED, STATUS_FAILED, STATUS_CANCELLED, STATUS_INTERRUPTED
+            STATUS_RUNNING, STATUS_SUCCEEDED, STATUS_FAILED, STATUS_CANCELLED, STATUS_INTERRUPTED,
+            STATUS_ACKNOWLEDGED
         )) { "任务记录状态无效" }
         require(record.startedAtMillis >= 0L && record.updatedAtMillis >= record.startedAtMillis) {
             "任务记录时间无效"

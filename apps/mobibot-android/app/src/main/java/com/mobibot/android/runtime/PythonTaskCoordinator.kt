@@ -82,9 +82,19 @@ class PythonTaskCoordinator(context: Context) {
 
     @Synchronized
     fun takeRecoveredTask(): AndroidTaskRecord? {
-        val recovered = recoveredTask
-        recoveredTask = null
-        return recovered
+        val recovered = recoveredTask ?: return null
+        return try {
+            val journal = taskJournal
+                ?: throw java.io.IOException("任务记录存储不可用，无法确认中断记录")
+            journal.acknowledgeInterrupted(recovered.id)
+            recoveredTask = null
+            recovered
+        } catch (error: Throwable) {
+            recovered.copy(
+                message = (recovered.message.orEmpty() +
+                    "\n中断记录确认失败，已阻止新任务覆盖：" + error.message).trim(),
+            )
+        }
     }
 
     @Synchronized

@@ -203,6 +203,7 @@ class AndroidTaskJournalTest {
         try {
             val journal = AndroidTaskJournal(directory)
             val started = journal.start("demo", """{"steps":[]}""", 100L)
+            journal.finish(started.id, AndroidTaskJournal.STATUS_SUCCEEDED, "已完成", 105L)
             val other = journal.start("other", """{"steps":[]}""", 110L)
 
             assertThrows(IOException::class.java) {
@@ -255,6 +256,7 @@ class AndroidTaskJournalTest {
         try {
             val journal = AndroidTaskJournal(directory)
             val started = journal.start("first", """{"steps":[]}""", 100L)
+            journal.finish(started.id, AndroidTaskJournal.STATUS_SUCCEEDED, "首次完成", 105L)
             val replacement = journal.start("second", """{"steps":[]}""", 110L)
 
             assertThrows(IOException::class.java) {
@@ -280,6 +282,56 @@ class AndroidTaskJournalTest {
             }
             assertEquals(AndroidTaskJournal.STATUS_SUCCEEDED, journal.load()?.status)
             assertEquals("首次完成", journal.load()?.message)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun refusesToOverwriteInterruptedTaskUntilItHasBeenReviewed() {
+        val directory = Files.createTempDirectory("mobibot-task-unreviewed").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("previous", """{"steps":[]}""", 100L)
+            assertThrows(IOException::class.java) {
+                journal.start("next", """{"steps":[]}""", 105L)
+            }
+            journal.recoverInterrupted(110L)
+
+            assertThrows(IOException::class.java) {
+                journal.start("next", """{"steps":[]}""", 120L)
+            }
+            assertEquals(started.id, journal.load()?.id)
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+
+            journal.acknowledgeInterrupted(started.id, 130L)
+            assertEquals(AndroidTaskJournal.STATUS_ACKNOWLEDGED, journal.load()?.status)
+            val next = journal.start("next", """{"steps":[]}""", 140L)
+            assertEquals("next", next.scriptName)
+            assertEquals(AndroidTaskJournal.STATUS_RUNNING, journal.load()?.status)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun refusesToAcknowledgeMissingReplacedOrNonInterruptedTasks() {
+        val directory = Files.createTempDirectory("mobibot-task-invalid-ack").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val running = journal.start("running", """{"steps":[]}""", 100L)
+            assertThrows(IOException::class.java) {
+                journal.acknowledgeInterrupted(running.id, 110L)
+            }
+            journal.recoverInterrupted(120L)
+            assertThrows(IOException::class.java) {
+                journal.acknowledgeInterrupted("00000000-0000-0000-0000-000000000001", 130L)
+            }
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+            journal.acknowledgeInterrupted(running.id, 140L)
+            assertThrows(IOException::class.java) {
+                journal.acknowledgeInterrupted(running.id, 150L)
+            }
         } finally {
             directory.deleteRecursively()
         }
