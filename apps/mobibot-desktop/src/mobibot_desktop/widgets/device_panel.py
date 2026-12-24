@@ -64,6 +64,8 @@ class DevicePanel(QWidget):
         self._last_emitted_device: DeviceInfo | None = None
         self._has_emitted_device_selection = False
         self._has_selected_device = False
+        # 仅在投屏中断后由主窗口设置；普通设备消失仍要求用户明确选择。
+        self._reconnect_target_serial: str | None = None
         self.setMinimumWidth(300)
         layout = QVBoxLayout(self)
 
@@ -119,8 +121,17 @@ class DevicePanel(QWidget):
         """扫描结束回调处理前，面板仍持有线程。"""
         return self._scan_thread is not None
 
+    def set_reconnect_target(self, serial: str | None) -> None:
+        """仅为正在投屏的设备保留自动重连目标。"""
+        if serial is not None and (not isinstance(serial, str) or not serial.strip()):
+            raise ValueError("自动重连设备序列号不能为空")
+        self._reconnect_target_serial = serial
+
+    def clear_reconnect_target(self) -> None:
+        self._reconnect_target_serial = None
+
     def refresh_devices(self) -> None:
-        # 扫描线程退出后，旧结果/结束信号仍可能在界面队列中。
+        # 扫描线程退出后，旧结果/结束信号仍可能在界面队列中.
         if self._scan_thread is not None:
             return
         thread = DeviceScanThread(self)
@@ -155,7 +166,7 @@ class DevicePanel(QWidget):
         previous_serial = (
             self.devices[previous_row].serial
             if 0 <= previous_row < len(self.devices)
-            else None
+            else self._reconnect_target_serial
         )
         selected_row = next(
             (index for index, device in enumerate(devices) if device.serial == previous_serial),
@@ -198,6 +209,12 @@ class DevicePanel(QWidget):
             return
         device = self.devices[row]
         self._has_selected_device = True
+        if (
+            self._reconnect_target_serial is not None
+            and device.serial != self._reconnect_target_serial
+        ):
+            # 用户主动选择其它设备时，取消旧设备自动重连目标。
+            self._reconnect_target_serial = None
         self._emit_selection_if_changed(device if device.is_ready else None)
         self.serial_value.setText(device.serial)
         self.state_value.setText(device_state_label(device.state.value))

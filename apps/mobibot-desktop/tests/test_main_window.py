@@ -1112,3 +1112,182 @@ def test_viewport_resize_does_not_reopen_touch_for_stale_device() -> None:
     window.deleteLater()
     app.processEvents()
     app.quit()
+
+
+def test_disconnected_mirroring_device_reconnects_only_after_same_serial_returns(
+    monkeypatch,
+) -> None:
+    from PySide6.QtCore import QProcess, QTimer
+    from PySide6.QtWidgets import QApplication, QMainWindow, QPushButton
+
+    app = QApplication.instance() or QApplication([])
+
+    class DeviceTableStub:
+        def currentRow(self):
+            return 0
+
+    class DevicePanelStub:
+        def __init__(self):
+            self.devices = [type("Offline", (), {"serial": "phone-reconnect"})()]
+            self.device_table = DeviceTableStub()
+            self.selected_device = None
+            self.reconnect_target = None
+
+        def set_reconnect_target(self, serial):
+            self.reconnect_target = serial
+
+        def clear_reconnect_target(self):
+            self.reconnect_target = None
+
+    class OverlayStub:
+        def hide(self):
+            pass
+
+        def set_device_size(self, size):
+            self.device_size = size
+
+        def setEnabled(self, enabled):
+            self.enabled = enabled
+
+    class ControlsStub:
+        def set_device(self, device):
+            self.device = device
+
+    class ScrcpyStub:
+        is_running = True
+
+        def __init__(self):
+            self.stopped = False
+
+        def stop(self):
+            self.stopped = True
+
+    class HostStub:
+        def detach(self):
+            pass
+
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window.device_panel = DevicePanelStub()
+    window.touch_overlay = OverlayStub()
+    window.touch_controls = ControlsStub()
+    window.screen_inspector = ControlsStub()
+    window.script_panel = ControlsStub()
+    window.scrcpy = ScrcpyStub()
+    window._window_host = HostStub()
+    window._mirroring_serial = "phone-reconnect"
+    window._pending_mirroring_restart = False
+    window._pending_device_reconnect_serial = None
+    window._reconnect_start_scheduled = False
+    window._closing = False
+    window.start_mirroring_button = QPushButton()
+    window.stop_mirroring_button = QPushButton()
+    window.start_mirroring_button.setEnabled(False)
+    window.stop_mirroring_button.setEnabled(True)
+
+    window._on_device_selected(None)
+
+    assert window._mirroring_serial is None
+    assert window._pending_device_reconnect_serial == "phone-reconnect"
+    assert window.device_panel.reconnect_target == "phone-reconnect"
+    assert window.scrcpy.stopped
+
+    ready = type(
+        "ReadyDevice",
+        (),
+        {"serial": "phone-reconnect", "is_ready": True, "screen_size": None},
+    )()
+    window.device_panel.devices = [ready]
+    window.device_panel.selected_device = ready
+    window.scrcpy.is_running = True
+    window._on_device_selected(ready)
+    assert window._pending_device_reconnect_serial == "phone-reconnect"
+    assert not window._reconnect_start_scheduled
+
+    window.scrcpy.is_running = False
+    callbacks = []
+    monkeypatch.setattr(QTimer, "singleShot", lambda delay, callback: callbacks.append(callback))
+    started = []
+
+    def start_reconnected():
+        window._reconnect_start_scheduled = False
+        started.append(window.device_panel.selected_device.serial)
+
+    window.start_mirroring = start_reconnected
+
+    window._on_scrcpy_finished(0, QProcess.ExitStatus.NormalExit)
+
+    assert window._reconnect_start_scheduled
+    assert window._pending_device_reconnect_serial is None
+    assert window.device_panel.reconnect_target is None
+    assert len(callbacks) == 1
+    callbacks[0]()
+
+    assert started == ["phone-reconnect"]
+    assert not window._reconnect_start_scheduled
+    window.deleteLater()
+    app.processEvents()
+    app.quit()
+
+
+def test_switching_to_another_device_cancels_pending_auto_reconnect() -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QApplication, QMainWindow, QPushButton
+
+    app = QApplication.instance() or QApplication([])
+
+    class DevicePanelStub:
+        devices = []
+
+        def set_reconnect_target(self, serial):
+            self.reconnect_target = serial
+
+        def clear_reconnect_target(self):
+            self.reconnect_target = None
+
+    class OverlayStub:
+        def hide(self):
+            pass
+
+        def set_device_size(self, size):
+            pass
+
+    class ControlsStub:
+        def set_device(self, device):
+            self.device = device
+
+    class ScrcpyStub:
+        is_running = True
+
+        def stop(self):
+            pass
+
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window.device_panel = DevicePanelStub()
+    window.touch_overlay = OverlayStub()
+    window.touch_controls = ControlsStub()
+    window.screen_inspector = ControlsStub()
+    window.script_panel = ControlsStub()
+    window.scrcpy = ScrcpyStub()
+    window._window_host = None
+    window._mirroring_serial = "phone-old"
+    window._pending_mirroring_restart = False
+    window._pending_device_reconnect_serial = "phone-old"
+    window._reconnect_start_scheduled = False
+    window._closing = False
+    window.start_mirroring_button = QPushButton()
+    window.stop_mirroring_button = QPushButton()
+    window.device_panel.reconnect_target = "phone-old"
+
+    new_device = SimpleNamespace(serial="phone-new", is_ready=True, screen_size=None)
+    window.device_panel.selected_device = new_device
+    window._on_device_selected(new_device)
+
+    assert window._pending_device_reconnect_serial is None
+    assert window.device_panel.reconnect_target is None
+    assert window.touch_controls.device is new_device
+    window.deleteLater()
+    app.processEvents()
+    app.quit()

@@ -46,6 +46,8 @@ class MainWindow(QMainWindow):
         self._mirroring_serial: str | None = None
         self._closing = False
         self._pending_mirroring_restart = False
+        self._pending_device_reconnect_serial: str | None = None
+        self._reconnect_start_scheduled = False
         self._window_host: Win32WindowHost | None = None
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -159,6 +161,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("抓抓代码已插入 Python 编辑器，可继续编辑和保存。", 5000)
 
     def start_mirroring(self) -> None:
+        self._reconnect_start_scheduled = False
         if getattr(self, "_closing", False):
             return
         device = self.device_panel.selected_device
@@ -244,6 +247,24 @@ class MainWindow(QMainWindow):
 
     def _on_device_selected(self, device: DeviceInfo | None) -> None:
         selected_serial = device.serial if device is not None else None
+        # selected_device 对离线/未授权行返回 None；仍需读取行序列号，
+        # 才能区分原投屏设备暂时离线与用户主动切换到另一台设备。
+        if selected_serial is None:
+            panel = getattr(self, "device_panel", None)
+            table = getattr(panel, "device_table", None)
+            row = table.currentRow() if table is not None else -1
+            devices = getattr(panel, "devices", [])
+            if 0 <= row < len(devices):
+                selected_serial = devices[row].serial
+
+        pending_serial = getattr(self, "_pending_device_reconnect_serial", None)
+        if pending_serial is not None and selected_serial is not None and selected_serial != pending_serial:
+            self._pending_device_reconnect_serial = None
+            self._reconnect_start_scheduled = False
+            clear_target = getattr(self.device_panel, "clear_reconnect_target", None)
+            if callable(clear_target):
+                clear_target()
+
         previous_device = getattr(self.touch_controls, "_device", None)
         rotation_changed = (
             self._mirroring_serial is not None
@@ -278,6 +299,14 @@ class MainWindow(QMainWindow):
             )
         ):
             previous_serial = self._mirroring_serial
+            reconnect_same_device = selected_serial in (None, previous_serial)
+            if reconnect_same_device:
+                self._pending_device_reconnect_serial = previous_serial
+                self._set_device_reconnect_target(previous_serial)
+            else:
+                self._pending_device_reconnect_serial = None
+                self._reconnect_start_scheduled = False
+                self._clear_device_reconnect_target()
             self._mirroring_serial = None
             self.touch_overlay.hide()
             if self._window_host is not None:
@@ -286,15 +315,25 @@ class MainWindow(QMainWindow):
                 self.start_mirroring_button.setEnabled(False)
                 self.stop_mirroring_button.setEnabled(False)
                 self.scrcpy.stop()
-                self.statusBar().showMessage(
-                    f"已切换设备：正在停止 {previous_serial} 的旧投屏。请在停止完成后重新启动新设备投屏。"
-                )
+                if reconnect_same_device:
+                    self.statusBar().showMessage(
+                        f"设备 {previous_serial} 已断连，正在等待设备恢复；恢复后将自动重连投屏。"
+                    )
+                else:
+                    self.statusBar().showMessage(
+                        f"已切换设备：正在停止 {previous_serial} 的旧投屏。"
+                    )
             else:
-                self.start_mirroring_button.setEnabled(True)
+                self.start_mirroring_button.setEnabled(False if reconnect_same_device else True)
                 self.stop_mirroring_button.setEnabled(False)
-                self.statusBar().showMessage(
-                    f"已切换设备：{previous_serial} 的旧投屏已停止，请重新启动投屏。"
-                )
+                if reconnect_same_device:
+                    self.statusBar().showMessage(
+                        f"设备 {previous_serial} 已断连，等待设备恢复后自动重连投屏。"
+                    )
+                else:
+                    self.statusBar().showMessage(
+                        f"已切换设备：{previous_serial} 的旧投屏已停止，请启动新设备投屏。"
+                    )
         self.touch_controls.set_device(device)
         self.screen_inspector.set_device(device)
         self.script_panel.set_device(device)
@@ -303,7 +342,57 @@ class MainWindow(QMainWindow):
         )
         if getattr(self, "_pending_mirroring_restart", False):
             self.touch_overlay.setEnabled(False)
+        pending_reconnect = getattr(self, "_pending_device_reconnect_serial", None)
+        if (
+            pending_reconnect is not None
+            and device is not None
+            and device.is_ready
+            and selected_serial == pending_reconnect
+            and not self.scrcpy.is_running
+        ):
+            self._schedule_device_reconnect(pending_reconnect)
         self._update_mirroring_controls()
+
+    def _set_device_reconnect_target(self, serial: str | None) -> None:
+        panel = getattr(self, "device_panel", None)
+        setter = getattr(panel, "set_reconnect_target", None)
+        if callable(setter):
+            setter(serial)
+
+    def _clear_device_reconnect_target(self) -> None:
+        panel = getattr(self, "device_panel", None)
+        clearer = getattr(panel, "clear_reconnect_target", None)
+        if callable(clearer):
+            clearer()
+
+    def _schedule_device_reconnect(self, serial: str) -> bool:
+        """只在原序列号设备重新就绪后启动；延迟回调再次核对设备，防止切换竞态。"""
+
+        if getattr(self, "_closing", False) or self.scrcpy.is_running:
+            return False
+        device = self.device_panel.selected_device
+        if device is None or not device.is_ready or device.serial != serial:
+            return False
+        self._pending_device_reconnect_serial = None
+        self._clear_device_reconnect_target()
+        self._reconnect_start_scheduled = True
+        self.start_mirroring_button.setEnabled(False)
+        self.stop_mirroring_button.setEnabled(False)
+        self.statusBar().showMessage(
+            f"设备 {serial} 已恢复，正在自动重新启动投屏……"
+        )
+        QTimer.singleShot(0, lambda target=serial: self._start_reconnected_device(target))
+        return True
+
+    def _start_reconnected_device(self, serial: str) -> None:
+        self._reconnect_start_scheduled = False
+        if getattr(self, "_closing", False):
+            return
+        device = self.device_panel.selected_device
+        if device is None or not device.is_ready or device.serial != serial:
+            self._update_mirroring_controls()
+            return
+        self.start_mirroring()
 
     def _update_mirroring_controls(self) -> None:
         """仅在有已授权在线设备且没有旧投屏进程时允许启动。"""
@@ -316,7 +405,13 @@ class MainWindow(QMainWindow):
             selected_device is not None
             and selected_device.is_ready
         )
-        self.start_mirroring_button.setEnabled(device_ready and not process_running)
+        reconnect_pending = (
+            getattr(self, "_pending_device_reconnect_serial", None) is not None
+            or getattr(self, "_reconnect_start_scheduled", False)
+        )
+        self.start_mirroring_button.setEnabled(
+            device_ready and not process_running and not reconnect_pending
+        )
         self.stop_mirroring_button.setEnabled(
             process_running and self._mirroring_serial is not None
         )
@@ -326,6 +421,10 @@ class MainWindow(QMainWindow):
         # 失败是旋转自动重建流程的终态：清除待重建标记，禁止 finished
         # 回调把一次失败再次当作正常旋转停止并无限自动重试。
         self._pending_mirroring_restart = False
+        self._pending_device_reconnect_serial = None
+        self._reconnect_start_scheduled = False
+        if getattr(self, "device_panel", None) is not None:
+            self._clear_device_reconnect_target()
         self.touch_overlay.hide()
         self.touch_overlay.setEnabled(False)
         # 窗口查找/嵌入失败时 scrcpy 子进程可能仍在运行；
@@ -358,6 +457,9 @@ class MainWindow(QMainWindow):
                 )
                 QTimer.singleShot(0, self.start_mirroring)
                 return
+        pending_reconnect = getattr(self, "_pending_device_reconnect_serial", None)
+        if pending_reconnect is not None and self._schedule_device_reconnect(pending_reconnect):
+            return
         if status == QProcess.ExitStatus.NormalExit and exit_code == 0:
             self.statusBar().showMessage("scrcpy 已正常退出。")
         else:
@@ -391,6 +493,9 @@ class MainWindow(QMainWindow):
         # 关闭确认后，旋转重建或已排队的启动回调不能再创建投屏进程。
         self._closing = True
         self._pending_mirroring_restart = False
+        self._pending_device_reconnect_serial = None
+        self._reconnect_start_scheduled = False
+        self._clear_device_reconnect_target()
         if self.script_panel.has_recording_session:
             self.script_panel.stop_recording()
         self.refresh_timer.stop()
