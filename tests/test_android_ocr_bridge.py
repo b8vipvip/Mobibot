@@ -2,8 +2,6 @@
 import hashlib
 import json
 import runpy
-import struct
-import zlib
 from pathlib import Path
 
 import pytest
