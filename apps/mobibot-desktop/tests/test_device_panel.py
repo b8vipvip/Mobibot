@@ -272,7 +272,6 @@ def test_reconnect_target_is_reselected_after_temporary_device_disappearance() -
 
         panel._apply_scan_result([other], "")
         assert panel.selected_device is None
-        assert "请重新选择" in panel.status_changed.receivers.__doc__ if False else True
 
         panel._apply_scan_result([], "")
         assert panel.selected_device is None
