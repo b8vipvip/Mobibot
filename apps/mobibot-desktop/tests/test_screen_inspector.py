@@ -942,3 +942,54 @@ def test_annotation_project_round_trip_and_dimension_validation() -> None:
     target.close()
     source.close()
     app.processEvents()
+
+
+def test_annotation_project_save_uses_atomic_replace(monkeypatch, tmp_path) -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    image = QImage(20, 10, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    panel.image_view.set_image(image)
+    target = tmp_path / "annotations.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(target), ""))
+    statuses: list[str] = []
+    panel.status_changed.connect(statuses.append)
+
+    panel._save_annotation_project()
+
+    assert target.exists()
+    assert '"schema_version": 1' in target.read_text(encoding="utf-8")
+    assert not (tmp_path / ".annotations.json.tmp").exists()
+    assert statuses and "已保存" in statuses[-1]
+    panel.close()
+    app.processEvents()
+
+
+def test_annotation_project_load_rejects_oversized_file_without_mutation(
+    monkeypatch, tmp_path
+) -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    image = QImage(20, 10, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    panel.image_view.set_image(image)
+    panel.image_view.add_annotation((1, 1, 5, 5))
+    original = panel.image_view.annotation_items
+    oversized = tmp_path / "oversized.json"
+    oversized.write_bytes(b" " * (256 * 1024 + 1))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(oversized), ""))
+    statuses: list[str] = []
+    panel.status_changed.connect(statuses.append)
+
+    panel._load_annotation_project()
+
+    assert panel.image_view.annotation_items == original
+    assert statuses and "超过 256 KiB" in statuses[-1]
+    panel.close()
+    app.processEvents()
