@@ -543,3 +543,16 @@ def test_android_backend_rejects_header_only_image_template_before_bridge_call()
         backend.find_image(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
     bridge.find_image.assert_not_called()
 
+
+
+def test_android_backend_exposes_only_supported_system_keycodes():
+    backend = AndroidRuntimeBackend(ready_bridge())
+
+    assert backend.supported_keycodes() == frozenset({
+        "KEYCODE_HOME",
+        "KEYCODE_BACK",
+        "KEYCODE_RECENTS",
+        "KEYCODE_NOTIFICATIONS",
+        "KEYCODE_QUICK_SETTINGS",
+    })
+    assert Phone.from_backend(backend).supported_keycodes() == backend.supported_keycodes()
