@@ -595,3 +595,56 @@ def test_color_matching_mode_updates_tolerance_range() -> None:
     assert panel.tolerance_input.value() == 255
     panel.close()
     app.processEvents()
+
+
+def test_build_color_python_snippet_preserves_search_options_and_selected_pixel() -> None:
+    snippet = ScreenInspectorPanel.build_color_python_snippet(
+        target_rgb=(17, 34, 51),
+        tolerance=12,
+        mode="euclidean",
+        match_xy=(123, 456),
+        region=(10, 20, 300, 400),
+    )
+
+    assert "find_color(phone.screenshot(), (17, 34, 51)" in snippet
+    assert "tolerance=12" in snippet
+    assert "mode='euclidean'" in snippet
+    assert "region=(10, 20, 300, 400)" in snippet
+    assert "item.x == 123 and item.y == 456" in snippet
+    assert "phone.tap(target.x, target.y)" in snippet
+    compile(snippet, "<grab-color>", "exec")
+
+
+def test_selected_color_result_generates_code_using_original_search_parameters() -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    emitted: list[str] = []
+    panel.code_generated.connect(emitted.append)
+    panel._color_search_options = ((17, 34, 51), 22, "channel", (2, 3, 40, 50))
+    panel._apply_color_results(
+        [SimpleNamespace(x=123, y=456, rgb=(18, 35, 52))], ""
+    )
+
+    panel.color_results.setCurrentRow(0)
+    assert panel.copy_color_result_button.isEnabled()
+
+    # 搜索完成后用户可能改变控件；生成代码必须仍使用当次搜索的参数。
+    panel.target_color_input.setText("#ABCDEF")
+    panel.tolerance_input.setValue(99)
+    panel.color_mode_combo.setCurrentIndex(1)
+    panel._region_bounds = (0, 0, 1, 1)
+    panel._copy_color_result()
+
+    assert len(emitted) == 1
+    assert "(17, 34, 51)" in emitted[0]
+    assert "tolerance=22" in emitted[0]
+    assert "mode='channel'" in emitted[0]
+    assert "region=(2, 3, 40, 50)" in emitted[0]
+    assert "item.x == 123 and item.y == 456" in emitted[0]
+    assert app.clipboard().text() == emitted[0]
+    panel.close()
+    app.processEvents()
