@@ -49,6 +49,22 @@ internal fun isCurrentCaptureFrame(
         imageHeight == captureHeight
 
 /**
+ * Bound preview JPEG dimensions before encoding and Base64 transport.
+ * Preserve aspect ratio and never upscale small device frames.
+ */
+internal fun previewFrameDimensions(
+    width: Int,
+    height: Int,
+    maxDimension: Int = 720,
+): Pair<Int, Int>? {
+    if (width <= 0 || height <= 0 || maxDimension <= 0) return null
+    val largest = maxOf(width, height)
+    if (largest <= maxDimension) return width to height
+    val scale = maxDimension.toDouble() / largest.toDouble()
+    return maxOf(1, (width * scale).toInt()) to maxOf(1, (height * scale).toInt())
+}
+
+/**
  * ImageReader 的 RGBA_8888 plane 必须能完整复制到按行填充的 ARGB_8888 Bitmap。
  * 返回填充后的 bitmap 宽度；布局、步幅或缓冲区长度不匹配时拒绝该帧。
  */
@@ -383,11 +399,27 @@ class MediaProjectionCaptureService : Service() {
         ) ?: return null
         val bitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
         var cropped: Bitmap? = null
+        var resized: Bitmap? = null
         return try {
             bitmap.copyPixelsFromBuffer(plane.buffer)
-            val outputBitmap = if (paddedWidth == image.width) bitmap
+            val croppedBitmap = if (paddedWidth == image.width) bitmap
                 else Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
-            cropped = outputBitmap
+            cropped = croppedBitmap
+            val dimensions = previewFrameDimensions(image.width, image.height)
+                ?: return null
+            val outputBitmap = if (
+                dimensions.first == croppedBitmap.width &&
+                dimensions.second == croppedBitmap.height
+            ) {
+                croppedBitmap
+            } else {
+                Bitmap.createScaledBitmap(
+                    croppedBitmap,
+                    dimensions.first,
+                    dimensions.second,
+                    true,
+                ).also { resized = it }
+            }
             ByteArrayOutputStream().use { output ->
                 check(outputBitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
                     "屏幕帧 JPEG 编码失败"
@@ -395,7 +427,8 @@ class MediaProjectionCaptureService : Service() {
                 output.toByteArray()
             }
         } finally {
-            if (cropped != null && cropped !== bitmap) cropped.recycle()
+            if (resized != null && resized !== cropped) resized?.recycle()
+            if (cropped != null && cropped !== bitmap) cropped?.recycle()
             bitmap.recycle()
         }
     }

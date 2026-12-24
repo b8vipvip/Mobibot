@@ -110,4 +110,24 @@ class MediaProjectionCaptureServiceTest {
         assertEquals(false, isCurrentCaptureFrame(1080, 2400, 0, 2400))
     }
 
+
+    @Test
+    fun previewFramesAreDownscaledTo720PixelsWithoutChangingAspectRatio() {
+        assertEquals(324 to 720, previewFrameDimensions(1080, 2400))
+        assertEquals(720 to 405, previewFrameDimensions(1920, 1080))
+    }
+
+    @Test
+    fun previewFramesAlreadyWithinLimitAreNotUpscaled() {
+        assertEquals(360 to 600, previewFrameDimensions(360, 600))
+        assertEquals(720 to 720, previewFrameDimensions(720, 720))
+    }
+
+    @Test
+    fun previewFrameDimensionsRejectInvalidSizesAndLimits() {
+        assertNull(previewFrameDimensions(0, 1080))
+        assertNull(previewFrameDimensions(1920, -1))
+        assertNull(previewFrameDimensions(1920, 1080, maxDimension = 0))
+    }
+
 }
