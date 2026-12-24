@@ -835,6 +835,8 @@ class ScreenInspectorPanel(QGroupBox):
         self.image_view.clear_annotations()
         self.export_annotations_button.setEnabled(False)
         self.clear_annotations_button.setEnabled(False)
+        self.undo_annotation_button.setEnabled(False)
+        self.redo_annotation_button.setEnabled(False)
         self.image_view.set_image(QImage())
         self.image_size_label.setText("尚无截图")
         self.coordinate_value.setText("—")
