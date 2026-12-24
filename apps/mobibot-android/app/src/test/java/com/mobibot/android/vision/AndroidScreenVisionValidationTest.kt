@@ -50,4 +50,37 @@ class AndroidScreenVisionValidationTest {
             }
         }
     }
+    @Test
+    fun acceptsReasonableVisionImageDimensions() {
+        validateAndroidVisionImageDimensions(4_096, 4_096)
+    }
+
+    @Test
+    fun rejectsNonPositiveVisionImageDimensions() {
+        listOf(0 to 10, 10 to 0, -1 to 10, 10 to -1).forEach { (width, height) ->
+            try {
+                validateAndroidVisionImageDimensions(width, height)
+                throw AssertionError("无效图片尺寸必须被拒绝")
+            } catch (error: IllegalArgumentException) {
+                assertTrue(error.message.orEmpty().contains("图片尺寸"))
+            }
+        }
+    }
+
+    @Test
+    fun rejectsVisionImagesAbovePixelAllocationLimitWithoutIntegerOverflow() {
+        try {
+            validateAndroidVisionImageDimensions(4_097, 4_097)
+            throw AssertionError("超过像素上限必须被拒绝")
+        } catch (error: IllegalArgumentException) {
+            assertTrue(error.message.orEmpty().contains("像素上限"))
+        }
+        try {
+            validateAndroidVisionImageDimensions(Int.MAX_VALUE, Int.MAX_VALUE)
+            throw AssertionError("乘法溢出尺寸必须被拒绝")
+        } catch (error: IllegalArgumentException) {
+            assertTrue(error.message.orEmpty().contains("像素上限"))
+        }
+    }
+
 }
