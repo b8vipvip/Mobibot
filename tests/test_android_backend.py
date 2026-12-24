@@ -1,5 +1,7 @@
 import json
+import struct
 import unittest
+import zlib
 from unittest.mock import Mock
 
 import pytest
@@ -8,6 +10,28 @@ from mobibot.device import Phone
 from mobibot.models import ScreenSize
 from mobibot.ocr import TextMatch
 from mobibot.vision import ColorMatch, ImageMatch
+
+
+def png_fixture(width: int = 1, height: int = 1, color: tuple[int, int, int] = (0, 0, 0)) -> bytes:
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+        )
+
+    rows = b"".join(b"\\x00" + bytes(color) * width for _ in range(height))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\\x89PNG\\r\\n\\x1a\\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
 
 
 def ready_bridge():
@@ -497,3 +521,22 @@ def test_android_backend_rejects_vision_result_count_above_requested_limit(opera
             backend.find_color((0, 0, 0), max_results=1)
         else:
             backend.find_image(b"\x89PNG\r\n\x1a\nfixture", max_results=1)
+
+
+def test_android_backend_rejects_header_only_screenshot():
+    bridge = ready_bridge()
+    bridge.screenshot.return_value = b"\\x89PNG\\r\\n\\x1a\\n" + b"\\x00" * 16
+    backend = AndroidRuntimeBackend(bridge)
+
+    with pytest.raises(ValueError, match="完整有效"):
+        backend.screenshot()
+
+
+def test_android_backend_rejects_header_only_image_template_before_bridge_call():
+    bridge = ready_bridge()
+    backend = AndroidRuntimeBackend(bridge)
+
+    with pytest.raises(ValueError, match="完整有效"):
+        backend.find_image(b"\\x89PNG\\r\\n\\x1a\\n" + b"\\x00" * 16)
+    bridge.find_image.assert_not_called()
+
