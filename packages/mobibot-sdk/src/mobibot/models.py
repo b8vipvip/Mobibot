@@ -133,7 +133,7 @@ def _png_palette_length(png: bytes) -> int:
         length = struct.unpack(">I", png[offset : offset + 4])[0]
         chunk_type = png[offset + 4 : offset + 8]
         if chunk_type == b"PLTE":
-            return length
+            return int(length)
         offset += length + 12
     return 0
 
