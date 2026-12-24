@@ -99,6 +99,8 @@ def test_find_text_accepts_screen_frame_and_limits_results(monkeypatch) -> None:
         {"min_confidence": -1},
         {"min_confidence": 101},
         {"max_results": 0},
+        {"max_results": 501},
+        {"max_results": True},
         {"timeout": 0},
         {"timeout": float("inf")},
         {"region": (-1, 0, 10, 10)},
