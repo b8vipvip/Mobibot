@@ -63,8 +63,14 @@ class AndroidTaskJournal(private val directory: File) {
 
     @Synchronized
     fun updateProgress(id: String, progress: String, nowMillis: Long = System.currentTimeMillis()) {
-        val current = load() ?: return
-        if (current.id != id || current.status != STATUS_RUNNING) return
+        val current = load()
+            ?: throw IOException("任务记录不存在，无法安全持久化步骤进度")
+        if (current.id != id) {
+            throw IOException("任务记录 ID 已变化，拒绝写入过期任务进度")
+        }
+        if (current.status != STATUS_RUNNING) {
+            throw IOException("任务已不处于运行状态，拒绝继续执行步骤")
+        }
         write(current.copy(
             updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
             progress = progress.take(MAX_PROGRESS_CHARS),
