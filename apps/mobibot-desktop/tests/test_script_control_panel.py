@@ -1538,3 +1538,51 @@ def test_delay_dialog_rejects_transient_disconnect_or_manual_input(monkeypatch) 
         assert panel._scheduled is None and not panel._delay_timer.isActive()
     panel.close()
     app.quit()
+
+
+def test_run_failure_saves_full_traceback_report(tmp_path) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel._script_directory = tmp_path
+    panel._script = AutomationScript(
+        name="诊断测试脚本",
+        steps=[ScriptStep(action="wait", params={"seconds": 0.1})],
+    )
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+
+    panel._on_run_completed("设备连接中断", False)
+    panel._on_run_failed(
+        "Traceback (most recent call last):\\n"
+        '  File "runner.py", line 42, in run\\n'
+        "RuntimeError: 设备连接中断\\n"
+    )
+
+    reports = list(tmp_path.glob("mobibot-run-error-*.txt"))
+    assert len(reports) == 1
+    content = reports[0].read_text(encoding="utf-8")
+    assert "诊断测试脚本" in content
+    assert 'File "runner.py", line 42' in content
+    assert "RuntimeError: 设备连接中断" in content
+    assert str(reports[0]) in statuses[-1]
+    panel.close()
+    app.quit()
+
+
+def test_run_failure_report_write_error_does_not_raise(tmp_path, monkeypatch) -> None:
+    from mobibot_desktop.widgets import script_control_panel
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel._script_directory = tmp_path
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+
+    def fail_write(*args, **kwargs):
+        raise OSError("只读目录")
+
+    monkeypatch.setattr(script_control_panel, "write_utf8_atomically", fail_write)
+    panel._on_run_failed("RuntimeError: boom")
+    assert "诊断报告保存失败" in statuses[-1]
+    panel.close()
+    app.quit()
