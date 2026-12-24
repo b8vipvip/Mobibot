@@ -1712,3 +1712,50 @@ def test_add_step_dialog_includes_double_tap_action(monkeypatch) -> None:
     assert panel.current_script.steps[-1].action == "double_tap"
     panel.close()
     app.quit()
+
+
+def test_recorded_code_preview_generates_drag_api_call(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone())
+    panel._commit_step_changes(
+        [ScriptStep("drag", {"x1": 10, "y1": 20, "x2": 30, "y2": 40, "duration": 0.6})],
+        0,
+    )
+    emitted: list[str] = []
+    panel.generated_code.connect(emitted.append)
+    monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+
+    panel.preview_recorded_code()
+
+    assert len(emitted) == 1
+    assert "phone.drag(10, 20, 30, 40, duration=0.6)" in emitted[0]
+    panel.close()
+    app.quit()
+
+
+def test_add_step_dialog_includes_drag_action(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    selected = {}
+
+    def select_action(parent, title, label, items, current, editable):
+        selected["items"] = items
+        return "drag", True
+
+    def edit_params(parent, title, label, text):
+        selected["params"] = json.loads(text)
+        return json.dumps({"x1": 10, "y1": 20, "x2": 30, "y2": 40, "duration": 0.6}), True
+
+    monkeypatch.setattr(QInputDialog, "getItem", select_action)
+    monkeypatch.setattr(QInputDialog, "getMultiLineText", edit_params)
+    panel.add_step()
+
+    assert "drag" in selected["items"]
+    assert selected["params"] == {
+        "x1": 100, "y1": 200, "x2": 300, "y2": 600, "duration": 0.5
+    }
+    assert panel.current_script is not None
+    assert panel.current_script.steps[-1].action == "drag"
+    panel.close()
+    app.quit()
