@@ -1179,5 +1179,12 @@ def test_undo_arrow_or_text_keeps_clear_button_state_consistent() -> None:
 
     assert not panel.image_view.annotation_items
     assert not panel.clear_annotations_button.isEnabled()
+    assert panel.redo_annotation_button.isEnabled()
+
+    panel._redo_annotation()
+
+    assert len(panel.image_view.annotation_items) == 1
+    assert panel.clear_annotations_button.isEnabled()
+    assert not panel.redo_annotation_button.isEnabled()
     panel.close()
     app.processEvents()
