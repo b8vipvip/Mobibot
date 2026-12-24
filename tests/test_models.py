@@ -1,3 +1,6 @@
+import struct
+import zlib
+
 import pytest
 from mobibot.models import ScreenFrame
 
@@ -12,11 +15,23 @@ def png_header(width: int, height: int) -> bytes:
     )
 
 
+def complete_ihdr(width: int, height: int, *, depth: int = 8) -> bytes:
+    header = b"IHDR" + struct.pack(">IIBBBBB", width, height, depth, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + header + struct.pack(
+        ">I", zlib.crc32(header)
+    )
+
+
 def test_screen_frame_accepts_consistent_png_metadata():
     frame = ScreenFrame(1, 1_700_000_000.5, 720, 1600, png_header(720, 1600))
 
     assert frame.sequence == 1
     assert (frame.width, frame.height) == (720, 1600)
+
+
+def test_screen_frame_accepts_valid_full_ihdr():
+    frame = ScreenFrame(1, 1.0, 720, 1600, complete_ihdr(720, 1600))
+    assert frame.width == 720
 
 
 @pytest.mark.parametrize("sequence", [True, 1.5, "1"])
@@ -54,3 +69,25 @@ def test_screen_frame_rejects_png_dimensions_that_disagree_with_metadata():
 def test_screen_frame_rejects_non_byte_png_payload():
     with pytest.raises(TypeError, match="PNG 字节"):
         ScreenFrame(1, 1.0, 10, 20, "png")
+
+
+def test_screen_frame_rejects_corrupted_full_ihdr_crc():
+    corrupted = bytearray(complete_ihdr(10, 20))
+    corrupted[25] ^= 1
+    with pytest.raises(ValueError, match="校验和"):
+        ScreenFrame(1, 1.0, 10, 20, bytes(corrupted))
+
+
+def test_screen_frame_rejects_full_ihdr_wrong_length():
+    corrupted = bytearray(complete_ihdr(10, 20))
+    corrupted[11] = 12
+    with pytest.raises(ValueError, match="长度"):
+        ScreenFrame(1, 1.0, 10, 20, bytes(corrupted))
+
+
+def test_screen_frame_rejects_full_ihdr_invalid_bit_depth():
+    corrupted = bytearray(complete_ihdr(10, 20))
+    corrupted[24] = 3
+    corrupted[29:33] = struct.pack(">I", zlib.crc32(corrupted[12:29]))
+    with pytest.raises(ValueError, match="位深度"):
+        ScreenFrame(1, 1.0, 10, 20, bytes(corrupted))
