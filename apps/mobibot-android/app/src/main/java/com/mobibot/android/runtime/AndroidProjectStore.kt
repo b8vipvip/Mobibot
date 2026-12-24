@@ -33,8 +33,11 @@ class AndroidProjectStore(private val directory: File) {
     fun save(project: AndroidProjectBundle): StoredAndroidProject {
         val name = validateName(project.scriptName)
         val target = projectFile(name)
-        val temporary = File.createTempFile(".mobibot-project-", ".tmp", directory)
         val backup = projectBackupFile(name)
+        // Resolve a previous interrupted replacement before starting another save;
+        // never discard the only valid backup just because the active file exists.
+        if (backup.exists()) load(name)
+        val temporary = File.createTempFile(".mobibot-project-", ".tmp", directory)
         var preserveBackup = false
         try {
             FileOutputStream(temporary).use { output ->
