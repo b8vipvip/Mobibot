@@ -15,23 +15,33 @@ def png_header(width: int, height: int) -> bytes:
     )
 
 
-def complete_ihdr(width: int, height: int, *, depth: int = 8) -> bytes:
-    header = b"IHDR" + struct.pack(">IIBBBBB", width, height, depth, 2, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + header + struct.pack(
-        ">I", zlib.crc32(header)
+def chunk(kind: bytes, data: bytes) -> bytes:
+    body = kind + data
+    return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+
+def complete_ihdr(width: int, height: int, *, depth: int = 8, color_type: int = 2) -> bytes:
+    ihdr = struct.pack(">IIBBBBB", width, height, depth, color_type, 0, 0, 0)
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color_type]
+    row_bytes = (width * channels * depth + 7) // 8
+    scanlines = b"".join(b"\x00" + b"\x00" * row_bytes for _ in range(height))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(scanlines))
+        + chunk(b"IEND", b"")
     )
 
 
 def test_screen_frame_accepts_consistent_png_metadata():
     frame = ScreenFrame(1, 1_700_000_000.5, 720, 1600, png_header(720, 1600))
-
     assert frame.sequence == 1
     assert (frame.width, frame.height) == (720, 1600)
 
 
 def test_screen_frame_accepts_valid_full_ihdr():
-    frame = ScreenFrame(1, 1.0, 720, 1600, complete_ihdr(720, 1600))
-    assert frame.width == 720
+    frame = ScreenFrame(1, 1.0, 10, 20, complete_ihdr(10, 20))
+    assert frame.width == 10
 
 
 @pytest.mark.parametrize("sequence", [True, 1.5, "1"])
@@ -52,10 +62,7 @@ def test_screen_frame_rejects_invalid_dimensions(dimension):
         ScreenFrame(1, 1.0, dimension, 20, png_header(10, 20))
 
 
-@pytest.mark.parametrize(
-    "png",
-    [b"not png", b"\x89PNG\r\n\x1a\nshort", b"\x00" * 24],
-)
+@pytest.mark.parametrize("png", [b"not png", b"\x89PNG\r\n\x1a\nshort", b"\x00" * 24])
 def test_screen_frame_rejects_invalid_png_header(png):
     with pytest.raises(ValueError, match="PNG"):
         ScreenFrame(1, 1.0, 10, 20, png)
@@ -89,5 +96,36 @@ def test_screen_frame_rejects_full_ihdr_invalid_bit_depth():
     corrupted = bytearray(complete_ihdr(10, 20))
     corrupted[24] = 3
     corrupted[29:33] = struct.pack(">I", zlib.crc32(corrupted[12:29]))
-    with pytest.raises(ValueError, match="位深度"):
+    with pytest.raises(ValueError, match="颜色类型与位深度"):
         ScreenFrame(1, 1.0, 10, 20, bytes(corrupted))
+
+
+def test_screen_frame_rejects_corrupted_idat_crc():
+    corrupted = bytearray(complete_ihdr(10, 20))
+    idat = corrupted.index(b"IDAT")
+    corrupted[idat + 5] ^= 1
+    with pytest.raises(ValueError, match="IDAT chunk 校验和"):
+        ScreenFrame(1, 1.0, 10, 20, bytes(corrupted))
+
+
+def test_screen_frame_rejects_missing_iend():
+    png = complete_ihdr(10, 20)[:-12]
+    with pytest.raises(ValueError, match="IEND"):
+        ScreenFrame(1, 1.0, 10, 20, png)
+
+
+def test_screen_frame_rejects_trailing_bytes_after_iend():
+    with pytest.raises(ValueError, match="IEND 后"):
+        ScreenFrame(1, 1.0, 10, 20, complete_ihdr(10, 20) + b"junk")
+
+
+def test_screen_frame_rejects_non_contiguous_idat_chunks():
+    png = complete_ihdr(10, 20)
+    ihdr_end = 33
+    idat_length = struct.unpack(">I", png[ihdr_end:ihdr_end + 4])[0]
+    idat_end = ihdr_end + idat_length + 12
+    idat = png[ihdr_end:idat_end]
+    iend = png[idat_end:]
+    ancillary = chunk(b"tEXt", b"note\x00test")
+    with pytest.raises(ValueError, match="必须连续"):
+        ScreenFrame(1, 1.0, 10, 20, png[:ihdr_end] + idat + ancillary + idat + iend)
