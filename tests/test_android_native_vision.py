@@ -260,3 +260,24 @@ def test_android_entry_vision_requires_native_frame_fingerprint():
     bridge.payload.pop("image_sha256")
     with pytest.raises(ValueError, match="截图指纹"):
         ENTRY["find_screen_image"](bridge, PNG_TEMPLATE)
+
+
+@pytest.mark.parametrize("kwargs", [{"mode": "unknown"}, {"mode": "euclidean", "tolerance": 443}])
+def test_find_screen_color_rejects_invalid_mode_options(kwargs):
+    with pytest.raises(ValueError):
+        ENTRY["find_screen_color"](ColorBridge(), (0, 0, 0), **kwargs)
+
+
+def test_find_screen_image_rejects_results_exceeding_requested_limit():
+    bridge = ImageBridge()
+    bridge.payload["count"] = 2
+    bridge.payload["matches"] *= 2
+    with pytest.raises(ValueError, match="无效结果"):
+        ENTRY["find_screen_image"](bridge, PNG_TEMPLATE, max_results=1)
+
+
+def test_find_screen_image_rejects_non_finite_native_match_score():
+    bridge = ImageBridge()
+    bridge.payload["matches"][0]["score"] = float("nan")
+    with pytest.raises(ValueError, match="坐标或相似度无效"):
+        ENTRY["find_screen_image"](bridge, PNG_TEMPLATE)
