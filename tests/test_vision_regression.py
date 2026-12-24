@@ -8,9 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from io import BytesIO
 
-from PIL import Image, ImageDraw
-
 from mobibot.vision import find_color, find_image
+from PIL import Image, ImageDraw
 
 
 @dataclass(frozen=True)
