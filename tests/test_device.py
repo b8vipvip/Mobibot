@@ -484,6 +484,7 @@ def test_phone_reports_adb_text_input_semantics_without_reading_field_content():
     phone = Phone(ready_adb(), "phone-1")
 
     assert phone.text_input_semantics() == "insert_at_cursor"
+    adb.shell.assert_not_called()
 
 
 def test_phone_returns_none_when_legacy_backend_does_not_declare_text_semantics():
