@@ -358,7 +358,13 @@ class ScreenInspectorPanel(QGroupBox):
         self._color_thread = None
         self._color_matches: list[ColorMatch] = []
         self._selected_color_match: ColorMatch | None = None
-        self._color_search_options: tuple[tuple[int, int, int], int, str, tuple[int, int, int, int] | None] | None = None
+        self._color_search_options: (
+            tuple[tuple[int, int, int], int, str, tuple[int, int, int, int] | None]
+            | None
+        ) = None
+        self._ocr_search_options: (
+            tuple[str, int, tuple[int, int, int, int] | None] | None
+        ) = None
         self._template_payload: bytes | None = None
         self._template_path = ""
         app_data = QStandardPaths.writableLocation(
@@ -658,6 +664,7 @@ class ScreenInspectorPanel(QGroupBox):
         """设备身份变化时清除旧截图及其所有派生坐标/匹配结果。"""
         self._screenshot_revision += 1
         self._color_search_revision = -1
+        self._color_search_options = None
         self._color_matches = []
         self._selected_color_match = None
         self._color_search_options = None
@@ -814,6 +821,7 @@ class ScreenInspectorPanel(QGroupBox):
         if bounds != self._region_bounds:
             self._region_bounds = bounds
             self._color_search_revision = -1
+            self._color_search_options = None
             self._color_matches = []
             self._selected_color_match = None
             self.copy_color_result_button.setEnabled(False)
@@ -1284,12 +1292,7 @@ class ScreenInspectorPanel(QGroupBox):
         from PySide6.QtWidgets import QApplication
 
         match = self._selected_text_match
-        language = self.ocr_language_input.text().strip() or "chi_sim+eng"
-        options = [
-            f"language={language!r}",
-            f"min_confidence={self.ocr_confidence_input.value()}",
-        ]
-        search_options = getattr(self, "_ocr_search_options", None)
+        search_options = self._ocr_search_options
         if search_options is not None:
             language, min_confidence, region = search_options
         else:
