@@ -259,7 +259,7 @@ class PythonCodeEditor(QPlainTextEdit):
 
 _HELP = {
     "tap": "点击指定屏幕像素坐标", "swipe": "从起点滑动到终点，时长单位为秒",
-    "press": "发送 Android 按键，例如 KEYCODE_BACK", "text": "输入文字",
+    "press": "发送 Android 系统按键；受限平台以 Phone.supported_keycodes() 为准", "text": "输入文字",
     "screenshot": "获取 PNG 截图", "screen_size": "读取屏幕尺寸",
     "find_image": "查找模板图像", "find_color": "查找颜色", "find_text": "识别文字",
     "wait_for_text": "等待文字出现", "wait_for_image": "等待图像出现",
