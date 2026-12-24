@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from mobibot import AdbClient, DeviceInfo, Phone, TextMatch, find_text
@@ -124,6 +125,16 @@ class _OCRSearchThread(QThread):
             self.completed.emit(matches, "")
 
 
+@dataclass(frozen=True)
+class ScreenshotAnnotation:
+    kind: str
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+    text: str = ""
+
+
 class ScreenImageView(QLabel):
     """按比例显示截图，支持像素拾取和矩形区域选择。"""
 
@@ -131,6 +142,8 @@ class ScreenImageView(QLabel):
     pixel_selected = Signal(int, int, object)
     region_selected = Signal(int, int, int, int)
     annotation_added = Signal(int, int, int, int)
+    annotation_text_requested = Signal(int, int)
+    annotation_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -140,8 +153,9 @@ class ScreenImageView(QLabel):
         self._current_point: QPointF | None = None
         self._selected_region: tuple[int, int, int, int] | None = None
         self._annotation_mode = False
-        self._annotations: list[tuple[int, int, int, int]] = []
-        self._redo_annotations: list[tuple[int, int, int, int]] = []
+        self._annotation_tool = "rectangle"
+        self._annotations: list[ScreenshotAnnotation] = []
+        self._redo_annotations: list[ScreenshotAnnotation] = []
         self._image_matches: list[ImageMatch] = []
         self._text_matches: list[TextMatch] = []
         self.setMinimumSize(360, 260)
@@ -226,12 +240,22 @@ class ScreenImageView(QLabel):
 
     @property
     def annotations(self) -> tuple[tuple[int, int, int, int], ...]:
+        return tuple((item.x1, item.y1, item.x2 - item.x1, item.y2 - item.y1) for item in self._annotations if item.kind == "rectangle")
+
+    @property
+    def annotation_items(self) -> tuple[ScreenshotAnnotation, ...]:
         return tuple(self._annotations)
 
     def set_annotation_mode(self, enabled: bool) -> None:
         self._annotation_mode = bool(enabled)
         self._press_point = None
         self._current_point = None
+        self.update()
+
+    def set_annotation_tool(self, tool: str) -> None:
+        if tool not in {"rectangle", "arrow", "text"}:
+            raise ValueError("不支持的截图标注工具")
+        self._annotation_tool = tool
         self.update()
 
     @property
@@ -242,26 +266,36 @@ class ScreenImageView(QLabel):
     def can_redo_annotation(self) -> bool:
         return bool(self._redo_annotations)
 
+    def _append_annotation(self, item: ScreenshotAnnotation) -> None:
+        self._annotations.append(item)
+        self._redo_annotations.clear()
+        self.annotation_changed.emit()
+        self.update()
+
     def add_annotation(self, bounds: tuple[int, int, int, int]) -> None:
         x, y, width, height = bounds
-        if (
-            self._image.isNull()
-            or x < 0
-            or y < 0
-            or width <= 0
-            or height <= 0
-            or x + width > self._image.width()
-            or y + height > self._image.height()
-        ):
+        if (self._image.isNull() or x < 0 or y < 0 or width <= 0 or height <= 0 or x + width > self._image.width() or y + height > self._image.height()):
             raise ValueError("标注矩形必须位于截图范围内且宽高大于零")
-        self._annotations.append(bounds)
-        self._redo_annotations.clear()
-        self.update()
+        self._append_annotation(ScreenshotAnnotation("rectangle", x, y, x + width, y + height))
+
+    def add_arrow_annotation(self, start: tuple[int, int], end: tuple[int, int]) -> None:
+        x1, y1 = start
+        x2, y2 = end
+        if (self._image.isNull() or min(x1, y1, x2, y2) < 0 or max(x1, x2) >= self._image.width() or max(y1, y2) >= self._image.height() or (x1 == x2 and y1 == y2)):
+            raise ValueError("箭头起点和终点必须位于截图范围内且不能重合")
+        self._append_annotation(ScreenshotAnnotation("arrow", x1, y1, x2, y2))
+
+    def add_text_annotation(self, x: int, y: int, text: str) -> None:
+        value = text.strip()
+        if self._image.isNull() or x < 0 or y < 0 or x >= self._image.width() or y >= self._image.height() or not value:
+            raise ValueError("文字标注需要有效截图坐标和非空文字")
+        self._append_annotation(ScreenshotAnnotation("text", x, y, x, y, value))
 
     def undo_annotation(self) -> bool:
         if not self._annotations:
             return False
         self._redo_annotations.append(self._annotations.pop())
+        self.annotation_changed.emit()
         self.update()
         return True
 
@@ -269,12 +303,14 @@ class ScreenImageView(QLabel):
         if not self._redo_annotations:
             return False
         self._annotations.append(self._redo_annotations.pop())
+        self.annotation_changed.emit()
         self.update()
         return True
 
     def clear_annotations(self) -> None:
         self._annotations.clear()
         self._redo_annotations.clear()
+        self.annotation_changed.emit()
         self.update()
 
     def _render_image(self) -> None:
