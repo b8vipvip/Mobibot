@@ -72,6 +72,22 @@ class Phone:
         self._validate_points((x, y))
         self.backend.tap(x, y)
 
+    def double_tap(
+        self, x: int, y: int, *, interval: float = 0.1
+    ) -> None:
+        """在指定坐标双击；interval 为两次点击之间的秒数。"""
+        if (
+            isinstance(interval, bool)
+            or not isinstance(interval, (int, float))
+            or not math.isfinite(interval)
+        ):
+            raise TypeError("双击间隔必须是有限数字")
+        if interval < 0.05 or interval > 1.0:
+            raise ValueError("双击间隔必须在 0.05～1.0 秒之间")
+        self.tap(x, y)
+        time.sleep(float(interval))
+        self.tap(x, y)
+
     def swipe(
         self, x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.3
     ) -> None:

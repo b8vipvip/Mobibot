@@ -27,6 +27,30 @@ def test_phone_tap_calls_adb():
     adb.shell.assert_called_with("phone-1", "input", "tap", "120", "340")
 
 
+def test_phone_double_tap_dispatches_two_taps_with_configured_interval(monkeypatch):
+    from mobibot import device as device_module
+
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
+    sleeps = []
+    monkeypatch.setattr(device_module.time, "sleep", sleeps.append)
+
+    phone.double_tap(120, 340, interval=0.2)
+
+    assert [call.args for call in adb.shell.call_args_list] == [
+        ("phone-1", "input", "tap", "120", "340"),
+        ("phone-1", "input", "tap", "120", "340"),
+    ]
+    assert sleeps == [0.2]
+
+
+@pytest.mark.parametrize("interval", [0.049, 1.001, True, float("nan"), float("inf")])
+def test_phone_double_tap_rejects_invalid_interval(interval):
+    phone = Phone(ready_adb(), "phone-1")
+    with pytest.raises((TypeError, ValueError)):
+        phone.double_tap(120, 340, interval=interval)
+
+
 def test_phone_swipe_converts_seconds_to_milliseconds():
     adb = ready_adb()
     phone = Phone(adb, "phone-1")

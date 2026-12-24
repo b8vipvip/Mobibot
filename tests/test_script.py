@@ -18,6 +18,9 @@ class FakePhone:
     def tap(self, x: int, y: int) -> None:
         self.calls.append(("tap", x, y))
 
+    def double_tap(self, x: int, y: int, *, interval: float = 0.1) -> None:
+        self.calls.append(("double_tap", x, y, interval))
+
     def long_press(self, x: int, y: int, *, duration: float = 1.0) -> None:
         self.calls.append(("long_press", x, y, duration))
 
@@ -80,6 +83,36 @@ def test_runner_executes_steps_in_order_and_reports_progress() -> None:
         ("text", "hello"),
         ("press", "KEYCODE_BACK"),
     ]
+
+
+def test_script_runner_executes_double_tap_action_with_default_and_custom_interval():
+    phone = FakePhone()
+    runner = ScriptRunner(phone)  # type: ignore[arg-type]
+    script = AutomationScript(
+        "双击流程",
+        [
+            ScriptStep("double_tap", {"x": 10, "y": 20}),
+            ScriptStep("double_tap", {"x": 30, "y": 40, "interval": 0.25}),
+        ],
+    )
+
+    results = runner.run(script)
+
+    assert results == [None, None]
+    assert phone.calls == [
+        ("double_tap", 10, 20, 0.1),
+        ("double_tap", 30, 40, 0.25),
+    ]
+
+
+@pytest.mark.parametrize("params", [
+    {"x": 1, "y": 2, "interval": 0.01},
+    {"x": 1, "y": 2, "interval": 1.5},
+    {"x": 1, "y": 2, "interval": True},
+])
+def test_script_step_rejects_invalid_double_tap_interval(params):
+    with pytest.raises(ValueError):
+        ScriptStep("double_tap", params)
 
 
 def test_runner_wraps_action_failure_with_step_number() -> None:

@@ -649,6 +649,11 @@ class ScriptControlPanel(QGroupBox):
                     lines.append(f"time.sleep({float(params['seconds'])!r})")
                 elif step.action == "tap":
                     lines.append(f"phone.tap({params['x']}, {params['y']})")
+                elif step.action == "double_tap":
+                    lines.append(
+                        f"phone.double_tap({params['x']}, {params['y']}, "
+                        f"interval={params.get('interval', 0.1)!r})"
+                    )
                 elif step.action == "long_press":
                     lines.append(
                         f"phone.long_press({params['x']}, {params['y']}, "
@@ -1055,7 +1060,7 @@ class ScriptControlPanel(QGroupBox):
             self.status_changed.emit("录制或运行期间不能编辑步骤。")
             return
         actions = [
-            "tap", "long_press", "swipe", "text", "press", "wait",
+            "tap", "double_tap", "long_press", "swipe", "text", "press", "wait",
             "tap_image", "wait_image", "tap_color", "wait_color", "set_variable",
         ]
         action, accepted = QInputDialog.getItem(
@@ -1065,6 +1070,7 @@ class ScriptControlPanel(QGroupBox):
             return
         examples = {
             "tap": {"x": 100, "y": 200},
+            "double_tap": {"x": 100, "y": 200, "interval": 0.1},
             "long_press": {"x": 100, "y": 200, "duration": 1.0},
             "swipe": {"x1": 100, "y1": 200, "x2": 300, "y2": 600, "duration": 0.3},
             "text": {"value": "请输入文本"},

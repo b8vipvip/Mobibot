@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - "apps/mobibot-android/**"
+      - "packages/mobibot-sdk/**"
+      - "tests/test_android_script_runner.py"
       - ".github/workflows/android-runtime.yml"
       - "scripts/android_license_report.py"
       - "tests/test_android_license_report.py"
