@@ -362,7 +362,9 @@ class ScreenImageView(QLabel):
             raise ValueError("不支持的截图标注文件版本")
         if self._image.isNull():
             raise ValueError("请先获取与标注文件对应的手机截图")
-        if (data.get("screenshot_width"), data.get("screenshot_height")) != (self._image.width(), self._image.height()):
+        saved_size = (data.get("screenshot_width"), data.get("screenshot_height"))
+        current_size = (self._image.width(), self._image.height())
+        if saved_size != current_size:
             raise ValueError("标注文件的截图尺寸与当前截图不一致，已拒绝加载")
         raw_items = data.get("annotations")
         if not isinstance(raw_items, list) or len(raw_items) > 1000:
@@ -385,7 +387,11 @@ class ScreenImageView(QLabel):
             if kind == "rectangle":
                 valid = x1 < x2 <= self._image.width() and y1 < y2 <= self._image.height()
             elif kind == "arrow":
-                valid = 0 <= x2 < self._image.width() and 0 <= y2 < self._image.height() and (x1, y1) != (x2, y2)
+                valid = (
+                    0 <= x2 < self._image.width()
+                    and 0 <= y2 < self._image.height()
+                    and (x1, y1) != (x2, y2)
+                )
             else:
                 valid = (
                     x2 == x1
