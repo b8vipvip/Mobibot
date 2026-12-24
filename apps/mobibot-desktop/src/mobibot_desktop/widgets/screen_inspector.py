@@ -141,6 +141,7 @@ class ScreenImageView(QLabel):
         self._selected_region: tuple[int, int, int, int] | None = None
         self._annotation_mode = False
         self._annotations: list[tuple[int, int, int, int]] = []
+        self._redo_annotations: list[tuple[int, int, int, int]] = []
         self._image_matches: list[ImageMatch] = []
         self._text_matches: list[TextMatch] = []
         self.setMinimumSize(360, 260)
@@ -232,6 +233,14 @@ class ScreenImageView(QLabel):
         self._current_point = None
         self.update()
 
+    @property
+    def can_undo_annotation(self) -> bool:
+        return bool(self._annotations)
+
+    @property
+    def can_redo_annotation(self) -> bool:
+        return bool(self._redo_annotations)
+
     def add_annotation(self, bounds: tuple[int, int, int, int]) -> None:
         x, y, width, height = bounds
         if (
@@ -245,10 +254,26 @@ class ScreenImageView(QLabel):
         ):
             raise ValueError("标注矩形必须位于截图范围内且宽高大于零")
         self._annotations.append(bounds)
+        self._redo_annotations.clear()
         self.update()
+
+    def undo_annotation(self) -> bool:
+        if not self._annotations:
+            return False
+        self._redo_annotations.append(self._annotations.pop())
+        self.update()
+        return True
+
+    def redo_annotation(self) -> bool:
+        if not self._redo_annotations:
+            return False
+        self._annotations.append(self._redo_annotations.pop())
+        self.update()
+        return True
 
     def clear_annotations(self) -> None:
         self._annotations.clear()
+        self._redo_annotations.clear()
         self.update()
 
     def _render_image(self) -> None:
@@ -481,6 +506,14 @@ class ScreenInspectorPanel(QGroupBox):
         self.clear_annotations_button.clicked.connect(self._clear_annotations)
         self.clear_annotations_button.setEnabled(False)
         toolbar.addWidget(self.clear_annotations_button)
+        self.undo_annotation_button = QPushButton("撤销标注")
+        self.undo_annotation_button.clicked.connect(self._undo_annotation)
+        self.undo_annotation_button.setEnabled(False)
+        toolbar.addWidget(self.undo_annotation_button)
+        self.redo_annotation_button = QPushButton("恢复标注")
+        self.redo_annotation_button.clicked.connect(self._redo_annotation)
+        self.redo_annotation_button.setEnabled(False)
+        toolbar.addWidget(self.redo_annotation_button)
         toolbar.addStretch(1)
         layout.addLayout(toolbar)
 
@@ -917,13 +950,31 @@ class ScreenInspectorPanel(QGroupBox):
         self, x: int, y: int, width: int, height: int
     ) -> None:
         self.clear_annotations_button.setEnabled(True)
+        self.undo_annotation_button.setEnabled(self.image_view.can_undo_annotation)
+        self.redo_annotation_button.setEnabled(self.image_view.can_redo_annotation)
         self.status_changed.emit(
             f"已添加标注 #{len(self.image_view.annotations)}：({x}, {y}, {width}, {height})"
         )
 
+    def _undo_annotation(self) -> None:
+        self.image_view.undo_annotation()
+        self.clear_annotations_button.setEnabled(bool(self.image_view.annotations))
+        self.undo_annotation_button.setEnabled(self.image_view.can_undo_annotation)
+        self.redo_annotation_button.setEnabled(self.image_view.can_redo_annotation)
+        self.status_changed.emit("已撤销最近一次截图标注。")
+
+    def _redo_annotation(self) -> None:
+        self.image_view.redo_annotation()
+        self.clear_annotations_button.setEnabled(bool(self.image_view.annotations))
+        self.undo_annotation_button.setEnabled(self.image_view.can_undo_annotation)
+        self.redo_annotation_button.setEnabled(self.image_view.can_redo_annotation)
+        self.status_changed.emit("已恢复最近一次撤销的截图标注。")
+
     def _clear_annotations(self) -> None:
         self.image_view.clear_annotations()
         self.clear_annotations_button.setEnabled(False)
+        self.undo_annotation_button.setEnabled(False)
+        self.redo_annotation_button.setEnabled(False)
         self.status_changed.emit("已清除全部截图标注。")
 
     def _export_annotated_screenshot(self) -> None:
