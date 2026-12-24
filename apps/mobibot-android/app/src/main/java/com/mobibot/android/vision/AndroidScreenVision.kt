@@ -6,6 +6,25 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
+/**
+ * Bound bitmap allocations before decoding untrusted screenshots or project templates.
+ * 16 Mi pixels keeps the pixel buffer below 64 MiB for ARGB_8888.
+ */
+internal fun validateAndroidVisionImageDimensions(width: Int, height: Int) {
+    require(width > 0 && height > 0) { "图片尺寸无效" }
+    require(width.toLong() * height.toLong() <= 16_777_216L) {
+        "图片超过视觉处理像素上限（16777216），请先缩小图片"
+    }
+}
+
+private fun decodeVisionBitmap(bytes: ByteArray, label: String): android.graphics.Bitmap {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    validateAndroidVisionImageDimensions(bounds.outWidth, bounds.outHeight)
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        ?: throw IllegalArgumentException("无法解码" + label)
+}
+
 /** Pixel-based screen color search. Coordinates are in original screenshot pixels. */
 object AndroidScreenVision {
     fun findColor(
@@ -35,8 +54,7 @@ object AndroidScreenVision {
                 byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),
             ),
         ) { "找色输入必须是有效 PNG 图片" }
-        val bitmap = BitmapFactory.decodeByteArray(png, 0, png.size)
-            ?: throw IllegalArgumentException("无法解码找色截图")
+        val bitmap = decodeVisionBitmap(png, "找色截图")
         try {
             val width = bitmap.width
             val height = bitmap.height
@@ -114,9 +132,7 @@ object AndroidScreenVision {
             scales.all { it.isFinite() && it in 0.25..4.0 }) {
             "多尺度参数必须是 1～15 个 0.25～4.0 之间的有限数值"
         }
-        fun decode(bytes: ByteArray, label: String) =
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                ?: throw IllegalArgumentException("无法解码" + label)
+        fun decode(bytes: ByteArray, label: String) = decodeVisionBitmap(bytes, label)
         require(screenshotPng.size >= 24 && screenshotPng.copyOfRange(0, 8).contentEquals(
             byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),
         )) { "找图截图必须是有效 PNG" }
