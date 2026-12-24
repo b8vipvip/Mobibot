@@ -55,9 +55,10 @@ def test_android_backend_bridge_calls_are_declared_or_explicitly_optional() -> N
 
     declared = _protocol_methods(AndroidDeviceBridge)
     optional = {"supported_keycodes"}
-    assert direct_calls <= declared | optional
-    assert "supported_keycodes" not in declared
-    assert direct_calls - declared == optional
+    assert direct_calls <= declared
+    assert optional.isdisjoint(declared)
+    source_text = source.read_text(encoding="utf-8")
+    assert 'getattr(self.bridge, "supported_keycodes", None)' in source_text
 
 
 def test_backend_capability_matrix_and_text_semantics_match_the_documented_contract() -> None:
