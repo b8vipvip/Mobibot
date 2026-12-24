@@ -95,11 +95,15 @@ class AndroidRuntimeBackend:
             raise TypeError("Android 按键桥接必须返回字符串序列或 None")
         result = tuple(values)
         if (
-            any(not isinstance(value, str) or not value for value in result)
-            or len(set(result)) != len(result)
+            any(
+                not isinstance(value, str)
+                or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", value)
+                for value in result
+            )
+            or len({value.upper() for value in result}) != len(result)
         ):
             raise TypeError("Android 按键桥接返回了无效或重复的按键名称")
-        return result
+        return tuple(value.upper() for value in result)
 
     def press(self, keycode: str) -> None:
         timestamp_ns = time.monotonic_ns()
