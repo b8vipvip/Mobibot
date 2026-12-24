@@ -4,6 +4,9 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.CharacterCodingException
 import java.security.MessageDigest
 import java.util.UUID
 import org.json.JSONObject
@@ -183,8 +186,18 @@ class AndroidTaskJournal(private val directory: File) {
         if (source.length() <= 0L || source.length() > MAX_RECORD_BYTES) {
             throw IOException("任务记录为空或超过大小限制")
         }
+        val bytes = FileInputStream(source).use { it.readBytes() }
+        val text = try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString()
+        } catch (error: CharacterCodingException) {
+            throw IOException("任务记录不是有效的 UTF-8 文本", error)
+        }
         val json = try {
-            JSONObject(FileInputStream(source).use { String(it.readBytes(), Charsets.UTF_8) })
+            JSONObject(text)
         } catch (error: Exception) {
             throw IOException("任务记录格式无效", error)
         }
