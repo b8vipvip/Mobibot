@@ -435,3 +435,32 @@ def test_phone_rejects_invalid_screen_dimensions_from_backend():
 
     with pytest.raises(TypeError, match="ScreenSize"):
         phone.tap(1, 1)
+
+
+def test_phone_supported_keycodes_returns_none_for_adb_open_keycode_set():
+    phone = Phone(ready_adb(), "phone-1")
+
+    assert phone.supported_keycodes() is None
+
+
+def test_phone_supported_keycodes_normalizes_and_freezes_backend_allowlist():
+    phone = Phone(ready_adb(), "phone-1")
+    phone.backend.supported_keycodes = lambda: ["keycode_home", "BACK"]
+
+    supported = phone.supported_keycodes()
+
+    assert supported == frozenset({"KEYCODE_HOME", "BACK"})
+    with pytest.raises(AttributeError):
+        supported.add("ENTER")
+
+
+@pytest.mark.parametrize(
+    "values",
+    ["KEYCODE_HOME", ["HOME", 1], ["HOME", "bad key"]],
+)
+def test_phone_rejects_malformed_backend_keycode_allowlists(values):
+    phone = Phone(ready_adb(), "phone-1")
+    phone.backend.supported_keycodes = lambda: values
+
+    with pytest.raises(TypeError, match="按键能力"):
+        phone.supported_keycodes()
