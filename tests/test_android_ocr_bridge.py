@@ -207,8 +207,17 @@ def test_capture_screen_reports_valid_png_dimensions():
 
 def test_capture_screen_rejects_header_only_png():
     bridge = FakeBridge()
-    bridge.screenshot_bytes = png_fixture(1080, 2400, (1, 2, 3))
+    bridge.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
     with pytest.raises(ValueError, match="完整有效|完整 PNG"):
         ANDROID_ENTRY["capture_screen"](bridge)
 
+
+
+def test_tap_screen_text_rejects_header_only_screenshot_before_tapping():
+    bridge = TapBridge()
+    bridge.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+    with pytest.raises(ValueError, match="完整有效"):
+        ANDROID_ENTRY["tap_screen_text"](bridge, "登录")
+    assert bridge.taps == []
