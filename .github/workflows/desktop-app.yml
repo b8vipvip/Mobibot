@@ -85,7 +85,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $sitePackages | Out-Null
           @(".","DLLs","Lib","Lib\\site-packages","import site") |
             Set-Content -Encoding ASCII (Join-Path $runtime "python312._pth")
-          python -m pip install --disable-pip-version-check --no-compile --no-warn-script-location --target $sitePackages ".[vision,ocr]
+          python -m pip install --disable-pip-version-check --no-compile --no-warn-script-location --target $sitePackages ".[vision,ocr]"
           $runtimePython = Join-Path $runtime "python.exe"
           & $runtimePython -c "import mobibot, cv2, PIL, pytesseract; print('Mobibot script runtime OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
