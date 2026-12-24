@@ -1,11 +1,13 @@
 package com.mobibot.android.runtime
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class AndroidProjectDraftStoreTest {
@@ -69,31 +71,43 @@ class AndroidProjectDraftStoreTest {
     }
     @Test
     fun restoresValidatedBackupWhenActiveDraftIsCorruptedAndPreservesEvidence() {
-        val project = AndroidProjectBundle("draft-recovery", """{"version":1}""", emptyList())
-        store.save(project)
-        val active = File(root, "drafts/active.mobiproj")
-        val backup = File(root, "drafts/.active-draft.backup")
-        assertTrue(active.copyTo(backup).exists())
-        active.writeText("{invalid-json", Charsets.UTF_8)
+        val directory = Files.createTempDirectory("mobibot-draft-corrupt-active").toFile()
+        try {
+            val project = AndroidProjectBundle("draft-recovery", """{"version":1}""", emptyList())
+            val store = AndroidProjectDraftStore(directory)
+            store.save(project)
+            val active = File(directory, "active.mobiproj")
+            val backup = File(directory, ".active-draft.backup")
+            assertTrue(active.copyTo(backup).exists())
+            active.writeText("{invalid-json", Charsets.UTF_8)
 
-        val restored = store.load()
+            val restored = store.load()
 
-        assertEquals(project.scriptContent, restored?.scriptContent)
-        assertTrue(active.isFile)
-        assertTrue(File(root, "drafts/.active-draft.corrupt").isFile)
-        assertFalse(backup.exists())
+            assertEquals(project.scriptContent, restored?.scriptContent)
+            assertTrue(active.isFile)
+            assertTrue(File(directory, ".active-draft.corrupt").isFile)
+            assertFalse(backup.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test
     fun keepsBothDraftFilesWhenNeitherActiveNorBackupIsValid() {
-        val active = File(root, "drafts/active.mobiproj")
-        val backup = File(root, "drafts/.active-draft.backup")
-        active.writeText("{invalid-active", Charsets.UTF_8)
-        backup.writeText("{invalid-backup", Charsets.UTF_8)
+        val directory = Files.createTempDirectory("mobibot-draft-corrupt-both").toFile()
+        try {
+            val active = File(directory, "active.mobiproj")
+            val backup = File(directory, ".active-draft.backup")
+            active.writeText("{invalid-active", Charsets.UTF_8)
+            backup.writeText("{invalid-backup", Charsets.UTF_8)
 
-        assertThrows(IOException::class.java) { store.load() }
-        assertTrue(active.isFile)
-        assertTrue(backup.isFile)
+            val store = AndroidProjectDraftStore(directory)
+            assertThrows(IOException::class.java) { store.load() }
+            assertTrue(active.isFile)
+            assertTrue(backup.isFile)
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
 }
