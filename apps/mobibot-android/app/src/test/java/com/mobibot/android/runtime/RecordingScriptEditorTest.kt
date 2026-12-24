@@ -162,6 +162,32 @@ class RecordingScriptEditorTest {
         RecordingScriptEditor.insertStep(source, 1, "tap", """{"x":10}""")
     }
     @Test
+    fun refusesToDuplicateWhenScriptAlreadyHasMaximumSteps() {
+        val steps = org.json.JSONArray()
+        repeat(10_000) {
+            steps.put(JSONObject().put("action", "wait").put("params", JSONObject().put("seconds", 0)))
+        }
+        val fullScript = JSONObject().put("version", 1).put("steps", steps).toString()
+
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            RecordingScriptEditor.duplicateStep(fullScript, 0)
+        }
+    }
+
+    @Test
+    fun duplicatesStepWhenScriptIsBelowMaximumStepCount() {
+        val steps = org.json.JSONArray()
+        repeat(9_999) {
+            steps.put(JSONObject().put("action", "wait").put("params", JSONObject().put("seconds", 0)))
+        }
+        val source = JSONObject().put("version", 1).put("steps", steps).toString()
+
+        val duplicated = JSONObject(RecordingScriptEditor.duplicateStep(source, 0))
+            .getJSONArray("steps")
+        assertEquals(10_000, duplicated.length())
+    }
+
+    @Test
     fun acceptsSdkSupportedImageScalesWhenEditingRecordedImageActions() {
         val imageScript = """
             {"version":1,"steps":[
