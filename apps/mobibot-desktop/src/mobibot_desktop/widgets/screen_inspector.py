@@ -618,18 +618,18 @@ class ScreenInspectorPanel(QGroupBox):
         """根据所选模板命中结果生成可复现的找图与点击脚本。"""
         x, y, width, height = match_bounds
         return (
-            "from pathlib import Path\\n"
-            "from mobibot.vision import find_image\\n\\n"
-            f"template = Path({template_path!r}).read_bytes()\\n"
-            "matches = find_image(\\n"
-            "    phone.screenshot(), template,\\n"
-            f"    threshold={threshold!r}, region={region!r},\\n"
-            ")\\n"
-            f"target = next((item for item in matches if (item.x, item.y, item.width, item.height) == ({x}, {y}, {width}, {height})), None)\\n"
-            "if target is not None:\\n"
-            "    phone.tap(target.x + target.width // 2, target.y + target.height // 2)\\n"
-            "else:\\n"
-            "    print('未找到所选模板匹配位置')\\n"
+            "from pathlib import Path\n"
+            "from mobibot.vision import find_image\n\n"
+            f"template = Path({template_path!r}).read_bytes()\n"
+            "matches = find_image(\n"
+            "    phone.screenshot(), template,\n"
+            f"    threshold={threshold!r}, region={region!r},\n"
+            ")\n"
+            f"target = next((item for item in matches if (item.x, item.y, item.width, item.height) == ({x}, {y}, {width}, {height})), None)\n"
+            "if target is not None:\n"
+            "    phone.tap(target.x + target.width // 2, target.y + target.height // 2)\n"
+            "else:\n"
+            "    print('未找到所选模板匹配位置')\n"
         )
 
     @staticmethod
