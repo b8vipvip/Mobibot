@@ -287,7 +287,7 @@ def test_find_screen_image_rejects_header_only_template_before_bridge_call():
     bridge = ImageBridge()
     with pytest.raises(ValueError, match="PNG"):
         ENTRY["find_screen_image"](
-            bridge, b"\\x89PNG\\r\\n\\x1a\\n" + b"\\x00" * 16
+            bridge, b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
         )
     assert bridge.calls == []
 
