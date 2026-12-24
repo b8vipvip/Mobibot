@@ -230,6 +230,8 @@ class Phone:
             raise TypeError(f"{label}必须是有限数字")
         if duration <= 0:
             raise ValueError(f"{label}必须大于 0")
+        if duration > 10.0:
+            raise ValueError(f"{label}不能超过 10 秒（Android 手势上限为 10000 毫秒）")
         return max(1, round(duration * 1000))
 
     @staticmethod
