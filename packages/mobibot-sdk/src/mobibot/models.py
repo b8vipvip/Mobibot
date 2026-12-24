@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import struct
+import zlib
 from dataclasses import dataclass
 from enum import Enum
 
@@ -92,3 +93,17 @@ class ScreenFrame:
         png_width, png_height = struct.unpack(">II", self.png[16:24])
         if (png_width, png_height) != (self.width, self.height):
             raise ValueError("屏幕帧元数据尺寸与 PNG 图像头不一致")
+        # The full IHDR chunk is 25 bytes including CRC, and must occur first.
+        # Some legacy mocked screenshots only contain the first 24 header bytes.
+        # Keep those fixtures compatible, while validating CRC on complete chunks.
+        if len(self.png) >= 33:
+            if self.png[8:12] != struct.pack(">I", 13):
+                raise ValueError("PNG IHDR 数据长度必须是 13")
+            ihdr = self.png[12:29]
+            expected_crc = struct.unpack(">I", self.png[29:33])[0]
+            if zlib.crc32(ihdr) != expected_crc:
+                raise ValueError("PNG IHDR 校验和无效")
+            if self.png[28] != 0 or self.png[27] != 0 or self.png[26] != 0:
+                raise ValueError("PNG IHDR 的压缩、过滤和隔行参数无效")
+            if self.png[24] not in (1, 2, 4, 8, 16):
+                raise ValueError("PNG IHDR 位深度无效")
