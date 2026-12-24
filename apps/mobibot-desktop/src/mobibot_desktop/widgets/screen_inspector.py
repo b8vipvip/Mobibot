@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 
 from mobibot import AdbClient, DeviceInfo, Phone, TextMatch, find_text
@@ -332,6 +333,80 @@ class ScreenImageView(QLabel):
         self.update()
         return True
 
+    def annotation_project_data(self) -> dict:
+        if self._image.isNull():
+            raise ValueError("没有可保存标注的截图")
+        return {
+            "schema_version": 1,
+            "screenshot_width": self._image.width(),
+            "screenshot_height": self._image.height(),
+            "annotations": [
+                {
+                    "kind": item.kind,
+                    "x1": item.x1,
+                    "y1": item.y1,
+                    "x2": item.x2,
+                    "y2": item.y2,
+                    "text": item.text,
+                }
+                for item in self._annotations
+            ],
+        }
+
+    def load_annotation_project_data(self, data: object) -> None:
+        if (
+            not isinstance(data, dict)
+            or type(data.get("schema_version")) is not int
+            or data.get("schema_version") != 1
+        ):
+            raise ValueError("不支持的截图标注文件版本")
+        if self._image.isNull():
+            raise ValueError("请先获取与标注文件对应的手机截图")
+        saved_size = (data.get("screenshot_width"), data.get("screenshot_height"))
+        current_size = (self._image.width(), self._image.height())
+        if saved_size != current_size:
+            raise ValueError("标注文件的截图尺寸与当前截图不一致，已拒绝加载")
+        raw_items = data.get("annotations")
+        if not isinstance(raw_items, list) or len(raw_items) > 1000:
+            raise ValueError("标注列表格式无效或超过 1000 项限制")
+        parsed: list[ScreenshotAnnotation] = []
+        for raw in raw_items:
+            if not isinstance(raw, dict):
+                raise ValueError("标注项目格式无效")
+            kind = raw.get("kind")
+            coords = [raw.get(key) for key in ("x1", "y1", "x2", "y2")]
+            if (
+                not isinstance(kind, str)
+                or kind not in {"rectangle", "arrow", "text"}
+                or any(type(value) is not int for value in coords)
+            ):
+                raise ValueError("标注类型或坐标格式无效")
+            x1, y1, x2, y2 = coords
+            if not (0 <= x1 < self._image.width() and 0 <= y1 < self._image.height()):
+                raise ValueError("标注起点超出当前截图范围")
+            if kind == "rectangle":
+                valid = x1 < x2 <= self._image.width() and y1 < y2 <= self._image.height()
+            elif kind == "arrow":
+                valid = (
+                    0 <= x2 < self._image.width()
+                    and 0 <= y2 < self._image.height()
+                    and (x1, y1) != (x2, y2)
+                )
+            else:
+                valid = (
+                    x2 == x1
+                    and y2 == y1
+                    and isinstance(raw.get("text"), str)
+                    and 0 < len(raw["text"].strip()) <= 500
+                )
+            if not valid:
+                raise ValueError("标注坐标或文字内容无效")
+            parsed.append(ScreenshotAnnotation(kind, x1, y1, x2, y2, raw.get("text", "")))
+        self._annotations = parsed
+        self._redo_annotations.clear()
+        self.annotation_changed.emit()
+        self.update()
+
     def clear_annotations(self) -> None:
         self._annotations.clear()
         self._redo_annotations.clear()
@@ -599,6 +674,14 @@ class ScreenInspectorPanel(QGroupBox):
         self.export_annotations_button.clicked.connect(self._export_annotated_screenshot)
         self.export_annotations_button.setEnabled(False)
         toolbar.addWidget(self.export_annotations_button)
+        self.save_annotation_project_button = QPushButton("保存标注项目")
+        self.save_annotation_project_button.clicked.connect(self._save_annotation_project)
+        self.save_annotation_project_button.setEnabled(False)
+        toolbar.addWidget(self.save_annotation_project_button)
+        self.load_annotation_project_button = QPushButton("加载标注项目")
+        self.load_annotation_project_button.clicked.connect(self._load_annotation_project)
+        self.load_annotation_project_button.setEnabled(False)
+        toolbar.addWidget(self.load_annotation_project_button)
         self.clear_annotations_button = QPushButton("清除标注")
         self.clear_annotations_button.clicked.connect(self._clear_annotations)
         self.clear_annotations_button.setEnabled(False)
@@ -1051,6 +1134,8 @@ class ScreenInspectorPanel(QGroupBox):
         has_annotations = bool(self.image_view.annotation_items)
         self.clear_annotations_button.setEnabled(has_annotations)
         self.export_annotations_button.setEnabled(not self.image_view.image.isNull())
+        self.save_annotation_project_button.setEnabled(not self.image_view.image.isNull())
+        self.load_annotation_project_button.setEnabled(not self.image_view.image.isNull())
         self.undo_annotation_button.setEnabled(self.image_view.can_undo_annotation)
         self.redo_annotation_button.setEnabled(self.image_view.can_redo_annotation)
 
@@ -1092,6 +1177,42 @@ class ScreenInspectorPanel(QGroupBox):
         self.undo_annotation_button.setEnabled(False)
         self.redo_annotation_button.setEnabled(False)
         self.status_changed.emit("已清除全部截图标注。")
+
+    def _save_annotation_project(self) -> None:
+        try:
+            data = self.image_view.annotation_project_data()
+        except ValueError as exc:
+            self.status_changed.emit(str(exc))
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "保存截图标注项目", "mobibot-annotations.json", "JSON 文件 (*.json)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        try:
+            Path(path).write_text(
+                json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except OSError as exc:
+            self.status_changed.emit(f"保存标注项目失败：{exc}")
+            return
+        self.status_changed.emit(f"标注项目已保存：{path}")
+
+    def _load_annotation_project(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "加载截图标注项目", "", "JSON 文件 (*.json)"
+        )
+        if not path:
+            return
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            self.image_view.load_annotation_project_data(data)
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+            self.status_changed.emit(f"加载标注项目失败：{exc}")
+            return
+        self.status_changed.emit(f"已加载 {len(self.image_view.annotation_items)} 项截图标注。")
 
     def _export_annotated_screenshot(self) -> None:
         if self.image_view.image.isNull():
