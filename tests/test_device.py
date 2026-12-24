@@ -8,7 +8,7 @@ from mobibot.errors import (
     DeviceNotFoundError,
     ScreenCaptureError,
 )
-from mobibot.models import DeviceInfo, DeviceState
+from mobibot.models import DeviceInfo, DeviceState, ScreenSize
 
 
 def ready_adb():
@@ -16,6 +16,7 @@ def ready_adb():
     adb.list_devices.return_value = [
         DeviceInfo(serial="phone-1", state=DeviceState.DEVICE)
     ]
+    adb.get_screen_size.return_value = ScreenSize(1080, 2400)
     return adb
 
 
@@ -302,8 +303,11 @@ def test_phone_from_backend_uses_platform_backend_without_adb() -> None:
     assert phone.adb is None
     assert backend.calls == [
         ("ready",),
+        ("screen_size",),
         ("tap", 12, 34),
+        ("screen_size",),
         ("swipe", 1, 2, 3, 4, 250),
+        ("screen_size",),
         ("swipe", 10, 20, 10, 20, 1200),
         ("press", "KEYCODE_HOME"),
         ("text", "你好 世界"),
@@ -368,3 +372,66 @@ def test_phone_drag_rejects_duration_above_android_gesture_limit(duration):
     phone = Phone(ready_adb(), "phone-1")
     with pytest.raises(ValueError, match="不能超过 10 秒"):
         phone.drag(1, 2, 3, 4, duration=duration)
+
+
+@pytest.mark.parametrize("point", [(1080, 0), (0, 2400), (1080, 2400)])
+def test_phone_tap_rejects_coordinates_outside_current_screen(point):
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
+
+    with pytest.raises(ValueError, match="超出当前屏幕范围"):
+        phone.tap(*point)
+
+    adb.shell.assert_not_called()
+    adb.get_screen_size.assert_called_once_with("phone-1")
+
+
+@pytest.mark.parametrize("point", [(0, 0), (1079, 2399)])
+def test_phone_tap_accepts_coordinates_on_screen_edges(point):
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
+
+    phone.tap(*point)
+
+    adb.shell.assert_called_once_with(
+        "phone-1", "input", "tap", str(point[0]), str(point[1])
+    )
+    adb.get_screen_size.assert_called_once_with("phone-1")
+
+
+def test_phone_swipe_checks_both_endpoints_against_one_screen_measurement():
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
+
+    with pytest.raises(ValueError, match="超出当前屏幕范围"):
+        phone.swipe(10, 10, 1080, 100)
+
+    adb.get_screen_size.assert_called_once_with("phone-1")
+    adb.shell.assert_not_called()
+
+
+def test_phone_uses_fresh_screen_dimensions_after_rotation():
+    adb = ready_adb()
+    adb.get_screen_size.side_effect = [
+        ScreenSize(1080, 2400),
+        ScreenSize(2400, 1080),
+        ScreenSize(2400, 1080),
+    ]
+    phone = Phone(adb, "phone-1")
+
+    phone.tap(1000, 2300)
+    phone.tap(2300, 1000)
+
+    assert adb.get_screen_size.call_count == 2
+    assert adb.shell.call_count == 2
+    with pytest.raises(ValueError, match="超出当前屏幕范围"):
+        phone.tap(1000, 2000)
+
+
+def test_phone_rejects_invalid_screen_dimensions_from_backend():
+    adb = ready_adb()
+    adb.get_screen_size.return_value = (1080, 2400)
+    phone = Phone(adb, "phone-1")
+
+    with pytest.raises(TypeError, match="ScreenSize"):
+        phone.tap(1, 1)

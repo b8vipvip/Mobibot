@@ -72,7 +72,8 @@ def test_android_backend_adapts_phone_operations_without_adb():
     bridge.press.assert_called_once_with("android-local", "KEYCODE_HOME")
     bridge.text.assert_called_once_with("android-local", "你好 世界")
     bridge.screenshot.assert_called_once_with("android-local")
-    bridge.screen_size.assert_called_once_with("android-local")
+    bridge.screen_size.assert_called_with("android-local")
+    assert bridge.screen_size.call_count == 4
 
 
 def test_android_backend_accepts_kotlin_integer_array_like_dimensions():
@@ -363,7 +364,7 @@ def test_android_backend_pauses_recording_and_excludes_paused_actions():
 
 def test_android_backend_stops_recording_when_screen_orientation_changes():
     bridge = ready_bridge()
-    bridge.screen_size.side_effect = [(1080, 2400), (2400, 1080)]
+    bridge.screen_size.side_effect = [(1080, 2400), (1080, 2400), (2400, 1080)]
     backend = AndroidRuntimeBackend(bridge)
     phone = Phone.from_backend(backend)
     backend.start_recording()
