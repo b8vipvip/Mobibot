@@ -648,3 +648,32 @@ def test_selected_color_result_generates_code_using_original_search_parameters()
     assert app.clipboard().text() == emitted[0]
     panel.close()
     app.processEvents()
+
+
+def test_ocr_code_generation_uses_parameters_from_the_completed_search() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from mobibot import TextMatch
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    emitted: list[str] = []
+    panel.code_generated.connect(emitted.append)
+    panel._ocr_search_options = ("chi_sim+eng", 72, (10, 20, 300, 400))
+    panel._apply_text_results([TextMatch("立即登录", 20, 30, 80, 24, 98.0)], "")
+    panel.text_results.setCurrentRow(0)
+
+    # 搜索完成后修改界面参数，不能改变已经返回的结果所对应的搜索条件。
+    panel.ocr_language_input.setText("eng")
+    panel.ocr_confidence_input.setValue(10)
+    panel._region_bounds = (0, 0, 5, 5)
+    panel._copy_text_result()
+
+    assert len(emitted) == 1
+    assert "language='chi_sim+eng'" in emitted[0]
+    assert "min_confidence=72" in emitted[0]
+    assert "region=(10, 20, 300, 400)" in emitted[0]
+    assert "立即登录" in emitted[0]
+    compile(emitted[0], "<grab-ocr>", "exec")
+    panel.close()
+    app.processEvents()
