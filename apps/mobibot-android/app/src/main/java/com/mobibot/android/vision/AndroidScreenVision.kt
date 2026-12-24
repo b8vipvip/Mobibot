@@ -17,7 +17,7 @@ internal fun validateAndroidVisionImageDimensions(width: Int, height: Int) {
     }
 }
 
-private fun decodeVisionBitmap(bytes: ByteArray, label: String): android.graphics.Bitmap {
+internal fun decodeVisionBitmap(bytes: ByteArray, label: String): android.graphics.Bitmap {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     validateAndroidVisionImageDimensions(bounds.outWidth, bounds.outHeight)

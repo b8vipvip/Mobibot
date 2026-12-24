@@ -1,6 +1,5 @@
 package com.mobibot.android.vision
 
-import android.graphics.BitmapFactory
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -38,8 +37,7 @@ object AndroidTextRecognition {
             ),
         ) { "OCR 输入必须是有效 PNG 图片" }
 
-        val bitmap = BitmapFactory.decodeByteArray(png, 0, png.size)
-            ?: throw IllegalArgumentException("无法解码 OCR 输入图片")
+        val bitmap = decodeVisionBitmap(png, "OCR 输入图片")
         var cropped: android.graphics.Bitmap? = null
         try {
             val (left, top, width, height) = resolveRegion(
