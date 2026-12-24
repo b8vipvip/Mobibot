@@ -414,4 +414,45 @@ class AndroidTaskJournalTest {
         }
     }
 
+
+    @Test
+    fun formatsTaskFailureWithStackTraceAndEnforcesJournalMessageLimit() {
+        fun createFailure(): IllegalStateException {
+            return IllegalStateException("脚本运行失败")
+        }
+
+        val rendered = AndroidTaskJournal.formatFailure(createFailure())
+        assertTrue(rendered.contains("IllegalStateException: 脚本运行失败"))
+        assertTrue(
+            rendered.contains("formatsTaskFailureWithStackTraceAndEnforcesJournalMessageLimit")
+        )
+        assertTrue(rendered.length <= 5_000)
+
+        val oversized = AndroidTaskJournal.formatFailure(
+            IllegalArgumentException("原因".repeat(10_000))
+        )
+        assertEquals(5_000, oversized.length)
+        assertTrue(oversized.endsWith("…"))
+    }
+
+    @Test
+    fun persistsFullTaskFailureStackTraceInJournal() {
+        val directory = Files.createTempDirectory("mobibot-task-failure-trace").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("失败脚本", """{"steps":[]}""", 100L)
+            val diagnostic = AndroidTaskJournal.formatFailure(
+                IllegalStateException("设备连接中断")
+            )
+
+            journal.finish(started.id, AndroidTaskJournal.STATUS_FAILED, diagnostic, 200L)
+
+            val failed = journal.load()
+            assertEquals(AndroidTaskJournal.STATUS_FAILED, failed?.status)
+            assertTrue(failed?.message?.contains("IllegalStateException: 设备连接中断") == true)
+            assertTrue(failed?.message?.contains("persistsFullTaskFailureStackTraceInJournal") == true)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }
