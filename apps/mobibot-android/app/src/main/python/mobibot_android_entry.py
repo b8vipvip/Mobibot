@@ -379,8 +379,11 @@ def find_screen_image(
     scales: tuple[float, ...] = (1.0,),
 ) -> str:
     """Find a PNG template on the authorized Android screen using native bitmap matching."""
-    template_width, template_height = mobibot.validate_png_payload(template_png)
-    _validate_image_dimensions(template_width, template_height, "找图模板")
+    try:
+        template_width, template_height = mobibot.validate_png_payload(template_png)
+        _validate_image_dimensions(template_width, template_height, "找图模板")
+    except (TypeError, ValueError) as error:
+        raise ValueError("找图模板必须是完整有效的 PNG 图片") from error
     if (
         isinstance(threshold, bool)
         or not isinstance(threshold, (int, float))
