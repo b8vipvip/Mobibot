@@ -1,7 +1,5 @@
 import json
-import struct
 import unittest
-import zlib
 from unittest.mock import Mock
 
 import pytest
