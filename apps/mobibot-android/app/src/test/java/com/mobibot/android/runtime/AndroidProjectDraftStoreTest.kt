@@ -67,4 +67,33 @@ class AndroidProjectDraftStoreTest {
             directory.deleteRecursively()
         }
     }
+    @Test
+    fun restoresValidatedBackupWhenActiveDraftIsCorruptedAndPreservesEvidence() {
+        val project = AndroidProjectBundle("draft-recovery", """{"version":1}""", emptyList())
+        store.save(project)
+        val active = File(root, "drafts/active.mobiproj")
+        val backup = File(root, "drafts/.active-draft.backup")
+        assertTrue(active.copyTo(backup).exists())
+        active.writeText("{invalid-json", Charsets.UTF_8)
+
+        val restored = store.load()
+
+        assertEquals(project.scriptContent, restored?.scriptContent)
+        assertTrue(active.isFile)
+        assertTrue(File(root, "drafts/.active-draft.corrupt").isFile)
+        assertFalse(backup.exists())
+    }
+
+    @Test
+    fun keepsBothDraftFilesWhenNeitherActiveNorBackupIsValid() {
+        val active = File(root, "drafts/active.mobiproj")
+        val backup = File(root, "drafts/.active-draft.backup")
+        active.writeText("{invalid-active", Charsets.UTF_8)
+        backup.writeText("{invalid-backup", Charsets.UTF_8)
+
+        assertThrows(IOException::class.java) { store.load() }
+        assertTrue(active.isFile)
+        assertTrue(backup.isFile)
+    }
+
 }
