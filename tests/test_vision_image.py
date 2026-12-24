@@ -4,7 +4,7 @@ from io import BytesIO
 
 import pytest
 from mobibot.models import ScreenFrame
-from mobibot.vision import find_image
+from mobibot.vision import _validate_image_dimensions, find_image
 from PIL import Image, ImageDraw
 
 
@@ -131,3 +131,25 @@ def test_find_image_deduplicates_same_target_across_scales() -> None:
     matches = find_image(source, template, threshold=0.98, scales=(0.9, 1.0, 1.1))
     assert len(matches) == 1
     assert (matches[0].x, matches[0].y) == (12, 9)
+
+@pytest.mark.parametrize("width,height", [(0, 1), (1, 0), (-1, 10), (4097, 4097)])
+def test_find_image_dimension_guard_rejects_invalid_or_oversized_images(
+    width: int, height: int
+) -> None:
+    with pytest.raises(ValueError, match="尺寸无效|像素上限"):
+        _validate_image_dimensions(width, height, "找图截图")
+
+
+def test_find_image_dimension_guard_accepts_exact_pixel_limit() -> None:
+    _validate_image_dimensions(4096, 4096, "找图截图")
+
+
+def test_find_image_rejects_oversized_screenshot_and_template_before_opencv_decode() -> None:
+    oversized = _png(Image.new("RGB", (4097, 4097), (20, 20, 20)))
+    source, template = _sample()
+
+    with pytest.raises(ValueError, match="像素上限"):
+        find_image(oversized, template)
+
+    with pytest.raises(ValueError, match="像素上限"):
+        find_image(source, oversized)
