@@ -40,7 +40,7 @@ class AccessibilitySemanticEventSource(
     private val setServiceLifecycleListener: (((Boolean) -> Unit)?) -> Unit = { listener ->
         MobibotAccessibilityService.setServiceLifecycleListener(listener)
     },
-    private val setServiceInterruptionListener: (((() -> Unit)?) -> Unit = { listener ->
+    private val setServiceInterruptionListener: ((() -> Unit)?) -> Unit = { listener ->
         MobibotAccessibilityService.setServiceInterruptionListener(listener)
     },
     private val buffer: AccessibilitySemanticEventBuffer = AccessibilitySemanticEventBuffer(),
