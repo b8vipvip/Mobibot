@@ -993,3 +993,33 @@ def test_annotation_project_load_rejects_oversized_file_without_mutation(
     assert statuses and "超过 256 KiB" in statuses[-1]
     panel.close()
     app.processEvents()
+
+
+def test_annotation_creation_enforces_project_round_trip_limits() -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    view = ScreenImageView()
+    image = QImage(20, 20, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    view.set_image(image)
+
+    with pytest.raises(ValueError, match="1～500"):
+        view.add_text_annotation(1, 1, "字" * 501)
+    view.add_text_annotation(1, 1, "字" * 500)
+    for _ in range(999):
+        view.add_annotation((1, 1, 2, 2))
+    assert len(view.annotation_items) == 1000
+    with pytest.raises(ValueError, match="最多允许 1000"):
+        view.add_annotation((2, 2, 2, 2))
+    assert len(view.annotation_items) == 1000
+    # 达到上限前生成的项目必须能被当前 schema 重新加载。
+    project = view.annotation_project_data()
+    restored = ScreenImageView()
+    restored.set_image(image)
+    restored.load_annotation_project_data(project)
+    assert restored.annotation_items == view.annotation_items
+    view.close()
+    restored.close()
+    app.processEvents()
