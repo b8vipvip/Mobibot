@@ -69,9 +69,7 @@ class AccessibilitySemanticEventSource(
         val id = buffer.start()
         session = id
         setListener { event -> appendForActiveSession(id, event) }
-        setServiceInterruptionListener {
-            if (session == id) stopForReason("accessibility_service_interrupted")
-        }
+        setServiceInterruptionListener { interrupt(id) }
         setServiceLifecycleListener { connected ->
             if (!connected) revoke(id)
         }
@@ -80,6 +78,11 @@ class AccessibilitySemanticEventSource(
     @Synchronized
     private fun revoke(id: String) {
         if (session == id) stopForReason("accessibility_service_revoked")
+    }
+
+    @Synchronized
+    private fun interrupt(id: String) {
+        if (session == id) stopForReason("accessibility_service_interrupted")
     }
 
     @Synchronized
