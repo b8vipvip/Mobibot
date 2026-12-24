@@ -197,6 +197,7 @@ class ScreenImageView(QLabel):
         self._image_matches = []
         self._text_matches = []
         self._annotations = []
+        self._redo_annotations = []
         self._color_matches: list[ColorMatch] = []
         self._selected_color_point: tuple[int, int] | None = None
         # QLabel.setPixmap 不会在后续 QImage 变为空时自动清除旧 pixmap。
