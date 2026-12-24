@@ -318,3 +318,41 @@ def test_viewport_readiness_gate_cancels_gesture_and_blocks_new_input() -> None:
     assert taps == [(540, 1200)]
     parent.close()
     app.quit()
+
+
+def test_mouse_press_requests_native_keyboard_focus() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, _, _, _, _ = _create_overlay(parent)
+    requested: list[bool] = []
+    overlay.focus_requested.connect(lambda: requested.append(True))
+    parent.show()
+    overlay.show()
+
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+
+    assert requested == [True]
+    assert overlay.focusPolicy() == Qt.FocusPolicy.NoFocus
+    parent.close()
+    app.quit()
+
+
+def test_script_busy_overlay_does_not_request_keyboard_focus() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, _, _, _, _ = _create_overlay(parent)
+    requested: list[bool] = []
+    overlay.focus_requested.connect(lambda: requested.append(True))
+    overlay.set_script_run_pending(True)
+    parent.show()
+    overlay.show()
+
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(200, 400))
+
+    assert requested == []
+    parent.close()
+    app.quit()

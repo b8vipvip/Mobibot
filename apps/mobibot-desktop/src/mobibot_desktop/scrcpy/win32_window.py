@@ -66,6 +66,48 @@ class Win32WindowHost(QObject):
         self._elapsed_ms = 0
         self._timer.start()
 
+    def focus_child(self) -> bool:
+        """把键盘焦点交给已嵌入的 scrcpy 原生子窗口。"""
+        if not self.is_embedded or self._hwnd is None:
+            return False
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        hwnd = wintypes.HWND(self._hwnd)
+        user32.GetWindowThreadProcessId.argtypes = [
+            wintypes.HWND,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.AttachThreadInput.argtypes = [
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.BOOL,
+        ]
+        user32.AttachThreadInput.restype = wintypes.BOOL
+        user32.SetFocus.argtypes = [wintypes.HWND]
+        user32.SetFocus.restype = wintypes.HWND
+        user32.GetFocus.argtypes = []
+        user32.GetFocus.restype = wintypes.HWND
+        kernel32.GetCurrentThreadId.argtypes = []
+        kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+        current_thread = kernel32.GetCurrentThreadId()
+        target_thread = user32.GetWindowThreadProcessId(hwnd, None)
+        if not target_thread:
+            return False
+        attached = target_thread != current_thread
+        if attached and not user32.AttachThreadInput(
+            current_thread, target_thread, True
+        ):
+            return False
+        try:
+            user32.SetFocus(hwnd)
+            focused = user32.GetFocus()
+            return int(focused or 0) == self._hwnd
+        finally:
+            if attached:
+                user32.AttachThreadInput(current_thread, target_thread, False)
+
     def detach(self) -> None:
         self._timer.stop()
         if self._hwnd is None:

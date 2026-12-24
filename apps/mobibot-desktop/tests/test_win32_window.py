@@ -240,3 +240,99 @@ def test_initial_resize_controls_embedded_signal(
     host._hwnd = None
     container.close()
     app.quit()
+
+
+def test_focus_child_attaches_foreign_input_thread_and_sets_focus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ctypes
+
+    class FakeFunction:
+        def __init__(self, callback):
+            self.callback = callback
+
+        def __call__(self, *args):
+            return self.callback(*args)
+
+    class FakeUser32:
+        def __init__(self):
+            self.focused = 0
+            self.attach_calls = []
+            self.IsWindow = FakeFunction(lambda hwnd: 1)
+            self.GetWindowThreadProcessId = FakeFunction(lambda hwnd, process: 200)
+            self.AttachThreadInput = FakeFunction(self.attach)
+            self.SetFocus = FakeFunction(self.set_focus)
+            self.GetFocus = FakeFunction(lambda: self.focused)
+
+        def attach(self, current, target, attach):
+            self.attach_calls.append((current, target, bool(attach)))
+            return 1
+
+        def set_focus(self, hwnd):
+            self.focused = int(hwnd.value or 0)
+            return 0
+
+    class FakeKernel32:
+        GetCurrentThreadId = FakeFunction(lambda: 100)
+
+    fake_user32 = FakeUser32()
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        ctypes,
+        "WinDLL",
+        lambda name, **kwargs: fake_user32 if name == "user32" else FakeKernel32(),
+        raising=False,
+    )
+    app = QApplication.instance() or QApplication([])
+    container = QWidget()
+    host = Win32WindowHost(container, "Mobibot")
+    host._hwnd = 123
+
+    assert host.focus_child()
+    assert fake_user32.focused == 123
+    assert fake_user32.attach_calls == [(100, 200, True), (100, 200, False)]
+    host._hwnd = None
+    container.close()
+    app.quit()
+
+
+def test_focus_child_returns_false_when_input_thread_cannot_attach(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ctypes
+
+    class FakeFunction:
+        def __init__(self, callback):
+            self.callback = callback
+
+        def __call__(self, *args):
+            return self.callback(*args)
+
+    class FakeUser32:
+        def __init__(self):
+            self.SetFocus = FakeFunction(lambda hwnd: 0)
+            self.GetFocus = FakeFunction(lambda: 0)
+            self.IsWindow = FakeFunction(lambda hwnd: 1)
+            self.GetWindowThreadProcessId = FakeFunction(lambda hwnd, process: 200)
+            self.AttachThreadInput = FakeFunction(lambda *args: 0)
+
+    class FakeKernel32:
+        GetCurrentThreadId = FakeFunction(lambda: 100)
+
+    fake = FakeUser32()
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        ctypes,
+        "WinDLL",
+        lambda name, **kwargs: fake if name == "user32" else FakeKernel32(),
+        raising=False,
+    )
+    app = QApplication.instance() or QApplication([])
+    container = QWidget()
+    host = Win32WindowHost(container, "Mobibot")
+    host._hwnd = 123
+
+    assert not host.focus_child()
+    host._hwnd = None
+    container.close()
+    app.quit()

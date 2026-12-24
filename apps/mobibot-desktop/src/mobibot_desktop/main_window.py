@@ -99,6 +99,7 @@ class MainWindow(QMainWindow):
             self.touch_controls.swipe_between,
             lambda message: self.statusBar().showMessage(message, 5000),
         )
+        self.touch_overlay.focus_requested.connect(self._focus_scrcpy_window)
         if sys.platform == "win32":
             self._window_host = Win32WindowHost(
                 self.screen_placeholder, "", parent=self
@@ -199,6 +200,17 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("scrcpy 已启动，正在嵌入手机工作区……")
         else:
             self.statusBar().showMessage("scrcpy 已启动；当前平台暂不支持窗口内嵌。")
+
+    def _focus_scrcpy_window(self) -> None:
+        """鼠标操作覆盖层时，将实体键盘焦点转交给 scrcpy 原生窗口。"""
+        host = getattr(self, "_window_host", None)
+        if host is None or not host.is_embedded:
+            return
+        if not host.focus_child():
+            self.statusBar().showMessage(
+                "无法将键盘焦点传递给投屏窗口；请重新点击手机画面。",
+                4000,
+            )
 
     def _on_scrcpy_embedded(self) -> None:
         device = self.device_panel.selected_device

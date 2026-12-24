@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QHideEvent, QMouseEvent
 from PySide6.QtWidgets import QWidget
 
@@ -16,6 +16,7 @@ class ScreenTouchOverlay(QWidget):
 
     LONG_PRESS_MS = 650
     MOVE_THRESHOLD = 8
+    focus_requested = Signal()
 
     def __init__(
         self,
@@ -43,6 +44,9 @@ class ScreenTouchOverlay(QWidget):
         self._long_press_timer.setInterval(self.LONG_PRESS_MS)
         self._long_press_timer.timeout.connect(self._trigger_long_press)
         self.setMouseTracking(True)
+        # 覆盖层只接管鼠标手势，不应成为键盘焦点目标；点击后由宿主将
+        # Windows 键盘焦点显式交还给 scrcpy 原生子窗口。
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setStyleSheet("background: transparent;")
@@ -144,6 +148,8 @@ class ScreenTouchOverlay(QWidget):
         if self._script_run_pending:
             event.accept()
             return
+        if self._viewport_ready and self._device_size is not None:
+            self.focus_requested.emit()
         self._press_position = event.position().toPoint()
         self._long_press_triggered = False
         self._gesture_moved = False
