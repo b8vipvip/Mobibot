@@ -1145,8 +1145,17 @@ class ScreenInspectorPanel(QGroupBox):
         self.redo_annotation_button.setEnabled(self.image_view.can_redo_annotation)
 
     def _request_annotation_text(self, x: int, y: int) -> None:
-        text, accepted = QInputDialog.getText(self, "添加文字标注", "输入标注文字：")
-        if accepted and text.strip():
+        dialog = QInputDialog(self)
+        dialog.setInputMode(QInputDialog.InputMode.TextInput)
+        dialog.setWindowTitle("添加文字标注")
+        dialog.setLabelText("输入标注文字（最多 500 字符）：")
+        editor = dialog.findChild(QLineEdit)
+        if editor is not None:
+            editor.setMaxLength(500)
+        if dialog.exec() != QInputDialog.DialogCode.Accepted:
+            return
+        text = dialog.textValue()
+        if text.strip():
             try:
                 self.image_view.add_text_annotation(x, y, text)
             except ValueError as exc:
