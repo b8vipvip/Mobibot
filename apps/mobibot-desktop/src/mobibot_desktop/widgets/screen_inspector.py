@@ -625,10 +625,10 @@ class ScreenInspectorPanel(QGroupBox):
             "    phone.screenshot(), template,\n"
             f"    threshold={threshold!r}, region={region!r},\n"
             ")\n"
-            "target = next((\\n"
-            "    item for item in matches\\n"
-            f"    if (item.x, item.y, item.width, item.height) == ({x}, {y}, {width}, {height})\\n"
-            "), None)\\n"
+            "target = next((\n"
+            "    item for item in matches\n"
+            f"    if (item.x, item.y, item.width, item.height) == ({x}, {y}, {width}, {height})\n"
+            "), None)\n"
             "if target is not None:\n"
             "    phone.tap(target.x + target.width // 2, target.y + target.height // 2)\n"
             "else:\n"
@@ -724,6 +724,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._color_matches = []
         self._selected_color_match = None
         self._image_search_revision = -1
+        self._image_search_options = None
         self._ocr_search_revision = -1
         self._ocr_search_options = None
         self._png_payload = None
