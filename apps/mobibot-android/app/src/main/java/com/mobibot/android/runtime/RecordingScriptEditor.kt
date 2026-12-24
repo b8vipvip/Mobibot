@@ -32,10 +32,10 @@ object RecordingScriptEditor {
         "end_if" to emptySet(),
     )
     private val OPTIONAL_PARAMS = mapOf(
-        "tap_image" to setOf("threshold", "region"),
-        "wait_image" to setOf("threshold", "timeout", "interval", "region"),
-        "tap_color" to setOf("tolerance", "region"),
-        "wait_color" to setOf("tolerance", "timeout", "interval", "region"),
+        "tap_image" to setOf("threshold", "region", "scales"),
+        "wait_image" to setOf("threshold", "timeout", "interval", "region", "scales"),
+        "tap_color" to setOf("tolerance", "region", "mode"),
+        "wait_color" to setOf("tolerance", "timeout", "interval", "region", "mode"),
         "tap_text" to setOf("exact", "language", "region"),
         "wait_text" to setOf("exact", "language", "timeout", "interval", "region"),
     )
