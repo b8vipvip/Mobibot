@@ -169,4 +169,43 @@ class AndroidProjectArchiveTest {
         }
     }
 
+
+    @Test
+    fun duplicateArchiveEntryErrorIncludesTheActualEntryPath() {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            listOf("manifest.json", "manifest.json").forEach {
+                zip.putNextEntry(ZipEntry(it))
+                zip.write("{}".toByteArray())
+                zip.closeEntry()
+            }
+        }
+
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
+        }
+        org.junit.Assert.assertTrue(error.message.orEmpty().contains("manifest.json"))
+        org.junit.Assert.assertFalse(error.message.orEmpty().contains("${entry.name}"))
+    }
+
+    @Test
+    fun invalidAssetManifestErrorIncludesTheActualOneBasedIndex() {
+        val output = ByteArrayOutputStream()
+        val manifest = """{"format":"mobibot-project","version":1,"scriptName":"demo","scriptPath":"scripts/demo.json","assets":["not-an-object"]}"""
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write(manifest.toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("scripts/demo.json"))
+            zip.write("{}".toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
+        }
+        org.junit.Assert.assertTrue(error.message.orEmpty().contains("第 1 个"))
+        org.junit.Assert.assertFalse(error.message.orEmpty().contains("${index + 1}"))
+    }
+
 }
