@@ -313,6 +313,7 @@ def test_region_change_drops_visual_search_results_and_preserves_region_copy(
 
 def test_device_switch_clears_old_screenshot_and_visual_results(monkeypatch) -> None:
     from types import SimpleNamespace
+    from PySide6.QtCore import QBuffer, QIODevice
 
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QApplication
