@@ -63,6 +63,8 @@ def test_find_image_returns_no_match_when_template_is_different() -> None:
         {"threshold": -0.1},
         {"threshold": 1.1},
         {"max_results": 0},
+        {"max_results": 21},
+        {"max_results": True},
         {"region": (-1, 0, 10, 10)},
         {"region": (0, 0, 2, 2)},
     ],
