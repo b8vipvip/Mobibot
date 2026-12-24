@@ -138,14 +138,20 @@ def test_app_lifecycle_rejects_invalid_package_name(package_name):
 
 def png_header(width: int, height: int) -> bytes:
     import struct
+    import zlib
 
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    scanline = b"\x00" + b"\x00" * (width * 3)
     return (
         b"\x89PNG\r\n\x1a\n"
-        + struct.pack(">I", 13)
-        + b"IHDR"
-        + struct.pack(">II", width, height)
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(scanline * height))
+        + chunk(b"IEND", b"")
     )
-
 
 def test_iter_screenshots_yields_frames_with_dimensions_and_sequence():
     adb = ready_adb()
@@ -169,7 +175,7 @@ def test_iter_screenshots_rejects_invalid_png_header():
     adb.screenshot.return_value = b"\x89PNG\r\n\x1a\nnot-an-ihdr"
     phone = Phone(adb, "phone-1")
 
-    with pytest.raises(ScreenCaptureError, match="IHDR"):
+    with pytest.raises(ScreenCaptureError, match="完整 PNG|IHDR"):
         next(phone.iter_screenshots(max_frames=1))
 
 
