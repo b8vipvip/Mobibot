@@ -140,7 +140,12 @@ def safe_evaluate_expression(
             return evaluate(node.body if evaluate(node.test) else node.orelse)
         raise DebugExpressionError(f"不支持的表达式语法：{type(node).__name__}")
 
-    result = evaluate(root)
+    try:
+        result = evaluate(root)
+    except DebugExpressionError:
+        raise
+    except (ArithmeticError, TypeError, ValueError, KeyError, IndexError) as exc:
+        raise DebugExpressionError(f"表达式求值失败：{exc}") from exc
     try:
         rendered = repr(result)
     except Exception as exc:
@@ -175,6 +180,9 @@ class PythonDebugSession:
         self._debugger: bdb.Bdb | None = None
         self._finished = threading.Event()
         self._has_paused = False
+        self._paused = threading.Event()
+        self._command_lock = threading.Lock()
+        self._resume_command_pending = False
         self._stop_requested = threading.Event()
 
     @property
@@ -191,34 +199,76 @@ class PythonDebugSession:
         self._thread = threading.Thread(target=self._run, name="MobibotPythonDebugger", daemon=True)
         self._thread.start()
 
-    def command(self, action: str) -> None:
+    def command(self, action: str) -> bool:
         if action not in {"continue", "step", "next", "stop"}:
             raise ValueError(f"不支持的调试命令：{action}")
         if self.is_finished:
-            return
+            return False
         if action == "stop":
             self._stop_requested.set()
+            self._commands.put((action, ""))
+            return True
+        with self._command_lock:
+            if not self._paused.is_set() or self._resume_command_pending:
+                return False
+            self._resume_command_pending = True
         self._commands.put((action, ""))
+        return True
 
-    def evaluate_expression(self, expression: str) -> None:
+    def evaluate_expression(self, expression: str) -> bool:
         if self.is_finished:
-            return
-        self._commands.put(("evaluate", expression))
+            return False
+        with self._command_lock:
+            if not self._paused.is_set() or self._resume_command_pending:
+                return False
+            self._commands.put(("evaluate", expression))
+        return True
 
     def wait(self, timeout: float | None = None) -> bool:
         return self._finished.wait(timeout)
 
     @staticmethod
+    def _safe_value_repr(value: object, depth: int = 0) -> str:
+        """只格式化精确内置类型，绝不调用用户对象的 repr/迭代协议。"""
+        value_type = type(value)
+        if value is None or value_type in (bool, int, float):
+            return repr(value)
+        if value_type is str:
+            suffix = "…" if len(value) > 256 else ""
+            return repr(value[:256]) + suffix
+        if depth >= 4:
+            return "<嵌套层级已截断>"
+        if value_type in (list, tuple):
+            parts = [
+                PythonDebugSession._safe_value_repr(item, depth + 1)
+                for item in value[:20]
+            ]
+            if len(value) > 20:
+                parts.append("…")
+            opening, closing = ("[", "]") if value_type is list else ("(", ")")
+            return opening + ", ".join(parts) + closing
+        if value_type is dict:
+            parts = []
+            for index, (key, item) in enumerate(value.items()):
+                if index >= 20:
+                    parts.append("…")
+                    break
+                safe_key = PythonDebugSession._safe_value_repr(key, depth + 1)
+                safe_item = PythonDebugSession._safe_value_repr(item, depth + 1)
+                parts.append(f"{safe_key}: {safe_item}")
+            return "{" + ", ".join(parts) + "}"
+        return f"<{value_type.__name__}：对象预览已禁用>"
+
+    @staticmethod
     def _snapshot(namespace: dict) -> dict[str, str]:
         result: dict[str, str] = {}
-        for name, value in namespace.items():
-            if name.startswith("__"):
+        for index, (name, value) in enumerate(namespace.items()):
+            if index >= 200:
+                result["…"] = "<变量数量已截断>"
+                break
+            if not isinstance(name, str) or name.startswith("__"):
                 continue
-            try:
-                rendered = repr(value)
-            except Exception:
-                rendered = f"<{type(value).__name__}>"
-            result[name] = rendered[:1000]
+            result[name[:256]] = PythonDebugSession._safe_value_repr(value)[:1000]
         return result
 
     def _emit(self, event: dict) -> None:
@@ -242,8 +292,12 @@ class PythonDebugSession:
 
             def user_line(self, frame) -> None:
                 is_script = self.canonic(frame.f_code.co_filename) == self.canonic(session.filename)
+                if not is_script:
+                    # 调试器只映射当前编辑文件；跳过标准库和第三方模块内部帧。
+                    self.set_step()
+                    return
                 is_breakpoint = frame.f_lineno in session.breakpoints
-                if not session._has_paused and (not is_script or not is_breakpoint):
+                if not session._has_paused and not is_breakpoint:
                     # 首次暂停前逐行追踪，直到命中用户断点。
                     self.set_step()
                     return
@@ -265,10 +319,11 @@ class PythonDebugSession:
                             self.set_continue()
                             return
                 session._has_paused = True
+                session._paused.set()
                 stack = []
                 current = frame
                 while current is not None:
-                    if current.f_code.co_filename == session.filename:
+                    if self.canonic(current.f_code.co_filename) == self.canonic(session.filename):
                         stack.append({
                             "filename": current.f_code.co_filename,
                             "line": current.f_lineno,
@@ -309,6 +364,10 @@ class PythonDebugSession:
                                 "message": str(exc),
                             })
                         continue
+                    if action in {"continue", "step", "next", "stop"}:
+                        session._paused.clear()
+                        with session._command_lock:
+                            session._resume_command_pending = False
                     if action == "continue":
                         self.set_continue()
                         return
@@ -355,4 +414,5 @@ class PythonDebugSession:
                     linecache.cache.pop(cache_key, None)
                 else:
                     linecache.cache[cache_key] = previous_cache
+            self._paused.clear()
             self._finished.set()
