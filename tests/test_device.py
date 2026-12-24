@@ -498,9 +498,10 @@ def test_phone_returns_none_when_legacy_backend_does_not_declare_text_semantics(
     assert phone.text_input_semantics() is None
 
 
-def test_phone_rejects_unknown_backend_text_input_semantics():
+@pytest.mark.parametrize("semantics", [123, [], "append_or_replace"])
+def test_phone_rejects_unknown_backend_text_input_semantics(semantics):
     phone = Phone(ready_adb(), "phone-1")
-    phone.backend.text_input_semantics = lambda: "append_or_replace"
+    phone.backend.text_input_semantics = lambda: semantics
 
     with pytest.raises(TypeError, match="文本输入语义"):
         phone.text_input_semantics()
