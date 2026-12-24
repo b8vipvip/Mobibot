@@ -680,7 +680,7 @@ def test_ocr_code_generation_uses_parameters_from_the_completed_search() -> None
 
 
 def test_color_matches_are_drawn_and_selected_match_is_highlighted() -> None:
-    from mobibot import ColorMatch
+    from mobibot.vision import ColorMatch
 
     from PySide6.QtWidgets import QApplication
 
