@@ -1,0 +1,101 @@
+# PC / Android SDK 契约差异报告
+
+> 本文记录 Mobibot SDK 的同一套 `Phone` / `AutomationSession` API 在 Windows/PC ADB 后端与 Android 原生后端上的真实行为。Mock、单元测试和 CI 仅证明代码契约，不代表真机行为已经验收。所有未统一的差异必须在调用方可见，不得把某个平台支持误认为两端都支持。
+
+## 1. 后端能力矩阵
+
+| 能力 | Windows/PC（ADB） | Android 原生运行时 | 当前结论 |
+|---|---|---|---|
+| 点击、滑动、长按、拖动 | ADB `input` 命令 | AccessibilityService 手势 | API 相同；坐标上界校验仍有差异 |
+| 按键 | ADB `input keyevent`，转发 Android keycode | 仅 HOME、BACK、RECENTS、NOTIFICATIONS、QUICK_SETTINGS | **平台差异** |
+| 文本输入 | ADB `input text` | 对当前焦点输入节点执行 Accessibility `ACTION_SET_TEXT` | **平台差异** |
+| 截图 | `adb exec-out screencap -p` | MediaProjection，需要用户授权 | 采集路径不同；PNG 校验已统一 |
+| 屏幕尺寸 | ADB display/wm 信息 | Android DisplayMetrics | 返回统一逻辑像素尺寸 |
+| 应用安装检查 | `pm path` | Android PackageManager | API 相同 |
+| 启动应用 | `monkey` launcher intent | Android PackageManager 启动入口 | API 相同 |
+| 停止应用 | `am force-stop` | 当前不支持 | **平台差异** |
+| 操作录制 | SDK ADB 后端未声明录制能力 | 记录 Mobibot 注入的操作 | **平台差异** |
+| OCR | Python/Pillow/Tesseract | Google ML Kit 内置中文模型 | **平台差异** |
+| 找色/找图 | Python/Pillow/OpenCV | Android 原生 Bitmap/OpenCV 等价逻辑 | 输入约束和结果契约已统一；算法精度仍需样本评估 |
+
+能力以各后端 `capabilities()` 实际返回值为准。不要仅凭方法存在就推断设备权限或平台支持。
+
+## 2. 已统一的输入与结果约束
+
+| 项目 | 统一约束 | 代码证据 |
+|---|---|---|
+| 手势时长 | Android 手势 1～10,000 ms；Python `Phone` 的上限由 PR #266 统一并已合并 | Android `MobibotAccessibilityService.swipe()`；PR #266 |
+| 找色结果数 | 1～5,000 | PR #261 |
+| 找图结果数 | 1～20 | PR #261 |
+| OCR 结果数 | 1～500 | PR #263 |
+| 视觉/OCR 图片像素数 | 不超过 16,777,216 像素 | PR #260、#264 |
+| 找色容差 | channel 模式 0～255；euclidean 模式 0～442 | PR #255/#262 及既有视觉实现 |
+| 找图尺度 | 1～15 个有限数值，每个 0.25～4.0 | PR #255/#262 |
+| 找图阈值 | 0～1 的有限数值 | Python 与 Android 原生视觉校验 |
+| PNG 输入 | 必须包含有效 IHDR、chunk 顺序/CRC、IDAT 和 IEND；仅 PNG 签名或 IHDR 不接受 | PR #265 |
+| 原生视觉结果 | 校验状态、结果数量、当前逻辑屏幕尺寸、坐标和 SHA-256 帧指纹 | PR #225、#262 |
+
+这些限制用于避免一端接受、另一端必然失败的请求，并控制大图解码和结果集合内存占用。
+
+## 3. 必须显式处理的平台差异
+
+### 3.1 按键集合
+
+- PC ADB 后端把 keycode 交给 `adb shell input keyevent`。
+- Android 原生后端只支持 HOME、BACK、RECENTS、NOTIFICATIONS、QUICK_SETTINGS 五类系统动作。
+- 其它 keycode 在 Android 原生端会抛出“不支持的系统按键”。
+
+调用方需要先按平台能力选择按键；不能假设 ENTER、方向键、音量键等在 Android AccessibilityService 中可用。
+
+### 3.2 文本输入焦点
+
+- PC ADB 使用系统输入命令。
+- Android 原生端必须存在可访问的焦点输入节点；没有焦点控件时会明确失败。
+- 不应把“PC 可以输入任意文本”解释为 Android 一定可以在任意窗口输入。
+
+### 3.3 坐标边界
+
+- Android AccessibilityService 在执行 tap/swipe 前校验坐标必须落在当前逻辑屏幕范围内。
+- Python `Phone._validate_points()` 的当前屏幕尺寸校验正在 PR #268 中实现；每次手势读取一次尺寸，避免屏幕旋转后继续使用旧坐标空间。
+- PR #268 合并后，两端的坐标输入范围将在 SDK 层统一；仍需在真实设备上验证外接显示器和折叠形态变化。
+
+### 3.4 OCR
+
+- Android ML Kit 当前支持 `zh`、`zh-CN`、`chi_sim`、`chi_sim+eng`、`eng`；不支持的语言会显式拒绝。
+- Android ML Kit 不提供与 Tesseract 等价的置信度值，因此 Android 原生识别要求 `min_confidence=0`；返回项的 confidence 不可伪造。
+- PC 使用本机安装的 Tesseract 语言包，支持范围取决于本机环境。
+- 两端统一 max_results 上限为 500，但识别模型、语言覆盖和结果置信度仍不同。
+
+### 3.5 应用控制与录制
+
+- PC ADB 支持 `stop_app`；Android 原生后端的 `stop_app` capability 为 false。
+- Android 录制能力只记录 Mobibot 注入的操作及已接入的语义观察事件，不代表系统级全局原始触摸监听，也不能据此承诺记录所有第三方应用手势。
+- 语义观察事件不可回放；任务中断记录也不代表脚本可安全续跑。
+
+### 3.6 截图与投屏
+
+- PC 截图通过 ADB screencap 轮询。
+- Android 截图通过 MediaProjection，必须先获得用户授权。
+- ADB 连续截图轮询不等于 H.264 视频流；真正低延迟投屏仍依赖 scrcpy 集成及真机测量。
+- PNG 结构校验、视觉/OCR 像素上限已经在 SDK 边界执行，但这不等于真机截图帧率、延迟或内存表现已验收。
+
+## 4. 当前未完成项
+
+1. PR #268 正在统一 tap/swipe/long_press/drag 的屏幕坐标上界检查；合并后仍需真实设备验证旋转、外接显示器和折叠形态变化。
+2. 为 Android 原生后端公开更细的按键能力说明，避免只用 `press: true` 表示所有 keycode 都支持。
+3. 进一步明确文本输入能力和焦点要求的 API 文档及错误类型。
+4. 建立 PC Tesseract 与 Android ML Kit 的代表性截图样本集，评估 OCR 准确率、召回率、耗时和语言覆盖。
+5. 建立找色/找图跨平台截图回归集，评估阈值、尺度、颜色模式、旋转和设备密度下的结果一致性。
+6. 真实 Android 设备验收仍统一安排在首个正式版发布后；Mock/CI 不能代替设备实测。
+
+## 5. 变更记录
+
+- PR #225：原生视觉结果帧尺寸与数量契约。
+- PR #255：Android 录制编辑器与 Python SDK 动作参数一致性。
+- PR #260：Python 视觉图片像素上限与 Android 对齐。
+- PR #261：PC/Android 找色、找图结果数量上限一致。
+- PR #262：Android Python 入口与 Kotlin 原生视觉桥接参数和结果校验一致。
+- PR #263：PC/Android OCR 结果数量上限一致。
+- PR #264：Python OCR 图片像素上限与 Android 对齐。
+- PR #265：PNG 完整性校验贯穿 ADB、Android 后端和 Python 入口。
+- PR #266：PC/Android 手势时长上限一致。
