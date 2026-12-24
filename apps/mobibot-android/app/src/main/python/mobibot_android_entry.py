@@ -131,7 +131,24 @@ def stream_screen(
     frames = 0
     next_frame_at = time.monotonic()
     while not cancellation.isCancelled():
-        frame = capture(phone.serial, jpeg_quality)
+        try:
+            frame = capture(phone.serial, jpeg_quality)
+        except Exception as error:
+            # MediaProjection can temporarily stop producing frames (for
+            # example while the display sleeps). Retry at the requested cadence
+            # instead of failing the preview, and re-check cancellation after
+            # each short native wait.
+            if cancellation.isCancelled():
+                break
+            if "等待屏幕帧超时" not in str(error):
+                raise
+            next_frame_at += interval
+            delay = next_frame_at - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            else:
+                next_frame_at = time.monotonic()
+            continue
         # Cancellation may arrive while the native capture call is waiting for
         # the next ImageReader frame. Do not publish a late frame after stop.
         if cancellation.isCancelled():
