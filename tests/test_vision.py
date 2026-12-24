@@ -107,3 +107,13 @@ def test_vision_image_dimension_guard_rejects_invalid_or_oversized_images(
 
 def test_vision_image_dimension_guard_accepts_android_pixel_limit() -> None:
     _validate_image_dimensions(4096, 4096, "测试图片")
+
+
+def test_find_color_rejects_oversized_png_before_loading_pixel_data() -> None:
+    from PIL import Image
+
+    oversized = BytesIO()
+    Image.new("RGB", (4097, 4097), (0, 0, 0)).save(oversized, format="PNG")
+
+    with pytest.raises(ValueError, match="像素上限"):
+        find_color(oversized.getvalue(), (0, 0, 0))
