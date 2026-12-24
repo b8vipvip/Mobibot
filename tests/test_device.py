@@ -415,7 +415,7 @@ def test_phone_uses_fresh_screen_dimensions_after_rotation():
     adb.get_screen_size.side_effect = [
         ScreenSize(1080, 2400),
         ScreenSize(2400, 1080),
-        ScreenSize(1080, 2400),
+        ScreenSize(2400, 1080),
     ]
     phone = Phone(adb, "phone-1")
 
