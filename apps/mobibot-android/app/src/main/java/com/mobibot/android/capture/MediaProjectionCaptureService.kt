@@ -51,6 +51,7 @@ internal fun capturePaddedBitmapWidth(
     if (requiredBytes > bufferRemaining.toLong()) return null
     val paddedWidth = rowStride / pixelStride
     if (paddedWidth < imageWidth) return null
+    if (paddedWidth.toLong() * imageHeight.toLong() > 16_777_216L) return null
     return paddedWidth
 }
 
