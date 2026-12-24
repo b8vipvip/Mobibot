@@ -372,7 +372,7 @@ class MainWindow(QMainWindow):
         if device is None or not device.is_ready or device.serial != serial:
             return False
         self._pending_device_reconnect_serial = None
-        self.device_panel.clear_reconnect_target()
+        self._clear_device_reconnect_target()
         self._reconnect_start_scheduled = True
         self.start_mirroring_button.setEnabled(False)
         self.stop_mirroring_button.setEnabled(False)
@@ -422,7 +422,7 @@ class MainWindow(QMainWindow):
         self._pending_device_reconnect_serial = None
         self._reconnect_start_scheduled = False
         if getattr(self, "device_panel", None) is not None:
-            self.device_panel.clear_reconnect_target()
+            self._clear_device_reconnect_target()
         self.touch_overlay.hide()
         self.touch_overlay.setEnabled(False)
         # 窗口查找/嵌入失败时 scrcpy 子进程可能仍在运行；
@@ -493,7 +493,7 @@ class MainWindow(QMainWindow):
         self._pending_mirroring_restart = False
         self._pending_device_reconnect_serial = None
         self._reconnect_start_scheduled = False
-        self.device_panel.clear_reconnect_target()
+        self._clear_device_reconnect_target()
         if self.script_panel.has_recording_session:
             self.script_panel.stop_recording()
         self.refresh_timer.stop()
