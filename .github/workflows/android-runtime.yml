@@ -2,6 +2,7 @@ name: Android Runtime
 
 on:
   push:
+    branches: [main]
     paths:
       - "apps/mobibot-android/**"
       - "packages/mobibot-sdk/**"

@@ -659,9 +659,9 @@ class ScriptControlPanel(QGroupBox):
                         f"phone.long_press({params['x']}, {params['y']}, "
                         f"duration={params.get('duration', 1.0)!r})"
                     )
-                elif step.action == "swipe":
+                elif step.action in {"swipe", "drag"}:
                     lines.append(
-                        "phone.swipe("
+                        f"phone.{step.action}("
                         f"{params['x1']}, {params['y1']}, {params['x2']}, {params['y2']}, "
                         f"duration={params.get('duration', 0.3)!r})"
                     )
@@ -1060,7 +1060,7 @@ class ScriptControlPanel(QGroupBox):
             self.status_changed.emit("录制或运行期间不能编辑步骤。")
             return
         actions = [
-            "tap", "double_tap", "long_press", "swipe", "text", "press", "wait",
+            "tap", "double_tap", "long_press", "swipe", "drag", "text", "press", "wait",
             "tap_image", "wait_image", "tap_color", "wait_color", "set_variable",
         ]
         action, accepted = QInputDialog.getItem(
@@ -1073,6 +1073,7 @@ class ScriptControlPanel(QGroupBox):
             "double_tap": {"x": 100, "y": 200, "interval": 0.1},
             "long_press": {"x": 100, "y": 200, "duration": 1.0},
             "swipe": {"x1": 100, "y1": 200, "x2": 300, "y2": 600, "duration": 0.3},
+            "drag": {"x1": 100, "y1": 200, "x2": 300, "y2": 600, "duration": 0.5},
             "text": {"value": "请输入文本"},
             "press": {"keycode": "KEYCODE_BACK"},
             "wait": {"seconds": 1.0},
