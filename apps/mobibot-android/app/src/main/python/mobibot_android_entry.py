@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
+import re
 import struct
 import sys
 import time
@@ -277,6 +279,35 @@ def _android_region_bounds(
     return region
 
 
+def _validate_android_vision_payload(
+    phone: mobibot.Phone,
+    payload: Any,
+    label: str,
+    max_results: int,
+) -> tuple[int, int, str]:
+    if (
+        not isinstance(payload, dict)
+        or payload.get("status") != "completed"
+        or not isinstance(payload.get("matches"), list)
+        or type(payload.get("count")) is not int
+        or payload["count"] != len(payload["matches"])
+        or payload["count"] > max_results
+        or type(payload.get("width")) is not int
+        or type(payload.get("height")) is not int
+        or payload["width"] <= 0
+        or payload["height"] <= 0
+    ):
+        raise ValueError(f"Android {label}返回了无效结果")
+    size = phone.screen_size()
+    width, height = payload["width"], payload["height"]
+    if (width, height) != (size.width, size.height):
+        raise ValueError(f"Android {label}截图尺寸与设备逻辑屏幕尺寸不一致")
+    fingerprint = payload.get("image_sha256")
+    if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+        raise ValueError(f"Android {label}缺少有效截图指纹")
+    return width, height, fingerprint
+
+
 def find_screen_color(
     bridge: Any,
     target_rgb: tuple[int, int, int],
@@ -284,6 +315,7 @@ def find_screen_color(
     tolerance: int = 0,
     max_results: int = 100,
     region: tuple[int, int, int, int] | None = None,
+    mode: str = "channel",
 ) -> str:
     """Find RGB pixels on the authorized Android screenshot using native bitmap APIs."""
     if (
@@ -292,35 +324,43 @@ def find_screen_color(
         or any(type(channel) is not int or not 0 <= channel <= 255 for channel in target_rgb)
     ):
         raise ValueError("目标颜色必须是 0～255 整数组成的 RGB 三元组")
-    if isinstance(tolerance, bool) or not isinstance(tolerance, int) or not 0 <= tolerance <= 255:
-        raise ValueError("颜色容差必须是 0～255 的整数")
-    if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 5000:
+    if mode not in {"channel", "euclidean"}:
+        raise ValueError("找色模式必须是 channel 或 euclidean")
+    max_tolerance = 255 if mode == "channel" else 442
+    if (
+        isinstance(tolerance, bool)
+        or not isinstance(tolerance, int)
+        or not 0 <= tolerance <= max_tolerance
+    ):
+        raise ValueError(f"当前找色模式的容差必须是 0～{max_tolerance} 的整数")
+    if (
+        isinstance(max_results, bool)
+        or not isinstance(max_results, int)
+        or not 1 <= max_results <= 5000
+    ):
         raise ValueError("最大结果数必须是 1 到 5000 之间的整数")
     phone = create_phone(bridge, serial=serial)
     find_color = getattr(bridge, "find_color", None)
     if not callable(find_color):
         raise RuntimeError("Android 原生桥接尚未提供找色能力")
     region_bounds = _android_region_bounds(phone, region)
-    result = find_color(phone.serial, *target_rgb, tolerance, max_results, *region_bounds)
-    payload = json.loads(result)
-    if (
-        payload.get("status") != "completed"
-        or not isinstance(payload.get("matches"), list)
-        or type(payload.get("count")) is not int
-        or payload["count"] != len(payload["matches"])
-        or type(payload.get("width")) is not int
-        or type(payload.get("height")) is not int
-        or payload["width"] <= 0
-        or payload["height"] <= 0
-    ):
-        raise ValueError("Android 找色返回了无效结果")
+    try:
+        result = find_color(
+            phone.serial, *target_rgb, tolerance, max_results, *region_bounds, mode
+        )
+        payload = json.loads(result)
+    except (TypeError, json.JSONDecodeError) as error:
+        raise ValueError("Android 找色返回了无效 JSON") from error
+    width, height, _ = _validate_android_vision_payload(
+        phone, payload, "找色", max_results
+    )
     for item in payload["matches"]:
         if (
             not isinstance(item, dict)
             or any(type(item.get(key)) is not int for key in ("x", "y", "r", "g", "b"))
             or not all(0 <= item[key] <= 255 for key in ("r", "g", "b"))
             or item["x"] < 0 or item["y"] < 0
-            or item["x"] >= payload["width"] or item["y"] >= payload["height"]
+            or item["x"] >= width or item["y"] >= height
         ):
             raise ValueError("Android 找色坐标或颜色值无效")
     return json.dumps(payload, ensure_ascii=False)
@@ -331,40 +371,56 @@ def find_screen_image(
     template_png: bytes,
     serial: str = "android-local",
     threshold: float = 0.90,
-    max_results: int = 5,
+    max_results: int = 20,
     region: tuple[int, int, int, int] | None = None,
+    scales: tuple[float, ...] = (1.0,),
 ) -> str:
     """Find a PNG template on the authorized Android screen using native bitmap matching."""
     if not isinstance(template_png, bytes) or not template_png.startswith(b"\x89PNG\r\n\x1a\n"):
         raise ValueError("找图模板必须是有效 PNG 图片字节")
-    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0.0 <= threshold <= 1.0:
-        raise ValueError("模板相似度阈值必须在 0 到 1 之间")
-    if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 10:
-        raise ValueError("找图结果数量必须在 1 到 10 之间")
+    if (
+        isinstance(threshold, bool)
+        or not isinstance(threshold, (int, float))
+        or not math.isfinite(threshold)
+        or not 0.0 <= threshold <= 1.0
+    ):
+        raise ValueError("模板相似度阈值必须是 0 到 1 之间的有限数字")
+    if (
+        isinstance(max_results, bool)
+        or not isinstance(max_results, int)
+        or not 1 <= max_results <= 20
+    ):
+        raise ValueError("找图结果数量必须在 1 到 20 之间")
+    if (
+        not isinstance(scales, tuple)
+        or not scales
+        or len(scales) > 15
+        or any(
+            isinstance(scale, bool)
+            or not isinstance(scale, (int, float))
+            or not math.isfinite(float(scale))
+            or not 0.25 <= float(scale) <= 4.0
+            for scale in scales
+        )
+    ):
+        raise ValueError("多尺度参数必须是 1～15 个 0.25～4.0 之间的有限数值元组")
+    normalized_scales = list(dict.fromkeys(float(scale) for scale in scales))
     phone = create_phone(bridge, serial=serial)
     find_image = getattr(bridge, "find_image", None)
     if not callable(find_image):
         raise RuntimeError("Android 原生桥接尚未提供找图能力")
     region_bounds = _android_region_bounds(phone, region)
-    result = find_image(
-        phone.serial, template_png, float(threshold), max_results, *region_bounds
+    try:
+        result = find_image(
+            phone.serial, template_png, float(threshold), max_results,
+            *region_bounds, normalized_scales,
+        )
+        payload = json.loads(result)
+    except (TypeError, json.JSONDecodeError) as error:
+        raise ValueError("Android 找图返回了无效 JSON") from error
+    screen_width, screen_height, _ = _validate_android_vision_payload(
+        phone, payload, "找图", max_results
     )
-    payload = json.loads(result)
-    if (
-        payload.get("status") != "completed"
-        or not isinstance(payload.get("matches"), list)
-        or type(payload.get("count")) is not int
-        or payload["count"] != len(payload["matches"])
-    ):
-        raise ValueError("Android 找图返回了无效结果")
-    screen_width, screen_height = payload.get("width"), payload.get("height")
-    if (
-        type(screen_width) is not int
-        or type(screen_height) is not int
-        or screen_width <= 0
-        or screen_height <= 0
-    ):
-        raise ValueError("Android 找图屏幕尺寸无效")
     for item in payload["matches"]:
         if (
             not isinstance(item, dict)
@@ -377,6 +433,7 @@ def find_screen_image(
             or item["y"] + item["height"] > screen_height
             or not isinstance(item.get("score"), (int, float))
             or isinstance(item.get("score"), bool)
+            or not math.isfinite(item["score"])
             or not 0.0 <= item["score"] <= 1.0
         ):
             raise ValueError("Android 找图坐标或相似度无效")
