@@ -1,5 +1,6 @@
 """桌面脚本录制面板测试。"""
 
+import json
 import threading
 
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog
@@ -1665,5 +1666,49 @@ def test_user_cancelled_script_does_not_emit_failure_traceback(monkeypatch, tmp_
 
     assert completed == [("用户停止脚本", False)]
     assert failures == []
+    panel.close()
+    app.quit()
+
+
+def test_recorded_code_preview_generates_double_tap_api_call(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone())
+    panel._commit_step_changes(
+        [ScriptStep("double_tap", {"x": 120, "y": 340, "interval": 0.2})], 0
+    )
+    emitted: list[str] = []
+    panel.generated_code.connect(emitted.append)
+    monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+
+    panel.preview_recorded_code()
+
+    assert len(emitted) == 1
+    assert "phone.double_tap(120, 340, interval=0.2)" in emitted[0]
+    panel.close()
+    app.quit()
+
+
+def test_add_step_dialog_includes_double_tap_action(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    selected = {}
+
+    def select_action(parent, title, label, items, current, editable):
+        selected["items"] = items
+        return "double_tap", True
+
+    def edit_params(parent, title, label, text):
+        selected["params"] = json.loads(text)
+        return json.dumps({"x": 100, "y": 200, "interval": 0.15}), True
+
+    monkeypatch.setattr(QInputDialog, "getItem", select_action)
+    monkeypatch.setattr(QInputDialog, "getMultiLineText", edit_params)
+    panel.add_step()
+
+    assert "double_tap" in selected["items"]
+    assert selected["params"] == {"x": 100, "y": 200, "interval": 0.1}
+    assert panel.current_script is not None
+    assert panel.current_script.steps[-1].action == "double_tap"
     panel.close()
     app.quit()
