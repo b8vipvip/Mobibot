@@ -211,9 +211,12 @@ class PythonDebugSession:
         return True
 
     def evaluate_expression(self, expression: str) -> bool:
-        if self.is_finished or not self._paused.is_set():
+        if self.is_finished:
             return False
-        self._commands.put(("evaluate", expression))
+        with self._command_lock:
+            if not self._paused.is_set() or self._resume_command_pending:
+                return False
+            self._commands.put(("evaluate", expression))
         return True
 
     def wait(self, timeout: float | None = None) -> bool:
