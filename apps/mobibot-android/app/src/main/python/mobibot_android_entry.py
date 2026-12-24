@@ -324,7 +324,7 @@ def find_screen_color(
         or any(type(channel) is not int or not 0 <= channel <= 255 for channel in target_rgb)
     ):
         raise ValueError("目标颜色必须是 0～255 整数组成的 RGB 三元组")
-    if mode not in {"channel", "euclidean"}:
+    if mode not in ("channel", "euclidean"):
         raise ValueError("找色模式必须是 channel 或 euclidean")
     max_tolerance = 255 if mode == "channel" else 442
     if (
