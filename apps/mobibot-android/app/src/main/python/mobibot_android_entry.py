@@ -14,6 +14,7 @@ from typing import Any
 
 import mobibot
 from mobibot.errors import ScriptCancelledError
+from mobibot.vision import _validate_image_dimensions
 
 
 def runtime_info() -> str:
@@ -90,11 +91,11 @@ def capture_screen(bridge: Any, serial: str = "android-local") -> str:
     """Capture one user-authorized screen frame through the public Phone API."""
     phone = create_phone(bridge, serial=serial)
     png = phone.screenshot()
-    if not png.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise ValueError("Android 屏幕采集没有返回有效 PNG")
-    width, height = struct.unpack(">II", png[16:24])
-    if width <= 0 or height <= 0:
-        raise ValueError("Android 屏幕采集返回了无效图像尺寸")
+    width, height = mobibot.validate_png_payload(png)
+    _validate_image_dimensions(width, height, "Android 屏幕采集")
+    size = phone.screen_size()
+    if (width, height) != (size.width, size.height):
+        raise ValueError("Android 屏幕采集 PNG 尺寸与设备逻辑屏幕尺寸不一致")
     return json.dumps(
         {
             "status": "captured",
@@ -245,8 +246,11 @@ def tap_screen_text(
     ):
         raise ValueError("OCR 缺少有效的截图指纹，拒绝执行点击")
     current_png = phone.screenshot()
-    if not isinstance(current_png, bytes) or not current_png.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise ValueError("点击前无法获取有效屏幕截图")
+    current_width, current_height = mobibot.validate_png_payload(current_png)
+    _validate_image_dimensions(current_width, current_height, "点击前屏幕截图")
+    if (current_width, current_height) != (size.width, size.height):
+        payload["status"] = "screen_changed"
+        return json.dumps(payload, ensure_ascii=False)
     current_fingerprint = hashlib.sha256(current_png).hexdigest()
     if current_fingerprint != expected_fingerprint:
         payload["status"] = "screen_changed"
@@ -376,8 +380,8 @@ def find_screen_image(
     scales: tuple[float, ...] = (1.0,),
 ) -> str:
     """Find a PNG template on the authorized Android screen using native bitmap matching."""
-    if not isinstance(template_png, bytes) or not template_png.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise ValueError("找图模板必须是有效 PNG 图片字节")
+    template_width, template_height = mobibot.validate_png_payload(template_png)
+    _validate_image_dimensions(template_width, template_height, "找图模板")
     if (
         isinstance(threshold, bool)
         or not isinstance(threshold, (int, float))
