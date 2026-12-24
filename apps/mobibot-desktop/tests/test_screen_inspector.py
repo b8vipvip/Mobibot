@@ -1128,3 +1128,56 @@ def test_arrow_gesture_reports_limit_errors_without_raising() -> None:
     assert errors == ["单张截图最多允许 1000 项标注"]
     view.close()
     app.processEvents()
+
+
+@pytest.mark.parametrize("kind", ["arrow", "text"])
+def test_export_screenshot_supports_non_rectangle_annotations(
+    monkeypatch, tmp_path, kind: str
+) -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    image = QImage(40, 30, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    panel.image_view.set_image(image)
+    if kind == "arrow":
+        panel.image_view.add_arrow_annotation((2, 2), (20, 20))
+    else:
+        panel.image_view.add_text_annotation(3, 15, "标注文字")
+    target = tmp_path / f"{kind}.png"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(target), ""))
+    statuses: list[str] = []
+    panel.status_changed.connect(statuses.append)
+
+    panel._export_annotated_screenshot()
+
+    assert target.exists()
+    exported = QImage(str(target))
+    assert not exported.isNull()
+    assert (exported.width(), exported.height()) == (40, 30)
+    assert statuses and "已导出" in statuses[-1]
+    panel.close()
+    app.processEvents()
+
+
+def test_undo_arrow_or_text_keeps_clear_button_state_consistent() -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    image = QImage(40, 30, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    panel.image_view.set_image(image)
+    panel.image_view.add_text_annotation(3, 15, "标注")
+    panel._sync_annotation_controls()
+    assert panel.clear_annotations_button.isEnabled()
+
+    panel._undo_annotation()
+
+    assert not panel.image_view.annotation_items
+    assert not panel.clear_annotations_button.isEnabled()
+    panel.close()
+    app.processEvents()
