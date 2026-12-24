@@ -89,7 +89,7 @@ class PythonTaskCoordinator(context: Context) {
             journal.acknowledgeInterrupted(recovered.id)
             recoveredTask = null
             recovered
-        } catch (error: Throwable) {
+        } catch (error: Exception) {
             recovered.copy(
                 message = (recovered.message.orEmpty() +
                     "\n中断记录确认失败，已阻止新任务覆盖：" + error.message).trim(),
