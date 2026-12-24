@@ -1548,6 +1548,9 @@ def test_run_failure_saves_full_traceback_report(tmp_path) -> None:
     app = QApplication.instance() or QApplication([])
     panel = ScriptControlPanel()
     panel._script_directory = tmp_path
+    panel.resize(720, 480)
+    panel.show()
+    app.processEvents()
     panel._script = AutomationScript(
         name="诊断测试脚本",
         steps=[ScriptStep(action="wait", params={"seconds": 0.1})],
@@ -1563,8 +1566,12 @@ def test_run_failure_saves_full_traceback_report(tmp_path) -> None:
     )
 
     reports = list(tmp_path.glob("mobibot-run-error-*.txt"))
+    screenshots = list(tmp_path.glob("mobibot-run-error-*.png"))
     assert len(reports) == 1
+    assert len(screenshots) == 1
+    assert screenshots[0].stat().st_size > 0
     content = reports[0].read_text(encoding="utf-8")
+    assert str(screenshots[0]) in content
     assert "诊断测试脚本" in content
     assert 'File "runner.py", line 42' in content
     assert "RuntimeError: 设备连接中断" in content
