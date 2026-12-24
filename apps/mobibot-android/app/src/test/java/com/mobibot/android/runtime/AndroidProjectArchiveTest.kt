@@ -148,4 +148,25 @@ class AndroidProjectArchiveTest {
         output.write(1)
     }
 
+    @Test
+    fun rejectsManifestWithMalformedUtf8EvenWhenRequiredFieldsAreValid() {
+        val prefix = """{"format":"mobibot-project","version":1,"scriptName":"demo","scriptPath":"scripts/demo.json","assets":[],"ignored":" """
+            .toByteArray(Charsets.UTF_8)
+        val suffix = """ "}""".toByteArray(Charsets.UTF_8)
+        val manifest = prefix + byteArrayOf(0xC3.toByte(), 0x28) + suffix
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write(manifest)
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("scripts/demo.json"))
+            zip.write("{}".toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
+        }
+    }
+
 }
