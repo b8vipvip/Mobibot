@@ -130,6 +130,10 @@ def stream_screen(
     next_frame_at = time.monotonic()
     while not cancellation.isCancelled():
         frame = capture(phone.serial, jpeg_quality)
+        # Cancellation may arrive while the native capture call is waiting for
+        # the next ImageReader frame. Do not publish a late frame after stop.
+        if cancellation.isCancelled():
+            break
         if (
             not isinstance(frame, bytes)
             or len(frame) < 4
