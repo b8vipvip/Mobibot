@@ -1198,7 +1198,7 @@ class ScreenInspectorPanel(QGroupBox):
 
     def _redo_annotation(self) -> None:
         self.image_view.redo_annotation()
-        self.clear_annotations_button.setEnabled(bool(self.image_view.annotations))
+        self.clear_annotations_button.setEnabled(bool(self.image_view.annotation_items))
         self.undo_annotation_button.setEnabled(self.image_view.can_undo_annotation)
         self.redo_annotation_button.setEnabled(self.image_view.can_redo_annotation)
         self.status_changed.emit("已恢复最近一次撤销的截图标注。")
