@@ -145,6 +145,7 @@ class ScreenImageView(QLabel):
     annotation_added = Signal(int, int, int, int)
     annotation_text_requested = Signal(int, int)
     annotation_changed = Signal()
+    annotation_error = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -407,6 +408,22 @@ class ScreenImageView(QLabel):
         self.annotation_changed.emit()
         self.update()
 
+    def add_gesture_rectangle(self, bounds: tuple[int, int, int, int]) -> bool:
+        try:
+            self.add_annotation(bounds)
+        except ValueError as exc:
+            self.annotation_error.emit(str(exc))
+            return False
+        return True
+
+    def add_gesture_arrow(self, start: tuple[int, int], end: tuple[int, int]) -> bool:
+        try:
+            self.add_arrow_annotation(start, end)
+        except ValueError as exc:
+            self.annotation_error.emit(str(exc))
+            return False
+        return True
+
     def clear_annotations(self) -> None:
         self._annotations.clear()
         self._redo_annotations.clear()
@@ -480,8 +497,8 @@ class ScreenImageView(QLabel):
             )
             if region is not None:
                 if self._annotation_mode and self._annotation_tool == "rectangle":
-                    self.add_annotation(region)
-                    self.annotation_added.emit(*region)
+                    if self.add_gesture_rectangle(region):
+                        self.annotation_added.emit(*region)
                 elif self._annotation_mode and self._annotation_tool == "arrow":
                     first = self.map_to_image(
                         self._image.width(), self._image.height(), self._display_rect, start
@@ -490,7 +507,7 @@ class ScreenImageView(QLabel):
                         self._image.width(), self._image.height(), self._display_rect, end
                     )
                     if first is not None and last is not None and first != last:
-                        self.add_arrow_annotation(first, last)
+                        self.add_gesture_arrow(first, last)
                 else:
                     self._selected_region = region
                     self.region_selected.emit(*region)
@@ -703,6 +720,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.image_view.pixel_selected.connect(self._select_pixel)
         self.image_view.region_selected.connect(self._select_region)
         self.image_view.annotation_added.connect(self._on_annotation_added)
+        self.image_view.annotation_error.connect(self.status_changed.emit)
         self.image_view.annotation_text_requested.connect(self._request_annotation_text)
         self.image_view.annotation_changed.connect(self._sync_annotation_controls)
         content.addWidget(self.image_view, 3)
