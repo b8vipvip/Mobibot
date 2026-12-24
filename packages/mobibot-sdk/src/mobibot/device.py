@@ -145,6 +145,8 @@ class Phone:
         semantics = provider()
         if semantics is None:
             return None
+        if not isinstance(semantics, str):
+            raise TypeError("设备后端文本输入语义必须是字符串或 None")
         if semantics not in ("insert_at_cursor", "replace_focused_text"):
             raise TypeError("设备后端文本输入语义必须是受支持的标识或 None")
         return semantics
