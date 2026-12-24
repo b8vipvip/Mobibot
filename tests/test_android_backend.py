@@ -51,7 +51,7 @@ def test_android_backend_adapts_phone_operations_without_adb():
     phone.long_press(10, 20, duration=1.2)
     phone.press("KEYCODE_HOME")
     phone.text("你好 世界")
-    assert phone.screenshot() == b"\x89PNG\r\n\x1a\nimage"
+    assert phone.screenshot() == png_fixture()
     assert phone.screen_size() == ScreenSize(1080, 2400)
     assert phone.is_app_installed("com.example.demo")
     assert phone.launch_app("com.example.demo") == "launched"
