@@ -625,7 +625,10 @@ class ScreenInspectorPanel(QGroupBox):
             "    phone.screenshot(), template,\n"
             f"    threshold={threshold!r}, region={region!r},\n"
             ")\n"
-            f"target = next((item for item in matches if (item.x, item.y, item.width, item.height) == ({x}, {y}, {width}, {height})), None)\n"
+            "target = next((\\n"
+            "    item for item in matches\\n"
+            f"    if (item.x, item.y, item.width, item.height) == ({x}, {y}, {width}, {height})\\n"
+            "), None)\\n"
             "if target is not None:\n"
             "    phone.tap(target.x + target.width // 2, target.y + target.height // 2)\n"
             "else:\n"
@@ -754,6 +757,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.copy_region_button.setEnabled(False)
         self.copy_python_button.setEnabled(False)
         self.copy_image_result_button.setEnabled(False)
+        self.generate_image_script_button.setEnabled(False)
         self.copy_text_result_button.setEnabled(False)
         self.find_color_button.setEnabled(False)
         self.find_image_button.setEnabled(False)
@@ -818,6 +822,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.text_results.clear()
         self._image_matches = []
         self._selected_image_match = None
+        self._image_search_options = None
         self._text_matches = []
         self._selected_text_match = None
         self._ocr_search_options = None
@@ -825,6 +830,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.image_view.set_text_matches([])
         self.image_view.set_color_matches([])
         self.copy_image_result_button.setEnabled(False)
+        self.generate_image_script_button.setEnabled(False)
         self.copy_text_result_button.setEnabled(False)
         self.copy_python_button.setEnabled(False)
         self.status_changed.emit("截图已更新，可拾取像素或拖动框选区域。")
