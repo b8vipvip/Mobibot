@@ -33,8 +33,10 @@ class AndroidProjectDraftStore(private val directory: File) {
     fun saveExpected(project: AndroidProjectBundle, expectedSha256: String?): String =
         synchronized(processLock) {
             val current = loadLocked()
-            val currentSha256 = if (current == null) null else draftDigest(draftFile())
-            if (currentSha256 != expectedSha256) {
+            val currentSha256 = current?.sha256
+            if (currentSha256 != expectedSha256 ||
+                (current != null && draftDigest(draftFile()) != currentSha256)
+            ) {
                 throw IOException("草稿身份已变化，拒绝覆盖其他编辑草稿")
             }
             saveLocked(project)
@@ -46,7 +48,6 @@ class AndroidProjectDraftStore(private val directory: File) {
         // Validate and recover any previous interrupted write before replacing it.
         if (target.exists() || backup.exists()) loadLocked()
         val temporary = File.createTempFile(".mobibot-draft-", ".tmp", directory)
-        var preserveBackup = false
         try {
             FileOutputStream(temporary).use { output ->
                 AndroidProjectArchive.write(output, project)
@@ -66,32 +67,30 @@ class AndroidProjectDraftStore(private val directory: File) {
             }
             if (!temporary.renameTo(target)) {
                 val restored = !backup.exists() || backup.renameTo(target)
-                if (!restored) preserveBackup = true
                 throw IOException(if (restored) "暂存项目草稿失败" else "暂存失败，旧草稿备份保留")
             }
-            if (backup.exists() && !backup.delete()) {
-                preserveBackup = true
-            }
+            // A failed cleanup leaves a recovery record; never erase it in finally.
+            if (backup.exists()) backup.delete()
             return digest
         } finally {
             temporary.delete()
-            if (!preserveBackup && backup.exists()) backup.delete()
         }
     }
 
-    fun load(): AndroidProjectBundle? = synchronized(processLock) { loadLocked() }
+    fun load(): AndroidProjectBundle? = synchronized(processLock) { loadLocked()?.project }
 
     fun loadSnapshot(expectedSha256: String? = null): AndroidProjectDraftSnapshot? =
         synchronized(processLock) {
-            val project = loadLocked() ?: return@synchronized null
-            val digest = draftDigest(draftFile())
-            if (expectedSha256 != null && digest != expectedSha256) {
+            val snapshot = loadLocked() ?: return@synchronized null
+            if (draftDigest(draftFile()) != snapshot.sha256 ||
+                (expectedSha256 != null && snapshot.sha256 != expectedSha256)
+            ) {
                 throw IOException("编辑草稿身份已变化，拒绝应用过期界面状态")
             }
-            AndroidProjectDraftSnapshot(project, digest)
+            AndroidProjectDraftSnapshot(snapshot.project, snapshot.sha256)
         }
 
-    private fun loadLocked(): AndroidProjectBundle? {
+    private fun loadLocked(): AndroidProjectArchiveSnapshot? {
         val file = draftFile()
         val backup = directDraftFile(".active-draft.backup")
         if ((file.exists() && !file.isFile) || (backup.exists() && !backup.isFile)) {
@@ -129,12 +128,12 @@ class AndroidProjectDraftStore(private val directory: File) {
         return active
     }
 
-    private fun readDraft(file: File): AndroidProjectBundle {
+    private fun readDraft(file: File): AndroidProjectArchiveSnapshot {
         if (file.length() <= 0L || file.length() > MAX_DRAFT_BYTES) {
             throw IOException("项目草稿为空或超过大小限制")
         }
         return try {
-            FileInputStream(file).use { AndroidProjectArchive.read(it) }
+            FileInputStream(file).use { AndroidProjectArchive.readSnapshot(it) }
         } catch (error: IllegalArgumentException) {
             throw IOException("项目草稿包校验失败", error)
         }
