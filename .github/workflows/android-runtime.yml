@@ -10,6 +10,7 @@ on:
       - "pyproject.toml"
       - ".github/workflows/android-runtime.yml"
       - "scripts/android_*_report.py"
+      - "scripts/android_embedded_license_inventory.py"
       - "docs/ANDROID_RUNTIME_FEASIBILITY.md"
   pull_request:
     paths:
@@ -19,6 +20,7 @@ on:
       - "pyproject.toml"
       - ".github/workflows/android-runtime.yml"
       - "scripts/android_*_report.py"
+      - "scripts/android_embedded_license_inventory.py"
       - "docs/ANDROID_RUNTIME_FEASIBILITY.md"
   workflow_dispatch:
 
@@ -137,6 +139,22 @@ jobs:
             --json artifacts/android-license-report.json \
             --plugin-environment artifacts/android-build-environment.txt
 
+      - name: 盘点实际 APK 内嵌 Python 许可证材料
+        run: |
+          python -m unittest discover -s tests -p test_android_embedded_license_inventory.py
+          python scripts/android_embedded_license_inventory.py \
+            apps/mobibot-android/app/build/outputs/apk/development/debug/*.apk \
+            apps/mobibot-android/app/build/outputs/apk/production/release/*.apk \
+            --commit "$GITHUB_SHA" --distribution-report artifacts/android-distribution-report.json \
+            --output artifacts/android-embedded-license-inventory.json
+
+      - name: 上传独立 Android 内嵌许可证材料盘点报告
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobibot-android-embedded-license-inventory
+          if-no-files-found: error
+          path: artifacts/android-embedded-license-inventory.json
+
       - name: 上传 APK 与构建报告
         uses: actions/upload-artifact@v4
         with:
@@ -151,6 +169,7 @@ jobs:
             apps/mobibot-android/app/build/reports/production-runtime-coordinates.txt
             artifacts/android-license-report.md
             artifacts/android-license-report.json
+            artifacts/android-embedded-license-inventory.json
             artifacts/android-build-environment.txt
             artifacts/android-license-coordinates.txt
             apps/mobibot-android/app/build/reports/license-poms-unresolved.txt

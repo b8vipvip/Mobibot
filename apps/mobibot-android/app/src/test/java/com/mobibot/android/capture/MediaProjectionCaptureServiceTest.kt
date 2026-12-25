@@ -200,4 +200,17 @@ class MediaProjectionCaptureServiceTest {
         assertFalse(mailbox.complete(reader, request, byteArrayOf(1)))
         assertThrows(IllegalStateException::class.java) { mailbox.begin(0, 72) }
     }
+    @Test
+    fun lateOldServiceStopCannotClearReplacementPublication() {
+        val owner = CaptureServiceOwner<Any>()
+        val old = Any()
+        val replacement = Any()
+        owner.replace(old)
+        assertSame(old, owner.get())
+        owner.replace(replacement)
+        assertFalse(owner.clear(old))
+        assertSame(replacement, owner.get())
+        assertTrue(owner.clear(replacement))
+        assertNull(owner.get())
+    }
 }

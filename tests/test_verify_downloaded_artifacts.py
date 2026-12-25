@@ -165,6 +165,56 @@ class VerifyDownloadedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "重复"):
             VERIFY.expected_artifacts(report, "windows")
 
+    def test_windows_license_inventory_identity_matches_only_verified_portable(self):
+        report, paths = self.windows()
+        inventory = {
+            "component": "mobibot-desktop-windows-license-inventory",
+            "commit": COMMIT, "portable": dict(report["portable"]),
+        }
+        result = VERIFY.verify_downloaded(
+            report, "windows", COMMIT, paths, license_inventory=inventory,
+        )
+        self.assertEqual("identity_matched_to_verified_distribution",
+                         result["license_inventory_identity"])
+        for bad in (
+            dict(inventory, commit="b" * 40),
+            dict(inventory, component="mobibot-android-embedded-python-license-inventory"),
+            dict(inventory, portable=dict(inventory["portable"], sha256="0" * 64)),
+            dict(inventory, portable=dict(inventory["portable"], size_bytes=True)),
+        ):
+            with self.assertRaisesRegex(ValueError, "许可证材料盘点"):
+                VERIFY.verify_downloaded(
+                    report, "windows", COMMIT, paths, license_inventory=bad,
+                )
+
+    def test_android_license_inventory_requires_both_exact_variants(self):
+        dev, d = self.file_record("dev.apk", b"dev")
+        prod, p = self.file_record("prod.apk", b"prod")
+        report = {"commit": COMMIT, "apks": [
+            dict(d, variant="developmentDebug"), dict(p, variant="productionRelease"),
+        ]}
+        inventory = {
+            "component": "mobibot-android-embedded-python-license-inventory",
+            "commit": COMMIT, "apks": [dict(row) for row in report["apks"]],
+        }
+        result = VERIFY.verify_downloaded(
+            report, "android", COMMIT, [dev, prod], license_inventory=inventory,
+        )
+        self.assertEqual("identity_matched_to_verified_distribution",
+                         result["license_inventory_identity"])
+        for bad_rows in (
+            inventory["apks"][:1],
+            [inventory["apks"][0], inventory["apks"][0]],
+            [dict(inventory["apks"][0], file="prod.apk"), inventory["apks"][1]],
+            [dict(inventory["apks"][0], variant="productionRelease"),
+             dict(inventory["apks"][1], variant="developmentDebug")],
+        ):
+            with self.assertRaisesRegex(ValueError, "许可证材料盘点"):
+                VERIFY.verify_downloaded(
+                    report, "android", COMMIT, [dev, prod],
+                    license_inventory=dict(inventory, apks=bad_rows),
+                )
+
     def test_oversized_report_is_rejected_before_parsing(self):
         path = self.root / "report.json"
         path.write_bytes(b"x" * (VERIFY.MAX_REPORT_BYTES + 1))
