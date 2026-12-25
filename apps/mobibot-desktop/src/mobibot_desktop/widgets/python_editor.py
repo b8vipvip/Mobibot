@@ -50,7 +50,9 @@ except ImportError:
 import mobibot
 from mobibot import AutomationSession, Phone
 
-from ..file_io import FileIdentity, file_identity, read_utf8_snapshot, write_utf8_atomically
+from ..file_io import (
+    FileIdentity, file_identity, read_bytes_snapshot, read_utf8_snapshot, write_utf8_atomically,
+)
 from ..process_outcome import describe_python_exit
 from ..verified_script import verified_script_arguments
 from ..python_debugger import PythonDebugSession
@@ -522,6 +524,7 @@ class PythonEditorPanel(QWidget):
             self.status_changed.emit("请选择 Python .py 脚本进行调试。")
             return
         approved_code = self.code()
+        approved_identity = self._file_identity
         if not self.check_syntax():
             return
         if self.code() != approved_code:
@@ -549,11 +552,12 @@ class PythonEditorPanel(QWidget):
                     or self._breakpoint_conditions != approved_conditions):
                 self.status_changed.emit("确认期间脚本、断点或运行状态已变化，请重新检查。")
                 return
-            max_bytes = len(approved_code.encode("utf-8")) + approved_code.count("\n")
-            with path.open("rb") as stream:
-                raw = stream.read(max_bytes + 1)
+            raw, identity = read_bytes_snapshot(path)
             disk_text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-            if len(raw) > max_bytes or disk_text != approved_code:
+            if (
+                approved_identity is None or self._file_identity != approved_identity
+                or identity != approved_identity or disk_text != approved_code
+            ):
                 self.status_changed.emit("脚本或运行状态已变化，请重新检查后调试。")
                 return
         except (OSError, UnicodeError) as exc:
@@ -899,6 +903,7 @@ class PythonEditorPanel(QWidget):
             self.status_changed.emit("请选择 Python .py 脚本。")
             return
         approved_code = self.code()
+        approved_identity = self._file_identity
         if not self.check_syntax():
             return
         if self.code() != approved_code:
@@ -928,12 +933,12 @@ class PythonEditorPanel(QWidget):
             if self.code() != approved_code:
                 self.status_changed.emit("确认期间脚本已变化，请重新检查后运行。")
                 return
-            # A CRLF disk file can contain at most one extra byte per editor newline.
-            max_bytes = len(approved_code.encode("utf-8")) + approved_code.count("\n")
-            with path.open("rb") as stream:
-                source_bytes = stream.read(max_bytes + 1)
+            source_bytes, identity = read_bytes_snapshot(path)
             disk_text = source_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-            if len(source_bytes) > max_bytes or disk_text != approved_code:
+            if (
+                approved_identity is None or self._file_identity != approved_identity
+                or identity != approved_identity or disk_text != approved_code
+            ):
                 self.status_changed.emit("脚本或运行状态已变化，请重新检查后运行。")
                 return
         except (OSError, UnicodeError) as exc:
