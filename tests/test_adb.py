@@ -548,3 +548,50 @@ def test_detail_query_keeps_stable_transport_metadata():
         info = client().get_device_info("serial-1")
         assert info.transport_id == "7" and info.is_ready
         assert info.android_api_level == 35 and info.screen_size is not None
+
+
+def test_bound_adb_uses_exact_transport_selector_and_no_serial_fallback():
+    import subprocess
+
+    from mobibot.models import DeviceInfo
+
+    approved = DeviceInfo(
+        serial="same", state=DeviceState.DEVICE, model="one", transport_id="7"
+    )
+    adb = client().bound_to(approved)
+    with patch("mobibot.adb.subprocess.run") as run:
+        run.side_effect = [
+            subprocess.CompletedProcess(
+                [], 0, b"List of devices attached\nsame device model:one transport_id:7\n", b"",
+            ),
+            subprocess.CompletedProcess([], 0, b"", b""),
+        ]
+        adb.shell("same", "input", "tap", "1", "2")
+        assert run.call_args_list[0].args[0] == ["/usr/bin/adb", "devices", "-l"]
+        assert run.call_args_list[1].args[0] == [
+            "/usr/bin/adb", "-t", "7", "shell", "input", "tap", "1", "2",
+        ]
+
+
+@pytest.mark.parametrize("listing", [
+    "same device model:one transport_id:8",
+    "same unauthorized transport_id:7",
+    "other device model:one transport_id:7",
+    "same device model:two transport_id:7",
+])
+def test_bound_adb_rejects_replacement_without_dispatch(listing):
+    from mobibot.models import DeviceInfo
+
+    adb = client().bound_to(DeviceInfo(
+        serial="same", state=DeviceState.DEVICE, model="one", transport_id="7",
+    ))
+    with patch("mobibot.adb.subprocess.run") as run:
+        run.return_value.returncode = 0
+        run.return_value.stdout = ("List of devices attached\n" + listing + "\n").encode()
+        run.return_value.stderr = b""
+        with pytest.raises(DeviceNotFoundError, match="连接失效"):
+            adb.shell("same", "input", "tap", "1", "2")
+        run.assert_called_once()
+        with pytest.raises(ValueError, match="绑定与请求设备不一致"):
+            adb.shell("other", "input", "tap", "1", "2")
+        run.assert_called_once()
