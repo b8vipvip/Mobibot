@@ -162,6 +162,51 @@ def test_tap_screen_text_unique():
     assert bridge.taps == [("android-local", 75, 78)]
 
 
+@pytest.mark.parametrize("stage", ["before_ocr", "after_ocr", "after_screenshot", "before_dispatch"])
+def test_manual_ocr_tap_cancelled_at_device_boundary(stage):
+    from mobibot.errors import ScriptCancelledError
+
+    class Cancellation:
+        cancelled = stage == "before_ocr"
+
+        def isCancelled(self):
+            return self.cancelled
+
+    cancellation = Cancellation()
+
+    class CancelBridge(TapBridge):
+        screenshots = 0
+        screen_sizes = 0
+
+        def recognize_text(self, serial, language, max_results):
+            result = super().recognize_text(serial, language, max_results)
+            if stage == "after_ocr":
+                cancellation.cancelled = True
+            return result
+
+        def screenshot(self, serial):
+            result = super().screenshot(serial)
+            if stage == "after_screenshot":
+                cancellation.cancelled = True
+            self.screenshots += 1
+            return result
+
+        def screen_size(self, serial):
+            result = super().screen_size(serial)
+            # The final Phone.tap point validation reads the size again.
+            if stage == "before_dispatch" and self.screenshots:
+                cancellation.cancelled = True
+            self.screen_sizes += 1
+            return result
+
+    bridge = CancelBridge()
+    with pytest.raises(ScriptCancelledError):
+        ANDROID_ENTRY["tap_screen_text"](bridge, "登录", cancellation=cancellation)
+    assert bridge.taps == []
+    if stage == "before_ocr":
+        assert bridge.serial is None
+
+
 @pytest.mark.parametrize("target, dimensions, status", [
     ("不存在", (1080, 2400), "not_found"),
     ("登录", (2400, 1080), "screen_changed"),
