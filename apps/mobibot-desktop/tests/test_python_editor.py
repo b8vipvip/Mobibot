@@ -822,7 +822,8 @@ def test_editor_persists_and_restores_watch_expressions_per_script(tmp_path: Pat
     metadata = json.loads(
         panel._breakpoint_metadata_path(target).read_text(encoding="utf-8")
     )
-    assert metadata["version"] == 3
+    assert metadata["version"] == 4
+    assert metadata["source_sha256"] == __import__("hashlib").sha256(target.read_bytes()).hexdigest()
     assert metadata["watch_expressions"] == ["counter", "counter + 1"]
 
     panel.watch_list.clear()
