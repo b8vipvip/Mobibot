@@ -301,3 +301,47 @@ def test_manual_selection_of_another_device_clears_reconnect_target() -> None:
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_current_index_without_selected_row_cannot_authorize_device() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = DevicePanel()
+    first = DeviceInfo(serial="phone-first", state=DeviceState.DEVICE)
+    second = DeviceInfo(serial="phone-second", state=DeviceState.DEVICE)
+    emitted = []
+    panel.selected_device_changed.connect(emitted.append)
+    try:
+        panel._apply_scan_result([first, second], "")
+        panel.set_reconnect_target(first.serial)
+        panel.device_table.clearSelection()
+        assert panel.device_table.currentRow() == 0
+        assert panel.selected_device is None
+        assert panel._reconnect_target_serial is None
+        assert emitted == [first, None]
+        panel._apply_scan_result([first, second], "")
+        assert panel.selected_device is None
+        assert emitted == [first, None]
+        panel.device_table.selectRow(1)
+        assert panel.selected_device == second
+        assert emitted == [first, None, second]
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_failed_scan_preserves_explicit_projection_reconnect_target() -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = DevicePanel()
+    first = DeviceInfo(serial="phone-first", state=DeviceState.DEVICE)
+    second = DeviceInfo(serial="phone-second", state=DeviceState.DEVICE)
+    try:
+        panel._apply_scan_result([first, second], "")
+        panel.set_reconnect_target(first.serial)
+        panel._apply_scan_result([], "temporary scan failure")
+        assert panel.selected_device is None
+        assert panel._reconnect_target_serial == first.serial
+        panel._apply_scan_result([second, first], "")
+        assert panel.selected_device == first
+    finally:
+        panel.close()
+        app.processEvents()

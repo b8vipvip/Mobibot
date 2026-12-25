@@ -1,6 +1,6 @@
 """投屏触控覆盖层坐标映射、黑边与手势测试。"""
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -356,3 +356,53 @@ def test_script_busy_overlay_does_not_request_keyboard_focus() -> None:
     assert requested == []
     parent.close()
     app.quit()
+
+
+def test_native_grab_loss_cancels_pending_long_press_and_stale_release() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, long_presses, swipes, _ = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+    center = QPoint(200, 400)
+    try:
+        QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=center)
+        assert overlay._long_press_timer.isActive()
+        app.sendEvent(overlay, QEvent(QEvent.Type.UngrabMouse))
+        assert not overlay._long_press_timer.isActive()
+        QTest.qWait(ScreenTouchOverlay.LONG_PRESS_MS + 20)
+        QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=center)
+        assert not (taps or long_presses or swipes)
+        QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=center)
+        assert taps == [(540, 1200)]
+    finally:
+        parent.close()
+        app.processEvents()
+
+
+def test_focus_transfer_cannot_rearm_gesture_after_owner_change() -> None:
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, long_presses, swipes, rejected = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+    center = QPoint(200, 400)
+    requested = []
+    def focus_and_change_owner():
+        requested.append(True)
+        overlay.set_device_size(ScreenSize(2400, 1080))
+    overlay.focus_requested.connect(focus_and_change_owner)
+    try:
+        QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(10, 400))
+        QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(10, 400))
+        assert rejected and requested == []
+        QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=center)
+        assert requested == [True]
+        assert not overlay._long_press_timer.isActive()
+        QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=center)
+        assert not (taps or long_presses or swipes)
+    finally:
+        parent.close()
+        app.processEvents()
