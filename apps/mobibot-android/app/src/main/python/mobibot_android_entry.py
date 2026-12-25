@@ -207,7 +207,7 @@ def stream_screen(
 _MAX_NATIVE_VISION_JSON_BYTES = 4 * 1024 * 1024
 
 
-def _decode_native_vision_object(raw: str) -> dict:
+def _decode_native_vision_object(raw: str, *, label: str = "视觉") -> dict:
     def unique_fields(pairs: list[tuple[str, Any]]) -> dict:
         result: dict = {}
         for key, value in pairs:
@@ -219,7 +219,8 @@ def _decode_native_vision_object(raw: str) -> dict:
     def finite(value: str) -> float:
         number = float(value)
         if not math.isfinite(number):
-            raise ValueError("Android 视觉 JSON 数字必须有限")
+            prefix = "Android 找图坐标或相似度无效；" if label == "找图" else "Android 视觉 "
+            raise ValueError(prefix + "JSON 数字必须有限")
         return number
 
     if not isinstance(raw, str) or len(raw) > _MAX_NATIVE_VISION_JSON_BYTES:
@@ -544,7 +545,7 @@ def find_screen_image(
             phone.serial, template_png, float(threshold), max_results,
             *region_bounds, normalized_scales,
         )
-        payload = _decode_native_vision_object(result)
+        payload = _decode_native_vision_object(result, label="找图")
     except (TypeError, json.JSONDecodeError) as error:
         raise ValueError("Android 找图返回了无效 JSON") from error
     screen_width, screen_height, _ = _validate_android_vision_payload(
