@@ -34,6 +34,7 @@ import com.mobibot.android.runtime.AndroidProjectStore
 import com.mobibot.android.runtime.AndroidScriptStore
 import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
+import com.mobibot.android.runtime.AndroidScriptForegroundGuard
 import com.mobibot.android.runtime.PythonTaskForegroundService
 import com.mobibot.android.runtime.RecordingHistory
 import com.mobibot.android.runtime.RecordingScriptEditor
@@ -1082,70 +1083,96 @@ class MainActivity : Activity() {
                     status.text = "脚本内容不能为空"
                     return@setOnClickListener
                 }
+                val appContext = applicationContext
+                val assetsJson = try {
+                    AndroidScriptForegroundGuard.prepare(
+                        hasActiveTask = coordinator::hasActiveTask,
+                        readAssets = this@MainActivity::currentProjectAssetsJson,
+                        startForeground = { PythonTaskForegroundService.start(appContext) },
+                        stopForeground = { PythonTaskForegroundService.stop(appContext) },
+                    )
+                } catch (error: Throwable) {
+                    status.text = "无法启动脚本：${error.message}"
+                    return@setOnClickListener
+                }
                 isEnabled = false
                 cancelButton.isEnabled = true
                 pauseScriptButton?.isEnabled = false
                 resumeScriptButton?.isEnabled = false
                 stepScriptButton?.isEnabled = false
                 status.text = "正在校验并执行本机 Python 脚本……"
-                val appContext = applicationContext
                 val activityReference = WeakReference(this@MainActivity)
-                PythonTaskForegroundService.start(appContext)
-                coordinator.runScript(
-                    scriptJson = source,
-                    projectAssetsJson = currentProjectAssetsJson(),
-                    scriptName = scriptNameInput.text.toString().trim(),
-                    onProgress = { event ->
-                        PythonTaskForegroundService.update(
-                            appContext, "脚本执行进度：${event.take(150)}"
-                        )
-                        activityReference.get()?.let { activity ->
-                            activity.postUi {
-                                val progress = try {
-                                    JSONObject(event)
-                                } catch (_: Throwable) {
-                                    null
+                try {
+                    coordinator.runScript(
+                        scriptJson = source,
+                        projectAssetsJson = assetsJson,
+                        scriptName = scriptNameInput.text.toString().trim(),
+                        onProgress = { event ->
+                            PythonTaskForegroundService.update(
+                                appContext, "脚本执行进度：${event.take(150)}"
+                            )
+                            activityReference.get()?.let { activity ->
+                                activity.postUi {
+                                    val progress = try {
+                                        JSONObject(event)
+                                    } catch (_: Throwable) {
+                                        null
+                                    }
+                                    val hitBreakpoint = progress?.optString("type") == "breakpoint"
+                                    activity.status.text = if (hitBreakpoint) {
+                                        activity.resumeScriptButton?.isEnabled = true
+                                        activity.stepScriptButton?.isEnabled = true
+                                        activity.pauseScriptButton?.isEnabled = false
+                                        "命中断点，脚本已暂停：第 ${progress.optInt("index")} 步 / ${progress.optInt("total")} 步（${progress.optString("action")}）"
+                                    } else {
+                                        activity.pauseScriptButton?.isEnabled = true
+                                        "脚本执行进度：\\n$event"
+                                    }
                                 }
-                                val hitBreakpoint = progress?.optString("type") == "breakpoint"
-                                activity.status.text = if (hitBreakpoint) {
-                                    activity.resumeScriptButton?.isEnabled = true
-                                    activity.stepScriptButton?.isEnabled = true
+                            }
+                        },
+                        onCompleted = { outcome ->
+                            val notice = AndroidScriptForegroundGuard.finish {
+                                PythonTaskForegroundService.stop(appContext)
+                            }
+                            activityReference.get()?.let { activity ->
+                                activity.postUi {
+                                    activity.status.text = outcome.displayMessage() + notice
+                                    activity.runButton.isEnabled = true
+                                    activity.cancelButton.isEnabled = false
                                     activity.pauseScriptButton?.isEnabled = false
-                                    "命中断点，脚本已暂停：第 ${progress.optInt("index")} 步 / ${progress.optInt("total")} 步（${progress.optString("action")}）"
-                                } else {
-                                    activity.pauseScriptButton?.isEnabled = true
-                                    "脚本执行进度：\\n$event"
+                                    activity.resumeScriptButton?.isEnabled = false
+                                    activity.stepScriptButton?.isEnabled = false
                                 }
                             }
-                        }
-                    },
-                    onCompleted = { outcome ->
-                        PythonTaskForegroundService.stop(appContext)
-                        activityReference.get()?.let { activity ->
-                            activity.postUi {
-                                activity.status.text = outcome.displayMessage()
-                                activity.runButton.isEnabled = true
-                                activity.cancelButton.isEnabled = false
-                                activity.pauseScriptButton?.isEnabled = false
-                                activity.resumeScriptButton?.isEnabled = false
-                                activity.stepScriptButton?.isEnabled = false
+                        },
+                        onError = { error ->
+                            val notice = AndroidScriptForegroundGuard.finish {
+                                PythonTaskForegroundService.stop(appContext)
                             }
-                        }
-                    },
-                    onError = { error ->
-                        PythonTaskForegroundService.stop(appContext)
-                        activityReference.get()?.let { activity ->
-                            activity.postUi {
-                                activity.status.text = "脚本执行失败：${error.message}"
-                                activity.runButton.isEnabled = true
-                                activity.cancelButton.isEnabled = false
-                                activity.pauseScriptButton?.isEnabled = false
-                                activity.resumeScriptButton?.isEnabled = false
-                                activity.stepScriptButton?.isEnabled = false
+                            activityReference.get()?.let { activity ->
+                                activity.postUi {
+                                    activity.status.text = "脚本执行失败：${error.message}" + notice
+                                    activity.runButton.isEnabled = true
+                                    activity.cancelButton.isEnabled = false
+                                    activity.pauseScriptButton?.isEnabled = false
+                                    activity.resumeScriptButton?.isEnabled = false
+                                    activity.stepScriptButton?.isEnabled = false
+                                }
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+                } catch (error: Throwable) {
+                    val notice = AndroidScriptForegroundGuard.finish {
+                        PythonTaskForegroundService.stop(appContext)
+                    }
+                    status.text = "无法启动脚本：${error.message}" + notice
+                    isEnabled = true
+                    cancelButton.isEnabled = false
+                    pauseScriptButton?.isEnabled = false
+                    resumeScriptButton?.isEnabled = false
+                    stepScriptButton?.isEnabled = false
+                }
             }
         }
         val breakpointButton = Button(this).apply {
@@ -1927,7 +1954,11 @@ class MainActivity : Activity() {
         } else {
             coordinator.cancelActive()
             coordinator.shutdown()
-            PythonTaskForegroundService.stop(this)
+            // Keep the visible foreground notification until the active script
+            // actually reaches its terminal callback, not merely a stop request.
+            if (!coordinator.hasActiveScriptTask()) {
+                AndroidScriptForegroundGuard.finish { PythonTaskForegroundService.stop(this) }
+            }
         }
         super.onDestroy()
     }
