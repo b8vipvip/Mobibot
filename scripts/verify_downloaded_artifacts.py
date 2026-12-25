@@ -12,12 +12,13 @@ from pathlib import Path
 from typing import Any
 
 MAX_REPORT_BYTES = 1024 * 1024
+MAX_LICENSE_INVENTORY_BYTES = 16 * 1024 * 1024
 
 
-def load_report(path: Path) -> dict[str, Any]:
+def load_report(path: Path, *, max_bytes: int = MAX_REPORT_BYTES) -> dict[str, Any]:
     with path.open("rb") as stream:
-        content = stream.read(MAX_REPORT_BYTES + 1)
-    if len(content) > MAX_REPORT_BYTES:
+        content = stream.read(max_bytes + 1)
+    if len(content) > max_bytes:
         raise ValueError("构建报告超过大小限制")
     report = json.loads(content.decode("utf-8"))
     if not isinstance(report, dict):
@@ -142,12 +143,52 @@ def verify_ci_evidence(
     return "windows_gui_receipts_bound_to_downloaded_executable"
 
 
+def verify_license_inventory_identity(
+    report: dict[str, Any], kind: str, expected_commit: str,
+    inventory: dict[str, Any],
+) -> str:
+    """Match the supplied evidence report's scope and artifact identity, not license compliance."""
+    components = {
+        "windows": "mobibot-desktop-windows-license-inventory",
+        "android": "mobibot-android-embedded-python-license-inventory",
+    }
+    if inventory.get("component") != components[kind] or inventory.get("commit") != expected_commit:
+        raise ValueError("许可证材料盘点报告的构建身份或平台不一致")
+
+    def same_file(actual: Any, expected: dict[str, Any]) -> bool:
+        return (
+            isinstance(actual, dict)
+            and type(actual.get("size_bytes")) is int
+            and actual.get("file") == expected["file"]
+            and actual["size_bytes"] == expected["size_bytes"]
+            and actual.get("sha256") == expected["sha256"]
+        )
+
+    if kind == "windows":
+        if not same_file(inventory.get("portable"), report["portable"]):
+            raise ValueError("许可证材料盘点报告与已核验便携 ZIP 不一致")
+    else:
+        rows = inventory.get("apks")
+        if not isinstance(rows, list) or len(rows) != 2 or any(
+            not isinstance(row, dict) or not isinstance(row.get("variant"), str)
+            for row in rows
+        ):
+            raise ValueError("许可证材料盘点报告缺少两个 APK 构建变体")
+        by_variant = {row["variant"]: row for row in rows}
+        if set(by_variant) != {"developmentDebug", "productionRelease"} or any(
+            not same_file(by_variant.get(row["variant"]), row) for row in report["apks"]
+        ):
+            raise ValueError("许可证材料盘点报告与已核验 APK 变体或文件不一致")
+    return "identity_matched_to_verified_distribution"
+
+
 def verify_downloaded(
     report: dict[str, Any], kind: str, expected_commit: str, paths: list[Path],
     *,
     require_ci_evidence: bool = False,
     expected_version_code: int | None = None,
     expected_version_name: str | None = None,
+    license_inventory: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
         raise ValueError("必须提供完整的预期主线提交 SHA")
@@ -186,14 +227,20 @@ def verify_downloaded(
         )
     elif expected_version_code is not None or expected_version_name is not None:
         raise ValueError("必须启用 CI 证据校验才可指定预期版本")
+    inventory_evidence = (
+        verify_license_inventory_identity(report, kind, expected_commit, license_inventory)
+        if license_inventory is not None else "not_requested"
+    )
     return {
         "kind": kind,
         "commit": expected_commit,
         "integrity_against_supplied_report": "verified",
         "files": verified,
         "ci_evidence_against_supplied_report": evidence,
+        "license_inventory_identity": inventory_evidence,
         "note": (
             "仅证明选中文件与所提供报告一致；须另行验证报告来源和归档摘要，"
+            "许可证材料附加检查仅匹配报告身份，不重新盘点文件或确认法律合规；"
             "实际签名证书身份、升级兼容性与真机验收仍需独立确认。"
         ),
     }
@@ -208,12 +255,18 @@ def main() -> int:
     parser.add_argument("--require-ci-evidence", action="store_true")
     parser.add_argument("--expected-version-code", type=int)
     parser.add_argument("--expected-version-name")
+    parser.add_argument("--license-inventory", type=Path,
+                        help="可选：对应构建的独立 Windows/Android 许可证材料盘点报告")
     args = parser.parse_args()
     result = verify_downloaded(
         load_report(args.report), args.kind, args.expected_commit, args.artifact,
         require_ci_evidence=args.require_ci_evidence,
         expected_version_code=args.expected_version_code,
         expected_version_name=args.expected_version_name,
+        license_inventory=(
+            load_report(args.license_inventory, max_bytes=MAX_LICENSE_INVENTORY_BYTES)
+            if args.license_inventory is not None else None
+        ),
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0

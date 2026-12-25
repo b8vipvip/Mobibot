@@ -195,3 +195,7 @@ python scripts/verify_downloaded_artifacts.py --kind android --report artifacts/
 - Windows：要求报告中有构建目录、实际便携 ZIP 解压和安装三个阶段的 GUI 回执；将三个记录的程序指纹与已核验 ZIP 中的原始 `Mobibot/Mobibot.exe` 对照（不解压执行）。历史报告如果没有回执字段，不满足严格校验。
 - Android：还须显式传入 `--expected-version-code` 和 `--expected-version-name`，与报告中两个 APK 实际版本及预期版本已验证的标志一致。
 - 这些检查只确认所提供可信 CI 报告及文件之间的证据关联。仍需独立核对报告下载来源、签名身份、真实机器与设备、升级回滚；不是正式发布资格证明。
+
+### 可选：独立许可证材料盘点报告的来源身份核对
+
+从同一确切 GitHub Actions 构建下载 `mobibot-windows-license-inventory`（`windows-license-inventory.json`）或 `mobibot-android-embedded-license-inventory`（`android-embedded-license-inventory.json`）。在上面的实际分发文件核验命令中添加 `--license-inventory <报告路径>`；只有平台、完整提交、Windows 便携 ZIP 或 Android 两个 APK 的文件名、大小、SHA-256 及变体与已核验分发报告一致时才会返回 `identity_matched_to_verified_distribution`。这仅核对附加报告身份，不重新清点许可证字节，不核验报告自身来源、不构成签名或再分发义务的确认。实际材料、报告来源和人工许可证审计仍需独立核对。
