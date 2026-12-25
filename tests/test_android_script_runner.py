@@ -124,9 +124,10 @@ def test_run_script_executes_native_phone_actions_and_reports_progress():
     ]
 
 
-def test_run_script_cancels_at_safe_step_boundary():
+@pytest.mark.parametrize("cancel_after_progress, expected_count", [(1, 0), (2, 1)])
+def test_run_script_cancels_at_safe_step_boundary(cancel_after_progress, expected_count):
     bridge = FakeBridge()
-    cancellation = FakeCancellation(cancel_after_progress=1)
+    cancellation = FakeCancellation(cancel_after_progress=cancel_after_progress)
     progress = FakeProgress(cancellation)
     source = json.dumps(
         {
@@ -146,9 +147,12 @@ def test_run_script_cancels_at_safe_step_boundary():
     assert result == {
         "status": "cancelled",
         "name": "可取消脚本",
-        "executed_steps": 1,
+        "executed_steps": expected_count,
     }
-    assert bridge.actions == [("tap", "android-local", 10, 20)]
+    assert bridge.actions == ([("tap", "android-local", 10, 20)] if expected_count else [])
+    assert len([event for event in progress.events if event["type"] == "step_result"]) == (
+        expected_count
+    )
 
 
 @pytest.mark.parametrize("source", ["", "not-json", "[]"])
