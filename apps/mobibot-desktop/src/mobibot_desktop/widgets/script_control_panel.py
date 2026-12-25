@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 )
 
 from mobibot import AdbClient, DeviceInfo, OperationRecorder, Phone, ScreenSize
+from mobibot.project_assets import load_relative_template
 from mobibot.recording import RecordingCapacityError
 from mobibot.errors import ScriptCancelledError
 from mobibot.script import (
@@ -104,16 +105,7 @@ class _ScriptRunThread(QThread):
         self._execution_control = execution_control
 
     def _load_asset(self, name: str) -> bytes:
-        relative = Path(name)
-        if relative.is_absolute():
-            raise ValueError("模板资源必须使用相对路径")
-        root = self._asset_directory.resolve()
-        path = (root / relative).resolve()
-        try:
-            path.relative_to(root)
-        except ValueError as exc:
-            raise ValueError("模板资源不能访问脚本目录以外的文件") from exc
-        return path.read_bytes()
+        return load_relative_template(self._asset_directory, name)
 
     def _emit_step_result(
         self, index: int, step: ScriptStep, result: object,
