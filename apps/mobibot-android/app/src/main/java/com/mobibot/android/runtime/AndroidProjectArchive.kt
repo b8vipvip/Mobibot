@@ -3,6 +3,7 @@ package com.mobibot.android.runtime
 import java.io.ByteArrayOutputStream
 import java.io.FilterOutputStream
 import java.io.InputStream
+import java.io.IOException
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
@@ -34,6 +35,7 @@ object AndroidProjectArchive {
     const val MAX_ASSET_BYTES = 5 * 1_048_576
     const val MAX_ASSETS = 100
     const val MAX_TOTAL_BYTES = 20 * 1_048_576
+    private const val MAX_COMPRESSED_BYTES = MAX_TOTAL_BYTES + 1_048_576
     private const val MAX_MANIFEST_BYTES = 64 * 1_024
     private const val MAX_ENTRIES = MAX_ASSETS + 2
     private val VALID_NAME = Regex("^[\\u4e00-\\u9fffA-Za-z0-9_-]{1,40}$")
@@ -94,10 +96,13 @@ object AndroidProjectArchive {
         }
     }
 
-    fun read(input: InputStream): AndroidProjectBundle {
+    fun read(input: InputStream): AndroidProjectBundle = readWithCompressedLimit(input, MAX_COMPRESSED_BYTES)
+
+    // A low output size alone does not bound input consumed by DEFLATE or ZIP extra fields.
+    internal fun readWithCompressedLimit(input: InputStream, compressedByteLimit: Int): AndroidProjectBundle {
         val entries = linkedMapOf<String, ByteArray>()
         var totalBytes = 0L
-        ZipInputStream(input).use { zip ->
+        ZipInputStream(ProjectCompressedInput(input, compressedByteLimit)).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 require(!entry.isDirectory) { "项目包不能包含目录条目" }
@@ -250,4 +255,44 @@ object AndroidProjectArchive {
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
             "%02x".format(it)
         }
+}
+
+/** Counts raw compressed bytes as they enter the ZIP parser, including header overhead. */
+internal class ProjectCompressedInput(
+    private val source: InputStream,
+    private val limit: Int,
+) : InputStream() {
+    private var consumed = 0
+    init {
+        require(limit > 0) { "压缩项目包大小限制无效" }
+    }
+
+    override fun read(): Int {
+        val value = source.read()
+        if (value < 0) return -1
+        if (consumed >= limit) throw IOException("项目压缩文件超过大小限制")
+        consumed++
+        return value
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (offset < 0 || length < 0 || offset > buffer.size - length) {
+            throw IndexOutOfBoundsException("输入缓冲区范围无效")
+        }
+        if (length == 0) return 0
+        val remaining = limit - consumed
+        if (remaining == 0) return read()
+        val count = source.read(buffer, offset, minOf(length, remaining))
+        if (count < 0) return -1
+        if (count == 0) {
+            val single = read()
+            if (single < 0) return -1
+            buffer[offset] = single.toByte()
+            return 1
+        }
+        consumed += count
+        return count
+    }
+
+    override fun close() = source.close()
 }
