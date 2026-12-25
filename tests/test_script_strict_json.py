@@ -31,6 +31,7 @@ def test_script_valid_round_trip_remains_unchanged() -> None:
 
 def test_oversized_step_list_and_invalid_envelope_fail_before_constructing_steps(monkeypatch):
     import json
+
     from mobibot import script as script_module
 
     step = {"action": "wait", "params": {"seconds": 0}}
