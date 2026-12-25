@@ -11,14 +11,26 @@ import com.mobibot.android.vision.AndroidScreenVision
  * 未实现的能力明确抛出异常，避免向 Python 端伪报成功。
  */
 class AndroidNativeDeviceBridge {
+    private var ownedSemanticSession: String? = null
+
+    @Synchronized
     fun start_semantic_event_recording(serial: String) {
         ensure_ready(serial)
-        semanticEventSource.start(serial)
+        ownedSemanticSession = semanticEventSource.startOwned(serial)
     }
 
+    @Synchronized
     fun stop_semantic_event_recording(serial: String): String {
         require(serial.isNotBlank()) { "设备标识不能为空" }
-        return semanticEventSource.stop()
+        val id = ownedSemanticSession ?: throw IllegalStateException("当前没有本机拥有的语义录制会话")
+        return semanticEventSource.stopOwned(id).also { ownedSemanticSession = null }
+    }
+
+    @Synchronized
+    internal fun closeOwnedSemanticRecording() {
+        val id = ownedSemanticSession ?: return
+        ownedSemanticSession = null
+        semanticEventSource.stopIfOwned(id, "activity_destroyed")
     }
 
     fun ensure_ready(serial: String) {

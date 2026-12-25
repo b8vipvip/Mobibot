@@ -52,11 +52,16 @@ class AccessibilitySemanticEventSource(
     )
 
     private var session: String? = null
+    private var lastSession: String? = null
     private var activeDeviceSerial: String? = null
     private var initialScreenSize: Pair<Int, Int>? = null
 
-    @Synchronized
     override fun start(deviceSerial: String) {
+        startOwned(deviceSerial)
+    }
+
+    @Synchronized
+    internal fun startOwned(deviceSerial: String): String {
         require(deviceSerial.isNotBlank()) { "设备标识不能为空" }
         check(!buffer.isRecording()) { "当前语义录制会话尚未结束" }
         ensureReady(deviceSerial)
@@ -68,11 +73,23 @@ class AccessibilitySemanticEventSource(
         initialScreenSize = size[0] to size[1]
         val id = buffer.start()
         session = id
-        setListener { event -> appendForActiveSession(id, event) }
-        setServiceInterruptionListener { interrupt(id) }
-        setServiceLifecycleListener { connected ->
-            if (!connected) revoke(id)
+        lastSession = id
+        try {
+            setListener { event -> appendForActiveSession(id, event) }
+            setServiceInterruptionListener { interrupt(id) }
+            setServiceLifecycleListener { connected ->
+                if (!connected) revoke(id)
+            }
+            check(session == id && buffer.isRecording()) { "语义录制授权已失效" }
+        } catch (error: Throwable) {
+            try {
+                stopForReason("listener_setup_failed")
+            } catch (cleanup: Throwable) {
+                error.addSuppressed(cleanup)
+            }
+            throw error
         }
+        return id
     }
 
     @Synchronized
@@ -133,36 +150,58 @@ class AccessibilitySemanticEventSource(
     @Synchronized
     private fun stopForReason(reason: String) {
         if (!buffer.isRecording()) return
-        setListener(null)
-        setServiceLifecycleListener(null)
-        setServiceInterruptionListener(null)
+        // Invalidate the owner before detaching listeners. Even a failed detach
+        // or late callback cannot append additional events after a stop.
         buffer.stop(reason)
         session = null
         activeDeviceSerial = null
         initialScreenSize = null
+        detachListeners()
+    }
+
+    @Synchronized
+    internal fun stopIfOwned(id: String, reason: String): Boolean {
+        if (session != id || !buffer.isRecording()) return false
+        stopForReason(reason)
+        return true
+    }
+
+    @Synchronized
+    internal fun stopOwned(id: String): String {
+        check(lastSession == id) { "语义录制会话已变化，拒绝停止其他会话" }
+        return stop()
+    }
+
+    private fun detachListeners() {
+        try {
+            setListener(null)
+        } finally {
+            try {
+                setServiceLifecycleListener(null)
+            } finally {
+                setServiceInterruptionListener(null)
+            }
+        }
     }
 
     @Synchronized
     override fun stop(): String {
-        setServiceLifecycleListener(null)
-        setServiceInterruptionListener(null)
-        setListener(null)
         val result = AccessibilitySemanticEventBuffer.toJson(buffer.stop())
         session = null
         activeDeviceSerial = null
         initialScreenSize = null
+        detachListeners()
         return result
     }
 
     @Synchronized
     override fun clear() {
-        setServiceLifecycleListener(null)
-        setServiceInterruptionListener(null)
-        setListener(null)
         buffer.clear()
         session = null
+        lastSession = null
         activeDeviceSerial = null
         initialScreenSize = null
+        detachListeners()
     }
 
     override fun isRecording(): Boolean = buffer.isRecording()

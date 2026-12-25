@@ -524,4 +524,50 @@ class AndroidTaskJournalTest {
             directory.deleteRecursively()
         }
     }
+    @Test
+    fun corruptActiveJournalWithTerminalBackupRequiresExplicitReview() {
+        val directory = Files.createTempDirectory("mobibot-terminal-backup-corrupt").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val old = journal.start("old", "{}", 100L)
+            journal.finish(old.id, AndroidTaskJournal.STATUS_SUCCEEDED, "previous done", 110L)
+            val active = File(directory, "active-task.json")
+            val backup = active.copyTo(File(directory, ".active-task.backup"))
+            active.writeText("{unknown newer task")
+
+            val restored = journal.load()
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, restored?.status)
+            assertNull(restored?.scriptName)
+            assertNull(restored?.progress)
+            assertTrue(restored?.message?.contains("最新任务身份与结果未知") == true)
+            assertTrue(backup.isFile)
+            assertEquals("{unknown newer task", File(directory, ".active-task.corrupt").readText())
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, AndroidTaskJournal(directory).load()?.status)
+
+            assertThrows(IOException::class.java) { journal.start("replacement", "{}", 200L) }
+            journal.acknowledgeInterrupted(old.id, 210L)
+            assertEquals(AndroidTaskJournal.STATUS_RUNNING, journal.start("replacement", "{}", 220L).status)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun missingActiveJournalWithOldTerminalBackupCannotBeTreatedAsSuccess() {
+        val directory = Files.createTempDirectory("mobibot-terminal-backup-missing").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val old = journal.start("old", "{}", 100L)
+            journal.finish(old.id, AndroidTaskJournal.STATUS_CANCELLED, "previous cancelled", 110L)
+            val active = File(directory, "active-task.json")
+            val backup = File(directory, ".active-task.backup")
+            assertTrue(active.renameTo(backup))
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+            assertTrue(active.isFile)
+            assertTrue(backup.isFile)
+            assertThrows(IOException::class.java) { journal.start("replacement", "{}", 200L) }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }

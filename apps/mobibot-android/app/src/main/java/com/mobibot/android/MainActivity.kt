@@ -674,6 +674,7 @@ class MainActivity : Activity() {
                                     "screen_configuration_changed" -> "屏幕方向/尺寸变化，已自动停止以防坐标混用"
                                     "accessibility_service_revoked" -> "无障碍服务已断开或授权已撤销"
                                     "screen_size_unavailable" -> "无法继续获取屏幕尺寸"
+                                    "activity_destroyed" -> "录制页面已关闭，已停止录制"
                                     else -> "用户停止"
                                 }
                                 semanticRecordingStatus.text =
@@ -1945,8 +1946,9 @@ class MainActivity : Activity() {
     private var sharing: com.mobibot.android.accessibility.SemanticSocket? = null
 
     override fun onDestroy() {
-        sharing?.close()
         activityDestroyed = true
+        sharing?.close()
+        coordinator.closeOwnedSemanticRecording()
         retainedTaskPoll?.let { mainHandler.removeCallbacks(it) }
         retainedTaskPoll = null
         if (isChangingConfigurations) {
