@@ -54,6 +54,9 @@ class PythonTaskCoordinator(context: Context) {
     private var activeToken: PythonCancellationToken? = null
 
     @Volatile
+    private var activeScreenStreamToken: PythonCancellationToken? = null
+
+    @Volatile
     private var lastScriptTaskOutcome: PythonScriptTaskOutcome? = null
 
     @Volatile
@@ -188,27 +191,31 @@ class PythonTaskCoordinator(context: Context) {
         val token = PythonCancellationToken()
         lastScriptTaskOutcome = null
         activeToken = token
+        activeScreenStreamToken = token
         try {
             executor.execute {
-                try {
+                val result = try {
                     val sink = object : PythonFrameSink {
                         override fun onFrame(base64Jpeg: String) {
                             onFrame(base64Jpeg)
                         }
                     }
                     check(!token.isCancelled()) { "实时预览已在启动前取消" }
-                    val result = runtime.streamScreen(token, sink, fps)
-                    onCompleted(result)
+                    Result.success(runtime.streamScreen(token, sink, fps))
                 } catch (error: Throwable) {
-                    onError(error)
+                    Result.failure(error)
                 } finally {
                     synchronized(this) {
                         if (activeToken === token) activeToken = null
+                        if (activeScreenStreamToken === token) activeScreenStreamToken = null
                     }
                 }
+                // Release ownership before presenting terminal UI or accepting a new preview.
+                result.fold(onSuccess = onCompleted, onFailure = onError)
             }
         } catch (error: RejectedExecutionException) {
             if (activeToken === token) activeToken = null
+            if (activeScreenStreamToken === token) activeScreenStreamToken = null
             onError(error)
         }
     }
@@ -580,6 +587,11 @@ class PythonTaskCoordinator(context: Context) {
         } catch (error: RejectedExecutionException) {
             onError(error)
         }
+    }
+
+    fun cancelScreenStream() {
+        // A stale preview stop must never cancel a newly acquired script/task.
+        activeScreenStreamToken?.cancel()
     }
 
     fun cancelActive() {
