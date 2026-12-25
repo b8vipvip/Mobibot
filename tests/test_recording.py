@@ -504,3 +504,58 @@ def test_semantic_observation_metadata_survives_neighbor_removal() -> None:
     assert remaining.source == "accessibility_semantic"
     assert remaining.replayable is False
     assert remaining.elapsed_ms == 300
+
+
+def test_invalid_timeline_index_cannot_remove_or_retime_other_events() -> None:
+    recorder, clock = make_recorder()
+    clock.advance(100)
+    record_tap(recorder)
+    clock.advance(200)
+    record_tap(recorder)
+    before = recorder.stop()
+    for index in (-1, True, 2):
+        with pytest.raises(IndexError):
+            recorder.remove_event(index)
+        assert recorder.snapshot() == before
+    recorder.remove_event(1)
+    assert recorder.snapshot().events == before.events[:1]
+
+
+def test_late_dispatch_from_paused_interval_cannot_enter_resumed_recording() -> None:
+    recorder, clock = make_recorder()
+    clock.advance(100)
+    record_tap(recorder)
+    recorder.pause()
+    clock.advance(300)
+    old_dispatch = clock.now
+    clock.advance(700)
+    recorder.resume()
+    clock.advance(50)
+    with pytest.raises(ValueError, match="时间戳"):
+        recorder.record(
+            "tap", {"x": 1, "y": 2}, device_serial="device-1",
+            screen_width=1080, screen_height=2400, orientation="portrait",
+            timestamp_ns=old_dispatch,
+        )
+    record_tap(recorder)
+    assert [event.elapsed_ms for event in recorder.stop().events] == [100, 50]
+
+
+def test_observation_cannot_enter_replayable_action_entry() -> None:
+    recorder, _ = make_recorder()
+    with pytest.raises(ValueError, match="不可回放"):
+        recorder.record(
+            "observation", {}, device_serial="device-1",
+            screen_width=1080, screen_height=2400, orientation="portrait",
+        )
+    assert recorder.snapshot().events == ()
+
+
+def test_serial_metadata_cannot_escape_generated_python_comment() -> None:
+    recorder = OperationRecorder()
+    with pytest.raises(ValueError, match="控制字符"):
+        recorder.start("device-1\nraise RuntimeError('inert test')", 100, 200)
+    assert recorder.state == "idle"
+    recorder.start("device-1", 100, 200)
+    recorder.stop()
+    compile(recorder.to_python(), "<recorded>", "exec")
