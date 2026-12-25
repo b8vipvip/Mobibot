@@ -34,4 +34,22 @@ class StrictAndroidJsonObjectTest {
             assertThrows(IllegalArgumentException::class.java) { StrictAndroidJsonObject.requireValid(invalid) }
         }
     }
+
+    @Test
+    fun rejectsNumericalOverflowBeforePlatformJsonParsing() {
+        listOf(
+            """{"x":1e9999}""",
+            """{"x":-1e9999}""",
+            """{"array":[{"n":9.9e308}]}""",
+            "{\"x\":" + "9".repeat(400) + "}",
+        ).forEach { raw ->
+            assertThrows(IllegalArgumentException::class.java) {
+                StrictAndroidJsonObject.requireValid(raw)
+            }
+        }
+        StrictAndroidJsonObject.requireValid(
+            """{"x":1.25e2,"small":1e-300,"large":1e300,"long":9223372036854775807}"""
+        )
+    }
+
 }
