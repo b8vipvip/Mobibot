@@ -50,6 +50,28 @@ internal class GestureDispatchFence {
     fun canDispatch(receipt: GestureDispatchReceipt): Boolean =
         active === receipt && receipt.isPending()
 
+    /**
+     * Verify the exact display measured by the caller immediately before the
+     * Binder submission. A rejected preflight has not sent a gesture and may
+     * release only its own receipt; a later Binder failure remains unknown.
+     */
+    fun requirePreflight(
+        receipt: GestureDispatchReceipt,
+        expectedSize: IntArray,
+        currentSize: () -> IntArray,
+        serviceCurrent: () -> Boolean,
+    ) {
+        try {
+            check(serviceCurrent() && canDispatch(receipt)) { "无障碍服务已变化，未继续发送旧请求" }
+            require(expectedSize.size == 2 && expectedSize.all { it > 0 }) { "预期屏幕尺寸无效" }
+            check(currentSize().contentEquals(expectedSize)) { "Android 逻辑屏幕尺寸已变化，拒绝旧坐标手势" }
+            check(serviceCurrent() && canDispatch(receipt)) { "无障碍服务已变化，未继续发送旧请求" }
+        } catch (error: RuntimeException) {
+            finish(receipt, GestureDispatchResult.REJECTED)
+            throw error
+        }
+    }
+
     @Synchronized
     fun finish(receipt: GestureDispatchReceipt, result: GestureDispatchResult) {
         if (active !== receipt) return

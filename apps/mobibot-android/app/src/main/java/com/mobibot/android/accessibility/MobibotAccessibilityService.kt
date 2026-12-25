@@ -137,9 +137,10 @@ class MobibotAccessibilityService : AccessibilityService() {
     }
 
     fun tap(x: Int, y: Int) {
-        requireWithinScreen(x, y)
+        val size = screenSize()
+        requireWithinScreen(x, y, size)
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-        dispatch(path, 60L)
+        dispatch(path, 60L, size)
     }
 
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int) {
@@ -151,7 +152,7 @@ class MobibotAccessibilityService : AccessibilityService() {
             moveTo(x1.toFloat(), y1.toFloat())
             lineTo(x2.toFloat(), y2.toFloat())
         }
-        dispatch(path, durationMs.toLong())
+        dispatch(path, durationMs.toLong(), size)
     }
 
     private fun requireKnownDeviceInputBoundary() {
@@ -225,7 +226,7 @@ class MobibotAccessibilityService : AccessibilityService() {
         return "launched"
     }
 
-    private fun dispatch(path: Path, durationMs: Long) {
+    private fun dispatch(path: Path, durationMs: Long, expectedSize: IntArray) {
         // Delivery of the result callback must remain possible while the
         // worker waits. Never block Android's main event loop.
         check(Looper.myLooper() !== Looper.getMainLooper()) { "手势必须由后台任务提交" }
@@ -247,6 +248,9 @@ class MobibotAccessibilityService : AccessibilityService() {
                 gestureFence.finish(receipt, GestureDispatchResult.CANCELLED)
             }
         }
+        // A rotation between coordinate validation and the actual Binder call
+        // must not send a still-in-bounds point in the wrong coordinate space.
+        gestureFence.requirePreflight(receipt, expectedSize, ::screenSize) { instance === this }
         val accepted = try {
             dispatchGesture(gesture, callback, Handler(Looper.getMainLooper()))
         } catch (error: RuntimeException) {
@@ -277,7 +281,7 @@ class MobibotAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun requireWithinScreen(x: Int, y: Int, size: IntArray = screenSize()) {
+    private fun requireWithinScreen(x: Int, y: Int, size: IntArray) {
         require(x in 0 until size[0] && y in 0 until size[1]) {
             "屏幕坐标超出当前屏幕范围：(${x}, ${y})，屏幕尺寸：${size[0]}x${size[1]}"
         }

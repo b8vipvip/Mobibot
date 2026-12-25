@@ -73,4 +73,58 @@ class GestureDispatchFenceTest {
         assertEquals(GestureDispatchResult.REJECTED, next.await(1))
         assertFalse(fence.isCurrent(next))
     }
+
+    @Test
+    fun displayChangeBeforePhysicalDispatchRejectsOnlyItsOwnReceipt() {
+        val fence = GestureDispatchFence()
+        val portrait = intArrayOf(1080, 2400)
+        val old = fence.begin()
+        assertThrows(IllegalStateException::class.java) {
+            fence.requirePreflight(old, portrait, { intArrayOf(2400, 1080) }, { true })
+        }
+        assertEquals(GestureDispatchResult.REJECTED, old.await(1))
+        assertFalse(fence.hasOutstanding())
+
+        val next = fence.begin()
+        fence.requirePreflight(next, portrait, { portrait.copyOf() }, { true })
+        assertTrue(fence.canDispatch(next))
+        fence.finish(next, GestureDispatchResult.COMPLETED)
+        assertEquals(GestureDispatchResult.COMPLETED, next.await(1))
+    }
+
+    @Test
+    fun measurementFailureOrInterruptionBeforeSubmissionCannotLeakOrDispatchReceipt() {
+        val fence = GestureDispatchFence()
+        val size = intArrayOf(1080, 2400)
+        val old = fence.begin()
+        assertThrows(IllegalStateException::class.java) {
+            fence.requirePreflight(old, size, { throw IllegalStateException("display unavailable") }, { true })
+        }
+        assertFalse(fence.hasOutstanding())
+        assertEquals(GestureDispatchResult.REJECTED, old.await(1))
+        val next = fence.begin()
+        assertThrows(IllegalStateException::class.java) {
+            fence.requirePreflight(next, size, {
+                fence.interruptWaiter()
+                size
+            }, { true })
+        }
+        assertFalse(fence.hasOutstanding())
+        assertEquals(GestureDispatchResult.UNKNOWN, next.await(1))
+    }
+
+    @Test
+    fun revokedOldPreflightDoesNotReleaseReplacementReceipt() {
+        val fence = GestureDispatchFence()
+        val size = intArrayOf(1080, 2400)
+        val old = fence.begin()
+        fence.invalidate()
+        val replacement = fence.begin()
+        assertThrows(IllegalStateException::class.java) {
+            fence.requirePreflight(old, size, { size }, { true })
+        }
+        assertTrue(fence.isCurrent(replacement))
+        assertTrue(fence.canDispatch(replacement))
+        fence.finish(replacement, GestureDispatchResult.REJECTED)
+    }
 }
