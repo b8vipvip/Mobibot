@@ -942,3 +942,47 @@ def test_run_python_refuses_debug_session_started_during_confirmation(tmp_path, 
             _wait_python(panel)
         panel.close()
         app.processEvents()
+
+
+def test_run_terminal_normal_success_is_not_relabelled_after_late_stop():
+    import codecs
+
+    from PySide6.QtCore import QProcess
+
+    app = _app()
+    panel = PythonEditorPanel()
+    process = QProcess(panel)
+    panel.process = process
+    panel._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    panel._stopping = True
+    panel._lock_python(True)
+    panel._finish_python(0, QProcess.ExitStatus.NormalExit, owner=process)
+    assert panel.process is None
+    assert "运行完成" in panel.output.toPlainText()
+    assert "停止请求" in panel.output.toPlainText()
+    assert not panel.editor.isReadOnly()
+    panel.close()
+    app.processEvents()
+
+
+def test_run_python_rejects_editor_and_disk_both_changed_during_confirmation(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    app = _app()
+    panel = _run_panel(tmp_path, monkeypatch, "print('before')")
+
+    def confirm(*args):
+        panel.set_code("print('after')")
+        panel.file_path.write_text(panel.code(), encoding="utf-8")
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", confirm)
+    try:
+        panel.run_python()
+        assert panel.process is None
+    finally:
+        if panel.process is not None:
+            panel.stop_python()
+            _wait_python(panel)
+        panel.close()
+        app.processEvents()

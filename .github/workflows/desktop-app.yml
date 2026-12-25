@@ -170,9 +170,19 @@ jobs:
           $version = python -c "import tomllib; print(tomllib.load(open('apps/mobibot-desktop/pyproject.toml', 'rb'))['project']['version'])"
           $app = Join-Path $env:RUNNER_TEMP "MobibotPortableSmoke\Mobibot\Mobibot.exe"
           $setup = ".\dist\installer\Mobibot-Setup-x64.exe"
-          $appSignature = (Get-AuthenticodeSignature -LiteralPath $app).Status.ToString()
-          $setupSignature = (Get-AuthenticodeSignature -LiteralPath $setup).Status.ToString()
-          python scripts/windows_artifact_report.py --portable ".\dist\Mobibot-Windows-x64.zip" --installer $setup --version $version --commit $env:GITHUB_SHA --portable-signature-status $appSignature --installer-signature-status $setupSignature --output "dist/windows-artifact-report.json"
+          $appSignature = Get-AuthenticodeSignature -LiteralPath $app
+          $setupSignature = Get-AuthenticodeSignature -LiteralPath $setup
+          function Get-CertificateSha256($signature) {
+            if (-not $signature.SignerCertificate) { return "" }
+            $hasher = [System.Security.Cryptography.SHA256]::Create()
+            try {
+              return -join ($hasher.ComputeHash($signature.SignerCertificate.RawData) |
+                ForEach-Object { $_.ToString("x2") })
+            } finally { $hasher.Dispose() }
+          }
+          $appSha = Get-CertificateSha256 $appSignature
+          $setupSha = Get-CertificateSha256 $setupSignature
+          python scripts/windows_artifact_report.py --portable ".\dist\Mobibot-Windows-x64.zip" --installer $setup --version $version --commit $env:GITHUB_SHA --portable-signature-status ($appSignature.Status.ToString()) --installer-signature-status ($setupSignature.Status.ToString()) "--portable-certificate-sha256=$appSha" "--installer-certificate-sha256=$setupSha" --output "dist/windows-artifact-report.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 上传 Windows 便携版与安装程序

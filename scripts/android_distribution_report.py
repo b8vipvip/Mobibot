@@ -66,6 +66,29 @@ def verify_metadata(
     return apk, abis
 
 
+def parse_signer_fingerprints(output: str) -> list[str]:
+    """Only signer certificates reported by apksigner, never source-stamp digests."""
+    return sorted({
+        match.lower()
+        for match in re.findall(
+            r"^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})\s*$",
+            output,
+            flags=re.MULTILINE,
+        )
+    })
+
+
+def verify_expected_signers(actual: list[str], expected: list[str]) -> bool:
+    if not expected:
+        return False
+    normalized = {item.strip().lower() for item in expected}
+    if any(not re.fullmatch(r"[0-9a-f]{64}", item) for item in normalized):
+        raise ValueError("预期发布证书 SHA-256 格式无效")
+    if set(actual) != normalized:
+        raise ValueError("生产 APK 实际签名证书与预期发布证书不一致")
+    return True
+
+
 def inspect_variant(directory: Path, variant: str, sdk_tools: Path) -> dict[str, Any]:
     apks = list(directory.glob("*.apk"))
     if len(apks) != 1:
@@ -79,13 +102,18 @@ def inspect_variant(directory: Path, variant: str, sdk_tools: Path) -> dict[str,
     badging = parse_badging(output.stdout)
     apk, abis = verify_metadata(directory, variant, badging)
     signature = subprocess.run(
-        [str(sdk_tools / "apksigner"), "verify", str(apk)],
+        [str(sdk_tools / "apksigner"), "verify", "--print-certs", str(apk)],
         check=False,
         capture_output=True,
         text=True,
     )
     if variant == "developmentDebug" and signature.returncode != 0:
         raise ValueError("开发版 APK 签名验证未通过")
+    signer_fingerprints = (
+        parse_signer_fingerprints(signature.stdout) if signature.returncode == 0 else []
+    )
+    if signature.returncode == 0 and not signer_fingerprints:
+        raise ValueError(f"{variant} 签名已通过但缺少可核对的签名证书指纹")
     digest = hashlib.sha256()
     with apk.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -100,11 +128,13 @@ def inspect_variant(directory: Path, variant: str, sdk_tools: Path) -> dict[str,
         "version_name": badging["versionName"],
         "abis": sorted(abis),
         "apk_signature_verified": signature.returncode == 0,
+        "signer_certificate_sha256": signer_fingerprints,
     }
 
 
 def build_report(
-    development: Path, production: Path, sdk_tools: Path, commit: str
+    development: Path, production: Path, sdk_tools: Path, commit: str,
+    expected_production_signers: list[str] | None = None,
 ) -> dict[str, Any]:
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("构建提交 SHA 无效")
@@ -112,12 +142,16 @@ def build_report(
     prod = inspect_variant(production, "productionRelease", sdk_tools)
     if (dev["version_code"], dev["version_name"]) != (prod["version_code"], prod["version_name"]):
         raise ValueError("开发版和生产版 APK 版本不一致")
+    production_signer_matches = verify_expected_signers(
+        prod["signer_certificate_sha256"], expected_production_signers or []
+    )
     return {
         "commit": commit,
         "apks": [dev, prod],
+        "expected_production_signer_verified": production_signer_matches,
         "note": (
-            "签名验证不代表正式发布证书身份、升级兼容或真机验收。"
-            "生产 APK 签名未验证时不得作为正式安装包发布。"
+            "签名验证不代表升级兼容或真机验收。"
+            "仅在提供预期发布证书且实际指纹完全匹配时才确认发布签名身份；否则不得作为正式安装包发布。"
         ),
     }
 
@@ -128,9 +162,16 @@ def main() -> int:
     parser.add_argument("--production-dir", type=Path, required=True)
     parser.add_argument("--sdk-tools", type=Path, required=True)
     parser.add_argument("--commit", required=True)
+    parser.add_argument(
+        "--expected-production-cert-sha256", action="append", default=[],
+        help="正式构建必须与预期发布证书指纹（可多次提供）完全匹配；原型构建可省略",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    report = build_report(args.development_dir, args.production_dir, args.sdk_tools, args.commit)
+    report = build_report(
+        args.development_dir, args.production_dir, args.sdk_tools, args.commit,
+        args.expected_production_cert_sha256,
+    )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return 0

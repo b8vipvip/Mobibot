@@ -51,6 +51,8 @@ import mobibot
 from mobibot import AutomationSession, Phone
 
 from ..file_io import write_utf8_atomically
+from ..process_outcome import describe_python_exit
+from ..verified_script import verified_script_arguments
 from ..python_debugger import PythonDebugSession
 
 
@@ -853,7 +855,11 @@ class PythonEditorPanel(QWidget):
         if path.suffix.lower() != ".py":
             self.status_changed.emit("请选择 Python .py 脚本。")
             return
+        approved_code = self.code()
         if not self.check_syntax():
+            return
+        if self.code() != approved_code:
+            self.status_changed.emit("脚本在检查过程中变化，请重新检查。")
             return
         frozen = bool(getattr(sys, "frozen", False))
         interpreter = self._resolve_script_interpreter(sys.executable, frozen=frozen)
@@ -873,8 +879,18 @@ class PythonEditorPanel(QWidget):
                 or self._debug_session is not None):
             return
         try:
-            if (not self.can_run() or self._file_path is None or self._file_path.absolute() != path
-                    or path.read_text(encoding="utf-8") != self.code()):
+            if not self.can_run() or self._file_path is None or self._file_path.absolute() != path:
+                self.status_changed.emit("脚本或运行状态已变化，请重新检查后运行。")
+                return
+            if self.code() != approved_code:
+                self.status_changed.emit("确认期间脚本已变化，请重新检查后运行。")
+                return
+            # A CRLF disk file can contain at most one extra byte per editor newline.
+            max_bytes = len(approved_code.encode("utf-8")) + approved_code.count("\n")
+            with path.open("rb") as stream:
+                source_bytes = stream.read(max_bytes + 1)
+            disk_text = source_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+            if len(source_bytes) > max_bytes or disk_text != approved_code:
                 self.status_changed.emit("脚本或运行状态已变化，请重新检查后运行。")
                 return
         except (OSError, UnicodeError) as exc:
@@ -897,7 +913,7 @@ class PythonEditorPanel(QWidget):
         process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self._connect_python_process_signals(process)
         self._lock_python(True)
-        process.start(str(interpreter), ["-X", "utf8", "-u", str(path)])
+        process.start(str(interpreter), verified_script_arguments(path, source_bytes))
 
     def check_syntax(self) -> bool:
         """检查当前编辑器脚本语法；失败时显示诊断并定位错误行。"""
@@ -1000,14 +1016,14 @@ class PythonEditorPanel(QWidget):
         if process is None or (owner is not None and process is not owner):
             return
         self._read_output(True, owner=process)
-        if self._stopping:
-            message = "Python 脚本已停止"
-        elif state is None:
-            message = "Python 解释器启动失败"
-        elif code == 0 and state == QProcess.ExitStatus.NormalExit:
-            message = "Python 脚本运行完成"
-        else:
-            message = f"Python 脚本退出，退出码 {code}"
+        outcome = describe_python_exit(
+            code,
+            started=state is not None,
+            normal_exit=state == QProcess.ExitStatus.NormalExit,
+            stop_requested=self._stopping,
+        )
+        message = outcome.message
+        if outcome.diagnostic:
             frames = re.findall(r'File "([^"]+)", line (\d{1,8})', self.output.toPlainText())
             for filename, number in reversed(frames):
                 if Path(filename) == self._running_path:
@@ -1020,8 +1036,7 @@ class PythonEditorPanel(QWidget):
                         message += f"，已定位第 {number} 行"
                     break
         self.output.appendPlainText(message)
-        if (not self._stopping and state is not None
-                and (code != 0 or state != QProcess.ExitStatus.NormalExit)):
+        if outcome.diagnostic:
             snapshot = self._save_debug_exception_snapshot("run-error")
             if snapshot is not None:
                 self.output.appendPlainText(f"\n运行异常截图：{snapshot}")
