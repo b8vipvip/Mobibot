@@ -402,3 +402,27 @@ def test_scan_does_not_publish_old_ready_list_if_final_discovery_fails():
 
     with pytest.raises(DeviceInfoError):
         scan_device_snapshot(Adb())
+
+
+def test_scan_does_not_reuse_details_for_replaced_adb_transport():
+    from mobibot_desktop.widgets.device_panel import scan_device_snapshot
+
+    initial = DeviceInfo(serial="phone", state=DeviceState.DEVICE, transport_id="1")
+    detailed = DeviceInfo(
+        serial="phone", state=DeviceState.DEVICE, transport_id="1",
+        screen_size=ScreenSize(1080, 2400),
+    )
+    replacement = DeviceInfo(serial="phone", state=DeviceState.DEVICE, transport_id="2")
+
+    class Adb:
+        calls = 0
+
+        def list_devices(self):
+            self.calls += 1
+            return [initial] if self.calls == 1 else [replacement]
+
+        def get_device_info(self, serial):
+            assert serial == "phone"
+            return detailed
+
+    assert scan_device_snapshot(Adb()) == [replacement]

@@ -49,6 +49,12 @@ class DeviceInfo:
     android_version: str | None = None
     android_api_level: int | None = None
     screen_size: ScreenSize | None = None
+    # ADB daemon-local connection identity; not a hardware or account identity.
+    transport_id: str | None = None
+
+    @property
+    def discovery_identity(self) -> tuple[str, str | None, str | None, str | None, str | None]:
+        return (self.serial, self.model, self.product, self.device, self.transport_id)
 
     @property
     def is_ready(self) -> bool:

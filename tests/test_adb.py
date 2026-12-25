@@ -30,6 +30,8 @@ def test_list_devices_parses_states_and_metadata(run):
         DeviceState.OFFLINE,
     ]
     assert devices[0].model == "Pixel_8"
+    assert devices[0].transport_id is None
+    assert devices[2].transport_id == "4"
 
 
 
@@ -128,6 +130,7 @@ def test_get_device_info_reads_current_orientation_from_display_viewport(run):
             "physicalFrame=Rect(0, 0 - 1600, 720), "
             "deviceWidth=1600, deviceHeight=720}]"
         ),
+        "List of devices attached\nserial-1 device product:demo model:Pixel_8 device:shiba\n",
     ]
 
     info = client().get_device_info("serial-1")
@@ -162,6 +165,7 @@ def test_get_device_info_returns_none_for_unavailable_optional_properties(run):
         "not-a-number\n",
         "display service output without a viewport",
         "Physical size: unavailable\n",
+        "List of devices attached\nserial-1 device model:Pixel_8\n",
     ]
 
     info = client().get_device_info("serial-1")
@@ -408,6 +412,10 @@ def test_invalid_timeout_never_starts_adb(timeout):
     b"List of devices attached\nserial-\x00 device\n",
     b"List of devices attached\nserial-1 device model:a model:b\n",
     b"List of devices attached\nserial-1 device transport_id:1 transport_id:2\n",
+    b"List of devices attached\nserial-1 device transport_id:0\n",
+    b"List of devices attached\nserial-1 device transport_id:xx\n",
+    b"List of devices attached\nserial-1 device transport_id:18446744073709551616\n",
+    b"List of devices attached\nserial-1 device transport_id:4\nserial-2 device transport_id:4\n",
 ])
 @patch("mobibot.adb.subprocess.run")
 def test_discovery_rejects_malformed_or_ambiguous_device_identity(run, raw):
@@ -424,6 +432,7 @@ def test_optional_android_api_level_never_raises_from_malformed_text(run, api):
     run.side_effect = [
         "List of devices attached\nserial-1 device\n", "15", api,
         "DisplayViewport{displayId=0, logicalFrame=Rect(0, 0 - 1080, 2400)}",
+        "List of devices attached\nserial-1 device\n",
     ]
     info = client().get_device_info("serial-1")
     assert info.android_api_level is None
@@ -485,3 +494,57 @@ def test_non_text_command_error_preserves_normal_diagnostics():
             client().shell("serial-1", "input", "tap", "1", "2")
         assert caught.value.stderr == "device offline"
         assert caught.value.command[-2:] == ["1", "2"]
+
+
+@pytest.mark.parametrize("state", ["offline", "unauthorized"])
+def test_detail_query_returns_final_unready_state_without_stale_properties(state):
+    with patch.object(AdbClient, "_run") as run:
+        run.side_effect = [
+            "List of devices attached\nserial-1 device model:one transport_id:1\n",
+            "15", "35", "DisplayViewport{displayId=0, logicalFrame=Rect(0, 0 - 1080, 2400)}",
+            f"List of devices attached\nserial-1 {state} transport_id:1\n",
+        ]
+        info = client().get_device_info("serial-1")
+        assert not info.is_ready and info.state.value == state
+        assert info.android_version is None and info.screen_size is None
+        assert run.call_args.args == (["devices", "-l"],)
+
+
+@pytest.mark.parametrize("last", [
+    "serial-1 device model:one transport_id:2",
+    "serial-1 device model:two transport_id:1",
+    "serial-1 device model:one",
+])
+def test_detail_query_rejects_replacement_transport_or_identity(last):
+    with patch.object(AdbClient, "_run") as run:
+        run.side_effect = [
+            "List of devices attached\nserial-1 device model:one transport_id:1\n",
+            "15", "35", "DisplayViewport{displayId=0, logicalFrame=Rect(0, 0 - 1080, 2400)}",
+            "List of devices attached\n" + last + "\n",
+        ]
+        with pytest.raises(DeviceInfoError, match="身份已变化"):
+            client().get_device_info("serial-1")
+
+
+def test_detail_query_rejects_disappeared_device_at_final_discovery():
+    with patch.object(AdbClient, "_run") as run:
+        run.side_effect = [
+            "List of devices attached\nserial-1 device transport_id:1\n",
+            "15", "35", "DisplayViewport{displayId=0, logicalFrame=Rect(0, 0 - 1080, 2400)}",
+            "List of devices attached\n",
+        ]
+        with pytest.raises(DeviceNotFoundError, match="已断开"):
+            client().get_device_info("serial-1")
+
+
+def test_detail_query_keeps_stable_transport_metadata():
+    listing = "List of devices attached\nserial-1 device transport_id:7\n"
+    with patch.object(AdbClient, "_run") as run:
+        run.side_effect = [
+            listing, "15", "35",
+            "DisplayViewport{displayId=0, logicalFrame=Rect(0, 0 - 1080, 2400)}",
+            listing,
+        ]
+        info = client().get_device_info("serial-1")
+        assert info.transport_id == "7" and info.is_ready
+        assert info.android_api_level == 35 and info.screen_size is not None

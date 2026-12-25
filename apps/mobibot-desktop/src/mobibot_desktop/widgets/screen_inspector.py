@@ -14,7 +14,9 @@ from mobibot import AdbClient, DeviceInfo, Phone, TextMatch, find_text
 from mobibot.errors import MobibotError
 from mobibot.vision import ColorMatch, ImageMatch, find_color, find_image
 from mobibot_desktop.template_library import TemplateLibrary
-from PySide6.QtCore import QPointF, QRectF, QStandardPaths, QThread, Signal, Qt
+from PySide6.QtCore import (
+    QBuffer, QIODevice, QPointF, QRectF, QSaveFile, QStandardPaths, QThread, Signal, Qt,
+)
 from PySide6.QtGui import QFont, QImage, QMouseEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
@@ -1805,6 +1807,10 @@ class ScreenInspectorPanel(QGroupBox):
         if self._region_bounds is None:
             self.status_changed.emit("请先在截图上框选要保存的模板区域。")
             return
+        scope = (
+            self.image_view.image_revision, self._region_bounds,
+            self._template_path, self._template_payload,
+        )
         x, y, width, height = self._region_bounds
         cropped = self.image_view.image.copy(x, y, width, height)
         path, selected_filter = QFileDialog.getSaveFileName(
@@ -1812,21 +1818,40 @@ class ScreenInspectorPanel(QGroupBox):
         )
         if not path:
             return
+        if scope != (
+            self.image_view.image_revision, self._region_bounds,
+            self._template_path, self._template_payload,
+        ):
+            self.status_changed.emit("截图、框选区域或模板在对话框期间已变化，请重新选择。")
+            return
         if not path.lower().endswith((".png", ".jpg", ".jpeg")):
             path += ".jpg" if "JPEG" in selected_filter else ".png"
-        if not cropped.save(path):
-            self.status_changed.emit("保存模板图片失败，请检查目标路径和权限。")
+        image_format = "PNG" if path.lower().endswith(".png") else "JPEG"
+        # Encode the selected crop once. Never re-read a potentially replaced
+        # destination and silently install its unrelated bytes as the template.
+        buffer = QBuffer()
+        if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
+            self.status_changed.emit("无法创建模板图片编码缓冲区。")
             return
         try:
-            with open(path, "rb") as template_file:
-                payload = template_file.read(TemplateLibrary.MAX_TEMPLATE_BYTES + 1)
-        except OSError as exc:
-            self._clear_current_template()
-            self.status_changed.emit(f"模板已保存，但重新读取失败：{exc}")
-            return
+            encoded = cropped.save(buffer, image_format)
+            payload = bytes(buffer.data()) if encoded else b""
+        finally:
+            buffer.close()
         if not payload or len(payload) > TemplateLibrary.MAX_TEMPLATE_BYTES:
-            self._clear_current_template()
-            self.status_changed.emit("模板已保存，但内容为空或超过 5 MiB，请选择较小区域。")
+            self.status_changed.emit("模板图片为空、编码失败或超过 5 MiB，请选择较小区域。")
+            return
+        output = QSaveFile(path)
+        output.setDirectWriteFallback(False)
+        if not output.open(QIODevice.OpenModeFlag.WriteOnly):
+            self.status_changed.emit("保存模板图片失败，请检查目标路径和权限。")
+            return
+        if output.write(payload) != len(payload):
+            output.cancelWriting()
+            self.status_changed.emit("保存模板图片失败，未提交不完整内容。")
+            return
+        if not output.commit():
+            self.status_changed.emit("保存模板图片失败，请检查目标路径和权限。")
             return
         self._set_template(payload, path)
         self.status_changed.emit("已将框选区域保存为找图模板。")
