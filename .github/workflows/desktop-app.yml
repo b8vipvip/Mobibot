@@ -6,6 +6,8 @@ on:
       - "apps/mobibot-desktop/**"
       - "packaging/windows/**"
       - "scripts/windows_artifact_report.py"
+      - "scripts/windows_smoke.py"
+      - "tests/test_windows_smoke.py"
       - "tests/test_windows_artifact_report.py"
       - "packages/mobibot-sdk/**"
       - "pyproject.toml"
@@ -16,6 +18,8 @@ on:
       - "apps/mobibot-desktop/**"
       - "packaging/windows/**"
       - "scripts/windows_artifact_report.py"
+      - "scripts/windows_smoke.py"
+      - "tests/test_windows_smoke.py"
       - "tests/test_windows_artifact_report.py"
       - "packages/mobibot-sdk/**"
       - "pyproject.toml"
@@ -100,7 +104,7 @@ jobs:
         shell: pwsh
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
-          & ".\dist\Mobibot\Mobibot.exe" --smoke-test
+          python scripts/windows_smoke.py --exe ".\dist\Mobibot\Mobibot.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 写入构建信息并打包
@@ -123,7 +127,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath ".\dist\Mobibot-Windows-x64.zip" -DestinationPath $portableDir -Force
           $appDir = Join-Path $portableDir "Mobibot"
-          & (Join-Path $appDir "Mobibot.exe") --smoke-test
+          python scripts/windows_smoke.py --exe (Join-Path $appDir "Mobibot.exe")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & (Join-Path $appDir "runtime\python.exe") -I -c "import mobibot, cv2, PIL, pytesseract"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -145,12 +149,12 @@ jobs:
           $env:QT_QPA_PLATFORM = "offscreen"
           $installer = ".\\dist\\installer\\Mobibot-Setup-x64.exe"
           $installDir = Join-Path $env:RUNNER_TEMP "MobibotInstallerSmoke"
-          & $installer /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$installDir"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installProcess = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="' + $installDir + '"')) -Wait -PassThru
+          if ($installProcess.ExitCode -ne 0) { exit $installProcess.ExitCode }
           if (-not (Test-Path (Join-Path $installDir "Mobibot.exe"))) {
             throw "安装后没有找到 Mobibot.exe"
           }
-          & (Join-Path $installDir "Mobibot.exe") --smoke-test
+          python scripts/windows_smoke.py --exe (Join-Path $installDir "Mobibot.exe")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $runtimePython = Join-Path $installDir "runtime\\python.exe"
           if (-not (Test-Path $runtimePython -PathType Leaf)) {
@@ -158,8 +162,8 @@ jobs:
           }
           & $runtimePython -I -c "import mobibot, cv2, PIL, pytesseract; print('Installed Mobibot script runtime OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & (Join-Path $installDir "unins000.exe") /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $uninstallProcess = Start-Process -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+          if ($uninstallProcess.ExitCode -ne 0) { exit $uninstallProcess.ExitCode }
           if (Test-Path (Join-Path $installDir "Mobibot.exe")) {
             throw "卸载后 Mobibot.exe 仍然存在"
           }
@@ -167,6 +171,8 @@ jobs:
       - name: 验证实际分发文件并生成构建清单
         shell: pwsh
         run: |
+          python -m unittest discover -s tests -p test_windows_smoke.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p test_windows_artifact_report.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = python -c "import tomllib; print(tomllib.load(open('apps/mobibot-desktop/pyproject.toml', 'rb'))['project']['version'])"

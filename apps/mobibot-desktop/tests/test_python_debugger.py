@@ -433,3 +433,29 @@ def test_debugger_expression_type_errors_do_not_terminate_paused_session(tmp_pat
         _wait_event(events, lock, "finished")
     finally:
         session.command("stop")
+
+
+def test_terminal_event_is_emitted_only_after_debugger_cleanup(tmp_path):
+    import bdb
+    import linecache
+
+    path = tmp_path / "cleanup.py"
+    path.write_text("value = 1\n", encoding="utf-8")
+    key = bdb.Bdb().canonic(str(path.resolve()))
+    previous = (9, None, ["old line\n"], str(path))
+    linecache.cache[key] = previous
+    terminal = threading.Event()
+    observed = []
+
+    def receive(event):
+        if event.get("type") in {"finished", "stopped", "exception"}:
+            observed.append((event["type"], session.is_finished, linecache.cache.get(key)))
+            terminal.set()
+
+    session = PythonDebugSession("value = 1\n", str(path), set(), receive)
+    try:
+        session.start()
+        assert terminal.wait(3)
+        assert observed == [("finished", True, previous)]
+    finally:
+        linecache.cache.pop(key, None)
