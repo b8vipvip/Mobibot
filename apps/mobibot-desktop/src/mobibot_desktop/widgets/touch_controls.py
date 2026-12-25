@@ -58,6 +58,7 @@ class TouchControlPanel(QGroupBox):
         self._script_run_pending = False
         self._pending_record: tuple[str, dict[str, object], str, int, int, int] | None = None
         self._pending_text_redacted = False
+        self._pending_record_invalidated = False
 
         layout = QVBoxLayout(self)
         self.device_label = QLabel("尚未选择设备")
@@ -118,15 +119,22 @@ class TouchControlPanel(QGroupBox):
         return field
 
     def set_device(self, device: DeviceInfo | None) -> None:
-        def target(info: DeviceInfo | None) -> tuple[str, bool, ScreenSize | None] | None:
-            return (info.serial, info.is_ready, info.screen_size) if info is not None else None
+        def target(info: DeviceInfo | None) -> tuple | None:
+            return (
+                (info.discovery_identity, info.is_ready, info.screen_size)
+                if info is not None else None
+            )
         if target(self._device) != target(device) and self._pending_dispatch_cancel is not None:
             self._pending_dispatch_cancel.set()
         if self._device is not None and (
-            device is None or not device.is_ready or device.serial != self._device.serial
+            device is None or not device.is_ready
+            or device.discovery_identity != self._device.discovery_identity
         ):
-            # Opt-in is for the selected device, not a replacement or reauthorization.
+            # Opt-in is for the exact observed connection, not a replacement.
             self.record_text_content_checkbox.setChecked(False)
+            if self._pending_record is not None:
+                self._pending_record = None
+                self._pending_record_invalidated = True
         self._device = device
         if device is None:
             self.device_label.setText("尚未选择已授权设备")
@@ -185,8 +193,9 @@ class TouchControlPanel(QGroupBox):
         if self._thread is not None:
             self.status_changed.emit("上一条手机操作尚未完成，请稍候。")
             return
-        serial = self._device.serial
-        size = self._device.screen_size
+        approved = self._device
+        serial = approved.serial
+        size = approved.screen_size
         width = size.width if size is not None else 0
         height = size.height if size is not None else 0
         dispatched_at_ns = time.monotonic_ns()
@@ -197,19 +206,44 @@ class TouchControlPanel(QGroupBox):
         def execute() -> None:
             if cancelled.is_set():
                 raise ValueError("设备选择、屏幕或脚本占用已变化，阻止未发送的手机操作")
-            phone = Phone(AdbClient(), serial)
-            if cancelled.is_set() or phone.screen_size() != size:
+            adb = AdbClient()
+            guard = (
+                AdbClient(executable=adb.executable, timeout=3.0)
+                if approved.transport_id is not None else None
+            )
+
+            def target_revoked() -> bool:
+                if cancelled.is_set():
+                    return True
+                # On modern ADB, reject a changed or missing transport even
+                # before the next UI scan. This is observation, not a hardware
+                # identity proof or atomic binding of the later adb command.
+                if guard is not None:
+                    current = next(
+                        (item for item in guard.list_devices() if item.serial == serial), None
+                    )
+                    if (
+                        current is None or not current.is_ready
+                        or current.discovery_identity != approved.discovery_identity
+                    ):
+                        cancelled.set()
+                return cancelled.is_set()
+
+            if target_revoked():
+                raise ValueError("设备连接身份已变化，阻止未发送的手机操作")
+            phone = Phone(adb, serial)
+            if target_revoked() or phone.screen_size() != size:
                 raise ValueError("设备选择或逻辑屏幕尺寸已变化，阻止未发送的手机操作")
-            # SDK rechecks this cancellation predicate immediately before
-            # dispatch after any size/preflight query. Already-issued input
-            # cannot be undone and is still reported with the original target.
-            action(phone, size, cancelled.is_set)
+            # The SDK checks this predicate again before dispatch. A command
+            # already handed off cannot be undone; never replay it automatically.
+            action(phone, size, target_revoked)
 
         self._pending_record = (
             (record[0], record[1], serial, width, height, dispatched_at_ns)
             if record else None
         )
         self._pending_text_redacted = text_redacted
+        self._pending_record_invalidated = False
         thread = _ActionThread(execute, self)
         self._thread = thread
         thread.completed.connect(self._on_completed)
@@ -252,18 +286,23 @@ class TouchControlPanel(QGroupBox):
                 action, params, serial, width, height, dispatched_at_ns
             )
         redacted_text = success and self._pending_text_redacted
+        invalidated_record = success and self._pending_record_invalidated
         self._pending_record = None
         self._pending_text_redacted = False
+        self._pending_record_invalidated = False
         if redacted_text:
             self.status_changed.emit(
                 "手机操作已执行；文本内容未写入录制脚本（隐私保护）。"
             )
+        elif invalidated_record:
+            self.status_changed.emit("旧连接操作已返回成功；连接身份已变化，未纳入当前录制。")
         else:
             self.status_changed.emit(message if success else f"手机操作失败：{message}")
 
     def _on_finished(self) -> None:
         self._pending_record = None
         self._pending_text_redacted = False
+        self._pending_record_invalidated = False
         self._thread = None
         self._pending_dispatch_cancel = None
         self._set_buttons_enabled(True)

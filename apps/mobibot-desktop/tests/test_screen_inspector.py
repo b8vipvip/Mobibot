@@ -107,7 +107,10 @@ def test_copy_python_snippet_emits_code_for_editor_insertion() -> None:
     app.processEvents()
 
 
-@pytest.mark.parametrize("selection", ["same", "different", "away-and-back", "offline"])
+@pytest.mark.parametrize(
+    "selection",
+    ["same", "different", "away-and-back", "offline", "new-transport", "identity-change"],
+)
 def test_capture_result_only_applies_to_original_device_selection(
     monkeypatch: pytest.MonkeyPatch, selection: str
 ) -> None:
@@ -135,15 +138,21 @@ def test_capture_result_only_applies_to_original_device_selection(
     panel = ScreenInspectorPanel()
     statuses: list[str] = []
     panel.status_changed.connect(statuses.append)
-    phone_a = DeviceInfo(serial="A", state=DeviceState.DEVICE)
-    phone_b = DeviceInfo(serial="B", state=DeviceState.DEVICE)
+    phone_a = DeviceInfo(serial="A", state=DeviceState.DEVICE, transport_id="1")
+    phone_b = DeviceInfo(serial="B", state=DeviceState.DEVICE, transport_id="2")
     panel.set_device(phone_a)
     panel.capture()
     thread = panel._thread
     assert thread is not None
 
     if selection == "same":
-        panel.set_device(DeviceInfo(serial="A", state=DeviceState.DEVICE, model="型号更新"))
+        panel.set_device(DeviceInfo(serial="A", state=DeviceState.DEVICE, transport_id="1"))
+    elif selection == "new-transport":
+        panel.set_device(DeviceInfo(serial="A", state=DeviceState.DEVICE, transport_id="3"))
+    elif selection == "identity-change":
+        panel.set_device(DeviceInfo(
+            serial="A", state=DeviceState.DEVICE, transport_id="1", model="型号变化"
+        ))
     elif selection == "offline":
         panel.set_device(DeviceInfo(serial="A", state=DeviceState.OFFLINE))
     else:
@@ -1455,6 +1464,44 @@ def test_save_selected_crop_uses_exact_committed_payload(tmp_path, monkeypatch, 
         restored = QImage.fromData(panel._template_payload)
         assert (restored.width(), restored.height()) == (4, 5)
         assert panel._template_path == str(target)
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_same_serial_transport_replacement_clears_image_and_derived_coordinates():
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+    from mobibot import DeviceInfo, DeviceState, ScreenSize
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    first = DeviceInfo(
+        serial="same", state=DeviceState.DEVICE, screen_size=ScreenSize(12, 12),
+        transport_id="1",
+    )
+    replacement = DeviceInfo(
+        serial="same", state=DeviceState.DEVICE, screen_size=ScreenSize(12, 12),
+        transport_id="2",
+    )
+    image = QImage(12, 12, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    buffer = QBuffer()
+    assert buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, "PNG")
+    try:
+        panel.set_device(first)
+        panel._apply_capture(bytes(buffer.data()), "")
+        panel._region_bounds = (1, 2, 4, 5)
+        panel._selected_pixel = (1, 2)
+        assert not panel.image_view.image.isNull()
+        panel.set_device(replacement)
+        assert panel.image_view.image.isNull()
+        assert panel._png_payload is None
+        assert panel._region_bounds is None and panel._selected_pixel is None
+        assert not panel.find_color_button.isEnabled()
+        assert not panel.copy_region_button.isEnabled()
     finally:
         panel.close()
         app.processEvents()
