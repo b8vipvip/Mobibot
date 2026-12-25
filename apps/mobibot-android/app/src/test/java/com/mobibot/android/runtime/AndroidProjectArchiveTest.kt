@@ -408,14 +408,14 @@ class AndroidProjectArchiveTest {
     }
     @Test
     fun terminalTailRingWrapsForLargerValidProject() {
-        val content = ByteArray(131_072).also { java.util.Random(17L).nextBytes(it) }
+        val content = ByteArray(1_200_000).also { java.util.Random(17L).nextBytes(it) }
         val output = ByteArrayOutputStream()
         AndroidProjectArchive.write(output, AndroidProjectBundle(
             "demo", "{}", listOf(AndroidProjectAsset("icon", ".png", content))
         ))
-        org.junit.Assert.assertTrue(output.size() > 65_557)
+        org.junit.Assert.assertTrue(output.size() > 1_114_133)
         val restored = AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
-        assertEquals(content.toList(), restored.assets.single().content.toList())
+        org.junit.Assert.assertArrayEquals(content, restored.assets.single().content)
     }
     @Test
     fun duplicateManifestFieldsAreRejectedBeforePlatformJsonParsing() {
@@ -432,5 +432,37 @@ class AndroidProjectArchiveTest {
         assertThrows(IllegalArgumentException::class.java) {
             AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
         }
+    }
+
+    @Test
+    fun rejectsCentralEntryContradictionsDespiteValidLocalManifestAndCrc() {
+        val output = ByteArrayOutputStream()
+        AndroidProjectArchive.write(output, AndroidProjectBundle("demo", "{}", emptyList()))
+        val raw = output.toByteArray()
+        fun short(data: ByteArray, at: Int): Int =
+            (data[at].toInt() and 0xff) or ((data[at + 1].toInt() and 0xff) shl 8)
+        fun uint(data: ByteArray, at: Int): Int =
+            short(data, at) or (short(data, at + 2) shl 16)
+        val central = uint(raw, raw.size - 22 + 16)
+        val second = central + 46 + short(raw, central + 28) +
+            short(raw, central + 30) + short(raw, central + 32)
+        // First and second names/CRC/sizes/method and signature are all
+        // central-only changes: the local ZIP entries still decode normally.
+        for (offset in listOf(central + 46, central + 16, central + 20, central + 24,
+            central + 10, second, second + 16, second + 34)) {
+            val malformed = raw.copyOf()
+            malformed[offset] = (malformed[offset].toInt() xor 1).toByte()
+            assertTrueLocalEntriesReadable(malformed)
+            assertThrows(IOException::class.java) {
+                AndroidProjectArchive.read(ByteArrayInputStream(malformed))
+            }
+        }
+        val duplicateOffset = raw.copyOf()
+        raw.copyInto(duplicateOffset, second + 42, central + 42, central + 46)
+        assertTrueLocalEntriesReadable(duplicateOffset)
+        assertThrows(IOException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(duplicateOffset))
+        }
+        assertEquals("{}", AndroidProjectArchive.read(ByteArrayInputStream(raw)).scriptContent)
     }
 }

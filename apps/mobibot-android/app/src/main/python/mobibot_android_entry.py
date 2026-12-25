@@ -204,6 +204,40 @@ def stream_screen(
     )
 
 
+_MAX_NATIVE_VISION_JSON_BYTES = 4 * 1024 * 1024
+
+
+def _decode_native_vision_object(raw: str, *, label: str = "视觉") -> dict:
+    def unique_fields(pairs: list[tuple[str, Any]]) -> dict:
+        result: dict = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Android 视觉 JSON 包含重复字段")
+            result[key] = value
+        return result
+
+    def finite(value: str) -> float:
+        number = float(value)
+        if not math.isfinite(number):
+            prefix = "Android 找图坐标或相似度无效；" if label == "找图" else "Android 视觉 "
+            raise ValueError(prefix + "JSON 数字必须有限")
+        return number
+
+    if not isinstance(raw, str) or len(raw) > _MAX_NATIVE_VISION_JSON_BYTES:
+        raise ValueError("Android 视觉 JSON 格式或大小无效")
+    try:
+        if len(raw.encode("utf-8")) > _MAX_NATIVE_VISION_JSON_BYTES:
+            raise ValueError("Android 视觉 JSON 超过 4 MiB 限制")
+        payload = json.loads(
+            raw, object_pairs_hook=unique_fields, parse_float=finite, parse_constant=finite,
+        )
+    except (UnicodeError, RecursionError, json.JSONDecodeError) as error:
+        raise ValueError("Android 视觉返回了无效 JSON") from error
+    if not isinstance(payload, dict):
+        raise ValueError("Android 视觉结果必须为 JSON 对象")
+    return payload
+
+
 def recognize_screen_text(
     bridge: Any,
     serial: str = "android-local",
@@ -222,9 +256,27 @@ def recognize_screen_text(
     if not callable(recognize):
         raise RuntimeError("Android 原生桥接尚未提供内置 OCR")
     result = recognize(phone.serial, language, max_results)
-    payload = json.loads(result)
-    if payload.get("status") != "recognized" or not isinstance(payload.get("items"), list):
+    payload = _decode_native_vision_object(result)
+    items = payload.get("items")
+    width, height = payload.get("width"), payload.get("height")
+    if (
+        payload.get("status") != "recognized" or not isinstance(items, list)
+        or type(payload.get("count")) is not int or payload["count"] != len(items)
+        or len(items) > max_results
+        or type(width) is not int or type(height) is not int
+    ):
         raise ValueError("Android OCR 返回了无效识别结果")
+    _validate_image_dimensions(width, height, "OCR 图像")
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+            raise ValueError("OCR 文字记录无效")
+        x, y, w, h = (item.get(key) for key in ("x", "y", "width", "height"))
+        if (
+            any(type(value) is not int for value in (x, y, w, h))
+            or x < 0 or y < 0 or w <= 0 or h <= 0
+            or x + w > width or y + h > height
+        ):
+            raise ValueError("OCR 坐标超出屏幕范围")
     return json.dumps(payload, ensure_ascii=False)
 
 
@@ -314,7 +366,9 @@ def tap_screen_text(
         return json.dumps(payload, ensure_ascii=False)
     match = payload["matches"][0]
     check_cancel()
-    phone.tap(match["x"], match["y"], should_cancel=should_cancel)
+    # Bind the final SDK measurement to the exact display that produced the
+    # accepted OCR frame; still-in-bounds coordinates after rotation are stale.
+    phone.tap_at_screen_size(match["x"], match["y"], size, should_cancel=should_cancel)
     payload["status"] = "tapped"
     return json.dumps(payload, ensure_ascii=False)
 
@@ -410,7 +464,7 @@ def find_screen_color(
         result = find_color(
             phone.serial, *target_rgb, tolerance, max_results, *region_bounds, mode
         )
-        payload = json.loads(result)
+        payload = _decode_native_vision_object(result)
     except (TypeError, json.JSONDecodeError) as error:
         raise ValueError("Android 找色返回了无效 JSON") from error
     width, height, _ = _validate_android_vision_payload(
@@ -491,7 +545,7 @@ def find_screen_image(
             phone.serial, template_png, float(threshold), max_results,
             *region_bounds, normalized_scales,
         )
-        payload = json.loads(result)
+        payload = _decode_native_vision_object(result, label="找图")
     except (TypeError, json.JSONDecodeError) as error:
         raise ValueError("Android 找图返回了无效 JSON") from error
     screen_width, screen_height, _ = _validate_android_vision_payload(

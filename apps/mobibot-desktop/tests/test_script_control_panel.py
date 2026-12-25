@@ -1925,3 +1925,67 @@ def test_recording_capacity_stops_and_preserves_prior_editable_steps(monkeypatch
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_step_edit_rejects_replacement_script_during_modal_dialog(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    panel._commit_step_changes([ScriptStep("wait", {"seconds": 1})], 0)
+
+    def replace_during_dialog(*args, **kwargs):
+        panel._commit_step_changes([ScriptStep("tap", {"x": 10, "y": 20})], 0)
+        return '{"seconds":2}', True
+
+    monkeypatch.setattr(QInputDialog, "getMultiLineText", replace_during_dialog)
+    panel.edit_step()
+    assert panel.current_script.steps == [ScriptStep("tap", {"x": 10, "y": 20})]
+    assert "已变化" in statuses[-1]
+    panel.close()
+    app.quit()
+
+
+def test_add_step_rejects_replaced_editor_before_parameter_dialog(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel._commit_step_changes([ScriptStep("wait", {"seconds": 1})], 0)
+
+    def replace_in_picker(*args, **kwargs):
+        panel._commit_step_changes([ScriptStep("wait", {"seconds": 3})], 0)
+        return "tap", True
+
+    def must_not_edit(*args, **kwargs):
+        raise AssertionError("stale picker must not open the next dialog")
+
+    monkeypatch.setattr(QInputDialog, "getItem", replace_in_picker)
+    monkeypatch.setattr(QInputDialog, "getMultiLineText", must_not_edit)
+    panel.add_step()
+    assert panel.current_script.steps == [ScriptStep("wait", {"seconds": 3})]
+    panel.close()
+    app.quit()
+
+
+def test_step_edit_and_condition_reject_duplicate_json_without_losing_prior_steps(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    prior = ScriptStep("tap", {"x": 10, "y": 20})
+    panel._commit_step_changes([prior], 0)
+    monkeypatch.setattr(
+        QInputDialog, "getMultiLineText", lambda *args, **kwargs: ('{"x":1,"x":99,"y":2}', True),
+    )
+    panel.edit_step()
+    assert panel.current_script.steps == [prior]
+    assert "重复字段" in statuses[-1]
+
+    monkeypatch.setattr(
+        QInputDialog, "getText",
+        lambda *args, **kwargs: ('{"left":1,"operator":"eq","operator":"gt","right":0}', True),
+    )
+    panel.toggle_conditional_breakpoint()
+    assert panel._conditional_breakpoints == {}
+    assert "重复字段" in statuses[-1]
+    panel.close()
+    app.quit()

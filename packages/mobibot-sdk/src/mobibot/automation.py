@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import math
-import struct
 import time
 from collections.abc import Callable
 from typing import cast
 
 from .device import Phone
 from .errors import ScriptCancelledError
-from .models import ScreenSize
+from .models import ScreenSize, validate_png_payload
 from .ocr import TextMatch, find_text
 from .vision import ColorMatch, ImageMatch, find_color, find_image
 
@@ -186,7 +185,8 @@ class AutomationSession:
         self._tap_screenshot_point(
             match.x + match.width // 2,
             match.y + match.height // 2,
-            payload, should_cancel=should_cancel,
+            payload, match_bounds=(match.x, match.y, match.width, match.height),
+            should_cancel=should_cancel,
         )
         return match
 
@@ -300,7 +300,8 @@ class AutomationSession:
         self._tap_screenshot_point(
             match.x + match.width // 2,
             match.y + match.height // 2,
-            payload, should_cancel=should_cancel,
+            payload, match_bounds=(match.x, match.y, match.width, match.height),
+            should_cancel=should_cancel,
         )
         return match
 
@@ -383,12 +384,23 @@ class AutomationSession:
 
     def _tap_screenshot_point(
         self, x: int, y: int, payload: bytes, *,
+        match_bounds: tuple[int, int, int, int] | None = None,
         should_cancel: Callable[[], bool] | None = None,
     ) -> None:
         self._check_cancel(should_cancel)
-        if len(payload) < 24 or payload[12:16] != b"IHDR":
-            raise ValueError("截图缺少有效 PNG 图像尺寸信息")
-        width, height = struct.unpack(">II", payload[16:24])
+        # Even a native/custom backend with a matching hash cannot prove a
+        # usable frame from its header alone. Use the bounded full PNG validator.
+        width, height = validate_png_payload(payload)
+        if match_bounds is not None:
+            left, top, box_width, box_height = match_bounds
+            if (
+                any(type(value) is not int for value in match_bounds)
+                or left < 0 or top < 0 or box_width <= 0 or box_height <= 0
+                or left + box_width > width or top + box_height > height
+            ):
+                raise ValueError("视觉匹配框超出截图范围，已阻止点击")
+        if type(x) is not int or type(y) is not int:
+            raise ValueError("视觉匹配坐标必须是整数")
         screen_size: ScreenSize = self.phone.screen_size()
         self._check_cancel(should_cancel)
         if (width, height) != (screen_size.width, screen_size.height):
