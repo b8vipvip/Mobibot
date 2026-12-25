@@ -178,3 +178,35 @@ def test_project_asset_loader_can_feed_script_runner_visual_steps() -> None:
 
     assert observed == [b"png-bytes"]
     assert results == [expected_match]
+
+
+def test_direct_asset_loader_enforces_same_name_bytes_and_budget_contract(monkeypatch) -> None:
+    from mobibot import project_assets
+
+    monkeypatch.setattr(project_assets, "_MAX_ASSET_BYTES", 3)
+    monkeypatch.setattr(project_assets, "_MAX_TOTAL_BYTES", 4)
+    with pytest.raises(ValueError, match="安全的资源文件名"):
+        ProjectAssetLoader({"../escape.png": b"x"})
+    with pytest.raises(TypeError, match="不可变 bytes"):
+        ProjectAssetLoader({"icon.png": bytearray(b"x")})
+    with pytest.raises(ValueError, match="名称重复"):
+        ProjectAssetLoader({"icon.png": b"x", "icon.jpg": b"y"})
+    with pytest.raises(ValueError, match="超过 5 MiB"):
+        ProjectAssetLoader({"icon.png": b"1234"})
+    with pytest.raises(ValueError, match="超过 20 MiB"):
+        ProjectAssetLoader({"one.png": b"123", "two.png": b"45"})
+    with pytest.raises(ValueError, match="不能超过 100"):
+        monkeypatch.setattr(project_assets, "_MAX_ASSETS", 1)
+        ProjectAssetLoader({"one.png": b"x", "two.png": b"y"})
+
+    original = {"icon.png": b"old"}
+    loader = ProjectAssetLoader(original)
+    original["icon.png"] = b"new"
+    assert loader("icon.png") == b"old"
+
+
+def test_asset_json_rejects_nonfinite_and_parser_depth_errors() -> None:
+    with pytest.raises(ValueError, match="非有限数值"):
+        ProjectAssetLoader.from_json('[{"name":"icon","extension":".png","contentBase64":"eA==","extra":NaN}]')
+    with pytest.raises(ValueError, match="JSON 格式无效"):
+        ProjectAssetLoader.from_json("[" * 3000 + "]" * 3000)

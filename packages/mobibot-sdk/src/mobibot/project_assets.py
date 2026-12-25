@@ -10,6 +10,7 @@ from collections.abc import Mapping
 
 _VALID_NAME = re.compile(r"^[\u4e00-\u9fffA-Za-z0-9_-]{1,40}$")
 _VALID_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+_VALID_FILENAME = re.compile(r"[\u4e00-\u9fffA-Za-z0-9_-]{1,40}\.(png|jpg|jpeg|bmp|webp)")
 _MAX_ASSET_BYTES = 5 * 1024 * 1024
 _MAX_ASSETS = 100
 _MAX_TOTAL_BYTES = 20 * 1024 * 1024
@@ -25,6 +26,10 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def _reject_nonfinite(value: str) -> None:
+    raise ValueError(f"项目资源清单包含非有限数值：{value}")
+
+
 def _encoded_limit(byte_limit: int) -> int:
     return 4 * ((byte_limit + 2) // 3)
 
@@ -33,7 +38,29 @@ class ProjectAssetLoader:
     """按资源文件名读取项目图片字节，供 ScriptRunner 的 asset_loader 使用。"""
 
     def __init__(self, assets: Mapping[str, bytes]) -> None:
-        self._assets = dict(assets)
+        if not isinstance(assets, Mapping):
+            raise TypeError("项目资源必须是文件名到 bytes 的映射")
+        validated: dict[str, bytes] = {}
+        seen_names: set[str] = set()
+        total = 0
+        for filename, content in assets.items():
+            if len(validated) >= _MAX_ASSETS:
+                raise ValueError("项目资源不能超过 100 项")
+            if type(filename) is not str or not _VALID_FILENAME.fullmatch(filename):
+                raise ValueError("项目资源必须使用安全的资源文件名")
+            base = filename.rsplit(".", 1)[0]
+            if base in seen_names:
+                raise ValueError(f"项目资源名称重复：{base}")
+            if type(content) is not bytes:
+                raise TypeError(f"项目资源内容必须是不可变 bytes：{filename}")
+            if not content or len(content) > _MAX_ASSET_BYTES:
+                raise ValueError(f"项目资源为空或超过 5 MiB：{filename}")
+            total += len(content)
+            if total > _MAX_TOTAL_BYTES:
+                raise ValueError("项目资源总大小不能超过 20 MiB")
+            seen_names.add(base)
+            validated[filename] = content
+        self._assets = validated
 
     @classmethod
     def from_json(cls, payload: str) -> ProjectAssetLoader:
@@ -50,8 +77,10 @@ class ProjectAssetLoader:
         if payload_bytes > _MAX_JSON_BYTES:
             raise ValueError("项目资源清单超过大小限制")
         try:
-            items = json.loads(payload, object_pairs_hook=_unique_object)
-        except (json.JSONDecodeError, UnicodeError) as exc:
+            items = json.loads(
+                payload, object_pairs_hook=_unique_object, parse_constant=_reject_nonfinite
+            )
+        except (json.JSONDecodeError, UnicodeError, RecursionError) as exc:
             raise ValueError("项目资源清单 JSON 格式无效") from exc
         if not isinstance(items, list) or len(items) > _MAX_ASSETS:
             raise ValueError("项目资源清单必须是最多 100 项的数组")
@@ -112,10 +141,7 @@ class ProjectAssetLoader:
             resource_name in {".", ".."}
             or "/" in resource_name
             or "\\" in resource_name
-            or not re.fullmatch(
-                r"[\u4e00-\u9fffA-Za-z0-9_-]{1,40}\.(png|jpg|jpeg|bmp|webp)",
-                resource_name,
-            )
+            or not _VALID_FILENAME.fullmatch(resource_name)
         ):
             raise ValueError("项目资源引用必须是安全的资源文件名")
         try:
