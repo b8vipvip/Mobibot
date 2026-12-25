@@ -86,6 +86,41 @@ class AndroidLicenseReportTests(unittest.TestCase):
             self.assertIn("未找到 POM", markdown)
             self.assertIn("不是法律合规结论", markdown)
 
+    def test_empty_license_elements_do_not_count_as_declared(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            self.write_pom(
+                cache, "com.example", "empty", "1.0",
+                "<project><licenses><license/><license>"
+                "<distribution>repo</distribution></license></licenses></project>",
+            )
+            report = build_report(cache, ["com.example:empty:1.0"])
+            self.assertEqual(0, report["summary"]["declared"])
+            self.assertEqual(1, report["summary"]["without_declaration"])
+
+    def test_runtime_rows_precede_plugin_table(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            report = build_report(
+                cache,
+                ["com.example:runtime:1.0"],
+                "+--- com.example:plugin:1.0",
+            )
+            markdown = render_markdown(report)
+            self.assertLess(
+                markdown.index("| com.example:runtime:1.0 |"),
+                markdown.index("## Gradle 构建插件"),
+            )
+            self.assertGreater(
+                markdown.index("| com.example:plugin:1.0 |"),
+                markdown.index("## Gradle 构建插件"),
+            )
+
+    def test_empty_runtime_report_explicitly_warns_about_coverage(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            report = build_report(Path(directory), [])
+            self.assertIn("运行时依赖坐标为空", render_markdown(report))
+
     def test_deduplicates_coordinates_and_rejects_invalid_entries(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory)
