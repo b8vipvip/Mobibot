@@ -34,9 +34,9 @@ class AndroidProjectStore(private val directory: File) {
         val name = validateName(project.scriptName)
         val target = projectFile(name)
         val backup = projectBackupFile(name)
-        // Resolve a previous interrupted replacement before starting another save;
-        // never discard the only valid backup just because the active file exists.
-        if (backup.exists()) load(name)
+        // Validate the stored identity and recover an interrupted replacement before saving;
+        // never discard a mismatched archive or the only valid backup.
+        if (target.exists() || backup.exists()) load(name)
         val temporary = File.createTempFile(".mobibot-project-", ".tmp", directory)
         var preserveBackup = false
         try {
@@ -79,17 +79,17 @@ class AndroidProjectStore(private val directory: File) {
         val file = projectFile(safeName)
         val backup = projectBackupFile(safeName)
         if (!file.isFile && backup.isFile) {
-            val restored = readProject(backup)
+            val restored = readProject(backup, safeName)
             if (!backup.renameTo(file)) throw IOException("无法恢复项目备份")
             return restored
         }
         if (!file.isFile) throw IOException("项目不存在")
         val active = try {
-            readProject(file)
+            readProject(file, safeName)
         } catch (activeError: IOException) {
             if (!backup.isFile) throw activeError
             val restored = try {
-                readProject(backup)
+                readProject(backup, safeName)
             } catch (backupError: IOException) {
                 activeError.addSuppressed(backupError)
                 throw activeError
@@ -109,12 +109,16 @@ class AndroidProjectStore(private val directory: File) {
         return active
     }
 
-    private fun readProject(file: File): AndroidProjectBundle {
+    private fun readProject(file: File, expectedName: String): AndroidProjectBundle {
         if (file.length() <= 0L || file.length() > MAX_ARCHIVE_BYTES) {
             throw IOException("项目包为空或超过大小限制")
         }
         return try {
-            FileInputStream(file).use { AndroidProjectArchive.read(it) }
+            val project = FileInputStream(file).use { AndroidProjectArchive.read(it) }
+            if (project.scriptName != expectedName) {
+                throw IOException("项目包名称与存储身份不一致：$expectedName")
+            }
+            project
         } catch (error: IllegalArgumentException) {
             throw IOException("项目包校验失败", error)
         }
@@ -144,6 +148,9 @@ class AndroidProjectStore(private val directory: File) {
                         // Use the same validation and recovery path as an explicit open:
                         // a corrupt active archive must not shadow a valid backup.
                         load(name)
+                    } catch (_: IllegalArgumentException) {
+                        // A backup or active alias must never be followed during recovery.
+                        invalidBackupNames += name
                     } catch (_: IOException) {
                         // Keep both files for diagnosis, but do not present an invalid
                         // active/backup pair as a healthy project in the project picker.
@@ -174,7 +181,7 @@ class AndroidProjectStore(private val directory: File) {
     }
 
     private fun projectBackupFile(name: String): File =
-        File(directory, ".$name.mobiproj.backup")
+        directProjectFile(".$name.mobiproj.backup")
 
     private fun storedProject(name: String, file: File) = StoredAndroidProject(
         name = name,
@@ -190,9 +197,11 @@ class AndroidProjectStore(private val directory: File) {
         return name
     }
 
-    private fun projectFile(name: String): File {
-        val file = File(directory, "$name.mobiproj").canonicalFile
-        require(file.parentFile == directory.canonicalFile) { "无效的项目路径" }
-        return file
+    private fun projectFile(name: String): File = directProjectFile("$name.mobiproj")
+
+    private fun directProjectFile(fileName: String): File {
+        val expected = File(directory.canonicalFile, fileName)
+        require(expected.canonicalFile == expected) { "无效的项目路径或别名" }
+        return expected
     }
 }

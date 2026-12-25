@@ -99,6 +99,23 @@ def test_project_asset_loader_rejects_duplicate_names_and_resource_limits() -> N
         ProjectAssetLoader.from_json(oversized)
 
 
+def test_project_asset_loader_rejects_same_name_with_different_extensions() -> None:
+    # Android's archive and bridge reserve names independently of extension.
+    duplicate = json.dumps(
+        [
+            {"name": "icon", "extension": ".png", "contentBase64": "eA=="},
+            {"name": "icon", "extension": ".jpeg", "contentBase64": "eQ=="},
+        ]
+    )
+    with pytest.raises(ValueError, match="名称重复"):
+        ProjectAssetLoader.from_json(duplicate)
+
+
+def test_project_asset_loader_reports_non_utf8_payload() -> None:
+    with pytest.raises(ValueError, match="不是有效 UTF-8"):
+        ProjectAssetLoader.from_json("[\uD800]")
+
+
 def test_project_asset_loader_can_feed_script_runner_visual_steps() -> None:
     loader = ProjectAssetLoader.from_json(_payload())
     runner = ScriptRunner(object())  # type: ignore[arg-type]

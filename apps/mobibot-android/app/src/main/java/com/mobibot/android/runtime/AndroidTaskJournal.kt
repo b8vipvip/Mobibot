@@ -1,5 +1,6 @@
 package com.mobibot.android.runtime
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -155,7 +156,7 @@ class AndroidTaskJournal(private val directory: File) {
     @Synchronized
     fun load(): AndroidTaskRecord? {
         val target = recordFile()
-        val backup = File(directory, ".active-task.backup")
+        val backup = directRecordFile(".active-task.backup")
         if (target.isFile) {
             val activeRecord = try {
                 readRecord(target)
@@ -169,7 +170,7 @@ class AndroidTaskJournal(private val directory: File) {
                 }
                 // Keep the damaged active record for diagnosis instead of silently
                 // discarding it; restore only after the backup has fully validated.
-                val quarantine = File(directory, ".active-task.corrupt")
+                val quarantine = directRecordFile(".active-task.corrupt")
                 if (quarantine.exists() && !quarantine.delete()) {
                     throw IOException("无法保留损坏的任务记录", activeError)
                 }
@@ -196,7 +197,29 @@ class AndroidTaskJournal(private val directory: File) {
         if (source.length() <= 0L || source.length() > MAX_RECORD_BYTES) {
             throw IOException("任务记录为空或超过大小限制")
         }
-        val bytes = FileInputStream(source).use { it.readBytes() }
+        val bytes = FileInputStream(source).use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count == 0) {
+                    val single = input.read()
+                    if (single < 0) break
+                    if (output.size() == MAX_RECORD_BYTES) {
+                        throw IOException("任务记录超过大小限制")
+                    }
+                    output.write(single)
+                    continue
+                }
+                if (count > MAX_RECORD_BYTES - output.size()) {
+                    throw IOException("任务记录超过大小限制")
+                }
+                output.write(buffer, 0, count)
+            }
+            if (output.size() == 0) throw IOException("任务记录为空")
+            output.toByteArray()
+        }
         val text = try {
             Charsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
@@ -249,8 +272,8 @@ class AndroidTaskJournal(private val directory: File) {
         require(json.size <= MAX_RECORD_BYTES) { "任务记录超过大小限制" }
 
         val target = recordFile()
+        val backup = directRecordFile(".active-task.backup")
         val temporary = File.createTempFile(".mobibot-task-", ".tmp", directory)
-        val backup = File(directory, ".active-task.backup")
         var preserveBackup = false
         try {
             FileOutputStream(temporary).use { output ->
@@ -324,10 +347,14 @@ class AndroidTaskJournal(private val directory: File) {
         require((record.message?.length ?: 0) <= MAX_MESSAGE_CHARS) { "任务消息超过大小限制" }
     }
 
-    private fun recordFile(): File {
-        val file = File(directory, "active-task.json").canonicalFile
-        require(file.parentFile == directory.canonicalFile) { "无效的任务记录路径" }
-        return file
+    private fun recordFile(): File = directRecordFile("active-task.json")
+
+    private fun directRecordFile(fileName: String): File {
+        val expected = File(directory.canonicalFile, fileName)
+        if (expected.canonicalFile != expected) {
+            throw IOException("无效的任务记录路径或别名：$fileName")
+        }
+        return expected
     }
 
     private fun sha256(bytes: ByteArray): String =
