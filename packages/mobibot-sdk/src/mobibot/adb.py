@@ -264,10 +264,17 @@ class AdbClient:
         if not device.is_ready:
             return device
 
-        android_version = (
-            self.shell(serial, "getprop", "ro.build.version.release").strip() or None
+        # Freeze a known transport for the whole detail request, not just the
+        # eventual result. A serial can refer to a replacement before the
+        # final discovery check; never query that replacement by accident.
+        detail_client = (
+            self.bound_to(device)
+            if self._bound_device is None and device.transport_id is not None else self
         )
-        api_output = self.shell(serial, "getprop", "ro.build.version.sdk").strip()
+        android_version = (
+            detail_client.shell(serial, "getprop", "ro.build.version.release").strip() or None
+        )
+        api_output = detail_client.shell(serial, "getprop", "ro.build.version.sdk").strip()
         android_api_level = (
             int(api_output) if re.fullmatch(r"[0-9]{1,9}", api_output) else None
         )
@@ -275,7 +282,7 @@ class AdbClient:
             android_api_level = None
 
         try:
-            screen_size = self.get_screen_size(serial)
+            screen_size = detail_client.get_screen_size(serial)
         except errors.DeviceInfoError:
             # 屏幕尺寸属于可选详情；尺寸解析失败不能丢失其他设备信息。
             screen_size = None

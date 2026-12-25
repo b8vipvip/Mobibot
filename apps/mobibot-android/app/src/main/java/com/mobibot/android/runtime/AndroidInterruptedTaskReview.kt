@@ -54,3 +54,22 @@ internal fun recoverJournalForReview(journal: AndroidTaskJournal): AndroidTaskRe
 internal fun acknowledgeCurrentJournalReview(journal: AndroidTaskJournal, id: String) {
     journal.acknowledgeReviewedRecord(id)
 }
+
+
+/** Durable review takes precedence over a retained, merely descriptive terminal outcome. */
+internal fun presentRetainedTaskTerminal(
+    pending: AndroidTaskRecord?,
+    outcome: PythonScriptTaskOutcome?,
+    fallback: String? = null,
+    onReview: (AndroidTaskRecord) -> Unit,
+    onStatus: (String) -> Unit,
+) {
+    if (pending != null) {
+        require(pending.status == AndroidTaskJournal.STATUS_INTERRUPTED) { "恢复记录并非待确认的中断状态" }
+        onReview(pending)
+    } else if (outcome != null) {
+        onStatus(outcome.displayMessage(previous = true))
+    } else if (fallback != null) {
+        onStatus(fallback)
+    }
+}
