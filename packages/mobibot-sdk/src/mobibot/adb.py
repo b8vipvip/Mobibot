@@ -36,8 +36,15 @@ def parse_current_display_size(output: str) -> models.ScreenSize | None:
         frame = _LOGICAL_FRAME.search(fields)
         if frame is None:
             continue
-        left, top, right, bottom = (int(value) for value in frame.groups())
+        values = frame.groups()
+        if any(not re.fullmatch(r"-?[0-9]{1,10}", value) for value in values):
+            raise errors.DeviceInfoError("默认显示逻辑坐标不是有效的 Android 整数")
+        left, top, right, bottom = (int(value) for value in values)
+        if any(not -(2**31) <= value < 2**31 for value in (left, top, right, bottom)):
+            raise errors.DeviceInfoError("默认显示逻辑坐标超出 Android 整数范围")
         width, height = right - left, bottom - top
+        if width > 2**31 - 1 or height > 2**31 - 1:
+            raise errors.DeviceInfoError("默认显示逻辑尺寸超出 Android 整数范围")
         if width > 0 and height > 0:
             candidates.add(models.ScreenSize(width=width, height=height))
     if len(candidates) > 1:
@@ -111,7 +118,14 @@ class AdbClient:
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace")
             raise errors.AdbCommandError(command, result.returncode, stderr)
-        return result.stdout if binary else result.stdout.decode("utf-8", errors="replace")
+        if binary:
+            return result.stdout
+        if serial is None:
+            try:
+                return result.stdout.decode("utf-8", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise errors.DeviceInfoError("ADB 设备发现返回无效 UTF-8") from exc
+        return result.stdout.decode("utf-8", errors="replace")
 
     def list_devices(self) -> list[models.DeviceInfo]:
         output = self._run(["devices", "-l"])
@@ -136,7 +150,12 @@ class AdbClient:
             # Daemon diagnostics are not device records.
             if serial == "*":
                 continue
-            require_device_serial(serial)
+            try:
+                require_device_serial(serial)
+                if "\ufffd" in serial:
+                    raise ValueError("设备标识包含替换字符")
+            except ValueError as exc:
+                raise errors.DeviceInfoError("ADB 设备列表包含无效序列号") from exc
             if serial in seen_serials:
                 raise errors.DeviceInfoError("ADB 设备列表包含重复序列号，无法唯一确认设备")
             seen_serials.add(serial)
@@ -145,11 +164,16 @@ class AdbClient:
                 "offline": models.DeviceState.OFFLINE,
                 "unauthorized": models.DeviceState.UNAUTHORIZED,
             }.get(raw_state, models.DeviceState.UNKNOWN)
-            metadata = {
-                item.split(":", 1)[0]: item.split(":", 1)[1]
-                for item in fields[2:]
-                if ":" in item
-            }
+            metadata: dict[str, str] = {}
+            for item in fields[2:]:
+                if ":" not in item:
+                    continue
+                key, value = item.split(":", 1)
+                if key in {"model", "product", "device", "transport_id"} and (
+                    key in metadata and metadata[key] != value
+                ):
+                    raise errors.DeviceInfoError("ADB 设备列表包含歧义身份字段")
+                metadata[key] = value
             devices.append(
                 models.DeviceInfo(
                     serial=serial,
@@ -180,7 +204,11 @@ class AdbClient:
             self.shell(serial, "getprop", "ro.build.version.release").strip() or None
         )
         api_output = self.shell(serial, "getprop", "ro.build.version.sdk").strip()
-        android_api_level = int(api_output) if api_output.isdigit() else None
+        android_api_level = (
+            int(api_output) if re.fullmatch(r"[0-9]{1,9}", api_output) else None
+        )
+        if android_api_level == 0:
+            android_api_level = None
 
         try:
             screen_size = self.get_screen_size(serial)
@@ -246,10 +274,12 @@ class AdbClient:
             field = re.fullmatch(r"\s*(Physical|Override) size:\s*(.*?)\s*", line)
             if field is None:
                 continue
-            dimensions = re.fullmatch(r"(\d+)x(\d+)", field.group(2))
+            dimensions = re.fullmatch(r"([0-9]{1,10})x([0-9]{1,10})", field.group(2))
             if dimensions is None:
                 raise errors.DeviceInfoError("wm size 返回了无效屏幕尺寸")
             width, height = (int(value) for value in dimensions.groups())
+            if width >= 2**31 or height >= 2**31:
+                raise errors.DeviceInfoError("wm size 屏幕尺寸超出 Android 整数范围")
             matches[field.group(1)].add((width, height))
         selected = matches["Override"] or matches["Physical"]
         if not selected:
