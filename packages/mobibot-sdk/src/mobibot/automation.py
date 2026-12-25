@@ -136,13 +136,19 @@ class AutomationSession:
         needle = target.strip()
         deadline = time.monotonic() + timeout
         while True:
+            if time.monotonic() >= deadline:
+                return None
             matches = self.find_text(
                 language=language, region=region, min_confidence=0
             )
+            if time.monotonic() >= deadline:
+                return None
             found = [
                 item for item in matches
                 if (item.text.strip() == needle if exact else needle in item.text)
             ]
+            if time.monotonic() >= deadline:
+                return None
             if len(found) == 1:
                 return found[0]
             if len(found) > 1:
@@ -208,15 +214,17 @@ class AutomationSession:
         self._validate_polling(timeout, interval)
         deadline = time.monotonic() + timeout
         while True:
+            if time.monotonic() >= deadline:
+                return None
             matches = self.find_image(
                 template, threshold=threshold, region=region, max_results=1,
                 scales=scales,
             )
-            if matches:
-                return matches[0]
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None
+            if matches:
+                return matches[0]
             time.sleep(min(interval, remaining))
 
     def wait_for_color(
@@ -233,6 +241,8 @@ class AutomationSession:
         self._validate_polling(timeout, interval)
         deadline = time.monotonic() + timeout
         while True:
+            if time.monotonic() >= deadline:
+                return None
             matches = self.find_color(
                 target_rgb,
                 tolerance=tolerance,
@@ -240,11 +250,11 @@ class AutomationSession:
                 max_results=1,
                 mode=mode,
             )
-            if matches:
-                return matches[0]
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None
+            if matches:
+                return matches[0]
             time.sleep(min(interval, remaining))
 
     def tap_image(

@@ -477,3 +477,58 @@ def test_native_ocr_keeps_portable_language_and_blank_target_does_not_capture(mo
     with pytest.raises(ValueError, match="目标文字不能为空"):
         AutomationSession(phone).find_text(" ")
     assert calls == ["zh"]
+
+
+@pytest.mark.parametrize(("method", "finder", "target"), [
+    ("wait_for_image", "find_image", b"template"),
+    ("wait_for_color", "find_color", (1, 2, 3)),
+    ("wait_for_text", "find_text", "继续"),
+])
+@pytest.mark.parametrize("elapsed", [0.5, 1.0, 1.5])
+def test_direct_visual_wait_rejects_result_at_or_after_deadline(
+    monkeypatch, method, finder, target, elapsed,
+):
+    from types import SimpleNamespace
+
+    import mobibot.automation as automation_module
+
+    clock = [0.0]
+    monkeypatch.setattr(
+        automation_module, "time", SimpleNamespace(monotonic=lambda: clock[0]),
+    )
+    session = AutomationSession(FakePhone(_sample()[0]))
+    match = SimpleNamespace(text="继续")
+    def recognize(*args, **kwargs):
+        clock[0] += elapsed
+        return [match]
+    monkeypatch.setattr(session, finder, recognize)
+    result = getattr(session, method)(target, timeout=1)
+    assert result is (match if elapsed < 1 else None)
+
+
+@pytest.mark.parametrize(("method", "finder", "target"), [
+    ("wait_for_image", "find_image", b"template"),
+    ("wait_for_color", "find_color", (1, 2, 3)),
+    ("wait_for_text", "find_text", "继续"),
+])
+def test_direct_visual_wait_does_not_probe_again_after_sleep_deadline(
+    monkeypatch, method, finder, target,
+):
+    from types import SimpleNamespace
+
+    import mobibot.automation as automation_module
+
+    clock = [0.0]
+    def sleep(seconds):
+        clock[0] += seconds
+    monkeypatch.setattr(automation_module, "time", SimpleNamespace(
+        monotonic=lambda: clock[0], sleep=sleep,
+    ))
+    session = AutomationSession(FakePhone(_sample()[0]))
+    calls = []
+    def recognize(*args, **kwargs):
+        calls.append(clock[0])
+        return []
+    monkeypatch.setattr(session, finder, recognize)
+    assert getattr(session, method)(target, timeout=1, interval=1) is None
+    assert calls == [0.0]
