@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ _LOGICAL_FRAME = re.compile(
 
 def parse_current_display_size(output: str) -> models.ScreenSize | None:
     """从 dumpsys display 的默认活动显示 viewport 读取当前方向逻辑尺寸。"""
+    candidates: set[models.ScreenSize] = set()
     for match in _DISPLAY_VIEWPORT_BLOCK.finditer(output):
         fields = match.group(1)
         display_id = re.search(r"(?:^|,\s*)displayId=(-?\d+)(?=\s*(?:,|$))", fields)
@@ -37,8 +39,10 @@ def parse_current_display_size(output: str) -> models.ScreenSize | None:
         left, top, right, bottom = (int(value) for value in frame.groups())
         width, height = right - left, bottom - top
         if width > 0 and height > 0:
-            return models.ScreenSize(width=width, height=height)
-    return None
+            candidates.add(models.ScreenSize(width=width, height=height))
+    if len(candidates) > 1:
+        raise errors.DeviceInfoError("默认活动显示存在冲突的逻辑尺寸，无法安全确定操作坐标")
+    return next(iter(candidates), None)
 
 
 def require_device_serial(serial: str) -> None:
@@ -49,6 +53,18 @@ def require_device_serial(serial: str) -> None:
         raise ValueError("设备序列号必须是明确的非空标识，不能包含空白或控制字符")
 
 
+def _require_timeout(timeout: float) -> None:
+    try:
+        valid = (
+            not isinstance(timeout, bool) and isinstance(timeout, (int, float))
+            and math.isfinite(timeout) and timeout > 0
+        )
+    except OverflowError:
+        valid = False
+    if not valid:
+        raise ValueError("ADB 超时时间必须为大于零的有限数字")
+
+
 class AdbClient:
     def __init__(self, executable: str = "adb", timeout: float = 15.0) -> None:
         resolved = shutil.which(executable) or (
@@ -57,8 +73,7 @@ class AdbClient:
         if resolved is None:
             raise errors.AdbNotFoundError("未找到 adb，请安装 Android Platform Tools 并配置 PATH。")
         self.executable: str = resolved
-        if timeout <= 0:
-            raise ValueError("ADB 命令超时时间必须大于 0 秒")
+        _require_timeout(timeout)
         self.timeout = timeout
 
     def _run(
@@ -69,6 +84,8 @@ class AdbClient:
         timeout: float | None = None,
         binary: bool = False,
     ) -> bytes | str:
+        actual_timeout = timeout if timeout is not None else self.timeout
+        _require_timeout(actual_timeout)
         command = [self.executable]
         if serial is None:
             # Only the discovery command is deliberately unscoped. A device
@@ -84,7 +101,7 @@ class AdbClient:
                 command,
                 capture_output=True,
                 check=False,
-                timeout=timeout if timeout is not None else self.timeout,
+                timeout=actual_timeout,
             )
         except subprocess.TimeoutExpired as exc:
             raise errors.AdbCommandError(command, -1, "ADB 命令执行超时") from exc
@@ -189,8 +206,7 @@ class AdbClient:
         命令返回后再次检查设备授权状态，避免把 unauthorized 当作已连接。
         """
         require_device_serial(serial)
-        if timeout <= 0:
-            raise ValueError("设备重连等待时间必须大于 0 秒")
+        _require_timeout(timeout)
 
         self._run(["wait-for-device"], serial=serial, timeout=timeout)
         device = next(
@@ -223,13 +239,27 @@ class AdbClient:
             return current_size
 
         size_output = self.shell(serial, "wm", "size")
-        matches = re.findall(r"(?:Physical|Override) size:\s*(\d+)x(\d+)", size_output)
-        if not matches:
+        # Override explicitly supersedes physical size regardless of output order.
+        # Conflicting or malformed values cannot safely define a coordinate space.
+        matches: dict[str, set[tuple[int, int]]] = {"Physical": set(), "Override": set()}
+        for line in size_output.splitlines():
+            field = re.fullmatch(r"\s*(Physical|Override) size:\s*(.*?)\s*", line)
+            if field is None:
+                continue
+            dimensions = re.fullmatch(r"(\d+)x(\d+)", field.group(2))
+            if dimensions is None:
+                raise errors.DeviceInfoError("wm size 返回了无效屏幕尺寸")
+            width, height = (int(value) for value in dimensions.groups())
+            matches[field.group(1)].add((width, height))
+        selected = matches["Override"] or matches["Physical"]
+        if not selected:
             raise errors.DeviceInfoError(
                 "无法解析设备当前屏幕尺寸；dumpsys display 与 wm size 均未提供有效尺寸。"
                 f" wm size 输出：{size_output.strip()}"
             )
-        width, height = (int(value) for value in matches[-1])
+        if len(selected) != 1:
+            raise errors.DeviceInfoError("wm size 返回冲突的屏幕尺寸，无法安全确定操作坐标")
+        width, height = next(iter(selected))
         try:
             return models.ScreenSize(width=width, height=height)
         except ValueError as exc:

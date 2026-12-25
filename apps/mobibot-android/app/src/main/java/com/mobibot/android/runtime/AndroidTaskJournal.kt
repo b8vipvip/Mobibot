@@ -36,6 +36,9 @@ class AndroidTaskJournal(private val directory: File) {
         const val STATUS_CANCELLED = "cancelled"
         const val STATUS_INTERRUPTED = "interrupted"
         const val STATUS_ACKNOWLEDGED = "acknowledged"
+        // Activity recreation can open multiple journal instances for the same app process.
+        // Serialize the whole read/restore/write transaction, not only a single instance.
+        private val processJournalLock = Any()
         private const val MAX_RECORD_BYTES = 128 * 1024
         private const val MAX_PROGRESS_CHARS = 1_000
         private const val MAX_MESSAGE_CHARS = 5_000
@@ -81,11 +84,10 @@ class AndroidTaskJournal(private val directory: File) {
         }
     }
 
-    @Synchronized
     fun start(
         scriptName: String?, scriptJson: String, nowMillis: Long = System.currentTimeMillis(),
         projectAssetsJson: String? = null,
-    ): AndroidTaskRecord {
+    ): AndroidTaskRecord = synchronized(processJournalLock) {
         require(scriptJson.isNotBlank()) { "脚本内容不能为空" }
         require(nowMillis >= 0L) { "任务启动时间无效" }
         val existing = load()
@@ -104,11 +106,10 @@ class AndroidTaskJournal(private val directory: File) {
             projectAssetsSha256 = projectAssetsJson?.let { digestAssetPayload(it) },
         )
         write(record)
-        return record
+        return@synchronized record
     }
 
-    @Synchronized
-    fun updateProgress(id: String, progress: String, nowMillis: Long = System.currentTimeMillis()) {
+    fun updateProgress(id: String, progress: String, nowMillis: Long = System.currentTimeMillis()): Unit = synchronized(processJournalLock) {
         val current = load()
             ?: throw IOException("任务记录不存在，无法安全持久化步骤进度")
         if (current.id != id) {
@@ -128,10 +129,9 @@ class AndroidTaskJournal(private val directory: File) {
      * cannot replace a confirmed result, and long display fields are omitted
      * instead of truncating JSON partway through a value.
      */
-    @Synchronized
     fun recordScriptProgress(
         id: String, payload: String, nowMillis: Long = System.currentTimeMillis(),
-    ): String {
+    ): String = synchronized(processJournalLock) {
         val event = try {
             StrictAndroidJsonObject.requireValid(payload, maximumChars = MAX_RECORD_BYTES, maximumDepth = 64)
             JSONObject(payload)
@@ -145,7 +145,7 @@ class AndroidTaskJournal(private val directory: File) {
         }
         if (type == "breakpoint" || type == "variables") {
             // Transient UI events do not carry evidence of an executed action.
-            return type
+            return@synchronized type
         }
         if (type != "step" && type != "step_result") {
             throw IOException("脚本进度事件类型无效")
@@ -197,16 +197,15 @@ class AndroidTaskJournal(private val directory: File) {
             throw IOException("上一步结果尚未记录，拒绝覆盖未知动作边界")
         }
         updateProgress(id, normalized.toString(), nowMillis)
-        return type
+        return@synchronized type
     }
 
-    @Synchronized
     fun finish(
         id: String,
         status: String,
         message: String,
         nowMillis: Long = System.currentTimeMillis(),
-    ) {
+    ): Unit = synchronized(processJournalLock) {
         require(status in setOf(STATUS_SUCCEEDED, STATUS_FAILED, STATUS_CANCELLED)) {
             "无效的任务结束状态"
         }
@@ -229,8 +228,7 @@ class AndroidTaskJournal(private val directory: File) {
      * Mark an interrupted task as reviewed only when the host has surfaced its
      * recovery details to the user. This preserves the record until that point.
      */
-    @Synchronized
-    fun acknowledgeInterrupted(id: String, nowMillis: Long = System.currentTimeMillis()) {
+    fun acknowledgeInterrupted(id: String, nowMillis: Long = System.currentTimeMillis()): Unit = synchronized(processJournalLock) {
         val current = load()
             ?: throw IOException("中断任务记录不存在，无法确认")
         if (current.id != id) throw IOException("任务记录 ID 已变化，拒绝确认过期任务")
@@ -244,23 +242,23 @@ class AndroidTaskJournal(private val directory: File) {
         ))
     }
 
-    @Synchronized
-    fun recoverInterrupted(nowMillis: Long = System.currentTimeMillis()): AndroidTaskRecord? {
-        val current = load() ?: return null
-        if (current.status != STATUS_RUNNING) return null
+    fun recoverInterrupted(nowMillis: Long = System.currentTimeMillis()): AndroidTaskRecord? = synchronized(processJournalLock) {
+        val current = load() ?: return@synchronized null
+        if (current.status != STATUS_RUNNING) return@synchronized null
         val interrupted = current.copy(
             status = STATUS_INTERRUPTED,
             updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
             message = interruptionMessage(current),
         )
         write(interrupted)
-        return interrupted
+        return@synchronized interrupted
     }
 
-    @Synchronized
-    fun load(): AndroidTaskRecord? {
+    fun load(): AndroidTaskRecord? = synchronized(processJournalLock) {
         val target = recordFile()
         val backup = directRecordFile(".active-task.backup")
+        requireRegularRecordOrMissing(target)
+        requireRegularRecordOrMissing(backup)
         if (target.isFile) {
             val activeRecord = try {
                 readRecord(target)
@@ -272,12 +270,12 @@ class AndroidTaskJournal(private val directory: File) {
                     activeError.addSuppressed(backupError)
                     throw activeError
                 }
-                return restoreBackup(target, backup, backupRecord, activeError)
+                return@synchronized restoreBackup(target, backup, backupRecord, activeError)
             }
-            return activeRecord
+            return@synchronized activeRecord
         }
-        if (!backup.isFile) return null
-        return restoreBackup(target, backup, readRecord(backup), null)
+        if (!backup.isFile) return@synchronized null
+        return@synchronized restoreBackup(target, backup, readRecord(backup), null)
     }
 
     private fun restoreBackup(
@@ -310,8 +308,8 @@ class AndroidTaskJournal(private val directory: File) {
                 }
             }
             if (quarantine != null) {
-                if (quarantine.exists() && !quarantine.delete()) {
-                    throw IOException("无法保留损坏的任务记录", activeError)
+                if (quarantine.exists()) {
+                    throw IOException("已存在历史损坏记录，保留原证据并拒绝覆盖", activeError)
                 }
                 if (!target.renameTo(quarantine)) {
                     throw IOException("无法隔离损坏的任务记录", activeError)
@@ -435,15 +433,16 @@ class AndroidTaskJournal(private val directory: File) {
         val json = encodeRecord(record)
         val target = recordFile()
         val backup = directRecordFile(".active-task.backup")
+        requireRegularRecordOrMissing(target)
+        requireRegularRecordOrMissing(backup)
         val temporary = File.createTempFile(".mobibot-task-", ".tmp", directory)
-        var preserveBackup = false
         try {
             FileOutputStream(temporary).use { output ->
                 output.write(json)
                 output.fd.sync()
             }
-            if (!target.exists() && backup.exists() && !backup.renameTo(target)) {
-                throw IOException("无法恢复上一次任务记录")
+            if (!target.exists() && backup.exists()) {
+                throw IOException("任务记录在写入前发生变化，保留原备份")
             }
             if (target.exists()) {
                 if (backup.exists() && !backup.delete()) {
@@ -455,13 +454,13 @@ class AndroidTaskJournal(private val directory: File) {
             }
             if (!temporary.renameTo(target)) {
                 val restored = !backup.exists() || backup.renameTo(target)
-                if (!restored) preserveBackup = true
                 throw IOException(if (restored) "写入任务记录失败" else "写入失败，旧记录备份已保留")
             }
-            if (backup.exists() && !backup.delete()) preserveBackup = true
+            // Only a successful replacement permits cleanup. On any earlier
+            // failure keep backup evidence intact.
+            if (backup.exists()) backup.delete()
         } finally {
             temporary.delete()
-            if (!preserveBackup && backup.exists()) backup.delete()
         }
     }
 
@@ -532,6 +531,12 @@ class AndroidTaskJournal(private val directory: File) {
         require((record.scriptName?.length ?: 0) <= 80) { "任务脚本名称超过大小限制" }
         require((record.progress?.length ?: 0) <= MAX_PROGRESS_CHARS) { "任务进度超过大小限制" }
         require((record.message?.length ?: 0) <= MAX_MESSAGE_CHARS) { "任务消息超过大小限制" }
+    }
+
+    private fun requireRegularRecordOrMissing(file: File) {
+        if (file.exists() && !file.isFile) {
+            throw IOException("任务记录路径不是普通文件，保留现有内容：${file.name}")
+        }
     }
 
     private fun recordFile(): File = directRecordFile("active-task.json")
