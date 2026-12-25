@@ -355,4 +355,45 @@ class AndroidProjectStoreTest {
         assertEquals("invalid-active", active.readText())
         assertTrue(backup.isFile)
     }
+    @Test
+    fun exactSnapshotRejectsStaleOverwriteAndDeletionAcrossStores() {
+        val directory = Files.createTempDirectory("mobibot-project-expected").toFile()
+        try {
+            val first = AndroidProjectStore(directory)
+            val second = AndroidProjectStore(directory)
+            val original = AndroidProjectBundle("demo", """{"id":1}""", emptyList())
+            val newer = AndroidProjectBundle("demo", """{"id":2}""", emptyList())
+            first.saveExpected(original, null)
+            val chosen = first.loadSnapshot("demo")
+            assertThrows(IOException::class.java) { second.saveExpected(newer, null) }
+            second.saveExpected(newer, chosen.sha256)
+            val current = second.loadSnapshot("demo")
+            assertThrows(IOException::class.java) { first.saveExpected(original, chosen.sha256) }
+            assertFalse(first.deleteExpected("demo", chosen.sha256))
+            assertEquals(newer.scriptContent, current.project.scriptContent)
+            assertEquals(current.sha256, first.loadSnapshot("demo").sha256)
+            assertTrue(first.deleteExpected("demo", current.sha256))
+            assertFalse(second.deleteExpected("demo", current.sha256))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backupDirectoryCannotCauseDeletionOfCurrentProject() {
+        val directory = Files.createTempDirectory("mobibot-project-backup-directory").toFile()
+        try {
+            val store = AndroidProjectStore(directory)
+            store.save(AndroidProjectBundle("demo", "{}", emptyList()))
+            val active = File(directory, "demo.mobiproj")
+            val before = active.readBytes().toList()
+            val backup = File(directory, ".demo.mobiproj.backup")
+            assertTrue(backup.mkdir())
+            assertFalse(store.delete("demo"))
+            assertEquals(before, active.readBytes().toList())
+            assertTrue(backup.isDirectory)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }
