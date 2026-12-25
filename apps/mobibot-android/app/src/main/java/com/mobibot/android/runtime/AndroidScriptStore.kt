@@ -1,10 +1,10 @@
 package com.mobibot.android.runtime
 
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
+import java.nio.charset.CharacterCodingException
 
 data class StoredAndroidScript(
     val name: String,
@@ -29,9 +29,7 @@ class AndroidScriptStore(private val directory: File) {
 
     fun save(name: String, content: String): StoredAndroidScript {
         val safeName = validateName(name)
-        val bytes = content.toByteArray(Charsets.UTF_8)
-        require(bytes.isNotEmpty()) { "脚本内容不能为空" }
-        require(bytes.size <= MAX_SCRIPT_BYTES) { "脚本超过 1 MiB 限制" }
+        val bytes = AndroidScriptTransfer.encodeUtf8(content, MAX_SCRIPT_BYTES)
 
         val target = scriptFile(safeName)
         val temporary = File.createTempFile(".mobibot-", ".tmp", directory)
@@ -56,15 +54,12 @@ class AndroidScriptStore(private val directory: File) {
         if (length <= 0L || length > MAX_SCRIPT_BYTES) {
             throw IOException("脚本文件为空或超过 1 MiB 限制")
         }
-        val bytes = file.readBytes()
         return try {
-            Charsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString()
-        } catch (error: java.nio.charset.CharacterCodingException) {
+            FileInputStream(file).use { AndroidScriptTransfer.readUtf8(it, MAX_SCRIPT_BYTES) }
+        } catch (error: CharacterCodingException) {
             throw IOException("脚本文件不是有效的 UTF-8 文本", error)
+        } catch (error: IllegalArgumentException) {
+            throw IOException("脚本文件为空或超过 1 MiB 限制", error)
         }
     }
 
@@ -101,8 +96,8 @@ class AndroidScriptStore(private val directory: File) {
     }
 
     private fun scriptFile(name: String): File {
-        val file = File(directory, "$name.json").canonicalFile
-        require(file.parentFile == directory.canonicalFile) { "无效的脚本路径" }
-        return file
+        val expected = File(directory.canonicalFile, "$name.json")
+        require(expected.canonicalFile == expected) { "无效的脚本路径或别名" }
+        return expected
     }
 }
