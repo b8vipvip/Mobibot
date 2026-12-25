@@ -691,3 +691,55 @@ def test_bound_swipe_cancellation_during_screen_query_prevents_dispatch():
             should_cancel=lambda: cancelled,
         )
     adb.shell.assert_not_called()
+
+
+def test_iter_screenshots_validates_each_candidate_once_without_stale_publication(monkeypatch):
+    from mobibot import device as device_module
+    from mobibot import models
+
+    adb = ready_adb()
+    portrait = png_header(20, 40)
+    landscape = png_header(40, 20)
+    adb.screenshot.side_effect = [portrait, landscape]
+    adb.get_screen_size.return_value = ScreenSize(40, 20)
+    original = models._validate_png_chunk_stream
+    validated = []
+
+    def validate(payload, **kwargs):
+        validated.append(payload)
+        return original(payload, **kwargs)
+
+    monkeypatch.setattr(models, "_validate_png_chunk_stream", validate)
+    monkeypatch.setattr(device_module.time, "sleep", lambda _: None)
+    frame = next(Phone(adb, "phone-1").iter_screenshots(max_frames=1))
+    assert frame.sequence == 1
+    assert frame.png is landscape
+    assert (frame.width, frame.height) == (40, 20)
+    assert validated == [portrait, landscape]
+
+
+def test_iter_screenshots_timestamp_reflects_capture_not_later_screen_query(monkeypatch):
+    from types import SimpleNamespace
+
+    from mobibot import device as device_module
+
+    adb = ready_adb()
+    adb.screenshot.return_value = png_header(20, 40)
+    timeline = []
+
+    def capture_time():
+        timeline.append("capture")
+        return 123.0
+
+    def screen_query(_serial):
+        timeline.append("query")
+        return ScreenSize(20, 40)
+
+    monkeypatch.setattr(device_module, "time", SimpleNamespace(
+        time=capture_time, monotonic=device_module.time.monotonic,
+        sleep=device_module.time.sleep,
+    ))
+    adb.get_screen_size.side_effect = screen_query
+    frame = next(Phone(adb, "phone-1").iter_screenshots(max_frames=1))
+    assert frame.captured_at == 123.0
+    assert timeline == ["capture", "query"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import struct
 import time
 from collections.abc import Callable, Iterator
 
@@ -15,7 +16,7 @@ from .errors import (
     ScreenCaptureError,
     ScriptCancelledError,
 )
-from .models import ScreenFrame, ScreenSize, validate_png_payload
+from .models import ScreenFrame, ScreenSize
 
 
 class Phone:
@@ -356,8 +357,14 @@ class Phone:
                 time.sleep(delay)
 
             png = self.screenshot()
+            captured_at = time.time()
             try:
-                width, height = validate_png_payload(png)
+                if not isinstance(png, bytes) or len(png) < 24:
+                    raise ValueError("PNG 图像数据不完整")
+                # The header only supplies candidate dimensions. ScreenFrame verifies
+                # the complete PNG once; the same immutable object is later yielded.
+                width, height = struct.unpack_from(">II", png, 16)
+                frame = ScreenFrame(sequence + 1, captured_at, width, height, png)
             except (TypeError, ValueError) as error:
                 raise ScreenCaptureError("设备返回的 PNG 图像不完整或无效") from error
 
@@ -381,13 +388,7 @@ class Phone:
 
             stale_frames = 0
             sequence += 1
-            yield ScreenFrame(
-                sequence=sequence,
-                captured_at=time.time(),
-                width=width,
-                height=height,
-                png=png,
-            )
+            yield frame
             next_capture = max(next_capture + interval, time.monotonic())
 
     def screen_size(self) -> ScreenSize:

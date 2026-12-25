@@ -114,8 +114,9 @@ class AndroidProjectDraftStore(private val directory: File) {
                 throw activeError
             }
             val corrupt = directDraftFile(".active-draft.corrupt")
-            if (corrupt.exists() && !corrupt.delete()) {
-                throw IOException("无法保留损坏的项目草稿", activeError)
+            // Historical quarantine evidence is never overwritten by a second recovery.
+            if (corrupt.exists() || directory.list()?.contains(corrupt.name) != false) {
+                throw IOException("已有隔离草稿证据或无法核实隔离路径，已保留全部记录", activeError)
             }
             if (!file.renameTo(corrupt)) throw IOException("无法隔离损坏的项目草稿", activeError)
             if (!backup.renameTo(file)) {

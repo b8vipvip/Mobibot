@@ -68,9 +68,9 @@ class AndroidTaskJournal(private val directory: File) {
         fun formatFailure(error: Throwable): String {
             val rendered = error.stackTraceToString()
             return if (rendered.length <= MAX_MESSAGE_CHARS) {
-                rendered
+                boundedDisplayText(rendered, MAX_MESSAGE_CHARS)
             } else {
-                rendered.take(MAX_MESSAGE_CHARS - 1) + "…"
+                boundedDisplayText(rendered, MAX_MESSAGE_CHARS - 1) + "…"
             }
         }
     }
@@ -96,7 +96,7 @@ class AndroidTaskJournal(private val directory: File) {
         }
         val record = AndroidTaskRecord(
             id = UUID.randomUUID().toString(),
-            scriptName = scriptName?.take(80),
+            scriptName = scriptName?.let { boundedDisplayText(it, 80) },
             scriptSha256 = sha256(AndroidScriptTransfer.encodeUtf8(scriptJson, AndroidScriptStore.MAX_SCRIPT_BYTES)),
             status = STATUS_RUNNING,
             startedAtMillis = nowMillis,
@@ -118,9 +118,15 @@ class AndroidTaskJournal(private val directory: File) {
         if (current.status != STATUS_RUNNING) {
             throw IOException("任务已不处于运行状态，拒绝继续执行步骤")
         }
+        // Durable progress is evidence, not display text: never truncate JSON or
+        // replace malformed Unicode in a confirmed boundary.
+        require(progress.length <= MAX_PROGRESS_CHARS) { "任务进度超过大小限制" }
+        if (progress.isNotEmpty()) {
+            AndroidScriptTransfer.encodeUtf8(progress, 4 * MAX_PROGRESS_CHARS)
+        }
         write(current.copy(
             updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
-            progress = progress.take(MAX_PROGRESS_CHARS),
+            progress = progress,
         ))
     }
 
@@ -220,7 +226,7 @@ class AndroidTaskJournal(private val directory: File) {
         write(current.copy(
             status = status,
             updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
-            message = message.take(MAX_MESSAGE_CHARS),
+            message = boundedDisplayText(message, MAX_MESSAGE_CHARS),
         ))
     }
 
@@ -424,9 +430,7 @@ class AndroidTaskJournal(private val directory: File) {
             .put("projectAssetsSha256", record.projectAssetsSha256)
             .put("scriptIdentityKnown", record.scriptIdentityKnown)
             .toString()
-            .toByteArray(Charsets.UTF_8)
-        require(json.size <= MAX_RECORD_BYTES) { "任务记录超过大小限制" }
-        return json
+        return AndroidScriptTransfer.encodeUtf8(json, MAX_RECORD_BYTES)
     }
 
     private fun write(record: AndroidTaskRecord) {

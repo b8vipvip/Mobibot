@@ -397,4 +397,28 @@ class AndroidProjectStoreTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun repeatedProjectCorruptionPreservesHistoricalAndCurrentEvidence() {
+        val project = AndroidProjectBundle("repeat-recovery", """{"steps":[]}""", emptyList())
+        store.save(project)
+        val active = File(root, "projects/repeat-recovery.mobiproj")
+        val backup = active.copyTo(File(root, "projects/.repeat-recovery.mobiproj.backup"))
+        val quarantine = File(root, "projects/.repeat-recovery.mobiproj.corrupt")
+        val previous = backup.readBytes().toList()
+        active.writeText("new corrupted project")
+        quarantine.writeText("older corrupted project")
+        assertThrows(IOException::class.java) { store.load("repeat-recovery") }
+        assertEquals("new corrupted project", active.readText())
+        assertEquals("older corrupted project", quarantine.readText())
+        assertEquals(previous, backup.readBytes().toList())
+        assertTrue(store.list().none { it.name == "repeat-recovery" })
+        assertEquals("older corrupted project", quarantine.readText())
+        assertTrue(quarantine.delete())
+        assertTrue(quarantine.mkdir())
+        assertThrows(IOException::class.java) { store.load("repeat-recovery") }
+        assertTrue(quarantine.isDirectory)
+        assertEquals("new corrupted project", active.readText())
+        assertEquals(previous, backup.readBytes().toList())
+    }
 }
