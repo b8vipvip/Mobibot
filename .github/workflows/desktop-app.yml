@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "apps/mobibot-desktop/**"
+      - "packaging/windows/**"
       - "packages/mobibot-sdk/**"
       - "pyproject.toml"
       - ".github/workflows/desktop-app.yml"
@@ -11,6 +12,7 @@ on:
     branches: [main]
     paths:
       - "apps/mobibot-desktop/**"
+      - "packaging/windows/**"
       - "packages/mobibot-sdk/**"
       - "pyproject.toml"
       - ".github/workflows/desktop-app.yml"
@@ -132,6 +134,12 @@ jobs:
           }
           & (Join-Path $installDir "Mobibot.exe") --smoke-test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $runtimePython = Join-Path $installDir "runtime\\python.exe"
+          if (-not (Test-Path $runtimePython -PathType Leaf)) {
+            throw "安装后独立脚本运行环境缺失"
+          }
+          & $runtimePython -I -c "import mobibot, cv2, PIL, pytesseract; print('Installed Mobibot script runtime OK')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & (Join-Path $installDir "unins000.exe") /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (Test-Path (Join-Path $installDir "Mobibot.exe")) {
@@ -142,6 +150,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mobibot-windows-x64
+          if-no-files-found: error
           path: |
             dist/Mobibot-Windows-x64.zip
             dist/installer/Mobibot-Setup-x64.exe
