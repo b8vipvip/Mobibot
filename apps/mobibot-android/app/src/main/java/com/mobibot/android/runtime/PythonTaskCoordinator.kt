@@ -504,9 +504,7 @@ class PythonTaskCoordinator(context: Context) {
                         // Python bridge reports that explicitly; an exception is a failure.
                         failure = error
                         try {
-                            journal.finish(
-                                taskId, AndroidTaskJournal.STATUS_FAILED, AndroidTaskJournal.formatFailure(error)
-                            )
+                            journal.finishRuntimeFailure(taskId, error)
                         } catch (_: Throwable) {
                             // Preserve the running record for recovery if terminal persistence fails.
                         }

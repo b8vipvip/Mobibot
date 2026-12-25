@@ -68,4 +68,36 @@ class AndroidInterruptedTaskReportTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun reportsExplicitCompletedCountWithoutInferringFromStepIndexOrPhysicalEffect() {
+        val directory = Files.createTempDirectory("mobibot-interrupted-count").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}", 100L)
+            val progress = """{"type":"step","index":1,"total":2,"action":"tap","completed_count":17}"""
+            journal.updateProgress(task.id, progress)
+            val recovered = journal.recoverInterrupted()!!
+            val report = AndroidInterruptedTaskReport.build(recovered, "{}")
+            assertTrue(report.summary.contains("累计完成 17 次步骤"))
+            assertTrue(report.summary.contains("动作结果未知"))
+            assertTrue(report.copyText.contains("不代表设备动作实际成功"))
+            val legacy = recovered.copy(progress = """{"type":"step","index":2,"total":2,"action":"tap"}""")
+            assertTrue(AndroidInterruptedTaskReport.build(legacy, "{}").summary.contains("累计完成次数未知"))
+            for (invalid in listOf(
+                progress.replace("17", "\"17\""),
+                progress.replace("17", "-1"),
+                progress.replace("17", "100001"),
+                """{"type":"step_result","index":1,"total":2,"action":"tap","status":"completed","replay_policy":"confirm","completed_count":0}""",
+            )) {
+                val invalidReport = AndroidInterruptedTaskReport.build(recovered.copy(progress = invalid), "{}")
+                assertTrue(invalidReport.summary.contains("动作结果未知"))
+                assertFalse(invalidReport.summary.contains("累计完成 "))
+                assertFalse(invalidReport.copyText.contains("已记录执行器完成"))
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }

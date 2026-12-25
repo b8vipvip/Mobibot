@@ -226,4 +226,22 @@ class PythonScriptTaskOutcomeTest {
         }
     }
 
+
+    @Test
+    fun missingJournalNeverTurnsRuntimeCompletionClaimIntoSuccessfulOutcome() {
+        val directory = Files.createTempDirectory("mobibot-outcome-missing-journal").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val outcome = PythonScriptTaskOutcome.persistRuntimeResult(
+                journal, "missing",
+                """{"status":"completed","name":"demo","steps":0,"executed_steps":0,"results":0}""",
+            )
+            assertFalse(outcome.succeeded)
+            assertTrue(outcome.message.contains("无法核实"))
+            assertNull(journal.load())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
