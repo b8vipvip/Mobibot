@@ -52,6 +52,8 @@ class WindowsArtifactReportTests(unittest.TestCase):
         self.assertEqual(COMMIT, report["commit"])
         self.assertEqual(VERSION, report["version"])
         self.assertEqual("NotSigned", report["authenticode_status"]["installer"])
+        self.assertIsNone(report["signer_certificate_sha256"]["installer"])
+        self.assertFalse(report["expected_release_signers_verified"])
         for key, path in (("portable", self.portable), ("installer", self.installer)):
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), report[key]["sha256"])
             self.assertEqual(path.stat().st_size, report[key]["size_bytes"])
@@ -87,6 +89,44 @@ class WindowsArtifactReportTests(unittest.TestCase):
         self.installer.write_bytes(b"wrong")
         with self.assertRaisesRegex(ValueError, "Windows"):
             self.report()
+
+
+    def test_signed_report_requires_actual_certificate_evidence(self) -> None:
+        self.write_portable()
+        with self.assertRaisesRegex(ValueError, "证书指纹"):
+            build_report(self.portable, self.installer, VERSION, COMMIT, "Valid", "NotSigned")
+
+    def test_expected_release_signer_pair_must_match_valid_actual_signatures(self) -> None:
+        self.write_portable()
+        report = build_report(
+            self.portable, self.installer, VERSION, COMMIT, "Valid", "Valid",
+            "a" * 64, "b" * 64, "A" * 64, "b" * 64,
+        )
+        self.assertTrue(report["expected_release_signers_verified"])
+        self.assertEqual("a" * 64, report["signer_certificate_sha256"]["portable_executable"])
+        with self.assertRaisesRegex(ValueError, "不匹配"):
+            build_report(
+                self.portable, self.installer, VERSION, COMMIT, "Valid", "HashMismatch",
+                "a" * 64, "b" * 64, "a" * 64, "b" * 64,
+            )
+        with self.assertRaisesRegex(ValueError, "不匹配"):
+            build_report(
+                self.portable, self.installer, VERSION, COMMIT, "Valid", "Valid",
+                "a" * 64, "b" * 64, "b" * 64, "b" * 64,
+            )
+
+    def test_release_gate_rejects_partial_or_malformed_expected_identity(self) -> None:
+        self.write_portable()
+        with self.assertRaisesRegex(ValueError, "同时提供"):
+            build_report(
+                self.portable, self.installer, VERSION, COMMIT, "Valid", "Valid",
+                "a" * 64, "b" * 64, "a" * 64,
+            )
+        with self.assertRaisesRegex(ValueError, "格式"):
+            build_report(
+                self.portable, self.installer, VERSION, COMMIT, "Valid", "Valid",
+                "a" * 64, "b" * 64, "invalid", "b" * 64,
+            )
 
 
 if __name__ == "__main__":
