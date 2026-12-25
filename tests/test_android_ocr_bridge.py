@@ -162,7 +162,9 @@ def test_tap_screen_text_unique():
     assert bridge.taps == [("android-local", 75, 78)]
 
 
-@pytest.mark.parametrize("stage", ["before_ocr", "after_ocr", "after_screenshot", "before_dispatch"])
+@pytest.mark.parametrize(
+    "stage", ["before_ocr", "after_ocr", "after_screenshot", "before_dispatch"],
+)
 def test_manual_ocr_tap_cancelled_at_device_boundary(stage):
     from mobibot.errors import ScriptCancelledError
 
