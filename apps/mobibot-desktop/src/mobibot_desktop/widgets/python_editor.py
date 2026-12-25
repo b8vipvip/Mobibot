@@ -336,6 +336,8 @@ class PythonEditorPanel(QWidget):
         super().__init__(parent)
         self._file_path: Path | None = None
         self._file_identity: FileIdentity | None = None
+        self._breakpoint_identity_path: Path | None = None
+        self._breakpoint_file_identity: FileIdentity | None = None
         self._breakpoint_conditions: dict[int, str] = {}
 
         layout = QVBoxLayout(self)
@@ -1155,6 +1157,8 @@ class PythonEditorPanel(QWidget):
             return
         self._file_path = None
         self._file_identity = None
+        self._breakpoint_identity_path = None
+        self._breakpoint_file_identity = None
         self.file_label.setText("未保存的脚本")
         self.editor.clear()
         self.editor.clear_breakpoints()
@@ -1173,9 +1177,9 @@ class PythonEditorPanel(QWidget):
             return False
         self.set_code(content)
         self.editor.document().setModified(False)
-        self._load_breakpoints(source)
         self._file_path = source
         self._file_identity = identity
+        self._load_breakpoints(source)
         self.file_label.setText(str(source))
         self.status_changed.emit(f"已打开 Python 脚本：{source}")
         return True
@@ -1200,9 +1204,10 @@ class PythonEditorPanel(QWidget):
         self.editor.document().setModified(False)
         self._file_path = target
         self._file_identity = committed
-        self._save_breakpoints(target)
+        metadata_saved = self._save_breakpoints(target)
         self.file_label.setText(str(target))
-        self.status_changed.emit(f"Python 脚本已保存：{target}")
+        if metadata_saved:
+            self.status_changed.emit(f"Python 脚本已保存：{target}")
         return True
 
     @staticmethod
@@ -1216,9 +1221,13 @@ class PythonEditorPanel(QWidget):
             for line, condition in sorted(self._breakpoint_conditions.items())
             if line in self.editor.breakpoints and isinstance(condition, str) and condition.strip()
         }
+        if self._file_identity is None:
+            self.status_changed.emit("脚本已保存，但无法核对正文身份，断点配置未写入。")
+            return False
         payload = json.dumps(
             {
-                "version": 3,
+                "version": 4,
+                "source_sha256": self._file_identity.sha256,
                 "lines": sorted(self.editor.breakpoints),
                 "conditions": conditions,
                 "watch_expressions": [
@@ -1230,25 +1239,45 @@ class PythonEditorPanel(QWidget):
             indent=2,
         )
         try:
-            write_utf8_atomically(metadata, payload + "\n")
-        except (OSError, UnicodeError) as exc:
+            if file_identity(path) != self._file_identity:
+                raise OSError("脚本在保存断点前已变化，拒绝写入错配配置。")
+            expected = (
+                self._breakpoint_file_identity
+                if self._breakpoint_identity_path is not None
+                and metadata.absolute() == self._breakpoint_identity_path.absolute()
+                else None
+            )
+            committed = write_utf8_atomically(metadata, payload + "\n", expected_identity=expected)
+            self._breakpoint_identity_path = metadata
+            self._breakpoint_file_identity = committed
+            if file_identity(path) != self._file_identity:
+                raise OSError("脚本在保存断点后已变化，旧配置将不会用于新正文。")
+        except (OSError, UnicodeError, RuntimeError) as exc:
             self.status_changed.emit(f"脚本已保存，但断点保存失败：{exc}")
             return False
         return True
 
     def _load_breakpoints(self, path: Path) -> None:
         metadata = self._breakpoint_metadata_path(path)
+        self._breakpoint_identity_path = metadata
+        self._breakpoint_file_identity = None
         try:
-            payload = json.loads(metadata.read_text(encoding="utf-8"))
-            if not isinstance(payload, dict) or payload.get("version") not in (1, 2, 3):
+            raw, identity = read_utf8_snapshot(metadata)
+            payload = json.loads(raw)
+            if (not isinstance(payload, dict) or type(payload.get("version")) is not int
+                    or payload.get("version") not in (1, 2, 3, 4)):
                 raise ValueError("不支持的断点文件版本")
+            if payload.get("version") == 4 and (
+                self._file_identity is None or payload.get("source_sha256") != self._file_identity.sha256
+            ):
+                raise ValueError("断点配置与当前脚本正文不匹配")
             lines = payload.get("lines")
             if not isinstance(lines, list) or any(
                 not isinstance(line, int) or isinstance(line, bool) for line in lines
             ):
                 raise ValueError("断点行号格式无效")
             self.editor.set_breakpoints(lines)
-            raw_conditions = payload.get("conditions", {}) if payload.get("version") in (2, 3) else {}
+            raw_conditions = payload.get("conditions", {}) if payload.get("version") in (2, 3, 4) else {}
             if not isinstance(raw_conditions, dict):
                 raise ValueError("条件断点配置格式无效")
             conditions: dict[int, str] = {}
@@ -1262,7 +1291,7 @@ class PythonEditorPanel(QWidget):
                     raise ValueError("条件断点内容无效")
                 conditions[line] = condition.strip()
             self._breakpoint_conditions = conditions
-            raw_watches = payload.get("watch_expressions", []) if payload.get("version") == 3 else []
+            raw_watches = payload.get("watch_expressions", []) if payload.get("version") in (3, 4) else []
             if (not isinstance(raw_watches, list) or len(raw_watches) > 20
                     or any(not isinstance(item, str) or not item.strip() for item in raw_watches)):
                 raise ValueError("变量监视表达式配置无效")
@@ -1276,12 +1305,13 @@ class PythonEditorPanel(QWidget):
                     item.setData(Qt.ItemDataRole.UserRole, expression)
                     self.watch_list.addItem(item)
             self.watch_list.setVisible(self.watch_list.count() > 0)
+            self._breakpoint_file_identity = identity
         except FileNotFoundError:
             self.editor.clear_breakpoints()
             self._breakpoint_conditions.clear()
             self.watch_list.clear()
             self.watch_list.hide()
-        except (OSError, UnicodeError, ValueError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
             self.editor.clear_breakpoints()
             self._breakpoint_conditions.clear()
             self.watch_list.clear()
