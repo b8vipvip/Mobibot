@@ -60,4 +60,39 @@ class AndroidPendingTaskQueueTest {
             queue.awaitTermination(5, TimeUnit.SECONDS)
         }
     }
+
+    @Test
+    fun terminalCleanupRunsOnceAfterSaturatedReservedWork() {
+        val closed = AtomicBoolean(false)
+        val queue = AndroidPendingTaskQueue(closed::get, maximumPending = 2)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val caller = Thread.currentThread()
+        try {
+            queue.execute {
+                started.countDown()
+                release.await()
+                events.add("active")
+            }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            queue.executeIfOpen { events.add("passive") }
+            queue.execute { events.add("reserved") }
+            assertThrows(RejectedExecutionException::class.java) { queue.execute {} }
+            closed.set(true)
+            queue.shutdown {
+                check(Thread.currentThread() !== caller)
+                events.add("terminal")
+            }
+            queue.shutdown { events.add("duplicate") }
+            release.countDown()
+            assertTrue(queue.awaitTermination(5, TimeUnit.SECONDS))
+            assertEquals(listOf("active", "reserved", "terminal"), events)
+        } finally {
+            closed.set(true)
+            release.countDown()
+            queue.shutdown()
+            queue.awaitTermination(5, TimeUnit.SECONDS)
+        }
+    }
 }

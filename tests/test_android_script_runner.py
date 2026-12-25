@@ -657,3 +657,24 @@ def test_recording_status_is_read_only_exact_host_and_survives_permission_loss()
     ANDROID_ENTRY["acknowledge_recording_report"](bridge, session)
     assert json.loads(ANDROID_ENTRY["recording_status"](bridge)) == {"status": "idle"}
     assert bridge.actions == other.actions == []
+
+
+def test_finalized_recording_host_freezes_without_exposing_or_discarding_content():
+    bridge, other = FakeBridge(), FakeBridge()
+    session = ANDROID_ENTRY["start_recording"](bridge)
+    ANDROID_ENTRY["create_phone"](bridge).tap(12, 34)
+    assert json.loads(ANDROID_ENTRY["finalize_recording_host"](other)) == {"status": "idle"}
+    assert json.loads(ANDROID_ENTRY["finalize_recording_host"](bridge)) == {"status": "review"}
+    assert json.loads(ANDROID_ENTRY["finalize_recording_host"](bridge)) == {"status": "review"}
+    # Subsequent successful synthetic input is not added to a retired recorder.
+    ANDROID_ENTRY["create_phone"](bridge).tap(56, 78)
+    with pytest.raises(RuntimeError, match="尚待确认"):
+        ANDROID_ENTRY["start_recording"](bridge)
+    report = json.loads(ANDROID_ENTRY["stop_recording_report"](bridge))
+    assert report["session_id"] == session and "界面已关闭" in report["stop_reason"]
+    steps = json.loads(report["script_json"])["steps"]
+    assert [step for step in steps if step["action"] != "wait"] == [
+        {"action": "tap", "params": {"x": 12, "y": 34}},
+    ]
+    ANDROID_ENTRY["acknowledge_recording_report"](bridge, session)
+    assert json.loads(ANDROID_ENTRY["recording_status"](bridge)) == {"status": "idle"}
