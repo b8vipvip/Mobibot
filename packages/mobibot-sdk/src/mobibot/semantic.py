@@ -4,7 +4,7 @@ from copy import copy
 from time import monotonic_ns
 from typing import Any
 
-from mobibot.recording import OperationRecorder, RecordingEvent
+from mobibot.recording import OperationRecorder, RecordingCapacityError, RecordingEvent
 
 _HEADER = {
     "version", "source", "session_id", "coordinate_precision", "replayable",
@@ -56,6 +56,9 @@ class SemanticReceiver:
         _check(page["coordinate_precision"] == "estimated_view_bounds_or_semantic_only")
         rows = page["events"]
         _check(isinstance(rows, list) and len(rows) <= 128)
+        if len(rows) > recorder.remaining_event_capacity:
+            self.close()
+            raise RecordingCapacityError("语义批次超出录制剩余容量，已保留此前完整事件")
         dropped = _number(page["dropped_events"])
         base = max(self.cursor, dropped)
         _check(dropped >= self._dropped and (bool(rows) or dropped <= self.cursor))

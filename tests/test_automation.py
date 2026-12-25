@@ -339,3 +339,64 @@ def test_ocr_tap_preserves_requested_confidence_and_rejects_duplicate_text():
         AutomationSession(phone).tap_text("登录", min_confidence=55)
     assert seen == [55]
     assert phone.taps == []
+
+
+def test_visual_tap_blocks_second_display_measurement_after_match():
+    from mobibot.device import Phone
+    from mobibot.errors import ScreenCaptureError
+
+    screenshot, _ = _sample()
+
+    class Backend:
+        serial = "test-device"
+
+        def __init__(self):
+            self.sizes = iter([ScreenSize(40, 30), ScreenSize(30, 40)])
+            self.taps = []
+
+        def ensure_ready(self):
+            pass
+
+        def screenshot(self):
+            return screenshot
+
+        def screen_size(self):
+            return next(self.sizes)
+
+        def tap(self, x, y):
+            self.taps.append((x, y))
+
+    backend = Backend()
+    phone = Phone.from_backend(backend)
+    with pytest.raises(ScreenCaptureError, match="屏幕尺寸已改变"):
+        AutomationSession(phone).tap_color((0, 0, 255))
+    assert backend.taps == []
+
+
+def test_visual_tap_bound_to_same_frame_dimensions_still_sends_valid_coordinate():
+    from mobibot.device import Phone
+
+    screenshot, _ = _sample()
+
+    class Backend:
+        serial = "test-device"
+
+        def __init__(self):
+            self.taps = []
+
+        def ensure_ready(self):
+            pass
+
+        def screenshot(self):
+            return screenshot
+
+        def screen_size(self):
+            return ScreenSize(40, 30)
+
+        def tap(self, x, y):
+            self.taps.append((x, y))
+
+    backend = Backend()
+    match = AutomationSession(Phone.from_backend(backend)).tap_color((0, 0, 255))
+    assert match is not None
+    assert backend.taps == [(3, 4)]

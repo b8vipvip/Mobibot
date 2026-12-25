@@ -1903,3 +1903,25 @@ def test_structured_editor_save_as_confirmation_rejects_replacement(tmp_path, mo
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_recording_capacity_stops_and_preserves_prior_editable_steps(monkeypatch):
+    monkeypatch.setattr(OperationRecorder, "MAX_EVENTS", 1)
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(DeviceInfo(
+        serial="phone-1", state=DeviceState.DEVICE, screen_size=ScreenSize(1080, 2400),
+    ))
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    try:
+        panel.start_recording()
+        panel.record_action("tap", {"x": 100, "y": 200})
+        panel.record_action("tap", {"x": 300, "y": 400})
+        assert not panel.has_recording_session
+        assert [(step.action, step.params) for step in panel.current_script.steps
+                if step.action != "wait"] == [("tap", {"x": 100, "y": 200})]
+        assert "提前停止" in statuses[-1] and "当前操作可能已发生" in statuses[-1]
+    finally:
+        panel.close()
+        app.processEvents()
