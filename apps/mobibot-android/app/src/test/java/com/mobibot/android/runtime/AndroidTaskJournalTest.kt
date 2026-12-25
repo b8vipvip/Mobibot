@@ -566,17 +566,23 @@ class AndroidTaskJournalTest {
             val backup = active.copyTo(File(directory, ".active-task.backup"))
             active.writeText("{unknown newer task")
 
-            val restored = journal.load()
-            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, restored?.status)
-            assertNull(restored?.scriptName)
-            assertNull(restored?.progress)
-            assertTrue(restored?.message?.contains("最新任务身份与结果未知") == true)
+            val restored = journal.load()!!
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, restored.status)
+            assertNull(restored.scriptName)
+            assertNull(restored.progress)
+            assertTrue(restored.message?.contains("最新任务身份与结果未知") == true)
             assertTrue(backup.isFile)
             assertEquals("{unknown newer task", File(directory, ".active-task.corrupt").readText())
             assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, AndroidTaskJournal(directory).load()?.status)
 
             assertThrows(IOException::class.java) { journal.start("replacement", "{}", 200L) }
-            journal.acknowledgeInterrupted(old.id, 210L)
+            assertTrue(restored.id != old.id)
+            assertThrows(IOException::class.java) {
+                journal.acknowledgeReviewedRecord(old.id, 210L)
+            }
+            assertEquals(restored.id, journal.load()?.id)
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+            journal.acknowledgeReviewedRecord(restored.id, 210L)
             assertEquals(AndroidTaskJournal.STATUS_RUNNING, journal.start("replacement", "{}", 220L).status)
         } finally {
             directory.deleteRecursively()
@@ -593,9 +599,13 @@ class AndroidTaskJournalTest {
             val active = File(directory, "active-task.json")
             val backup = File(directory, ".active-task.backup")
             assertTrue(active.renameTo(backup))
-            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
-            assertFalse(journal.load()!!.scriptIdentityKnown)
-            assertNull(journal.load()?.projectAssetsSha256)
+            val restored = journal.load()!!
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, restored.status)
+            assertTrue(restored.id != old.id)
+            assertFalse(restored.scriptIdentityKnown)
+            assertNull(restored.projectAssetsSha256)
+            assertThrows(IOException::class.java) { journal.acknowledgeReviewedRecord(old.id) }
+            assertEquals(restored.id, journal.load()?.id)
             assertTrue(active.isFile)
             assertTrue(backup.isFile)
             assertThrows(IOException::class.java) { journal.start("replacement", "{}", 200L) }

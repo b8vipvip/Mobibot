@@ -52,10 +52,5 @@ internal fun recoverJournalForReview(journal: AndroidTaskJournal): AndroidTaskRe
 }
 
 internal fun acknowledgeCurrentJournalReview(journal: AndroidTaskJournal, id: String) {
-    val record = journal.load() ?: throw java.io.IOException("中断任务记录不存在，无法确认")
-    if (record.id != id) throw java.io.IOException("任务记录 ID 已变化，拒绝确认过期任务")
-    if (record.status == AndroidTaskJournal.STATUS_RUNNING) {
-        journal.recoverInterrupted()
-    }
-    journal.acknowledgeInterrupted(id)
+    journal.acknowledgeReviewedRecord(id)
 }
