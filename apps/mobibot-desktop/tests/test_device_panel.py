@@ -345,3 +345,60 @@ def test_failed_scan_preserves_explicit_projection_reconnect_target() -> None:
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_scan_rechecks_ready_state_after_failed_or_stale_detail_calls():
+    from mobibot.errors import DeviceNotFoundError
+    from mobibot_desktop.widgets.device_panel import scan_device_snapshot
+
+    old = DeviceInfo(serial="old", state=DeviceState.DEVICE, model="old-model")
+    changed = DeviceInfo(serial="changed", state=DeviceState.DEVICE)
+    same = DeviceInfo(serial="same", state=DeviceState.DEVICE, model="model")
+    unauthorized = DeviceInfo(serial="changed", state=DeviceState.UNAUTHORIZED)
+    new = DeviceInfo(serial="new", state=DeviceState.DEVICE)
+    detailed_same = DeviceInfo(
+        serial="same", state=DeviceState.DEVICE, model="model",
+        android_version="15", screen_size=ScreenSize(1080, 2400),
+    )
+
+    class Adb:
+        def __init__(self):
+            self.calls = 0
+
+        def list_devices(self):
+            self.calls += 1
+            return [old, changed, same] if self.calls == 1 else [unauthorized, same, new]
+
+        def get_device_info(self, serial):
+            if serial == "old":
+                raise DeviceNotFoundError("disconnected")
+            if serial == "changed":
+                return changed
+            return detailed_same
+
+    adb = Adb()
+    assert scan_device_snapshot(adb) == [unauthorized, detailed_same, new]
+    assert adb.calls == 2
+
+
+def test_scan_does_not_publish_old_ready_list_if_final_discovery_fails():
+    import pytest
+    from mobibot.errors import DeviceInfoError
+    from mobibot_desktop.widgets.device_panel import scan_device_snapshot
+
+    device = DeviceInfo(serial="phone", state=DeviceState.DEVICE)
+
+    class Adb:
+        calls = 0
+
+        def list_devices(self):
+            self.calls += 1
+            if self.calls == 1:
+                return [device]
+            raise DeviceInfoError("final discovery unavailable")
+
+        def get_device_info(self, serial):
+            return device
+
+    with pytest.raises(DeviceInfoError):
+        scan_device_snapshot(Adb())

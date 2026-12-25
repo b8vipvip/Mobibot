@@ -572,9 +572,11 @@ class ScriptExecutionControl:
     ) -> bool:
         """等待运行许可；命中断点时暂停；返回 False 表示执行已取消。"""
         breakpoint_notification: int | None = None
+        # Cancellation predicates can call or synchronously wait for host UI
+        # code. Keep them outside the control condition, like breakpoint callbacks.
+        if should_cancel is not None and should_cancel():
+            return False
         with self._condition:
-            if should_cancel is not None and should_cancel():
-                return False
             should_break = step_index is not None and step_index in self._breakpoints
             if step_index is not None and step_index in self._conditional_breakpoints:
                 left, operator, right = self._conditional_breakpoints[step_index]
@@ -602,22 +604,22 @@ class ScriptExecutionControl:
         if breakpoint_notification is not None and on_breakpoint is not None:
             on_breakpoint(breakpoint_notification)
 
-        with self._condition:
-            while self._paused and self._step_permits == 0:
-                if should_cancel is not None and should_cancel():
-                    return False
-                self._condition.wait(timeout=0.05)
+        while True:
             if should_cancel is not None and should_cancel():
                 return False
-            if self._paused and self._step_permits > 0:
-                self._step_permits = 0
-                # Permit consumes this particular breakpoint visit. A loop
-                # returning to the same index must be allowed to break again.
-                if self._paused_at_breakpoint == step_index:
-                    self._paused_at_breakpoint = None
-            if self._skip_breakpoint_once == step_index:
-                self._skip_breakpoint_once = None
-            return True
+            with self._condition:
+                if self._paused and self._step_permits == 0:
+                    self._condition.wait(timeout=0.05)
+                    continue
+                if self._paused and self._step_permits > 0:
+                    self._step_permits = 0
+                    # Permit consumes this particular breakpoint visit. A loop
+                    # returning to the same index must be allowed to break again.
+                    if self._paused_at_breakpoint == step_index:
+                        self._paused_at_breakpoint = None
+                if self._skip_breakpoint_once == step_index:
+                    self._skip_breakpoint_once = None
+                return True
 
 
 class ScriptRunner:

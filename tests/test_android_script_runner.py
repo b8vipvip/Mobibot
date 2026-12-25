@@ -550,3 +550,40 @@ def test_legacy_recording_export_releases_phone_after_success():
     ANDROID_ENTRY["stop_recording"](bridge)
     gc.collect()
     assert ref() is None
+
+
+def test_idle_pending_breakpoint_rejects_unbounded_indices_without_mutation():
+    for index in (None, True, -1, 10000, 10 ** 100):
+        with pytest.raises(ValueError, match="范围"):
+            ANDROID_ENTRY["control_script"]("toggle_breakpoint", index, None)
+    enabled = json.loads(ANDROID_ENTRY["control_script"]("toggle_breakpoint", 9999, None))
+    assert enabled["index"] == 10000 and enabled["enabled"] is True
+    disabled = json.loads(ANDROID_ENTRY["control_script"]("toggle_breakpoint", 9999, None))
+    assert disabled["enabled"] is False
+
+
+def test_live_breakpoint_rejects_indices_outside_exact_running_plan():
+    bridge = FakeBridge()
+    cancellation = FakeCancellation()
+    observed = []
+
+    class Progress(FakeProgress):
+        def onProgress(self, payload):
+            super().onProgress(payload)
+            event = json.loads(payload)
+            if event["type"] == "step" and event["index"] == 1:
+                for index in (True, -1, 1, 9999):
+                    with pytest.raises(ValueError, match="范围"):
+                        ANDROID_ENTRY["control_script"]("toggle_breakpoint", index, "bounded-task")
+                observed.append(True)
+
+    source = json.dumps({
+        "version": 1, "name": "bounded",
+        "steps": [{"action": "tap", "params": {"x": 1, "y": 2}}],
+    })
+    result = json.loads(ANDROID_ENTRY["run_script"](
+        bridge, source, cancellation, Progress(cancellation), task_id="bounded-task",
+    ))
+    assert result["status"] == "completed"
+    assert observed == [True]
+    assert bridge.actions == [("tap", "android-local", 1, 2)]

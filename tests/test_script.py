@@ -1082,3 +1082,49 @@ def test_conditional_breakpoint_rejects_ambiguous_and_resource_heavy_data_before
     with pytest.raises(ValueError):
         control.toggle_breakpoint(10000)
     assert control.breakpoints == (0,)
+
+
+def test_cancellation_predicate_can_wait_for_cross_thread_control_without_deadlock():
+    import threading
+
+    control = ScriptExecutionControl()
+    control.pause()
+    calls = 0
+    threads = []
+
+    def should_cancel():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            worker = threading.Thread(target=control.resume)
+            threads.append(worker)
+            worker.start()
+            worker.join(timeout=1)
+            assert not worker.is_alive(), "cancellation predicate ran under control lock"
+        return False
+
+    try:
+        assert control.wait_for_permission(should_cancel, step_index=0)
+        assert calls >= 2
+        assert not control.is_paused
+    finally:
+        control.resume()
+        for worker in threads:
+            worker.join(timeout=1)
+
+
+def test_cancelled_wait_does_not_consume_pending_single_step_permission():
+    control = ScriptExecutionControl()
+    control.pause()
+    control.step()
+    calls = 0
+
+    def cancel_on_second_check():
+        nonlocal calls
+        calls += 1
+        return calls == 2
+
+    assert not control.wait_for_permission(cancel_on_second_check, step_index=0)
+    assert control.wait_for_permission(lambda: False, step_index=0)
+    assert control.is_paused
+    assert not control.wait_for_permission(lambda: True, step_index=1)
