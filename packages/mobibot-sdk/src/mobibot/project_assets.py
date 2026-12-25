@@ -27,7 +27,14 @@ class ProjectAssetLoader:
         """从 Kotlin 宿主传入的 JSON/Base64 清单构建受限资源加载器。"""
         if not isinstance(payload, str):
             raise TypeError("项目资源清单必须是 JSON 字符串")
-        if len(payload.encode("utf-8")) > _MAX_JSON_BYTES:
+        # Every UTF-8 code point takes at least one byte. Bound large inputs before encoding.
+        if len(payload) > _MAX_JSON_BYTES:
+            raise ValueError("项目资源清单超过大小限制")
+        try:
+            payload_bytes = len(payload.encode("utf-8"))
+        except UnicodeEncodeError as exc:
+            raise ValueError("项目资源清单不是有效 UTF-8 文本") from exc
+        if payload_bytes > _MAX_JSON_BYTES:
             raise ValueError("项目资源清单超过大小限制")
         try:
             items = json.loads(payload)
@@ -37,6 +44,7 @@ class ProjectAssetLoader:
             raise ValueError("项目资源清单必须是最多 100 项的数组")
 
         assets: dict[str, bytes] = {}
+        seen_names: set[str] = set()
         total_bytes = 0
         for index, item in enumerate(items):
             if not isinstance(item, dict):
@@ -51,8 +59,11 @@ class ProjectAssetLoader:
             if not isinstance(encoded, str) or not encoded:
                 raise ValueError(f"项目资源 Base64 内容为空：{name}")
             filename = f"{name}{extension.lower()}"
-            if filename in assets:
-                raise ValueError(f"项目资源文件名重复：{filename}")
+            # The Kotlin archive and payload encoder require unique base names,
+            # even when the file extensions differ.
+            if name in seen_names:
+                raise ValueError(f"项目资源名称重复：{name}")
+            seen_names.add(name)
             try:
                 content = base64.b64decode(encoded, validate=True)
             except (binascii.Error, ValueError) as exc:
