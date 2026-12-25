@@ -78,13 +78,25 @@ class Phone:
     ) -> None:
         self._tap_checked(x, y, should_cancel=should_cancel)
 
+    def tap_at_screen_size(
+        self, x: int, y: int, expected_size: ScreenSize, *,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> None:
+        """Send a coordinate only if its exact logical display size is still current."""
+        if not isinstance(expected_size, ScreenSize):
+            raise TypeError("预期屏幕尺寸必须为 ScreenSize")
+        self._tap_checked(x, y, expected_size=expected_size, should_cancel=should_cancel)
+
     def _tap_checked(
         self, x: int, y: int, *,
         should_cancel: Callable[[], bool] | None = None,
         expected_size: ScreenSize | None = None,
+        size_change_message: str | None = None,
     ) -> ScreenSize:
         self._check_cancel(should_cancel)
-        size = self._validate_points((x, y), expected_size=expected_size)
+        size = self._validate_points(
+            (x, y), expected_size=expected_size, size_change_message=size_change_message,
+        )
         self._check_cancel(should_cancel)
         self.backend.tap(x, y)
         return size
@@ -105,7 +117,13 @@ class Phone:
         size = self._tap_checked(x, y, should_cancel=should_cancel)
         if should_cancel is None:
             time.sleep(float(interval))
-            self._tap_checked(x, y, expected_size=size)
+            self._tap_checked(
+                x, y, expected_size=size,
+                size_change_message=(
+                    "双击第一次点击可能已产生设备效果；"
+                    "屏幕尺寸已变化，第二次点击未发送。"
+                ),
+            )
             return
         deadline = time.monotonic() + interval
         while True:
@@ -119,7 +137,13 @@ class Phone:
                 break
             time.sleep(min(0.05, remaining))
         try:
-            self._tap_checked(x, y, should_cancel=should_cancel, expected_size=size)
+            self._tap_checked(
+                x, y, should_cancel=should_cancel, expected_size=size,
+                size_change_message=(
+                    "双击第一次点击可能已产生设备效果；"
+                    "屏幕尺寸已变化，第二次点击未发送。"
+                ),
+            )
         except ScriptCancelledError as exc:
             raise ScriptCancelledError(
                 "双击在第一次点击后取消，可能已有部分操作",
@@ -389,6 +413,7 @@ class Phone:
 
     def _validate_points(
         self, *points: tuple[int, int], expected_size: ScreenSize | None = None,
+        size_change_message: str | None = None,
     ) -> ScreenSize:
         """Validate a gesture against one fresh logical-screen measurement.
 
@@ -411,8 +436,7 @@ class Phone:
             raise TypeError("设备后端必须返回有效的 ScreenSize 屏幕尺寸")
         if expected_size is not None and size != expected_size:
             raise ScreenCaptureError(
-                "双击第一次点击后屏幕尺寸已改变，已阻止第二次点击；"
-                "第一次点击可能已产生设备效果。"
+                size_change_message or "设备逻辑屏幕尺寸已改变，已阻止旧坐标点击。"
             )
         for x, y in points:
             if x >= size.width or y >= size.height:
