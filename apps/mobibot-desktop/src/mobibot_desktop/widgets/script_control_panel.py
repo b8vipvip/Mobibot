@@ -52,6 +52,7 @@ from mobibot.script import (
 
 
 from ..file_io import FileIdentity, file_identity, read_utf8_snapshot, write_utf8_atomically
+from ..structured_editor_json import parse_editor_object
 
 
 class _ReorderableStepList(QListWidget):
@@ -1106,10 +1107,24 @@ class ScriptControlPanel(QGroupBox):
         index = self.step_list.currentRow()
         return index if 0 <= index < len(self._steps) else None
 
+    def _step_dialog_scope(self) -> tuple:
+        return (
+            self._structured_editor_token(), self._selected_step_index(), self._script_directory,
+            tuple(id(step) for step in self._steps),
+            frozenset(self._breakpoints), deepcopy(self._conditional_breakpoints),
+        )
+
+    def _step_dialog_current(self, approved: tuple) -> bool:
+        if self._structured_editor_busy() or self._step_dialog_scope() != approved:
+            self.status_changed.emit("确认期间脚本、所选步骤或运行状态已变化，请重新操作。")
+            return False
+        return True
+
     def add_step(self) -> None:
-        if self.is_recording or self._run_thread is not None:
+        if self._structured_editor_busy():
             self.status_changed.emit("录制或运行期间不能编辑步骤。")
             return
+        approved = self._step_dialog_scope()
         actions = [
             "tap", "double_tap", "long_press", "swipe", "drag", "text", "press", "wait",
             "tap_image", "wait_image", "tap_color", "wait_color", "set_variable",
@@ -1117,7 +1132,7 @@ class ScriptControlPanel(QGroupBox):
         action, accepted = QInputDialog.getItem(
             self, "新增脚本步骤", "选择动作类型：", actions, 0, False
         )
-        if not accepted:
+        if not accepted or not self._step_dialog_current(approved):
             return
         examples = {
             "tap": {"x": 100, "y": 200},
@@ -1138,10 +1153,10 @@ class ScriptControlPanel(QGroupBox):
             self, "编辑步骤参数", "JSON 参数：按键动作会按 Phone.supported_keycodes() 校验当前后端能力；None 表示后端未声明封闭集合。",
             json.dumps(examples[action], ensure_ascii=False, indent=2),
         )
-        if not accepted:
+        if not accepted or not self._step_dialog_current(approved):
             return
         try:
-            params = json.loads(raw)
+            params = parse_editor_object(raw)
             step = ScriptStep(action, params)
         except (json.JSONDecodeError, TypeError, ValueError) as exc:
             self.status_changed.emit(f"步骤参数无效：{exc}")
@@ -1172,33 +1187,34 @@ class ScriptControlPanel(QGroupBox):
             steps[end + 1:end + 1] = deepcopy(steps[start:end + 1])
             self._commit_step_changes(steps, end + 1)
         elif operation == "delete":
-            original = self._script
+            approved = self._step_dialog_scope()
             answer = QMessageBox.question(
                 self, "删除整个流程块",
                 f"确认删除第 {start + 1} 至 {end + 1} 步及其中所有嵌套动作？",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
-            if answer != QMessageBox.StandardButton.Yes or self._script is not original:
+            if answer != QMessageBox.StandardButton.Yes or not self._step_dialog_current(approved):
                 return
             steps = self._steps[:start] + self._steps[end + 1:]
             self._commit_step_changes(steps, min(start, len(steps) - 1) if steps else None)
 
     def add_flow_block(self) -> None:
-        if self.is_recording or self._run_thread is not None:
+        if self._structured_editor_busy():
             self.status_changed.emit("录制或运行期间不能编辑流程块。")
             return
+        approved = self._step_dialog_scope()
         choices = ["重复执行块", "条件分支块"]
         choice, accepted = QInputDialog.getItem(
             self, "新增流程块", "选择流程结构：", choices, 0, False
         )
-        if not accepted:
+        if not accepted or not self._step_dialog_current(approved):
             return
         if choice == "重复执行块":
             count, accepted = QInputDialog.getInt(
                 self, "重复执行块", "循环次数：", 3, 0, 10000
             )
-            if not accepted:
+            if not accepted or not self._step_dialog_current(approved):
                 return
             block = [
                 ScriptStep("repeat", {"count": count}),
@@ -1222,18 +1238,19 @@ class ScriptControlPanel(QGroupBox):
         if index is None:
             self.status_changed.emit("请先选择一个步骤。")
             return
-        if self.is_recording or self._run_thread is not None:
+        if self._structured_editor_busy():
             self.status_changed.emit("录制或运行期间不能编辑步骤。")
             return
+        approved = self._step_dialog_scope()
         step = self._steps[index]
         raw, accepted = QInputDialog.getMultiLineText(
             self, f"编辑第 {index + 1} 步", "JSON 参数：",
             json.dumps(step.params, ensure_ascii=False, indent=2),
         )
-        if not accepted:
+        if not accepted or not self._step_dialog_current(approved):
             return
         try:
-            params = json.loads(raw)
+            params = parse_editor_object(raw)
             updated = ScriptStep(step.action, params)
         except (json.JSONDecodeError, TypeError, ValueError) as exc:
             self.status_changed.emit(f"步骤参数无效：{exc}")
@@ -1322,14 +1339,14 @@ class ScriptControlPanel(QGroupBox):
         count = len(self._breakpoints) + len(self._conditional_breakpoints)
         if not count:
             return
-        script = self._script
+        approved = self._step_dialog_scope()
         answer = QMessageBox.question(
             self, "清空断点", f"确认移除全部 {count} 个断点及其条件？",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-        if (answer != QMessageBox.StandardButton.Yes or script is not self._script
-                or not self._can_edit_breakpoints()):
+        if (answer != QMessageBox.StandardButton.Yes or not self._can_edit_breakpoints()
+                or not self._step_dialog_current(approved)):
             return
         self._breakpoints.clear()
         self._conditional_breakpoints.clear()
@@ -1359,7 +1376,7 @@ class ScriptControlPanel(QGroupBox):
     def toggle_conditional_breakpoint(self) -> None:
         if not self._can_edit_breakpoints():
             return
-        script = self._script
+        approved = self._step_dialog_scope()
         index = self._selected_step_index()
         if index is None:
             self.status_changed.emit("请先选择一个步骤，再设置条件断点。")
@@ -1382,10 +1399,10 @@ class ScriptControlPanel(QGroupBox):
             "输入 JSON 条件（left/operator/right），支持 {\"$var\":\"变量名\"}：",
             text=default,
         )
-        if not accepted or script is not self._script or not self._can_edit_breakpoints():
+        if not accepted or not self._can_edit_breakpoints() or not self._step_dialog_current(approved):
             return
         try:
-            expression = json.loads(payload)
+            expression = parse_editor_object(payload)
             if not isinstance(expression, dict) or set(expression) != {
                 "left", "operator", "right"
             }:
