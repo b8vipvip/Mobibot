@@ -50,7 +50,7 @@ from mobibot.script import (
 )
 
 
-from ..file_io import write_utf8_atomically
+from ..file_io import FileIdentity, file_identity, read_utf8_snapshot, write_utf8_atomically
 
 
 class _ReorderableStepList(QListWidget):
@@ -238,6 +238,8 @@ class ScriptControlPanel(QGroupBox):
         self._pending_observation_elapsed_ms = 0
         self._script: AutomationScript | None = None
         self._saved_script_snapshot: tuple[str, str] | None = None
+        self._saved_script_file: Path | None = None
+        self._saved_script_identity: FileIdentity | None = None
         self._steps: list[ScriptStep] = []
         self._undo_steps: list[tuple[bytes | None, int | None]] = []
         self._redo_steps: list[tuple[bytes | None, int | None]] = []
@@ -500,6 +502,7 @@ class ScriptControlPanel(QGroupBox):
             self._recorder = None
             self._recording_paused = False
             self._script = None
+            self._clear_saved_script_identity()
             self._reset_step_history()
             self._steps = []
             self.step_list.clear()
@@ -557,6 +560,7 @@ class ScriptControlPanel(QGroupBox):
         self._recording_paused = False
         self._recording_started_ns = time.monotonic_ns()
         self._script = None
+        self._clear_saved_script_identity()
         self._reset_step_history()
         self._steps = []
         self._breakpoints.clear()
@@ -617,6 +621,7 @@ class ScriptControlPanel(QGroupBox):
         self._recorder = None
         self._recording_paused = False
         self._script = None
+        self._clear_saved_script_identity()
         self._reset_step_history()
         self._steps = []
         self._breakpoints.clear()
@@ -1422,17 +1427,32 @@ class ScriptControlPanel(QGroupBox):
                 QTableWidgetItem(json.dumps(value, ensure_ascii=False, sort_keys=True)),
             )
 
+    def _clear_saved_script_identity(self) -> None:
+        self._saved_script_snapshot = None
+        self._saved_script_file = None
+        self._saved_script_identity = None
+
+    def _structured_editor_token(self) -> tuple:
+        script = self._script
+        return (id(script), self.script_name_input.text(), script.to_json() if script else None)
+
+    def _structured_editor_busy(self) -> bool:
+        return self.has_recording_session or self._run_thread is not None or self._action_pending
+
     def save_script(self) -> None:
-        if self.has_recording_session:
-            self.status_changed.emit("请先停止录制，再保存脚本。")
+        if self._structured_editor_busy():
+            self.status_changed.emit("请先停止录制、脚本运行或手机操作，再保存脚本。")
             return
         if self._script is None:
             self.status_changed.emit("当前没有可保存的脚本。")
             return
+        approved = self._structured_editor_token()
         name = self.script_name_input.text().strip() or self._script.name
         script = AutomationScript(name=name, steps=list(self._script.steps))
+        snapshot = script.to_json()
         path, _ = QFileDialog.getSaveFileName(
-            self, "保存 Mobibot 脚本", f"{name}.json", "Mobibot 脚本 (*.json)"
+            self, "保存 Mobibot 脚本", f"{name}.json", "Mobibot 脚本 (*.json)",
+            "", QFileDialog.Option.DontConfirmOverwrite,
         )
         if not path:
             return
@@ -1440,14 +1460,27 @@ class ScriptControlPanel(QGroupBox):
         if target.suffix.lower() != ".json":
             target = target.with_suffix(".json")
         try:
-            snapshot = script.to_json()
-            write_utf8_atomically(target, snapshot)
-        except (OSError, UnicodeError) as exc:
+            if self._saved_script_file is not None and target.absolute() == self._saved_script_file.absolute():
+                expected = self._saved_script_identity
+            else:
+                expected = file_identity(target)
+                if expected is not None and QMessageBox.question(
+                    self, "确认覆盖", f"实际保存文件已存在，是否覆盖此次选择的版本？\n{target}",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                ) != QMessageBox.StandardButton.Yes:
+                    return
+            if self._structured_editor_busy() or self._structured_editor_token() != approved:
+                raise OSError("确认期间脚本或运行状态已变化，请重新保存。")
+            committed = write_utf8_atomically(target, snapshot, expected_identity=expected)
+        except (OSError, UnicodeError, RuntimeError) as exc:
             self.status_changed.emit(f"保存脚本失败：{exc}")
             return
         self._script = script
         self._cancel_delay()
         self._saved_script_snapshot = (script.name, snapshot)
+        self._saved_script_file = target
+        self._saved_script_identity = committed
         self._script_directory = target.parent
         self.status_changed.emit(f"脚本已保存：{target}")
 
@@ -1472,6 +1505,10 @@ class ScriptControlPanel(QGroupBox):
         return accepted
 
     def load_script(self) -> None:
+        if self._structured_editor_busy():
+            self.status_changed.emit("请先停止录制、脚本运行或手机操作，再载入脚本。")
+            return
+        approved = self._structured_editor_token()
         path, _ = QFileDialog.getOpenFileName(
             self, "载入 Mobibot 脚本", "", "Mobibot 脚本 (*.json)"
         )
@@ -1479,14 +1516,28 @@ class ScriptControlPanel(QGroupBox):
             return
         source = Path(path)
         try:
-            script = AutomationScript.from_json(source.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+            content, selected = read_utf8_snapshot(source)
+            script = AutomationScript.from_json(content)
+        except (OSError, ValueError, RuntimeError) as exc:
             self.status_changed.emit(f"载入脚本失败：{exc}")
+            return
+        if self._structured_editor_busy() or self._structured_editor_token() != approved:
+            self.status_changed.emit("选择期间脚本或运行状态已变化，请重新载入。")
             return
         if not self._confirm_discard_structured_changes():
             return
+        try:
+            if (self._structured_editor_busy() or self._structured_editor_token() != approved
+                    or file_identity(source) != selected):
+                raise OSError("确认期间编辑器或所选文件已变化，请重新载入。")
+        except (OSError, RuntimeError) as exc:
+            self.status_changed.emit(f"载入脚本失败：{exc}")
+            return
+        self._cancel_delay()
         self._script = script
         self._saved_script_snapshot = (script.name, script.to_json())
+        self._saved_script_file = source
+        self._saved_script_identity = selected
         self._reset_step_history()
         self._steps = list(script.steps)
         self._breakpoints.clear()
