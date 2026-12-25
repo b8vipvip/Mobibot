@@ -15,6 +15,8 @@ _MAX_ASSET_BYTES = 5 * 1024 * 1024
 _MAX_ASSETS = 100
 _MAX_TOTAL_BYTES = 20 * 1024 * 1024
 _MAX_JSON_BYTES = 28 * 1024 * 1024
+_JSON_STRUCTURE = re.compile(r'["{}\[\]]')
+_MAX_JSON_DEPTH = 8
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -24,6 +26,33 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
             raise ValueError("项目资源清单包含重复字段")
         result[key] = value
     return result
+
+
+def _check_json_depth(payload: str) -> None:
+    # Skip long Base64/other JSON strings with C-level search. Quoted brackets
+    # and escaped quotes are data, not parser nesting.
+    pos = 0
+    depth = 0
+    while (match := _JSON_STRUCTURE.search(payload, pos)) is not None:
+        marker = match.group()
+        pos = match.end()
+        if marker == '"':
+            while True:
+                end = payload.find('"', pos)
+                if end < 0:
+                    return  # the JSON parser will diagnose the unfinished string
+                back = end - 1
+                while back >= pos and payload[back] == "\\":
+                    back -= 1
+                pos = end + 1
+                if (end - 1 - back) % 2 == 0:
+                    break
+        elif marker in "[{":
+            depth += 1
+            if depth > _MAX_JSON_DEPTH:
+                raise ValueError("项目资源清单 JSON 格式无效：嵌套超过限制")
+        else:
+            depth -= 1
 
 
 def _reject_nonfinite(value: str) -> None:
@@ -76,6 +105,7 @@ class ProjectAssetLoader:
             raise ValueError("项目资源清单不是有效 UTF-8 文本") from exc
         if payload_bytes > _MAX_JSON_BYTES:
             raise ValueError("项目资源清单超过大小限制")
+        _check_json_depth(payload)
         try:
             items = json.loads(
                 payload, object_pairs_hook=_unique_object, parse_constant=_reject_nonfinite

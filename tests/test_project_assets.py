@@ -210,3 +210,8 @@ def test_asset_json_rejects_nonfinite_and_parser_depth_errors() -> None:
         ProjectAssetLoader.from_json('[{"name":"icon","extension":".png","contentBase64":"eA==","extra":NaN}]')
     with pytest.raises(ValueError, match="JSON 格式无效"):
         ProjectAssetLoader.from_json("[" * 3000 + "]" * 3000)
+
+    # Quotes/brackets inside a JSON string must not count toward syntax depth.
+    valid = json.dumps([{"name": "icon", "extension": ".png",
+                         "contentBase64": "eA==", "extra": '"[' * 100}])
+    assert ProjectAssetLoader.from_json(valid)("icon.png") == b"x"
