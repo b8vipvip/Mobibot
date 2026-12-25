@@ -22,7 +22,7 @@ class AndroidProjectDraftStore(private val directory: File) {
 
     fun save(project: AndroidProjectBundle) {
         val target = draftFile()
-        val backup = File(directory, ".active-draft.backup")
+        val backup = directDraftFile(".active-draft.backup")
         // Validate and recover any previous interrupted write before replacing it.
         if (backup.exists()) load()
         val temporary = File.createTempFile(".mobibot-draft-", ".tmp", directory)
@@ -59,7 +59,7 @@ class AndroidProjectDraftStore(private val directory: File) {
 
     fun load(): AndroidProjectBundle? {
         val file = draftFile()
-        val backup = File(directory, ".active-draft.backup")
+        val backup = directDraftFile(".active-draft.backup")
         if (!file.isFile && backup.isFile) {
             val restored = readDraft(backup)
             if (!backup.renameTo(file)) throw IOException("无法恢复项目草稿备份")
@@ -76,7 +76,7 @@ class AndroidProjectDraftStore(private val directory: File) {
                 activeError.addSuppressed(backupError)
                 throw activeError
             }
-            val corrupt = File(directory, ".active-draft.corrupt")
+            val corrupt = directDraftFile(".active-draft.corrupt")
             if (corrupt.exists() && !corrupt.delete()) {
                 throw IOException("无法保留损坏的项目草稿", activeError)
             }
@@ -104,15 +104,19 @@ class AndroidProjectDraftStore(private val directory: File) {
 
     fun clear(): Boolean {
         val file = draftFile()
-        val backup = File(directory, ".active-draft.backup")
+        val backup = directDraftFile(".active-draft.backup")
         val targetDeleted = !file.exists() || file.delete()
         val backupDeleted = !backup.exists() || backup.delete()
         return targetDeleted && backupDeleted
     }
 
-    private fun draftFile(): File {
-        val file = File(directory, "active.mobiproj").canonicalFile
-        require(file.parentFile == directory.canonicalFile) { "无效的项目草稿路径" }
-        return file
+    private fun draftFile(): File = directDraftFile("active.mobiproj")
+
+    private fun directDraftFile(fileName: String): File {
+        val expected = File(directory.canonicalFile, fileName)
+        if (expected.canonicalFile != expected) {
+            throw IOException("无效的项目草稿路径或别名：$fileName")
+        }
+        return expected
     }
 }
