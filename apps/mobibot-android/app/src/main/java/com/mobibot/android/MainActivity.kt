@@ -48,6 +48,7 @@ import com.mobibot.android.runtime.AndroidScriptForegroundGuard
 import com.mobibot.android.runtime.AndroidTaskRecord
 import com.mobibot.android.runtime.AndroidInterruptedTaskReport
 import com.mobibot.android.runtime.PythonTaskForegroundService
+import com.mobibot.android.runtime.AndroidRecordingControlState
 import com.mobibot.android.runtime.AndroidRecordingReviewReport
 import com.mobibot.android.runtime.RecordingHistory
 import com.mobibot.android.runtime.RecordingScriptEditor
@@ -106,6 +107,50 @@ class MainActivity : Activity() {
     private var recordingStatusView: TextView? = null
     private var pendingRecordingHistory: RecordingHistory? = null
     private var recordingReviewBusy = false
+    private var recordingStateKnown = false
+    private var recordingStatusQueryEpoch = 0L
+
+    private fun refreshRecordingControls(prefix: String? = null) {
+        val epoch = ++recordingStatusQueryEpoch
+        recordingStateKnown = false
+        startRecordingButton?.isEnabled = false
+        pauseRecordingButton?.isEnabled = false
+        resumeRecordingButton?.isEnabled = false
+        stopRecordingButton?.isEnabled = false
+        recordingStatusView?.text = "正在核对录制状态（旧录制可能仍在进行）"
+        fun unable(message: String) {
+            if (epoch != recordingStatusQueryEpoch) return
+            recordingStatusView?.text = listOfNotNull(prefix, message).joinToString("；")
+            stopRecordingButton?.text = "重新核对录制状态"
+            stopRecordingButton?.isEnabled = true
+        }
+        coordinator.inspectRecordingState(
+            onResult = { payload ->
+                postUi {
+                    if (epoch != recordingStatusQueryEpoch) return@postUi
+                    try {
+                        val state = AndroidRecordingControlState.parse(payload)
+                        if (pendingRecordingHistory != null && state != AndroidRecordingControlState.REVIEW) {
+                            unable("原待确认结果与当前状态不一致，已保留原结果")
+                            return@postUi
+                        }
+                        recordingStateKnown = true
+                        recordingStatusView?.text = listOfNotNull(prefix, state.message).joinToString("；")
+                        startRecordingButton?.isEnabled = state.startEnabled
+                        pauseRecordingButton?.isEnabled = state.pauseEnabled
+                        resumeRecordingButton?.isEnabled = state.resumeEnabled
+                        stopRecordingButton?.isEnabled = state.stopEnabled
+                        stopRecordingButton?.text = if (state == AndroidRecordingControlState.REVIEW) {
+                            "查看待确认录制结果"
+                        } else "停止／查看录制结果"
+                    } catch (error: Throwable) {
+                        unable("无法核对录制状态：${error.message}")
+                    }
+                }
+            },
+            onError = { error -> postUi { unable("无法核对录制状态：${error.message}") } },
+        )
+    }
 
     private fun showRecordingEventPreview(history: RecordingHistory) {
         val currentScript = history.current
@@ -192,7 +237,7 @@ class MainActivity : Activity() {
                         pendingRecordingHistory = null
                         recordingReviewBusy = false
                         startRecordingButton?.isEnabled = true
-                        stopRecordingButton?.isEnabled = true
+                        stopRecordingButton?.isEnabled = false
                         stopRecordingButton?.text = "停止／查看录制结果"
                         recordingStatusView?.text = message
                     }
@@ -831,13 +876,14 @@ class MainActivity : Activity() {
             textSize = 16f
         }
         val recordingStatus = TextView(this).apply {
-            text = "录制器：可开始录制或查看待确认结果"
+            text = "正在核对录制状态（旧录制可能仍在进行）"
             textSize = 14f
             setPadding(0, 8, 0, 8)
         }
         recordingStatusView = recordingStatus
         startRecordingButton = Button(this).apply {
             text = "开始录制"
+            isEnabled = false
             setOnClickListener {
                 isEnabled = false
                 recordingStatus.text = "正在启动录制器……"
@@ -853,8 +899,7 @@ class MainActivity : Activity() {
                     },
                     onError = { error ->
                         postUi {
-                            recordingStatus.text = "启动录制失败：${error.message}"
-                            startRecordingButton?.isEnabled = true
+                            refreshRecordingControls("启动录制失败：${error.message}")
                         }
                     },
                 )
@@ -874,8 +919,7 @@ class MainActivity : Activity() {
                     },
                     onError = { error ->
                         postUi {
-                            recordingStatus.text = "暂停录制失败：${error.message}"
-                            pauseRecordingButton?.isEnabled = true
+                            refreshRecordingControls("暂停录制失败：${error.message}")
                         }
                     },
                 )
@@ -895,8 +939,7 @@ class MainActivity : Activity() {
                     },
                     onError = { error ->
                         postUi {
-                            recordingStatus.text = "继续录制失败：${error.message}"
-                            resumeRecordingButton?.isEnabled = true
+                            refreshRecordingControls("继续录制失败：${error.message}")
                         }
                     },
                 )
@@ -904,8 +947,12 @@ class MainActivity : Activity() {
         }
         stopRecordingButton = Button(this).apply {
             text = "停止／查看录制结果"
-            isEnabled = true
+            isEnabled = false
             setOnClickListener {
+                if (!recordingStateKnown) {
+                    refreshRecordingControls()
+                    return@setOnClickListener
+                }
                 pendingRecordingHistory?.let { history ->
                     showRecordingEventPreview(history)
                     return@setOnClickListener
@@ -929,15 +976,13 @@ class MainActivity : Activity() {
                                 stopRecordingButton?.isEnabled = true
                                 showRecordingEventPreview(history)
                             } catch (error: Throwable) {
-                                recordingStatus.text = "录制结果解析失败，已保留原结果：${error.message}"
-                                stopRecordingButton?.isEnabled = true
+                                refreshRecordingControls("录制结果解析失败，已保留原结果：${error.message}")
                             }
                         }
                     },
                     onError = { error ->
                         postUi {
-                            recordingStatus.text = "停止录制失败：${error.message}"
-                            stopRecordingButton?.isEnabled = true
+                            refreshRecordingControls("停止录制失败：${error.message}")
                         }
                     },
                 )
@@ -1341,6 +1386,7 @@ class MainActivity : Activity() {
                                     activity.pauseScriptButton?.isEnabled = false
                                     activity.resumeScriptButton?.isEnabled = false
                                     activity.stepScriptButton?.isEnabled = false
+                                    activity.refreshRecordingControls()
                                 }
                             }
                         },
@@ -1356,6 +1402,7 @@ class MainActivity : Activity() {
                                     activity.pauseScriptButton?.isEnabled = false
                                     activity.resumeScriptButton?.isEnabled = false
                                     activity.stepScriptButton?.isEnabled = false
+                                    activity.refreshRecordingControls()
                                 }
                             }
                         },
@@ -1575,6 +1622,7 @@ class MainActivity : Activity() {
         setContentView(scroll)
         restoreEditorDraft(savedInstanceState)
         syncRetainedTaskState()
+        refreshRecordingControls()
     }
 
     @Deprecated("使用系统 MediaProjection 授权流程")
