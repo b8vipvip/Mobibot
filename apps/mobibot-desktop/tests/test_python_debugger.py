@@ -459,3 +459,45 @@ def test_terminal_event_is_emitted_only_after_debugger_cleanup(tmp_path):
         assert observed == [("finished", True, previous)]
     finally:
         linecache.cache.pop(key, None)
+
+
+def test_debugger_does_not_evaluate_unused_objects_or_metaclass_hooks():
+    import pytest
+    from mobibot_desktop.python_debugger import DebugExpressionError, safe_evaluate_expression
+
+    calls = []
+
+    class Meta(type):
+        def __eq__(self, other):
+            calls.append("eq")
+            raise AssertionError("metaclass equality")
+
+        def __getattribute__(self, name):
+            if name == "__name__":
+                calls.append("name")
+                raise AssertionError("metaclass name")
+            return super().__getattribute__(name)
+
+    class Object(metaclass=Meta):
+        pass
+
+    value = Object()
+    assert safe_evaluate_expression("x + 1", {"x": 2, "unused": value}) == 3
+    with pytest.raises(DebugExpressionError):
+        safe_evaluate_expression("unused", {"unused": value})
+    assert "对象预览已禁用" in PythonDebugSession._snapshot({"unused": value})["unused"]
+    assert not calls
+
+
+def test_debugger_rejects_inexact_or_over_budget_variables():
+    import pytest
+    from mobibot_desktop.python_debugger import DebugExpressionError, safe_evaluate_expression
+
+    nested = [[list(range(100))] * 100] * 100
+    for value in (nested, 1 << 20000, float("inf"), "x" * 1001, list(range(101))):
+        with pytest.raises(DebugExpressionError):
+            safe_evaluate_expression("value == 1", {"value": value})
+    assert safe_evaluate_expression("True or unused", {"unused": nested}) is True
+    preview = PythonDebugSession._snapshot({"huge": 1 << 20000, "nested": nested})
+    assert "整数过大" in preview["huge"]
+    assert len(preview["nested"]) <= 1000
