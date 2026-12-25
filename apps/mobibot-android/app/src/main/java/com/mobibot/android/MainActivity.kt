@@ -48,6 +48,7 @@ import com.mobibot.android.runtime.AndroidScriptForegroundGuard
 import com.mobibot.android.runtime.AndroidTaskRecord
 import com.mobibot.android.runtime.AndroidInterruptedTaskReport
 import com.mobibot.android.runtime.PythonTaskForegroundService
+import com.mobibot.android.runtime.AndroidRecordingReviewReport
 import com.mobibot.android.runtime.RecordingHistory
 import com.mobibot.android.runtime.RecordingScriptEditor
 import org.json.JSONObject
@@ -98,15 +99,20 @@ class MainActivity : Activity() {
     private var pendingAssetImportScope: String? = null
     private var pendingScriptImportScope: String? = null
     private var pendingProjectImportScope: String? = null
+    private var startRecordingButton: Button? = null
+    private var pauseRecordingButton: Button? = null
+    private var resumeRecordingButton: Button? = null
+    private var stopRecordingButton: Button? = null
+    private var recordingStatusView: TextView? = null
+    private var pendingRecordingHistory: RecordingHistory? = null
+    private var recordingReviewBusy = false
 
     private fun showRecordingEventPreview(history: RecordingHistory) {
         val currentScript = history.current
         val summaries = try {
             RecordingScriptEditor.describe(currentScript)
         } catch (error: Throwable) {
-            status.text = "录制事件解析失败：${error.message}"
-            scriptNameInput.setText(history.name)
-            scriptInput.setText(currentScript)
+            status.text = "录制事件解析失败，已保留原录制结果：${error.message}"
             return
         }
         val labels = mutableListOf("＋ 在开头插入步骤")
@@ -115,7 +121,8 @@ class MainActivity : Activity() {
         val offset = labels.size
         labels.addAll(summaries.map { "${it.index + 1}. ${it.description}" })
         AlertDialog.Builder(this)
-            .setTitle("录制事件列表（${summaries.size} 项）")
+            .setTitle(if (history.stopReason == null) "录制事件列表（${summaries.size} 项）"
+                else "部分录制事件（${summaries.size} 项，请人工检查）")
             .setItems(labels.toTypedArray()) { _, index ->
                 when {
                     index >= offset -> showRecordingEventActions(currentScript, index - offset, history)
@@ -126,13 +133,79 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            .setPositiveButton("载入编辑器") { _, _ ->
-                scriptNameInput.setText(history.name)
-                scriptInput.setText(currentScript)
-                status.text = "录制脚本已载入编辑器（${summaries.size} 项）"
+            .setPositiveButton("载入编辑器") { _, _ -> loadRecordingReview(history, currentScript) }
+            .setNeutralButton("放弃录制") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("放弃本次录制？")
+                    .setMessage("将清除尚未确认的录制结果，不会执行任何动作。")
+                    .setPositiveButton("确认放弃") { _, _ -> acknowledgeRecordingReview(history, "已放弃录制结果") }
+                    .setNegativeButton("返回", null)
+                    .show()
             }
-            .setNegativeButton("关闭", null)
+            .setNegativeButton("关闭（保留）", null)
             .show()
+    }
+
+    private fun loadRecordingReview(history: RecordingHistory, source: String) {
+        if (pendingRecordingHistory !== history || recordingReviewBusy) return
+        val scope = currentDocumentImportScope()
+        confirmDiscardUnsavedProject {
+            try {
+                require(pendingRecordingHistory === history && history.current == source) { "录制结果已变化，请重新查看" }
+                AndroidDocumentImportGuard.requireCurrent(scope, currentDocumentImportScope())
+                val name = history.name
+                val validName = name.matches(Regex("^[\\u4e00-\\u9fffA-Za-z0-9_-]{1,40}$"))
+                // Persist the exact selected content as an editor draft before
+                // acknowledging the in-memory original. A failing write leaves
+                // both the existing editor and the pending recording unchanged.
+                retainedEditorDraftSha256 = projectDraftStore.saveExpected(
+                    AndroidProjectBundle(if (validName) name else "draft", source, emptyList()),
+                    retainedEditorDraftSha256,
+                )
+                resetAssetEditorScope()
+                activeProject = null
+                activeProjectStoredIdentity = null
+                activeProjectAssetsDirty = false
+                standaloneStoredIdentity = null
+                scriptNameInput.setText(name)
+                scriptInput.setText(source)
+                val message = if (history.stopReason == null) "录制脚本已载入编辑器并暂存草稿"
+                    else "部分录制已载入编辑器并暂存草稿，请检查后再运行"
+                status.text = message
+                acknowledgeRecordingReview(history, message)
+            } catch (error: Throwable) {
+                status.text = "载入录制结果失败，保留待确认录制：${error.message}"
+            }
+        }
+    }
+
+    private fun acknowledgeRecordingReview(history: RecordingHistory, message: String) {
+        if (pendingRecordingHistory !== history || recordingReviewBusy) return
+        val sessionId = history.reportSessionId ?: return
+        recordingReviewBusy = true
+        stopRecordingButton?.isEnabled = false
+        coordinator.acknowledgeRecordingReport(
+            sessionId,
+            onResult = {
+                postUi {
+                    if (pendingRecordingHistory === history) {
+                        pendingRecordingHistory = null
+                        recordingReviewBusy = false
+                        startRecordingButton?.isEnabled = true
+                        stopRecordingButton?.isEnabled = true
+                        stopRecordingButton?.text = "停止／查看录制结果"
+                        recordingStatusView?.text = message
+                    }
+                }
+            },
+            onError = { error ->
+                postUi {
+                    recordingReviewBusy = false
+                    stopRecordingButton?.isEnabled = true
+                    recordingStatusView?.text = "录制确认失败，保留结果：${error.message}"
+                }
+            },
+        )
     }
 
     private fun showRecordingEventActions(source: String, index: Int, history: RecordingHistory) {
@@ -646,10 +719,6 @@ class MainActivity : Activity() {
                 }
             }
         }
-        var startRecordingButton: Button? = null
-        var pauseRecordingButton: Button? = null
-        var resumeRecordingButton: Button? = null
-        var stopRecordingButton: Button? = null
         val recordingLabel = TextView(this).apply {
             text = "操作录制器"
             textSize = 18f
@@ -762,10 +831,11 @@ class MainActivity : Activity() {
             textSize = 16f
         }
         val recordingStatus = TextView(this).apply {
-            text = "录制器：空闲"
+            text = "录制器：可开始录制或查看待确认结果"
             textSize = 14f
             setPadding(0, 8, 0, 8)
         }
+        recordingStatusView = recordingStatus
         startRecordingButton = Button(this).apply {
             text = "开始录制"
             setOnClickListener {
@@ -833,21 +903,35 @@ class MainActivity : Activity() {
             }
         }
         stopRecordingButton = Button(this).apply {
-            text = "停止并载入脚本"
-            isEnabled = false
+            text = "停止／查看录制结果"
+            isEnabled = true
             setOnClickListener {
+                pendingRecordingHistory?.let { history ->
+                    showRecordingEventPreview(history)
+                    return@setOnClickListener
+                }
                 isEnabled = false
                 recordingStatus.text = "正在生成录制脚本……"
                 val name = recordingNameInput.text.toString().trim().ifBlank { "手机操作录制" }
                 coordinator.stopRecording(
                     name = name,
-                    onResult = { script ->
+                    onResult = { payload ->
                         postUi {
-                            recordingStatus.text = "录制已停止，正在打开事件预览"
-                            showRecordingEventPreview(RecordingHistory(name, script))
-                            startRecordingButton?.isEnabled = true
-                            pauseRecordingButton?.isEnabled = false
-                            resumeRecordingButton?.isEnabled = false
+                            try {
+                                val report = AndroidRecordingReviewReport.parse(payload)
+                                val history = RecordingHistory(report.name, report.scriptJson, report.sessionId, report.stopReason)
+                                pendingRecordingHistory = history
+                                recordingStatus.text = report.stopReason ?: "录制已停止，请确认录制结果"
+                                startRecordingButton?.isEnabled = false
+                                pauseRecordingButton?.isEnabled = false
+                                resumeRecordingButton?.isEnabled = false
+                                stopRecordingButton?.text = "查看待确认录制结果"
+                                stopRecordingButton?.isEnabled = true
+                                showRecordingEventPreview(history)
+                            } catch (error: Throwable) {
+                                recordingStatus.text = "录制结果解析失败，已保留原结果：${error.message}"
+                                stopRecordingButton?.isEnabled = true
+                            }
                         }
                     },
                     onError = { error ->

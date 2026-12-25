@@ -7,6 +7,7 @@ import math
 import re
 import time
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Protocol
 
 from .models import ScreenSize, validate_png_payload
@@ -46,6 +47,14 @@ class AndroidDeviceBridge(Protocol):
     def stop_app(self, serial: str, package_name: str) -> None: ...
 
 
+@dataclass(frozen=True, slots=True)
+class AndroidRecordingExport:
+    session_id: str
+    name: str
+    script_json: str
+    stop_reason: str | None
+
+
 class AndroidRuntimeBackend:
     """将 Kotlin 原生设备桥接对象适配为 DeviceBackend。
 
@@ -60,6 +69,8 @@ class AndroidRuntimeBackend:
         self.serial = serial
         self.recorder = OperationRecorder()
         self.recording_error: str | None = None
+        self._export_pending = False
+        self._pending_report: AndroidRecordingExport | None = None
 
     def ensure_ready(self) -> None:
         self.bridge.ensure_ready(self.serial)
@@ -121,10 +132,13 @@ class AndroidRuntimeBackend:
 
     def start_recording(self) -> str:
         """Start recording successful operations issued through this backend."""
+        if self._export_pending:
+            raise RuntimeError("上次录制结果尚待确认，请先停止并查看录制结果")
         size = self.screen_size()
         orientation = "portrait" if size.is_portrait else "landscape"
+        session_id = self.recorder.start(self.serial, size.width, size.height, orientation)
         self.recording_error = None
-        return self.recorder.start(self.serial, size.width, size.height, orientation)
+        return session_id
 
     def pause_recording(self) -> None:
         self.recorder.pause()
@@ -141,6 +155,7 @@ class AndroidRuntimeBackend:
         ):
             self.recorder.stop()
             self.recording_error = "设备屏幕尺寸或方向已变化，录制已自动停止"
+            self._export_pending = True
             raise RuntimeError(self.recording_error)
         self.recorder.resume()
 
@@ -148,8 +163,44 @@ class AndroidRuntimeBackend:
         return self.recorder.stop()
 
     def stop_recording_json(self, name: str = "录制脚本") -> str:
-        self.recorder.stop()
-        return self.recorder.to_script_json(name)
+        # Legacy callers expect an ordinary complete script, not a silently
+        # truncated recording. Interrupted results require explicit review.
+        if self._export_pending and (
+            self.recording_error is not None or self._pending_report is not None
+        ):
+            raise RuntimeError("录制结果需要人工复核，请使用 stop_recording_report")
+        report = self.stop_recording_report(name)
+        self.acknowledge_recording_report(report.session_id)
+        return report.script_json
+
+    def stop_recording_report(self, name: str = "录制脚本") -> AndroidRecordingExport:
+        """Freeze prior successful events for explicit review; never replay them."""
+        if self._pending_report is not None:
+            return self._pending_report
+        if self.recorder.state in {"recording", "paused"}:
+            self.recorder.stop()
+            self._export_pending = True
+        if self.recorder.state != "stopped" or not self._export_pending:
+            raise RuntimeError("当前没有可查看的录制结果")
+        if not isinstance(name, str) or not name.strip() or len(name) > 256:
+            raise ValueError("录制名称必须为 1 到 256 字符的非空字符串")
+        snapshot = self.recorder.snapshot()
+        script_json = self.recorder.to_script_json(name)
+        reason = (
+            "录制因设备状态或时间线变化提前停止，仅保留此前成功记录的动作，请人工检查。"
+            if self.recording_error is not None else None
+        )
+        self._pending_report = AndroidRecordingExport(
+            snapshot.session_id, name, script_json, reason,
+        )
+        return self._pending_report
+
+    def acknowledge_recording_report(self, session_id: str) -> None:
+        """Release only the exact reviewed result after the user loads or discards it."""
+        if self._pending_report is None or self._pending_report.session_id != session_id:
+            raise RuntimeError("录制结果身份已变化，请重新查看")
+        self._pending_report = None
+        self._export_pending = False
 
     def _record_operation(
         self, action: RecordedAction, params: dict[str, object], timestamp_ns: int
@@ -168,6 +219,7 @@ class AndroidRuntimeBackend:
             if self.recorder.state in {"recording", "paused"}:
                 self.recorder.stop()
             self.recording_error = f"录制已自动停止：{error}"
+            self._export_pending = True
 
     def screenshot(self) -> bytes:
         image = self.bridge.screenshot(self.serial)

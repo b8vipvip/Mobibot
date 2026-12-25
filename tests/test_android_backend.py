@@ -666,3 +666,46 @@ def test_android_backend_without_keycode_discovery_keeps_legacy_passthrough():
     phone.press("ENTER")
 
     bridge.press.assert_called_once_with("android-local", "ENTER")
+
+
+def test_interrupted_recording_review_keeps_prior_actions_until_exact_acknowledgement():
+    bridge = ready_bridge()
+    backend = AndroidRuntimeBackend(bridge)
+    phone = Phone.from_backend(backend)
+    session_id = backend.start_recording()
+    phone.tap(10, 20)
+    bridge.screen_size.side_effect = [(1080, 2400), (2400, 1080)]
+    phone.tap(30, 40)
+    bridge.screen_size.side_effect = None
+    assert backend.recorder.state == "stopped"
+    with pytest.raises(RuntimeError, match="人工复核"):
+        phone.stop_recording_json()
+    with pytest.raises(RuntimeError, match="尚待确认"):
+        backend.start_recording()
+
+    report = backend.stop_recording_report("部分录制")
+    assert report.session_id == session_id and report.stop_reason is not None
+    assert backend.stop_recording_report("不同名称") == report
+    steps = [step for step in json.loads(report.script_json)["steps"] if step["action"] != "wait"]
+    assert steps == [{"action": "tap", "params": {"x": 10, "y": 20}}]
+    with pytest.raises(RuntimeError, match="身份已变化"):
+        backend.acknowledge_recording_report("not-current")
+    assert backend.stop_recording_report() == report
+    assert bridge.tap.call_count == 2  # review must not dispatch anything
+    backend.acknowledge_recording_report(session_id)
+    assert backend.start_recording() != session_id
+
+
+def test_normal_recording_report_is_not_replaced_until_confirmed():
+    backend = AndroidRuntimeBackend(ready_bridge())
+    session_id = backend.start_recording()
+    report = backend.stop_recording_report("正常录制")
+    assert report.stop_reason is None
+    with pytest.raises(RuntimeError, match="尚待确认"):
+        backend.start_recording()
+    assert backend.stop_recording_report() == report
+    backend.acknowledge_recording_report(session_id)
+    with pytest.raises(RuntimeError, match="没有可查看"):
+        backend.stop_recording_report()
+    backend.start_recording()
+    assert json.loads(backend.stop_recording_json())["steps"] == []

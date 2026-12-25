@@ -1,7 +1,12 @@
 package com.mobibot.android.runtime
 
 /** 每次录制预览独享历史，不将包含输入内容的脚本写入磁盘。 */
-internal class RecordingHistory(val name: String, initial: String) {
+internal class RecordingHistory(
+    val name: String,
+    initial: String,
+    val reportSessionId: String? = null,
+    val stopReason: String? = null,
+) {
     private val versions = mutableListOf(initial)
     private var position = 0
     val current: String get() = versions[position]

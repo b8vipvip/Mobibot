@@ -70,6 +70,32 @@ def stop_recording(bridge: Any, name: str = "录制脚本", serial: str = "andro
     return create_phone(bridge, serial).stop_recording_json(name)
 
 
+def stop_recording_report(
+    bridge: Any, name: str = "录制脚本", serial: str = "android-local",
+) -> str:
+    """Return the frozen review envelope, keeping it pending until explicitly acknowledged."""
+    backend = create_phone(bridge, serial).backend
+    if not isinstance(backend, mobibot.AndroidRuntimeBackend):
+        raise RuntimeError("当前录制后端不支持结果复核")
+    report = backend.stop_recording_report(name)
+    return json.dumps({
+        "session_id": report.session_id,
+        "name": report.name,
+        "script_json": report.script_json,
+        "stop_reason": report.stop_reason,
+    }, ensure_ascii=False)
+
+
+def acknowledge_recording_report(
+    bridge: Any, session_id: str, serial: str = "android-local",
+) -> str:
+    backend = create_phone(bridge, serial).backend
+    if not isinstance(backend, mobibot.AndroidRuntimeBackend):
+        raise RuntimeError("当前录制后端不支持结果复核")
+    backend.acknowledge_recording_report(session_id)
+    return json.dumps({"status": "acknowledged"}, ensure_ascii=False)
+
+
 def inspect_android_device(bridge: Any, serial: str = "android-local") -> str:
     """Exercise the real Kotlin bridge through the public Phone API.
 
