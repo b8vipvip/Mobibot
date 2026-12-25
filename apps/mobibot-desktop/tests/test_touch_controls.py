@@ -522,3 +522,59 @@ def test_manual_coordinates_bind_second_sdk_measurement_to_selected_size(monkeyp
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_pending_text_record_consent_revocation_is_irreversible_for_that_action(monkeypatch):
+    from PySide6.QtCore import QObject, Signal
+    from mobibot_desktop.widgets import touch_controls
+
+    class PendingThread(QObject):
+        completed = Signal(str, bool)
+        finished = Signal()
+
+        def __init__(self, action, parent):
+            super().__init__(parent)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(touch_controls, "_ActionThread", PendingThread)
+    app = QApplication.instance() or QApplication([])
+    panel = TouchControlPanel()
+    first = DeviceInfo(serial="one", state=DeviceState.DEVICE, screen_size=ScreenSize(1080, 2400))
+    second = DeviceInfo(serial="two", state=DeviceState.DEVICE, screen_size=ScreenSize(1080, 2400))
+    records, statuses = [], []
+    panel.action_recorded.connect(lambda *args: records.append(args))
+    panel.status_changed.connect(statuses.append)
+    try:
+        panel.set_device(first)
+        panel.text_input.setText("synthetic text")
+        panel.record_text_content_checkbox.setChecked(True)
+        panel.send_text()
+        thread = panel._thread
+        panel.record_text_content_checkbox.setChecked(False)
+        panel.record_text_content_checkbox.setChecked(True)
+        thread.completed.emit("sent", True)
+        thread.finished.emit()
+        assert records == []
+        assert "文本内容未写入录制脚本" in statuses[-1]
+
+        panel.send_text()
+        thread = panel._thread
+        panel.set_device(second)
+        assert not panel.record_text_content_checkbox.isChecked()
+        thread.completed.emit("sent", True)
+        thread.finished.emit()
+        assert records == []
+
+        panel.record_text_content_checkbox.setChecked(True)
+        panel.send_text()
+        thread = panel._thread
+        thread.completed.emit("sent", True)
+        thread.finished.emit()
+        assert len(records) == 1 and records[0][2] == "two"
+    finally:
+        if panel._thread is not None:
+            panel._thread.finished.emit()
+        panel.close()
+        app.processEvents()

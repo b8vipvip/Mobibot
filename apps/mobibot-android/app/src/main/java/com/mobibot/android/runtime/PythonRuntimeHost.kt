@@ -60,6 +60,9 @@ class PythonRuntimeHost(context: Context) {
 
     fun closeOwnedSemanticRecording() = deviceBridge.closeOwnedSemanticRecording()
 
+    fun recordingStatus(): String =
+        module().callAttr("recording_status", deviceBridge).toString()
+
     fun startRecording(): String =
         module().callAttr("start_recording", deviceBridge).toString()
 
