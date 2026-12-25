@@ -191,6 +191,54 @@ def test_android_backend_exposes_native_template_search_with_fingerprint():
     )
 
 
+def test_android_color_results_must_match_region_and_exact_tolerance():
+    bridge = ready_bridge()
+    backend = AndroidRuntimeBackend(bridge)
+
+    def result(x, y, rgb):
+        bridge.find_color.return_value = json.dumps({
+            "status": "completed", "width": 1080, "height": 2400,
+            "count": 1, "image_sha256": "a" * 64,
+            "matches": [{"x": x, "y": y, "r": rgb[0], "g": rgb[1], "b": rgb[2]}],
+        })
+
+    result(19, 29, (13, 14, 10))
+    assert len(backend.find_color((10, 10, 10), tolerance=5,
+                                  region=(10, 20, 10, 10), mode="euclidean")) == 1
+    for x, y in [(20, 29), (19, 30), (9, 29), (19, 19)]:
+        result(x, y, (10, 10, 10))
+        with pytest.raises(ValueError, match="请求搜索区域"):
+            backend.find_color((10, 10, 10), region=(10, 20, 10, 10))
+    result(19, 29, (16, 10, 10))
+    with pytest.raises(ValueError, match="颜色容差"):
+        backend.find_color((10, 10, 10), tolerance=5)
+    result(19, 29, (14, 14, 10))
+    with pytest.raises(ValueError, match="颜色容差"):
+        backend.find_color((10, 10, 10), tolerance=5, mode="euclidean")
+
+
+def test_android_image_results_must_fit_requested_region_and_threshold():
+    bridge = ready_bridge()
+    backend = AndroidRuntimeBackend(bridge)
+
+    def result(x, y, width, height, score):
+        bridge.find_image.return_value = json.dumps({
+            "status": "completed", "width": 1080, "height": 2400,
+            "count": 1, "image_sha256": "b" * 64,
+            "matches": [{"x": x, "y": y, "width": width, "height": height, "score": score}],
+        })
+
+    result(15, 25, 5, 5, 0.9)
+    assert len(backend.find_image(png_fixture(), region=(10, 20, 10, 10))) == 1
+    for x, y, width, height in [(15, 25, 6, 5), (15, 25, 5, 6), (9, 25, 5, 5)]:
+        result(x, y, width, height, 0.95)
+        with pytest.raises(ValueError, match="请求搜索区域"):
+            backend.find_image(png_fixture(), region=(10, 20, 10, 10))
+    result(15, 25, 5, 5, 0.89)
+    with pytest.raises(ValueError, match="相似度阈值"):
+        backend.find_image(png_fixture(), threshold=0.9)
+
+
 def test_android_backend_rejects_native_vision_results_without_fingerprint():
     bridge = ready_bridge()
     bridge.find_color.return_value = json.dumps(

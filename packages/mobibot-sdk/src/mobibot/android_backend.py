@@ -347,11 +347,18 @@ class AndroidRuntimeBackend:
                 or any(not 0 <= item[key] <= 255 for key in ("r", "g", "b"))
             ):
                 raise ValueError("Android 找色坐标或颜色值无效")
-            output.append(
-                ColorMatch(
-                    item["x"], item["y"], (item["r"], item["g"], item["b"]), fingerprint
-                )
-            )
+            if region is not None:
+                rx, ry, rw, rh = bounds
+                if not (rx <= item["x"] < rx + rw and ry <= item["y"] < ry + rh):
+                    raise ValueError("Android 找色结果超出请求搜索区域")
+            actual = (item["r"], item["g"], item["b"])
+            deltas = [abs(value - target) for value, target in zip(actual, target_rgb, strict=True)]
+            if (
+                (mode == "channel" and max(deltas) > tolerance)
+                or (mode == "euclidean" and sum(delta * delta for delta in deltas) > tolerance ** 2)
+            ):
+                raise ValueError("Android 找色结果不满足请求的颜色容差")
+            output.append(ColorMatch(item["x"], item["y"], actual, fingerprint))
         return output
 
     def find_image(
@@ -419,6 +426,16 @@ class AndroidRuntimeBackend:
                 or not 0.0 <= item["score"] <= 1.0
             ):
                 raise ValueError("Android 找图坐标或相似度无效")
+            if region is not None:
+                rx, ry, rw, rh = bounds
+                if (
+                    item["x"] < rx or item["y"] < ry
+                    or item["x"] + item["width"] > rx + rw
+                    or item["y"] + item["height"] > ry + rh
+                ):
+                    raise ValueError("Android 找图结果超出请求搜索区域")
+            if item["score"] < threshold:
+                raise ValueError("Android 找图结果低于请求相似度阈值")
             output.append(
                 ImageMatch(
                     item["x"], item["y"], item["width"], item["height"],
