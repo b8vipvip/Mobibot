@@ -772,3 +772,57 @@ def test_phone_keycode_capability_rejects_mapping_and_bounds_iterables():
     assert len(consumed) == 513
     backend.values = frozenset({"KEYCODE_HOME", "BACK"})
     assert phone.supported_keycodes() == backend.values
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_public_phone_pins_known_transport_before_device_input(replace):
+    import subprocess
+    from unittest.mock import patch
+
+    from mobibot.adb import AdbClient
+
+    transport = 7
+    commands = []
+    def response(args, **kwargs):
+        nonlocal transport
+        commands.append(args)
+        if args[-2:] == ["devices", "-l"]:
+            payload = (
+                f"List of devices attached\nphone-1 device transport_id:{transport}\n"
+            ).encode()
+        elif args[-3:] == ["shell", "dumpsys", "display"]:
+            payload = b"DisplayViewport{displayId=0, logicalFrame=Rect(0, 0 - 1080, 2400)}"
+            if replace:
+                transport = 8
+        else:
+            payload = b""
+        return subprocess.CompletedProcess(args, 0, payload, b"")
+    with patch("mobibot.adb.subprocess.run", side_effect=response):
+        source = AdbClient("/usr/bin/adb")
+        phone = Phone(source, "phone-1")
+        assert phone.adb is phone.backend.adb and phone.adb is not source
+        if replace:
+            with pytest.raises(DeviceNotFoundError, match="连接失效"):
+                phone.tap(1, 2)
+        else:
+            phone.tap(1, 2)
+    operations = [args for args in commands if "shell" in args]
+    assert all(args[1:3] == ["-t", "7"] for args in operations)
+    taps = [args for args in operations if "tap" in args]
+    assert len(taps) == (0 if replace else 1)
+
+
+def test_public_phone_refuses_to_rebind_previously_confirmed_client():
+    import subprocess
+    from unittest.mock import patch
+
+    from mobibot.adb import AdbClient
+
+    source = AdbClient("/usr/bin/adb").bound_to(
+        DeviceInfo("phone-1", DeviceState.DEVICE, transport_id="7")
+    )
+    listing = b"List of devices attached\nphone-1 device transport_id:8\n"
+    listing_result = subprocess.CompletedProcess([], 0, listing, b"")
+    with patch("mobibot.adb.subprocess.run", return_value=listing_result):
+        with pytest.raises(DeviceNotFoundError, match="连接失效"):
+            Phone(source, "phone-1")
