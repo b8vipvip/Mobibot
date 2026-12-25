@@ -352,3 +352,97 @@ def test_template_non_regular_metadata_and_payload_fail_without_blocking(tmp_pat
     assert library.list() == []
     with pytest.raises(ValueError, match="不是普通文件"):
         library.delete(asset.sha256)
+
+
+@pytest.mark.parametrize("action", ["rename", "delete"])
+def test_mutation_refuses_same_size_corrupted_image_and_preserves_evidence(tmp_path, action):
+    library = TemplateLibrary(tmp_path / "templates")
+    asset = library.add("原图", b"original")
+    image = library.directory / asset.file_name
+    metadata = library.directory / f"{asset.sha256}.json"
+    original_metadata = metadata.read_bytes()
+    image.write_bytes(b"modified")
+
+    with pytest.raises(ValueError, match="校验失败"):
+        if action == "rename":
+            library.rename(asset.sha256, "新名称")
+        else:
+            library.delete(asset.sha256)
+    assert image.read_bytes() == b"modified"
+    assert metadata.read_bytes() == original_metadata
+
+
+@pytest.mark.parametrize("action", ["rename", "delete"])
+def test_mutation_refuses_missing_image_and_preserves_metadata(tmp_path, action):
+    library = TemplateLibrary(tmp_path / "templates")
+    asset = library.add("原图", b"image")
+    metadata = library.directory / f"{asset.sha256}.json"
+    original = metadata.read_bytes()
+    (library.directory / asset.file_name).unlink()
+    with pytest.raises(ValueError, match="无法安全核验"):
+        if action == "rename":
+            library.rename(asset.sha256, "改名")
+        else:
+            library.delete(asset.sha256)
+    assert metadata.read_bytes() == original
+
+
+@pytest.mark.parametrize("action", ["rename", "delete"])
+def test_mutation_refuses_observable_replacement_after_verification(tmp_path, monkeypatch, action):
+    library = TemplateLibrary(tmp_path / "templates")
+    asset = library.add("原图", b"image")
+    image = library.directory / asset.file_name
+    metadata = library.directory / f"{asset.sha256}.json"
+    original = metadata.read_bytes()
+    verify = library._verified_payload
+
+    def verify_then_replace(selected):
+        payload = verify(selected)
+        image.write_bytes(b"other")
+        os.utime(image, (100, 100))
+        return payload
+
+    monkeypatch.setattr(library, "_verified_payload", verify_then_replace)
+    with pytest.raises(ValueError, match="确认期间发生变化"):
+        if action == "rename":
+            library.rename(asset.sha256, "改名")
+        else:
+            library.delete(asset.sha256)
+    assert image.read_bytes() == b"other"
+    assert metadata.read_bytes() == original
+
+
+@pytest.mark.parametrize("action", ["rename", "delete"])
+def test_explicit_damaged_snapshot_allows_confirmed_mutation(tmp_path, action):
+    library = TemplateLibrary(tmp_path / "templates")
+    asset = library.add("原图", b"original")
+    image = library.directory / asset.file_name
+    image.write_bytes(b"modified")
+    snapshot = library.prepare_mutation(asset.sha256)
+    assert snapshot.damaged
+    assert snapshot.actual_sha256 == hashlib.sha256(b"modified").hexdigest()
+    if action == "rename":
+        assert library.rename(asset.sha256, "新名", expected=snapshot).name == "新名"
+        assert image.read_bytes() == b"modified"
+    else:
+        assert library.delete(asset.sha256, expected=snapshot)
+        assert not image.exists()
+        assert library.list() == []
+
+
+@pytest.mark.parametrize("action", ["rename", "delete"])
+def test_explicit_snapshot_cannot_mutate_new_replacement_after_dialog(tmp_path, action):
+    library = TemplateLibrary(tmp_path / "templates")
+    asset = library.add("原图", b"original")
+    image = library.directory / asset.file_name
+    image.write_bytes(b"modified")
+    snapshot = library.prepare_mutation(asset.sha256)
+    image.write_bytes(b"replaced")
+    os.utime(image, (100, 100))
+    with pytest.raises(ValueError, match="确认期间发生变化"):
+        if action == "rename":
+            library.rename(asset.sha256, "新名", expected=snapshot)
+        else:
+            library.delete(asset.sha256, expected=snapshot)
+    assert image.read_bytes() == b"replaced"
+    assert library.list()[0].name == "原图"

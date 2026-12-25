@@ -118,7 +118,7 @@ def test_failed_replacement_template_load_clears_previous_template(tmp_path) -> 
     app.processEvents()
 
 
-def test_explicit_delete_of_corrupted_active_template_does_not_require_content_validation(
+def test_explicit_delete_of_corrupted_active_template_checks_current_snapshot(
     tmp_path, monkeypatch
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
@@ -164,3 +164,31 @@ def test_rename_of_corrupted_active_template_invalidates_current_selection(tmp_p
     assert not panel.find_image_button.isEnabled()
     panel.close()
     app.processEvents()
+
+
+def test_confirmed_damaged_cleanup_rejects_replacement_during_dialog(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    app = _app()
+    panel = ScreenInspectorPanel()
+    panel._template_library = TemplateLibrary(tmp_path / "templates")
+    asset = panel._template_library.add("损坏模板", b"original")
+    panel._refresh_template_library(asset.sha256)
+    panel._load_template_from_library()
+    path = panel._template_library.directory / asset.file_name
+    path.write_bytes(b"modified")
+
+    def confirm(*args, **kwargs):
+        assert "校验失败" in args[2]
+        path.write_bytes(b"replaced")
+        return QMessageBox.StandardButton.Yes
+
+    try:
+        monkeypatch.setattr(screen_inspector.QMessageBox, "question", confirm)
+        panel._delete_template_from_library()
+        assert path.read_bytes() == b"replaced"
+        assert panel._template_library.list()[0].name == "损坏模板"
+        assert panel._template_payload is None
+    finally:
+        panel.close()
+        app.processEvents()

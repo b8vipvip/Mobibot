@@ -15,6 +15,7 @@ from typing import Any
 from .automation import AutomationSession
 from .device import Phone
 from .errors import ScriptCancelledError, ScriptExecutionError
+from .project_assets import MAX_TEMPLATE_ASSET_BYTES
 
 _MAX_SCRIPT_STEPS = 10_000
 _MAX_SCRIPT_JSON_BYTES = 16 * 1024 * 1024
@@ -850,6 +851,8 @@ class ScriptRunner:
                 raise ValueError("视觉脚本步骤需要提供 asset_loader 读取模板资源")
             template = asset_loader(params["template"])
             self._check_cancel(should_cancel)
+            if type(template) is not bytes or not 0 < len(template) <= MAX_TEMPLATE_ASSET_BYTES:
+                raise ValueError("模板资源必须是非空不可变 bytes，且不超过 5 MiB")
             if action == "tap_image":
                 match = self._call_with_cancel(
                     self.automation.tap_image, template, threshold=params.get("threshold", 0.90),
