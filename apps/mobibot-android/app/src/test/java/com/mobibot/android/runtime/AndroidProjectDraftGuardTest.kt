@@ -55,4 +55,12 @@ class AndroidProjectDraftGuardTest {
             )
         )
     }
+    @Test
+    fun standaloneEditorsPromptForChangedNameContentOrRecoveredDraft() {
+        assertFalse(AndroidProjectDraftGuard.hasUnsavedStandaloneChanges("demo", "{}", "demo", "{}", false))
+        assertTrue(AndroidProjectDraftGuard.hasUnsavedStandaloneChanges("demo", "{}", "new", "{}", false))
+        assertTrue(AndroidProjectDraftGuard.hasUnsavedStandaloneChanges("demo", "{}", "demo", "{ }", false))
+        assertTrue(AndroidProjectDraftGuard.hasUnsavedStandaloneChanges("demo", "{}", "demo", "{}", true))
+        assertFalse(AndroidProjectDraftGuard.hasUnsavedStandaloneChanges("", "", "", "", true))
+    }
 }
