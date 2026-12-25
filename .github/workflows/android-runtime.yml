@@ -6,17 +6,19 @@ on:
     paths:
       - "apps/mobibot-android/**"
       - "packages/mobibot-sdk/**"
-      - "tests/test_android_script_runner.py"
+      - "tests/test_android*.py"
+      - "pyproject.toml"
       - ".github/workflows/android-runtime.yml"
-      - "scripts/android_license_report.py"
-      - "tests/test_android_license_report.py"
+      - "scripts/android_*_report.py"
       - "docs/ANDROID_RUNTIME_FEASIBILITY.md"
   pull_request:
     paths:
       - "apps/mobibot-android/**"
+      - "packages/mobibot-sdk/**"
+      - "tests/test_android*.py"
+      - "pyproject.toml"
       - ".github/workflows/android-runtime.yml"
-      - "scripts/android_license_report.py"
-      - "tests/test_android_license_report.py"
+      - "scripts/android_*_report.py"
       - "docs/ANDROID_RUNTIME_FEASIBILITY.md"
   workflow_dispatch:
 
@@ -94,6 +96,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mobibot-android-prototype
+          if-no-files-found: error
           path: |
             apps/mobibot-android/app/build/outputs/apk/development/debug/*.apk
             apps/mobibot-android/app/build/outputs/apk/production/release/*.apk
