@@ -908,4 +908,49 @@ class AndroidTaskJournalTest {
         }
     }
 
+
+    @Test
+    fun runtimeFailureWithUncertainPhysicalEffectRequiresExplicitReview() {
+        val directory = Files.createTempDirectory("mobibot-runtime-failure-review").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}", 100L)
+            journal.recordScriptProgress(task.id, """{"type":"step","index":1,"total":1,"action":"tap"}""")
+            val boundary = journal.load()!!.progress
+            journal.finishRuntimeFailure(task.id, IllegalStateException("设备回执丢失"))
+            val pending = journal.load()!!
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, pending.status)
+            assertEquals(boundary, pending.progress)
+            assertTrue(pending.message!!.contains("人工确认"))
+            assertThrows(IOException::class.java) { journal.start("next", "{}") }
+            journal.acknowledgeInterrupted(task.id)
+            assertEquals(AndroidTaskJournal.STATUS_RUNNING, journal.start("next", "{}").status)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun safeWaitFailureRemainsFailedButMalformedOrMismatchedOutcomeRequiresReview() {
+        val directory = Files.createTempDirectory("mobibot-runtime-failure-type").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val safe = journal.start("safe", "{}")
+            journal.recordScriptProgress(safe.id, """{"type":"step","index":1,"total":1,"action":"wait"}""")
+            journal.finishRuntimeFailure(safe.id, IllegalStateException("超时"))
+            assertEquals(AndroidTaskJournal.STATUS_FAILED, journal.load()?.status)
+            val mismatch = journal.start("mismatch", "{}")
+            journal.recordScriptProgress(mismatch.id, """{"type":"step","index":1,"total":1,"action":"wait"}""")
+            journal.recordScriptProgress(mismatch.id, """{"type":"step_result","index":1,"total":1,"action":"wait","status":"completed","replay_policy":"safe"}""")
+            val error = assertThrows(RuntimeCompletionMismatchException::class.java) {
+                journal.finishRuntimeCompleted(mismatch.id, steps = 1, executed = 2, message = "contradictory")
+            }
+            journal.finishRuntimeFailure(mismatch.id, error)
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+            assertThrows(IOException::class.java) { journal.start("next", "{}") }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }

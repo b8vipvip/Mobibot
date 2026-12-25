@@ -70,7 +70,21 @@ internal object AndroidInterruptedTaskReport {
         val action = event.opt("action") as? String ?: return unknown
         if (!action.matches(Regex("[a-z][a-z0-9_]{0,63}"))) return unknown
         val step = if (total != null) "第 $index/$total 步（$action）" else "第 $index 步（$action）"
-        return when (event.opt("type")) {
+        // Recent journals count confirmed executor completions, including loop
+        // iterations. An old step index is not a count, and neither proves
+        // that a physical device action had its intended effect.
+        val count = if (event.has("completed_count")) {
+            val exact = when (val value = event.opt("completed_count")) {
+                is Int -> value.takeIf { it in 0..100_000 }
+                is Long -> value.takeIf { it in 0L..100_000L }?.toInt()
+                else -> null
+            } ?: return unknown
+            if (total == null || (event.opt("type") == "step_result" &&
+                    event.opt("status") == "completed" && exact == 0)
+            ) return unknown
+            exact
+        } else null
+        val boundary = when (event.opt("type")) {
             "step" -> "$step 已记录开始，动作结果未知。"
             "step_result" -> {
                 val policy = event.opt("replay_policy")
@@ -78,10 +92,13 @@ internal object AndroidInterruptedTaskReport {
                 when (event.opt("status")) {
                     "completed" -> "$step 已记录执行器完成；实际设备效果仍需核对。"
                     "failed" -> "$step 已记录执行器失败；部分设备效果可能已发生。"
-                    else -> unknown
+                    else -> return unknown
                 }
             }
-            else -> unknown
+            else -> return unknown
         }
+        val evidence = if (count == null) "累计完成次数未知（旧记录）。"
+            else "已持久化确认执行器累计完成 $count 次步骤（包含循环）；不代表设备动作实际成功。"
+        return "$boundary\n$evidence"
     }
 }

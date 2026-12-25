@@ -12,6 +12,9 @@ import java.security.MessageDigest
 import java.util.UUID
 import org.json.JSONObject
 
+internal class RuntimeCompletionMismatchException(message: String, cause: Throwable? = null) :
+    IllegalStateException(message, cause)
+
 data class AndroidTaskRecord(
     val id: String,
     val scriptName: String?,
@@ -231,24 +234,78 @@ class AndroidTaskJournal(private val directory: File) {
         nowMillis: Long = System.currentTimeMillis(),
     ): Unit = synchronized(processJournalLock) {
         val current = load() ?: throw IOException("任务记录不存在，无法核对终态")
-        check(current.id == id && current.status == STATUS_RUNNING) { "任务身份或运行状态已变化" }
+        if (current.id != id || current.status != STATUS_RUNNING) {
+            throw RuntimeCompletionMismatchException("任务身份或运行状态已变化")
+        }
         if (executed == 0) {
-            check(steps == 0 && current.progress == null) { "空脚本终态与持久化进度不一致" }
+            if (steps != 0 || current.progress != null) {
+                throw RuntimeCompletionMismatchException("空脚本终态与持久化进度不一致")
+            }
         } else {
             val boundary = try {
                 val progress = current.progress ?: error("缺少持久化步骤边界")
                 StrictAndroidJsonObject.requireValid(progress, maximumChars = MAX_PROGRESS_CHARS)
                 JSONObject(progress)
             } catch (error: Exception) {
-                throw IllegalStateException("脚本终态缺少有效的持久化步骤边界", error)
+                throw RuntimeCompletionMismatchException("脚本终态缺少有效的持久化步骤边界", error)
             }
-            check(
-                boundary.opt("type") == "step_result" && boundary.opt("status") == "completed" &&
-                    boundary.exactPositiveInt("total") == steps &&
-                    boundary.exactPositiveInt("completed_count") == executed
-            ) { "脚本完成终态与持久化完成计数不一致" }
+            if (
+                boundary.opt("type") != "step_result" || boundary.opt("status") != "completed" ||
+                    boundary.exactPositiveInt("total") != steps ||
+                    boundary.exactPositiveInt("completed_count") != executed
+            ) throw RuntimeCompletionMismatchException("脚本完成终态与持久化完成计数不一致")
         }
         finish(id, STATUS_SUCCEEDED, message, nowMillis)
+    }
+
+    /**
+     * Runtime failure after a possibly dispatched effect must remain explicitly
+     * reviewable. This is not a retry or a claim that a device action occurred.
+     */
+    internal fun finishRuntimeFailure(
+        id: String, error: Throwable, nowMillis: Long = System.currentTimeMillis(),
+    ): Unit = synchronized(processJournalLock) {
+        val current = load() ?: throw IOException("任务记录不存在，无法保存运行失败状态")
+        if (current.id != id || current.status != STATUS_RUNNING) {
+            throw IOException("任务身份或运行状态已变化，拒绝覆盖")
+        }
+        if (error is RuntimeCompletionMismatchException || hasUnknownEffectBoundary(current.progress)) {
+            val explanation = "脚本运行失败或终态无法核实；请先人工确认中断记录，未自动重放。"
+            write(current.copy(
+                status = STATUS_INTERRUPTED,
+                updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
+                message = explanation,
+            ))
+        } else {
+            finish(id, STATUS_FAILED, formatFailure(error), nowMillis)
+        }
+    }
+
+    private fun hasUnknownEffectBoundary(progress: String?): Boolean {
+        if (progress == null) return false
+        val event = try {
+            StrictAndroidJsonObject.requireValid(progress, maximumChars = MAX_PROGRESS_CHARS)
+            JSONObject(progress)
+        } catch (_: Exception) {
+            return true
+        }
+        val action = event.opt("action") as? String ?: return true
+        val index = event.exactPositiveInt("index") ?: return true
+        val total = event.exactPositiveInt("total") ?: return true
+        if (index > total || !action.matches(Regex("[a-z][a-z0-9_]{0,63}"))) return true
+        val type = event.opt("type")
+        val policy = event.opt("replay_policy") as? String
+        if (type == "step_result" && event.opt("status") == "completed" &&
+            (policy == "safe" || policy == "confirm") &&
+            event.exactPositiveInt("completed_count") != null
+        ) return false
+        if (type != "step" && !(type == "step_result" && event.opt("status") == "failed")) return true
+        // Mirror the SDK's explicitly read-only/control-flow actions. Unknown
+        // actions are conservatively treated as possibly effectful, never replayed.
+        return action !in setOf(
+            "wait", "wait_image", "wait_color", "wait_text", "set_variable",
+            "repeat", "end_repeat", "if", "else", "end_if",
+        )
     }
 
     fun finish(
