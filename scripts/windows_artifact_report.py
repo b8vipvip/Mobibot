@@ -10,6 +10,12 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+MAX_PORTABLE_ENTRIES = 50_000
+MAX_PORTABLE_TOTAL_BYTES = 8 * 1024 * 1024 * 1024
+MAX_PORTABLE_FILE_BYTES = 2 * 1024 * 1024 * 1024
+MAX_PORTABLE_PATH_CHARS = 1024
+MAX_PORTABLE_PATH_DEPTH = 64
+
 REQUIRED_PORTABLE_FILES = (
     "Mobibot/Mobibot.exe",
     "Mobibot/runtime/python.exe",
@@ -27,23 +33,43 @@ def digest_file(path: Path) -> dict[str, Any]:
     return {"file": path.name, "size_bytes": path.stat().st_size, "sha256": digest.hexdigest()}
 
 
-def check_portable_layout(archive: zipfile.ZipFile) -> None:
-    """Reject paths which cannot be extracted unambiguously under Mobibot on Windows."""
+def check_portable_layout(archive: zipfile.ZipFile) -> dict[str, int]:
+    """Reject ambiguous Windows paths and bound extraction before any payload decompression."""
     seen: dict[str, tuple[str, bool]] = {}
     entries: set[str] = set()
-    for entry in archive.infolist():
+    records = archive.infolist()
+    if len(records) > MAX_PORTABLE_ENTRIES:
+        raise ValueError("便携版 ZIP 条目数量超过限制")
+    total_size = 0
+    largest = 0
+    for entry in records:
         # ZipInfo.filename may truncate a NUL; check the original name as well.
         name = entry.orig_filename
         directory = entry.is_dir()
+        if (
+            entry.flag_bits & 1
+            or entry.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
+            or type(entry.file_size) is not int or entry.file_size < 0
+            or entry.file_size > MAX_PORTABLE_FILE_BYTES
+            or (directory and entry.file_size != 0)
+        ):
+            raise ValueError(f"便携版 ZIP 条目加密、压缩方式或解压大小无效：{name!r}")
+        total_size += entry.file_size
+        largest = max(largest, entry.file_size)
+        if total_size > MAX_PORTABLE_TOTAL_BYTES:
+            raise ValueError("便携版 ZIP 解压总大小超过限制")
         parts = name.removesuffix("/").split("/") if directory else name.split("/")
         if (
             not parts
+            or len(name) > MAX_PORTABLE_PATH_CHARS
+            or len(parts) > MAX_PORTABLE_PATH_DEPTH
             or parts[0] != "Mobibot"
             or (len(parts) == 1 and not directory)
             or any(
                 not part
                 or part in {".", ".."}
                 or part[-1] in {" ", "."}
+                or len(part.encode("utf-16-le")) > 510
                 or any(char in '<>:"\\|?*' or ord(char) < 32 for char in part)
                 or re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])",
                                 part.split(".")[0].upper())
@@ -66,15 +92,17 @@ def check_portable_layout(archive: zipfile.ZipFile) -> None:
             raise ValueError("便携版 ZIP 包含重复或大小写冲突的条目")
         entries.add(key)
 
+    return {"entry_count": len(records), "uncompressed_bytes": total_size, "largest_file_bytes": largest}
+
 
 def check_portable_before_extraction(path: Path) -> None:
     with zipfile.ZipFile(path) as archive:
         check_portable_layout(archive)
 
 
-def check_portable(path: Path, version: str, commit: str) -> None:
+def check_portable(path: Path, version: str, commit: str) -> dict[str, int]:
     with zipfile.ZipFile(path) as archive:
-        check_portable_layout(archive)
+        layout = check_portable_layout(archive)
         for name in REQUIRED_PORTABLE_FILES:
             try:
                 entry = archive.getinfo(name)
@@ -91,6 +119,7 @@ def check_portable(path: Path, version: str, commit: str) -> None:
         bad_entry = archive.testzip()
         if bad_entry is not None:
             raise ValueError(f"便携版 ZIP CRC 校验失败：{bad_entry}")
+        return layout
 
 
 def verify_gui_evidence(
@@ -183,7 +212,7 @@ def build_report(
         raise ValueError("版本为空或 Git 提交 SHA 无效")
     portable_info = digest_file(portable)
     installer_info = digest_file(installer)
-    check_portable(portable, version, commit)
+    portable_layout = check_portable(portable, version, commit)
     verified_smoke = verify_gui_evidence(portable, commit, smoke_evidence or [])
     with installer.open("rb") as stream:
         if stream.read(2) != b"MZ":
@@ -203,6 +232,7 @@ def build_report(
         "version": version,
         "commit": commit,
         "portable": portable_info,
+        "portable_layout": portable_layout,
         "installer": installer_info,
         "authenticode_status": {
             "portable_executable": portable_signature_status,
