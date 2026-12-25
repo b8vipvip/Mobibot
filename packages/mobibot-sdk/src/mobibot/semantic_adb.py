@@ -13,7 +13,6 @@ from uuid import UUID
 from mobibot.recording import OperationRecorder, RecordingEvent
 from mobibot.semantic import SemanticReceiver
 
-
 _TRANSPORT_TIMEOUT_SECONDS = 3.0
 
 
