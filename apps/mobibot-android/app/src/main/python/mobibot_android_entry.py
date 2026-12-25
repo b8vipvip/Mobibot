@@ -91,6 +91,23 @@ def create_phone(bridge: Any, serial: str = "android-local") -> mobibot.Phone:
         return phone
 
 
+def recording_status(bridge: Any, serial: str = "android-local") -> str:
+    """Report only this host's pinned recording state, without reading content or a device."""
+    with _PHONE_LOCK:
+        phone = _RECORDING_PHONES.get((serial, id(bridge)))
+        state = "idle"
+        if phone is not None:
+            backend = phone.backend
+            if not isinstance(backend, mobibot.AndroidRuntimeBackend) or backend.bridge is not bridge:
+                raise RuntimeError("录制宿主身份不匹配")
+            state = backend.recorder.state
+            if state == "stopped":
+                state = "review"
+            if state not in {"recording", "paused", "review"}:
+                raise RuntimeError("当前录制状态未知")
+        return json.dumps({"status": state}, ensure_ascii=False)
+
+
 def start_recording(bridge: Any, serial: str = "android-local") -> str:
     """Start recording native Phone actions for the current Android session."""
     return create_phone(bridge, serial).start_recording()

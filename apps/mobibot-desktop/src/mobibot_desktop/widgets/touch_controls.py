@@ -102,6 +102,7 @@ class TouchControlPanel(QGroupBox):
         text_row.addWidget(self.text_button)
         self.record_text_content_checkbox = QCheckBox("将文本内容写入录制脚本")
         self.record_text_content_checkbox.setChecked(False)
+        self.record_text_content_checkbox.toggled.connect(self._on_record_text_consent_changed)
         self.record_text_content_checkbox.setToolTip(
             "默认关闭：只执行文本输入，不保存文本内容。勾选后，输入内容会明文写入本地录制脚本。"
         )
@@ -121,6 +122,11 @@ class TouchControlPanel(QGroupBox):
             return (info.serial, info.is_ready, info.screen_size) if info is not None else None
         if target(self._device) != target(device) and self._pending_dispatch_cancel is not None:
             self._pending_dispatch_cancel.set()
+        if self._device is not None and (
+            device is None or not device.is_ready or device.serial != self._device.serial
+        ):
+            # Opt-in is for the selected device, not a replacement or reauthorization.
+            self.record_text_content_checkbox.setChecked(False)
         self._device = device
         if device is None:
             self.device_label.setText("尚未选择已授权设备")
@@ -232,6 +238,13 @@ class TouchControlPanel(QGroupBox):
                 and self._device.screen_size is not None
             )
 
+    def _on_record_text_consent_changed(self, allowed: bool) -> None:
+        if not allowed and self._pending_record is not None and self._pending_record[0] == "text":
+            # The physical send may already have happened. Revocation still prevents
+            # an uncommitted text record from reaching the recorder, even if re-enabled later.
+            self._pending_record = None
+            self._pending_text_redacted = True
+
     def _on_completed(self, message: str, success: bool) -> None:
         if success and self._pending_record is not None:
             action, params, serial, width, height, dispatched_at_ns = self._pending_record
@@ -243,7 +256,7 @@ class TouchControlPanel(QGroupBox):
         self._pending_text_redacted = False
         if redacted_text:
             self.status_changed.emit(
-                "手机操作已执行；文本内容未写入录制脚本（默认隐私保护）。"
+                "手机操作已执行；文本内容未写入录制脚本（隐私保护）。"
             )
         else:
             self.status_changed.emit(message if success else f"手机操作失败：{message}")

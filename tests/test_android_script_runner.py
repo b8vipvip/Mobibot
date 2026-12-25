@@ -633,3 +633,27 @@ def test_distinct_host_pending_breakpoints_and_active_ownership_are_isolated():
     finally:
         ANDROID_ENTRY["clear_pending_script_breakpoints"](host_a)
         ANDROID_ENTRY["clear_pending_script_breakpoints"](host_b)
+
+
+def test_recording_status_is_read_only_exact_host_and_survives_permission_loss():
+    class Bridge(FakeBridge):
+        ready = True
+        def ensure_ready(self, serial):
+            if not self.ready:
+                raise RuntimeError("authorization revoked")
+            super().ensure_ready(serial)
+
+    bridge, other = Bridge(), Bridge()
+    assert json.loads(ANDROID_ENTRY["recording_status"](bridge)) == {"status": "idle"}
+    session = ANDROID_ENTRY["start_recording"](bridge)
+    assert json.loads(ANDROID_ENTRY["recording_status"](bridge)) == {"status": "recording"}
+    assert json.loads(ANDROID_ENTRY["recording_status"](other)) == {"status": "idle"}
+    ANDROID_ENTRY["pause_recording"](bridge)
+    bridge.ready = False
+    assert json.loads(ANDROID_ENTRY["recording_status"](bridge)) == {"status": "paused"}
+    report = json.loads(ANDROID_ENTRY["stop_recording_report"](bridge))
+    assert report["session_id"] == session
+    assert json.loads(ANDROID_ENTRY["recording_status"](bridge)) == {"status": "review"}
+    ANDROID_ENTRY["acknowledge_recording_report"](bridge, session)
+    assert json.loads(ANDROID_ENTRY["recording_status"](bridge)) == {"status": "idle"}
+    assert bridge.actions == other.actions == []

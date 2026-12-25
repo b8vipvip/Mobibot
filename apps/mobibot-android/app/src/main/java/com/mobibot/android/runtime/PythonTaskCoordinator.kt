@@ -325,6 +325,27 @@ class PythonTaskCoordinator(context: Context) {
     }
 
     @Synchronized
+    fun inspectRecordingState(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
+        if (closed.get()) {
+            onError(IllegalStateException("Python 任务协调器已关闭"))
+            return
+        }
+        try {
+            // Read-only, ordered after earlier recording or device operations,
+            // even across Activity reconstruction; never start/stop a recorder.
+            executor.executeIfOpen {
+                try {
+                    onResult(runtime.recordingStatus())
+                } catch (error: Throwable) {
+                    onError(error)
+                }
+            }
+        } catch (error: RejectedExecutionException) {
+            onError(error)
+        }
+    }
+
+    @Synchronized
     fun startRecording(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
         enqueueRecordingCommand(onResult, onError) { runtime.startRecording() }
     }

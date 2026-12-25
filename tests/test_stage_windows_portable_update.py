@@ -125,6 +125,38 @@ class WindowsStageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "可信 ZIP 字节"):
             self.recheck()
 
+    def test_recheck_rejects_zip_swap_after_trusted_pair_verification(self):
+        import shutil
+
+        self.stage()
+        original = RECHECK.verify_update_pair
+        group = self.target / "verified/candidate"
+        portable = group / "artifacts" / STAGE.PORTABLE_NAME
+        trusted_bytes = portable.read_bytes()
+        with zipfile.ZipFile(portable, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("Mobibot/Mobibot.exe", b"changed after preflight")
+            archive.writestr("Mobibot/runtime/python.exe", b"python-fixture")
+            archive.writestr("Mobibot/BUILD_INFO.txt", "unexpected build")
+        replacement_bytes = portable.read_bytes()
+        # Prepare a consistent but untrusted replacement tree, listing and manifest.
+        shutil.rmtree(group / "tree")
+        (group / "files.jsonl").unlink()
+        staged = STAGE.extract_verified(portable, group / "tree", group / "files.jsonl")
+        manifest_path = self.target / "verified/stage-manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["staged"]["candidate"] = staged
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        portable.write_bytes(trusted_bytes)
+
+        def replace_after_preflight(*args, **kwargs):
+            verified_plan = original(*args, **kwargs)
+            portable.write_bytes(replacement_bytes)
+            return verified_plan
+
+        with patch.object(RECHECK, "verify_update_pair", replace_after_preflight):
+            with self.assertRaisesRegex(ValueError, "暂存文件大小|可信报告|读取时变化"):
+                self.recheck()
+
     def test_existing_destination_is_never_overwritten(self):
         self.target.mkdir()
         sentinel = self.target / "keep.txt"
