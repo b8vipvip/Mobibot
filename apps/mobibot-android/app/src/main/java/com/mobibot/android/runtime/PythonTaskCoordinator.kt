@@ -67,6 +67,12 @@ class PythonTaskCoordinator(context: Context) {
     private var scriptTaskActive = false
 
     @Volatile
+    private var activeScriptId: String? = null
+
+    @Volatile
+    private var scriptControlEpoch = 0L
+
+    @Volatile
     private var scriptPaused = false
 
     fun isScriptPaused(): Boolean = scriptPaused
@@ -360,6 +366,8 @@ class PythonTaskCoordinator(context: Context) {
         val token = PythonCancellationToken()
         lastScriptTaskOutcome = null
         scriptTaskActive = true
+        activeScriptId = taskId
+        scriptControlEpoch++
         scriptPaused = false
         activeToken = token
         try {
@@ -397,7 +405,7 @@ class PythonTaskCoordinator(context: Context) {
                             }
                         }
                         val result = runtime.runScript(
-                            scriptJson, token, sink, projectAssetsJson
+                            scriptJson, token, sink, projectAssetsJson, taskId
                         )
                         PythonScriptTaskOutcome.persistRuntimeResult(journal, taskId, result)
                     } catch (error: Throwable) {
@@ -422,6 +430,7 @@ class PythonTaskCoordinator(context: Context) {
                     synchronized(this) {
                         if (activeToken === token) activeToken = null
                         scriptTaskActive = false
+                        activeScriptId = null
                         scriptPaused = false
                     }
                 }
@@ -429,6 +438,7 @@ class PythonTaskCoordinator(context: Context) {
         } catch (error: RejectedExecutionException) {
             if (activeToken === token) activeToken = null
             scriptTaskActive = false
+            activeScriptId = null
             scriptPaused = false
             try {
                 journal.finish(
@@ -497,21 +507,34 @@ class PythonTaskCoordinator(context: Context) {
             onError(IllegalStateException("Python 任务协调器已关闭"))
             return
         }
-        if (activeToken == null && action != "toggle_breakpoint") {
-            onError(IllegalStateException("当前没有正在运行的脚本"))
+        val expectedTaskId = activeScriptId
+        val expectedEpoch = scriptControlEpoch
+        if (expectedTaskId == null && (activeToken != null || action != "toggle_breakpoint")) {
+            onError(IllegalStateException("当前没有可控制的脚本任务"))
             return
         }
         try {
             controlExecutor.execute {
+                if (closed.get() || scriptControlEpoch != expectedEpoch || activeScriptId != expectedTaskId) return@execute
                 try {
-                    val result = runtime.controlScript(action, stepIndex)
-                    when (action) {
-                        "pause", "step" -> scriptPaused = true
-                        "resume" -> scriptPaused = false
+                    // Python verifies ownership again under its control lock. A queued
+                    // command may otherwise race across the end of one script and start
+                    // of the next script between this check and the Python call.
+                    val result = runtime.controlScript(action, stepIndex, expectedTaskId)
+                    synchronized(this) {
+                        if (closed.get() || scriptControlEpoch != expectedEpoch || activeScriptId != expectedTaskId) return@synchronized
+                        when (action) {
+                            "pause", "step" -> scriptPaused = true
+                            "resume" -> scriptPaused = false
+                        }
+                        onResult(result)
                     }
-                    onResult(result)
                 } catch (error: Throwable) {
-                    onError(error)
+                    synchronized(this) {
+                        if (!closed.get() && scriptControlEpoch == expectedEpoch && activeScriptId == expectedTaskId) {
+                            onError(error)
+                        }
+                    }
                 }
             }
         } catch (error: RejectedExecutionException) {

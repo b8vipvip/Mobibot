@@ -392,3 +392,42 @@ def test_android_script_runner_executes_drag_action_through_native_swipe_bridge(
     assert bridge.actions == [
         ("swipe", "android-local", 10, 20, 30, 40, 500),
     ]
+
+
+def test_task_scoped_control_rejects_old_and_idle_commands_during_new_script():
+    bridge = FakeBridge()
+    cancellation = FakeCancellation()
+    observed = []
+
+    class ScopedProgress(FakeProgress):
+        def onProgress(self, payload: str) -> None:
+            super().onProgress(payload)
+            if self.events[-1]["type"] != "step" or observed:
+                return
+            with pytest.raises(RuntimeError, match="过期"):
+                ANDROID_ENTRY["control_script"]("pause", None, "old-task")
+            with pytest.raises(RuntimeError, match="过期"):
+                ANDROID_ENTRY["control_script"]("toggle_breakpoint", 0, None)
+            result = json.loads(ANDROID_ENTRY["control_script"]("resume", None, "current-task"))
+            assert result["status"] == "resume"
+            observed.append(True)
+
+    source = json.dumps(
+        {"version": 1, "name": "scoped", "steps": [{"action": "wait", "params": {"seconds": 0}}]}
+    )
+    outcome = json.loads(
+        ANDROID_ENTRY["run_script"](
+            bridge, source, cancellation, ScopedProgress(cancellation), task_id="current-task"
+        )
+    )
+    assert outcome["status"] == "completed"
+    assert observed == [True]
+    with pytest.raises(RuntimeError, match="过期"):
+        ANDROID_ENTRY["control_script"]("resume", None, "current-task")
+
+
+def test_task_scoped_idle_breakpoint_toggle_remains_available():
+    enabled = json.loads(ANDROID_ENTRY["control_script"]("toggle_breakpoint", 0, None))
+    assert enabled["pending"] is True
+    disabled = json.loads(ANDROID_ENTRY["control_script"]("toggle_breakpoint", 0, None))
+    assert disabled["enabled"] is False
