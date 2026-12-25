@@ -401,3 +401,45 @@ def test_invalid_timeout_never_starts_adb(timeout):
         with pytest.raises(ValueError):
             client().wait_for_device("serial-1", timeout=timeout)
         run.assert_not_called()
+
+
+@pytest.mark.parametrize("raw", [
+    b"List of devices attached\nserial-\xff device\n",
+    b"List of devices attached\nserial-\x00 device\n",
+    b"List of devices attached\nserial-1 device model:a model:b\n",
+    b"List of devices attached\nserial-1 device transport_id:1 transport_id:2\n",
+])
+@patch("mobibot.adb.subprocess.run")
+def test_discovery_rejects_malformed_or_ambiguous_device_identity(run, raw):
+    run.return_value.stdout = raw
+    run.return_value.stderr = b""
+    run.return_value.returncode = 0
+    with pytest.raises(DeviceInfoError):
+        client().list_devices()
+
+
+@pytest.mark.parametrize("api", ["²", "9" * 5000, "0", "١٥"])
+@patch.object(AdbClient, "_run")
+def test_optional_android_api_level_never_raises_from_malformed_text(run, api):
+    run.side_effect = [
+        "List of devices attached\nserial-1 device\n", "15", api,
+        "DisplayViewport{displayId=0, logicalFrame=Rect(0, 0 - 1080, 2400)}",
+    ]
+    info = client().get_device_info("serial-1")
+    assert info.android_api_level is None
+    assert info.screen_size is not None
+
+
+@pytest.mark.parametrize("coordinate", ["9" * 5000, "2147483648"])
+def test_display_dimensions_reject_overflow_without_falling_back(coordinate):
+    from mobibot.adb import parse_current_display_size
+
+    with pytest.raises(DeviceInfoError):
+        parse_current_display_size(
+            "DisplayViewport{displayId=0, logicalFrame=Rect(0, 0 - "
+            + coordinate + ", 1080)}"
+        )
+    with patch.object(AdbClient, "_run") as run:
+        run.side_effect = ["no viewport", "Physical size: " + coordinate + "x1080"]
+        with pytest.raises(DeviceInfoError):
+            client().get_screen_size("serial-1")

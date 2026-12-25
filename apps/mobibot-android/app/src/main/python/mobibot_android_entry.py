@@ -15,6 +15,7 @@ from typing import Any
 
 import mobibot
 from mobibot.errors import ScriptCancelledError
+from mobibot.script import _MAX_SCRIPT_STEPS
 from mobibot.vision import _validate_image_dimensions
 
 
@@ -38,6 +39,7 @@ _RECORDING_PHONES: dict[tuple[str, int], mobibot.Phone] = {}
 _PHONE_LOCK = threading.RLock()
 _SCRIPT_EXECUTION_CONTROL: mobibot.ScriptExecutionControl | None = None
 _SCRIPT_EXECUTION_OWNER: str | None = None
+_SCRIPT_EXECUTION_STEP_COUNT: int | None = None
 _SCRIPT_CONTROL_LOCK = threading.RLock()
 _UNSCOPED_CONTROL = object()
 _PENDING_SCRIPT_BREAKPOINTS: set[int] = set()
@@ -676,9 +678,14 @@ def control_script(
                     raise RuntimeError("断点请求已过期：当前已启动脚本")
             elif control is None or _SCRIPT_EXECUTION_OWNER != expected_task_id:
                 raise RuntimeError("脚本控制请求已过期")
+        if action == "toggle_breakpoint":
+            limit = _MAX_SCRIPT_STEPS if control is None else _SCRIPT_EXECUTION_STEP_COUNT
+            if (
+                type(step_index) is not int or limit is None
+                or not 0 <= step_index < limit
+            ):
+                raise ValueError("断点步骤索引超出当前脚本允许范围")
         if action == "toggle_breakpoint" and control is None:
-            if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
-                raise ValueError("断点步骤索引必须是从 0 开始的非负整数")
             if step_index in _PENDING_SCRIPT_BREAKPOINTS:
                 _PENDING_SCRIPT_BREAKPOINTS.remove(step_index)
                 enabled = False
@@ -728,7 +735,7 @@ def run_script(
     task_id: str | None = None,
 ) -> str:
     """Validate and execute a user-authored Mobibot JSON script on this device."""
-    global _SCRIPT_EXECUTION_CONTROL, _SCRIPT_EXECUTION_OWNER
+    global _SCRIPT_EXECUTION_CONTROL, _SCRIPT_EXECUTION_OWNER, _SCRIPT_EXECUTION_STEP_COUNT
     if task_id is not None and (not isinstance(task_id, str) or not task_id):
         raise ValueError("脚本任务 ID 无效")
     if not isinstance(script_json, str) or not script_json.strip():
@@ -748,6 +755,7 @@ def run_script(
         _PENDING_SCRIPT_BREAKPOINTS.clear()
         _SCRIPT_EXECUTION_CONTROL = control
         _SCRIPT_EXECUTION_OWNER = task_id
+        _SCRIPT_EXECUTION_STEP_COUNT = len(script.steps)
 
     def report_step(index: int, step: mobibot.ScriptStep) -> None:
         progress.onProgress(
@@ -823,6 +831,7 @@ def run_script(
             if _SCRIPT_EXECUTION_CONTROL is control:
                 _SCRIPT_EXECUTION_CONTROL = None
                 _SCRIPT_EXECUTION_OWNER = None
+                _SCRIPT_EXECUTION_STEP_COUNT = None
     return json.dumps(
         {
             "status": "completed",
