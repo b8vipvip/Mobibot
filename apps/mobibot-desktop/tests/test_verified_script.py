@@ -1,5 +1,6 @@
 """Exercise the actual child interpreter using isolated synthetic scripts."""
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,68 @@ class VerifiedScriptTests(unittest.TestCase):
             self.assertIn("拒绝执行", result.stderr.decode("utf-8"))
             self.assertFalse((root / "first").exists())
             self.assertFalse((root / "other").exists())
+
+    def test_project_helper_is_not_imported_before_entry_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "script.py"
+            source = b"print('verified')"
+            script.write_bytes(source)
+            (root / "hashlib.py").write_text(
+                "from pathlib import Path\n"
+                "Path('bootstrap-shadow.txt').write_text('imported')\n"
+                "raise RuntimeError('project-local hashlib imported')\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [sys.executable, *verified_script_arguments(script, source)],
+                cwd=root, capture_output=True, timeout=10,
+            )
+            self.assertEqual(0, result.returncode, result.stderr.decode("utf-8"))
+            self.assertEqual(b"verified", result.stdout.strip())
+            self.assertFalse((root / "bootstrap-shadow.txt").exists())
+
+            args = verified_script_arguments(script, source)
+            script.write_bytes(b"print('modified')")
+            rejected = subprocess.run(
+                [sys.executable, *args], cwd=root, capture_output=True, timeout=10,
+            )
+            self.assertNotEqual(0, rejected.returncode)
+            self.assertIn("拒绝执行", rejected.stderr.decode("utf-8"))
+            self.assertFalse((root / "bootstrap-shadow.txt").exists())
+            self.assertEqual(b"", rejected.stdout)
+
+    def test_confirmed_entry_can_still_import_project_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "script.py"
+            source = b"from local_helper import value\nprint(value)"
+            script.write_bytes(source)
+            (root / "local_helper.py").write_text("value = 'local'\n", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, *verified_script_arguments(script, source)],
+                cwd=root, capture_output=True, timeout=10,
+            )
+            self.assertEqual(0, result.returncode, result.stderr.decode("utf-8"))
+            self.assertEqual(b"local", result.stdout.strip())
+
+    @unittest.skipUnless(hasattr(sys.flags, "safe_path"), "Python safe path not supported")
+    def test_safe_path_policy_preserves_configured_dependency(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dependency = root / "dependency"
+            dependency.mkdir()
+            (dependency / "fixture_helper.py").write_text("value = 'dependency'\n")
+            script = root / "script.py"
+            source = b"from fixture_helper import value\nprint(value)"
+            script.write_bytes(source)
+            env = dict(os.environ, PYTHONSAFEPATH="1", PYTHONPATH=str(dependency))
+            result = subprocess.run(
+                [sys.executable, *verified_script_arguments(script, source)],
+                cwd=root, env=env, capture_output=True, timeout=10,
+            )
+            self.assertEqual(0, result.returncode, result.stderr.decode("utf-8"))
+            self.assertEqual(b"dependency", result.stdout.strip())
 
     def test_file_growth_after_confirmation_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

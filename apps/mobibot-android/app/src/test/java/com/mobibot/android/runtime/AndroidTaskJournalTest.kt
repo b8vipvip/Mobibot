@@ -101,6 +101,30 @@ class AndroidTaskJournalTest {
     }
 
     @Test
+    fun malformedLegacyProgressDoesNotClaimAConfirmedDeviceAction() {
+        val directory = Files.createTempDirectory("mobibot-unverified-boundary").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            for (payload in listOf(
+                """{"type":"step_result","index":"2","action":"tap","status":"completed","replay_policy":"confirm"}""",
+                """{"type":"step_result","index":2,"total":1,"action":"tap","status":"completed","replay_policy":"confirm"}""",
+                """{"type":"step_result","index":2,"action":123,"status":"completed","replay_policy":"confirm"}""",
+                """{"type":"step_result","index":2,"action":"tap","status":"completed","replay_policy":false}""",
+            )) {
+                val task = journal.start("demo", "{}", 100L)
+                journal.updateProgress(task.id, payload, 110L)
+                val interrupted = journal.recoverInterrupted(120L)!!
+                assertTrue(interrupted.message!!.contains("动作结果未知"))
+                assertFalse(interrupted.message!!.contains("已完成"))
+                assertTrue(interrupted.message!!.contains("未自动重放"))
+                journal.acknowledgeInterrupted(interrupted.id, 130L)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun completedTasksAreNotMarkedInterrupted() {
         val directory = Files.createTempDirectory("mobibot-task-finished").toFile()
         try {
@@ -141,6 +165,12 @@ class AndroidTaskJournalTest {
             { it.put("updatedAtMillis", 99L) },
             { it.put("progress", "x".repeat(1_001)) },
             { it.put("message", "x".repeat(5_001)) },
+            { it.put("startedAtMillis", "100") },
+            { it.put("updatedAtMillis", 101.5) },
+            { it.put("updatedAtMillis", true) },
+            { it.put("scriptName", 123) },
+            { it.put("progress", JSONObject().put("index", 1)) },
+            { it.put("message", false) },
         )
         for ((index, mutate) in invalidMutations.withIndex()) {
             val directory = Files.createTempDirectory("mobibot-task-invalid-$index").toFile()
@@ -592,6 +622,27 @@ class AndroidTaskJournalTest {
             val recovered = journal.recoverInterrupted(150L)
             assertTrue(recovered?.message?.contains("第2步（tap）已完成") == true)
             assertTrue(recovered?.message?.contains("未自动重放") == true)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun refusesResultMatchingOnlyCoercedLegacyStart() {
+        val directory = Files.createTempDirectory("mobibot-coerced-start").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}", 100L)
+            val malformed = """{"type":"step","index":"1","total":2,"action":"tap"}"""
+            journal.updateProgress(task.id, malformed, 110L)
+            assertThrows(IOException::class.java) {
+                journal.recordScriptProgress(
+                    task.id,
+                    """{"type":"step_result","index":1,"total":2,"action":"tap","status":"completed","replay_policy":"confirm"}""",
+                    120L,
+                )
+            }
+            assertEquals(malformed, journal.load()?.progress)
         } finally {
             directory.deleteRecursively()
         }

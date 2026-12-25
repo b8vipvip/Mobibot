@@ -9,14 +9,25 @@ from pathlib import Path
 # processes are outside this initial-entry integrity boundary.
 _BOOTSTRAP = """
 def _mobibot_run():
+    # -c normally puts the working directory first. Do not import helper
+    # modules from the selected project before its entry bytes are checked.
+    import sys
+    original_path = sys.path[:]
+    sys.path[:] = [item for item in original_path if item not in ("", ".")]
+    import os
+    filename, expected, expected_size = sys.argv[1:]
+    project_dirs = {
+        os.path.normcase(os.path.realpath(os.getcwd())),
+        os.path.normcase(os.path.realpath(os.path.dirname(filename))),
+    }
+    sys.path[:] = [
+        item for item in sys.path
+        if os.path.normcase(os.path.realpath(item)) not in project_dirs
+    ]
     import builtins
     import hashlib
-    import os
-    import sys
     from importlib.machinery import SourceFileLoader
     from pathlib import Path
-
-    filename, expected, expected_size = sys.argv[1:]
     size = int(expected_size)
     with Path(filename).open("rb") as stream:
         source = stream.read(size + 1)
@@ -24,7 +35,12 @@ def _mobibot_run():
         raise SystemExit("已确认的脚本内容发生变化，拒绝执行。请重新检查并确认。")
     code = compile(source.decode("utf-8"), filename, "exec")
     sys.argv = [filename]
-    sys.path[0] = os.path.dirname(os.path.realpath(filename))
+    sys.path[:] = original_path
+    # With normal -c startup the first entry is ""; replace it with the
+    # entry script directory. With safe-path startup, preserve that policy
+    # and the first configured dependency path instead of overwriting it.
+    if sys.path and sys.path[0] == "":
+        sys.path[0] = os.path.dirname(os.path.realpath(filename))
     loader = SourceFileLoader("__main__", filename)
     namespace = sys.modules["__main__"].__dict__
     namespace.clear()

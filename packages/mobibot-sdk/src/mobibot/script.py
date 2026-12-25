@@ -46,6 +46,22 @@ _ACTION_FIELDS: dict[str, tuple[set[str], set[str]]] = {
 }
 
 
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("脚本 JSON 包含重复字段")
+        result[key] = value
+    return result
+
+
+def _finite_json_number(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("脚本 JSON 数字必须有限")
+    return number
+
+
 def _positive_number(value: Any, label: str, *, allow_zero: bool = False) -> None:
     if (
         isinstance(value, bool)
@@ -305,9 +321,16 @@ class AutomationScript:
     @classmethod
     def from_json(cls, payload: str) -> AutomationScript:
         try:
-            data = json.loads(payload)
+            data = json.loads(
+                payload,
+                object_pairs_hook=_unique_json_object,
+                parse_float=_finite_json_number,
+                parse_constant=_finite_json_number,
+            )
         except json.JSONDecodeError as exc:
             raise ValueError(f"脚本 JSON 格式错误：{exc.msg}") from exc
+        except RecursionError as exc:
+            raise ValueError("脚本 JSON 嵌套过深") from exc
         if not isinstance(data, dict):
             raise ValueError("脚本根节点必须是对象")
         if set(data) != {"version", "name", "steps"}:

@@ -32,6 +32,26 @@ class AndroidProcessScriptLeaseTest {
     }
 
     @Test
+    fun manualInputCannotOverlapScriptOrAnotherManualInput() {
+        val lease = AndroidProcessScriptLease()
+        val manual = Any()
+        val script = Any()
+        assertTrue(lease.tryAcquire(manual, script = false))
+        assertTrue(lease.isHeld())
+        assertFalse(lease.isScriptHeld())
+        assertFalse(lease.tryAcquire(script))
+        assertFalse(lease.tryAcquire(Any(), script = false))
+        assertFalse(lease.release(script))
+        assertTrue(lease.release(manual))
+        assertTrue(lease.tryAcquire(script))
+        assertTrue(lease.isScriptHeld())
+        assertFalse(lease.tryAcquire(manual, script = false))
+        assertTrue(lease.release(script))
+        assertFalse(lease.isScriptHeld())
+        assertFalse(lease.isHeld())
+    }
+
+    @Test
     fun wrongOwnerCannotReleaseAndRecoveryWaitsForActualTerminalRelease() {
         val lease = AndroidProcessScriptLease()
         val first = Any()

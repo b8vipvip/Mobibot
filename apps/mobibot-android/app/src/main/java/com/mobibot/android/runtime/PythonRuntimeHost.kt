@@ -42,8 +42,8 @@ class PythonRuntimeHost(context: Context) {
         module().callAttr("recognize_screen_text", deviceBridge, "android-local", language, maxResults)
             .toString()
 
-    fun tapScreenText(target: String, exact: Boolean = true): String =
-        module().callAttr("tap_screen_text", deviceBridge, target, "android-local", exact)
+    fun tapScreenText(target: String, exact: Boolean, cancellation: PythonCancellationToken): String =
+        module().callAttr("tap_screen_text", deviceBridge, target, "android-local", exact, cancellation)
             .toString()
 
     fun startSemanticEventRecording(): String {
