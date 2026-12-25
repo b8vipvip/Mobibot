@@ -93,7 +93,10 @@ def test_direct_script_construction_and_mutated_parameter_cannot_export_invalid_
 
 
 def test_script_unicode_pair_and_tuple_options_remain_compatible():
-    raw = r'{"name":"\ud83d\ude00","version":1,"steps":[{"action":"text","params":{"value":"中文"}}]}'
+    raw = (
+        r'{"name":"\ud83d\ude00","version":1,"steps":['
+        '{"action":"text","params":{"value":"中文"}}]}'
+    )
     assert AutomationScript.from_json(raw).name == "😀"
     script = AutomationScript("图像", [
         ScriptStep("wait_image", {"template": "资源.png", "scales": (1.0, 1.5)}),
