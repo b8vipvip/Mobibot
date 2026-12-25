@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.util
+import json
 import tempfile
 import unittest
 import zipfile
@@ -54,9 +55,59 @@ class WindowsArtifactReportTests(unittest.TestCase):
         self.assertEqual("NotSigned", report["authenticode_status"]["installer"])
         self.assertIsNone(report["signer_certificate_sha256"]["installer"])
         self.assertFalse(report["expected_release_signers_verified"])
+        self.assertFalse(report["gui_smoke_verified"])
         for key, path in (("portable", self.portable), ("installer", self.installer)):
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), report[key]["sha256"])
             self.assertEqual(path.stat().st_size, report[key]["size_bytes"])
+
+    def write_smoke_evidence(self) -> list[Path]:
+        result = []
+        for phase in ("built", "portable", "installed"):
+            path = self.root / f"{phase}.json"
+            path.write_text(json.dumps({
+                "stage": phase,
+                "commit": COMMIT,
+                "executable_size": len(b"app"),
+                "executable_sha256": hashlib.sha256(b"app").hexdigest(),
+                "exit_code": 0,
+                "application_receipt_verified": True,
+            }), encoding="utf-8")
+            result.append(path)
+        return result
+
+    def test_gui_evidence_binds_all_stages_to_actual_portable_executable(self) -> None:
+        self.write_portable()
+        evidence = self.write_smoke_evidence()
+        report = build_report(
+            self.portable, self.installer, VERSION, COMMIT, "NotSigned", "NotSigned",
+            smoke_evidence=evidence,
+        )
+        self.assertTrue(report["gui_smoke_verified"])
+        self.assertEqual(
+            ["built", "portable", "installed"],
+            [item["stage"] for item in report["gui_smoke_evidence"]],
+        )
+
+    def test_gui_evidence_rejects_incomplete_duplicate_and_stale_receipts(self) -> None:
+        self.write_portable()
+        evidence = self.write_smoke_evidence()
+        for receipts in (evidence[:-1], evidence[:2] + evidence[:1]):
+            with self.assertRaisesRegex(ValueError, "GUI smoke"):
+                build_report(self.portable, self.installer, VERSION, COMMIT,
+                             "NotSigned", "NotSigned", smoke_evidence=receipts)
+        for key, value in (
+            ("commit", "b" * 40), ("executable_sha256", "0" * 64),
+            ("executable_size", 4), ("exit_code", 1), ("application_receipt_verified", False),
+            ("exit_code", False), ("application_receipt_verified", 1),
+        ):
+            with self.subTest(key=key, value=value):
+                evidence = self.write_smoke_evidence()
+                data = json.loads(evidence[-1].read_text(encoding="utf-8"))
+                data[key] = value
+                evidence[-1].write_text(json.dumps(data), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "GUI smoke"):
+                    build_report(self.portable, self.installer, VERSION, COMMIT,
+                                 "NotSigned", "NotSigned", smoke_evidence=evidence)
 
     def test_rejects_missing_runtime(self) -> None:
         self.write_portable(include_runtime=False)

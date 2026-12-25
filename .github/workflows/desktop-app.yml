@@ -104,7 +104,7 @@ jobs:
         shell: pwsh
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
-          python scripts/windows_smoke.py --exe ".\dist\Mobibot\Mobibot.exe"
+          python scripts/windows_smoke.py --exe ".\dist\Mobibot\Mobibot.exe" --stage built --commit $env:GITHUB_SHA --evidence-output (Join-Path $env:RUNNER_TEMP "MobibotSmoke-built.json")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 写入构建信息并打包
@@ -127,7 +127,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath ".\dist\Mobibot-Windows-x64.zip" -DestinationPath $portableDir -Force
           $appDir = Join-Path $portableDir "Mobibot"
-          python scripts/windows_smoke.py --exe (Join-Path $appDir "Mobibot.exe")
+          python scripts/windows_smoke.py --exe (Join-Path $appDir "Mobibot.exe") --stage portable --commit $env:GITHUB_SHA --evidence-output (Join-Path $env:RUNNER_TEMP "MobibotSmoke-portable.json")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & (Join-Path $appDir "runtime\python.exe") -I -c "import mobibot, cv2, PIL, pytesseract"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -154,7 +154,7 @@ jobs:
           if (-not (Test-Path (Join-Path $installDir "Mobibot.exe"))) {
             throw "安装后没有找到 Mobibot.exe"
           }
-          python scripts/windows_smoke.py --exe (Join-Path $installDir "Mobibot.exe")
+          python scripts/windows_smoke.py --exe (Join-Path $installDir "Mobibot.exe") --stage installed --commit $env:GITHUB_SHA --evidence-output (Join-Path $env:RUNNER_TEMP "MobibotSmoke-installed.json")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $runtimePython = Join-Path $installDir "runtime\\python.exe"
           if (-not (Test-Path $runtimePython -PathType Leaf)) {
@@ -190,7 +190,7 @@ jobs:
           }
           $appSha = Get-CertificateSha256 $appSignature
           $setupSha = Get-CertificateSha256 $setupSignature
-          python scripts/windows_artifact_report.py --portable ".\dist\Mobibot-Windows-x64.zip" --installer $setup --version $version --commit $env:GITHUB_SHA --portable-signature-status ($appSignature.Status.ToString()) --installer-signature-status ($setupSignature.Status.ToString()) "--portable-certificate-sha256=$appSha" "--installer-certificate-sha256=$setupSha" --output "dist/windows-artifact-report.json"
+          python scripts/windows_artifact_report.py --portable ".\dist\Mobibot-Windows-x64.zip" --installer $setup --version $version --commit $env:GITHUB_SHA --portable-signature-status ($appSignature.Status.ToString()) --installer-signature-status ($setupSignature.Status.ToString()) "--portable-certificate-sha256=$appSha" "--installer-certificate-sha256=$setupSha" --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-built.json") --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-portable.json") --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-installed.json") --output "dist/windows-artifact-report.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 上传 Windows 便携版与安装程序
