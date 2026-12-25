@@ -335,7 +335,7 @@ def test_project_save_default_and_suffix_collision(tmp_path, monkeypatch):
     target.write_text("existing", encoding="utf-8")
     panel.insert_code("new")
 
-    def select(parent, title, suggested, filters):
+    def select(parent, title, suggested, filters, *args):
         assert Path(suggested).parent == tmp_path.resolve()
         return str(tmp_path / "demo"), ""
 
@@ -1031,5 +1031,52 @@ def test_debugger_rejects_editor_and_disk_changes_during_confirmation(tmp_path, 
     finally:
         if panel._debug_session is not None:
             panel._debug_session.command("stop")
+        panel.close()
+        app.processEvents()
+
+
+def test_python_editor_rejects_external_replacement_and_keeps_draft(tmp_path: Path) -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "shared.py"
+    target.write_bytes(b"first = 1\r\n")
+    assert panel.load_file(target)
+    panel.set_code("draft = 2\n")
+    panel.editor.document().setModified(True)
+    target.write_bytes(b"external = 3\r\n")
+    try:
+        assert not panel.save_file()
+        assert target.read_bytes() == b"external = 3\r\n"
+        assert panel.code() == "draft = 2\n"
+        assert panel.editor.document().isModified()
+        assert panel.save_file(tmp_path / "new.py")
+        assert (tmp_path / "new.py").read_text(encoding="utf-8") == "draft = 2\n"
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_python_editor_rechecks_exact_save_as_confirmation(tmp_path: Path, monkeypatch) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "existing.py"
+    target.write_text("old = 1\n", encoding="utf-8")
+    panel.set_code("draft = 2\n")
+    panel.editor.document().setModified(True)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(target), ""))
+
+    def replace_during_confirmation(*args):
+        target.write_text("new = 3\n", encoding="utf-8")
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", replace_during_confirmation)
+    try:
+        assert not panel.save_as_dialog()
+        assert target.read_text(encoding="utf-8") == "new = 3\n"
+        assert panel.code() == "draft = 2\n"
+        assert panel.file_path is None
+    finally:
         panel.close()
         app.processEvents()

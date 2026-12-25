@@ -910,6 +910,10 @@ def test_json_script_save_failure_keeps_previous_file_and_state(tmp_path, monkey
     monkeypatch.setattr(
         script_control_panel.QFileDialog, "getSaveFileName", lambda *args: (str(target), "")
     )
+    monkeypatch.setattr(
+        script_control_panel.QMessageBox, "question",
+        lambda *args: script_control_panel.QMessageBox.StandardButton.Yes,
+    )
     statuses = []
     panel.status_changed.connect(statuses.append)
 
@@ -1825,3 +1829,77 @@ def test_phone_link_stop_aborts_inflight_socket_and_discards_queued_page(monkeyp
     late_transport = Mock()
     link._register_transport(late_transport)
     late_transport.abort_transport.assert_called_once()
+
+
+def test_structured_editor_stale_file_survives_and_current_draft_is_preserved(tmp_path, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    target = tmp_path / "shared.json"
+    original = AutomationScript("original", [ScriptStep("wait", {"seconds": 1})])
+    external = AutomationScript("external", [ScriptStep("wait", {"seconds": 3})])
+    target.write_text(original.to_json(), encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(target), ""))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(target), ""))
+    try:
+        panel.load_script()
+        panel.script_name_input.setText("draft")
+        target.write_text(external.to_json(), encoding="utf-8")
+        panel.save_script()
+        assert AutomationScript.from_json(target.read_text(encoding="utf-8")).name == "external"
+        assert panel.script_name_input.text() == "draft"
+        assert panel.current_script.name == "original"
+        assert panel._saved_script_snapshot[0] == "original"
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_structured_editor_load_confirmation_rechecks_selected_bytes(tmp_path, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    assert panel._commit_step_changes([ScriptStep("wait", {"seconds": 1})], 0)
+    original = panel.current_script
+    target = tmp_path / "selected.json"
+    target.write_text(AutomationScript("selected", [ScriptStep("wait", {"seconds": 2})]).to_json(),
+                      encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(target), ""))
+
+    def replace_after_selection():
+        target.write_text(AutomationScript("replacement", [ScriptStep("wait", {"seconds": 3})]).to_json(),
+                          encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(panel, "_confirm_discard_structured_changes", replace_after_selection)
+    try:
+        panel.load_script()
+        assert panel.current_script is original
+        assert panel._saved_script_snapshot is None
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_structured_editor_save_as_confirmation_rejects_replacement(tmp_path, monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    assert panel._commit_step_changes([ScriptStep("wait", {"seconds": 1})], 0)
+    original = panel.current_script
+    target = tmp_path / "selected.json"
+    target.write_text(AutomationScript("selected", [ScriptStep("wait", {"seconds": 2})]).to_json(), encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(target), ""))
+
+    def replace_during_confirmation(*args):
+        target.write_text(AutomationScript("replacement", [ScriptStep("wait", {"seconds": 3})]).to_json(), encoding="utf-8")
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", replace_during_confirmation)
+    try:
+        panel.save_script()
+        assert AutomationScript.from_json(target.read_text(encoding="utf-8")).name == "replacement"
+        assert panel.current_script is original
+        assert panel._saved_script_snapshot is None
+    finally:
+        panel.close()
+        app.processEvents()

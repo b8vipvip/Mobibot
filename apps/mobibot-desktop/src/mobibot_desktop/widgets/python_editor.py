@@ -50,10 +50,13 @@ except ImportError:
 import mobibot
 from mobibot import AutomationSession, Phone
 
-from ..file_io import write_utf8_atomically
+from ..file_io import FileIdentity, file_identity, read_utf8_snapshot, write_utf8_atomically
 from ..process_outcome import describe_python_exit
 from ..verified_script import verified_script_arguments
 from ..python_debugger import PythonDebugSession
+
+
+_AUTO_SAVE_IDENTITY = object()
 
 
 class PythonSyntaxHighlighter(QSyntaxHighlighter):
@@ -332,6 +335,7 @@ class PythonEditorPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._file_path: Path | None = None
+        self._file_identity: FileIdentity | None = None
         self._breakpoint_conditions: dict[int, str] = {}
 
         layout = QVBoxLayout(self)
@@ -1150,6 +1154,7 @@ class PythonEditorPanel(QWidget):
         if not self.confirm_replace_document():
             return
         self._file_path = None
+        self._file_identity = None
         self.file_label.setText("未保存的脚本")
         self.editor.clear()
         self.editor.clear_breakpoints()
@@ -1162,31 +1167,39 @@ class PythonEditorPanel(QWidget):
     def load_file(self, path: str | Path) -> bool:
         source = Path(path)
         try:
-            content = source.read_text(encoding="utf-8")
-        except (OSError, UnicodeError) as exc:
+            content, identity = read_utf8_snapshot(source)
+        except (OSError, UnicodeError, RuntimeError) as exc:
             self.status_changed.emit(f"打开脚本失败：{exc}")
             return False
         self.set_code(content)
         self.editor.document().setModified(False)
         self._load_breakpoints(source)
         self._file_path = source
+        self._file_identity = identity
         self.file_label.setText(str(source))
         self.status_changed.emit(f"已打开 Python 脚本：{source}")
         return True
 
-    def save_file(self, path: str | Path | None = None) -> bool:
+    def save_file(
+        self, path: str | Path | None = None, expected_identity: FileIdentity | None | object = _AUTO_SAVE_IDENTITY,
+    ) -> bool:
         target = Path(path) if path is not None else self._file_path
         if target is None:
             self.status_changed.emit("请先选择脚本保存位置。")
             return False
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            write_utf8_atomically(target, self.code())
-        except (OSError, UnicodeError) as exc:
+            expected = expected_identity
+            if expected is _AUTO_SAVE_IDENTITY:
+                same = self._file_path is not None and target.absolute() == self._file_path.absolute()
+                expected = self._file_identity if same else None
+            committed = write_utf8_atomically(target, self.code(), expected_identity=expected)
+        except (OSError, UnicodeError, RuntimeError) as exc:
             self.status_changed.emit(f"保存脚本失败：{exc}")
             return False
         self.editor.document().setModified(False)
         self._file_path = target
+        self._file_identity = committed
         self._save_breakpoints(target)
         self.file_label.setText(str(target))
         self.status_changed.emit(f"Python 脚本已保存：{target}")
@@ -1368,17 +1381,23 @@ class PythonEditorPanel(QWidget):
 
     def save_as_dialog(self) -> bool:
         path, _ = QFileDialog.getSaveFileName(
-            self, "保存 Python 脚本", str((self.project_root or Path()) / "未命名.py"), "Python 文件 (*.py)"
+            self, "保存 Python 脚本", str((self.project_root or Path()) / "未命名.py"), "Python 文件 (*.py)",
+            "", QFileDialog.Option.DontConfirmOverwrite,
         )
         if not path:
             return False
         target = Path(path)
         if target.suffix.lower() != ".py":
             target = target.with_suffix(".py")
-            if target.exists() and QMessageBox.question(
-                self, "确认覆盖", f"实际保存路径已存在，是否覆盖？\n{target}",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            ) != QMessageBox.StandardButton.Yes:
-                return False
-        return self.save_file(target)
+        try:
+            selected = file_identity(target)
+        except (OSError, RuntimeError) as exc:
+            self.status_changed.emit(f"读取选定保存路径失败：{exc}")
+            return False
+        if selected is not None and QMessageBox.question(
+            self, "确认覆盖", f"实际保存路径已存在，是否覆盖此次选中的文件？\n{target}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return False
+        return self.save_file(target, selected)
