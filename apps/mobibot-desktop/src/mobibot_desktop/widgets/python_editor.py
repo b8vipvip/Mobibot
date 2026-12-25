@@ -869,7 +869,8 @@ class PythonEditorPanel(QWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-        if answer != QMessageBox.StandardButton.Yes or self.process is not None:
+        if (answer != QMessageBox.StandardButton.Yes or self.process is not None
+                or self._debug_session is not None):
             return
         try:
             if (not self.can_run() or self._file_path is None or self._file_path.absolute() != path
@@ -894,10 +895,7 @@ class PythonEditorPanel(QWidget):
         env.insert("PYTHONIOENCODING", "utf-8")
         process.setProcessEnvironment(env)
         process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        process.readyReadStandardOutput.connect(self._read_output)
-        process.started.connect(self._started)
-        process.finished.connect(self._finish_python)
-        process.errorOccurred.connect(self._process_error)
+        self._connect_python_process_signals(process)
         self._lock_python(True)
         process.start(str(interpreter), ["-X", "utf8", "-u", str(path)])
 
@@ -949,14 +947,26 @@ class PythonEditorPanel(QWidget):
         self.stop_button.setEnabled(active)
         self.running_changed.emit(active)
 
-    def _started(self) -> None:
+    def _connect_python_process_signals(self, process: QProcess) -> None:
+        # QProcess signals can be queued when a prior process has already ended.
+        # Bind each callback to its original process instead of the mutable current slot.
+        process.readyReadStandardOutput.connect(lambda: self._read_output(owner=process))
+        process.started.connect(lambda: self._started(owner=process))
+        process.finished.connect(
+            lambda code, state: self._finish_python(code, state, owner=process)
+        )
+        process.errorOccurred.connect(lambda error: self._process_error(error, owner=process))
+
+    def _started(self, *, owner: QProcess | None = None) -> None:
+        if owner is not None and self.process is not owner:
+            return
         if self.process is not None:
             self.process.closeWriteChannel()
             if self._stopping:
                 self.process.kill()
 
-    def _read_output(self, final=False) -> None:
-        if self.process is None:
+    def _read_output(self, final=False, *, owner: QProcess | None = None) -> None:
+        if self.process is None or (owner is not None and self.process is not owner):
             return
         raw = bytes(self.process.readAllStandardOutput())
         text = self._decoder.decode(raw, final=final)
@@ -977,15 +987,19 @@ class PythonEditorPanel(QWidget):
             self.stop_button.setEnabled(False)
             self.process.kill()
 
-    def _process_error(self, error) -> None:
-        if error == QProcess.ProcessError.FailedToStart:
-            self._finish_python(-1, None)
-
-    def _finish_python(self, code, state=QProcess.ExitStatus.NormalExit) -> None:
-        process = self.process
-        if process is None:
+    def _process_error(self, error, *, owner: QProcess | None = None) -> None:
+        if owner is not None and self.process is not owner:
             return
-        self._read_output(True)
+        if error == QProcess.ProcessError.FailedToStart:
+            self._finish_python(-1, None, owner=owner)
+
+    def _finish_python(
+        self, code, state=QProcess.ExitStatus.NormalExit, *, owner: QProcess | None = None
+    ) -> None:
+        process = self.process
+        if process is None or (owner is not None and process is not owner):
+            return
+        self._read_output(True, owner=process)
         if self._stopping:
             message = "Python 脚本已停止"
         elif state is None:

@@ -1913,6 +1913,10 @@ class MainActivity : Activity() {
 
     private fun syncRetainedTaskState() {
         if (!coordinator.hasActiveScriptTask()) {
+            if (coordinator.hasAnyScriptTask()) {
+                status.text = "另一个 Mobibot 界面仍在执行脚本，请返回原界面停止或等待结束。"
+                return
+            }
             val outcome = coordinator.takeLastScriptTaskOutcome()
             if (outcome != null) {
                 status.text = outcome.displayMessage(previous = true)
@@ -1973,7 +1977,7 @@ class MainActivity : Activity() {
             coordinator.shutdown()
             // Keep the visible foreground notification until the active script
             // actually reaches its terminal callback, not merely a stop request.
-            if (!coordinator.hasActiveScriptTask()) {
+            if (!coordinator.hasAnyScriptTask()) {
                 AndroidScriptForegroundGuard.finish { PythonTaskForegroundService.stop(this) }
             }
         }

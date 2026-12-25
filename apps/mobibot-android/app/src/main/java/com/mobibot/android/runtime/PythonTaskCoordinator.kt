@@ -27,6 +27,7 @@ class PythonCancellationToken {
 
 class PythonTaskCoordinator(context: Context) {
     private val runtime = PythonRuntimeHost(context)
+    private val scriptOwner = Any()
     private val taskJournal: AndroidTaskJournal? =
         try {
             AndroidTaskJournal(File(context.filesDir, "task-journal"))
@@ -34,22 +35,24 @@ class PythonTaskCoordinator(context: Context) {
             null
         }
     private val recoveryReview = AndroidInterruptedTaskReview(
-        initial = try {
-            taskJournal?.recoverInterrupted()
-                ?: taskJournal?.load()?.takeIf {
-                    it.status == AndroidTaskJournal.STATUS_INTERRUPTED
-                }
-        } catch (_: Throwable) {
+        initial = processScriptLease.recoverIfIdle {
             try {
-                taskJournal?.load()?.takeIf {
-                    it.status == AndroidTaskJournal.STATUS_RUNNING ||
+                taskJournal?.recoverInterrupted()
+                    ?: taskJournal?.load()?.takeIf {
                         it.status == AndroidTaskJournal.STATUS_INTERRUPTED
-                }?.copy(
-                    status = AndroidTaskJournal.STATUS_INTERRUPTED,
-                    message = "上次任务仍有未完成记录，但无法写入中断标记；未自动重放。",
-                )
+                    }
             } catch (_: Throwable) {
-                null
+                try {
+                    taskJournal?.load()?.takeIf {
+                        it.status == AndroidTaskJournal.STATUS_RUNNING ||
+                            it.status == AndroidTaskJournal.STATUS_INTERRUPTED
+                    }?.copy(
+                        status = AndroidTaskJournal.STATUS_INTERRUPTED,
+                        message = "上次任务仍有未完成记录，但无法写入中断标记；未自动重放。",
+                    )
+                } catch (_: Throwable) {
+                    null
+                }
             }
         },
         acknowledge = { id ->
@@ -84,7 +87,9 @@ class PythonTaskCoordinator(context: Context) {
 
     fun isScriptPaused(): Boolean = scriptPaused
 
-    fun hasActiveTask(): Boolean = activeToken != null
+    fun hasActiveTask(): Boolean = activeToken != null || processScriptLease.isHeld()
+
+    fun hasAnyScriptTask(): Boolean = processScriptLease.isHeld()
 
     fun hasActiveScriptTask(): Boolean = scriptTaskActive
 
@@ -177,7 +182,7 @@ class PythonTaskCoordinator(context: Context) {
             return
         }
         require(fps in 1..5) { "实时预览帧率必须在 1 到 5 FPS 之间" }
-        if (activeToken != null) {
+        if (hasActiveTask()) {
             onError(IllegalStateException("已有 Python 任务正在运行，请先停止当前任务"))
             return
         }
@@ -219,7 +224,7 @@ class PythonTaskCoordinator(context: Context) {
             onError(IllegalStateException("Python 任务协调器已关闭"))
             return
         }
-        if (activeToken != null) {
+        if (hasActiveTask()) {
             onError(IllegalStateException("当前有持续任务运行，请先停止后再执行文字点击"))
             return
         }
@@ -325,7 +330,7 @@ class PythonTaskCoordinator(context: Context) {
             onError(IllegalStateException("Python 任务协调器已关闭"))
             return
         }
-        if (activeToken != null) {
+        if (hasActiveTask()) {
             onError(IllegalStateException("当前有 Python 持续任务运行，请先结束后再操作录制器"))
             return
         }
@@ -359,7 +364,7 @@ class PythonTaskCoordinator(context: Context) {
             onError(IllegalArgumentException("脚本内容不能为空"))
             return
         }
-        if (activeToken != null) {
+        if (hasActiveTask()) {
             onError(IllegalStateException("已有 Python 任务正在运行，请先停止当前任务"))
             return
         }
@@ -372,9 +377,14 @@ class PythonTaskCoordinator(context: Context) {
             onError(IllegalStateException("任务记录存储不可用，已阻止脚本启动"))
             return
         }
+        if (!processScriptLease.tryAcquire(scriptOwner)) {
+            onError(IllegalStateException("另一个窗口仍在执行脚本，请先结束当前任务"))
+            return
+        }
         val taskRecord = try {
             journal.start(scriptName, scriptJson)
         } catch (error: Throwable) {
+            processScriptLease.release(scriptOwner)
             onError(IllegalStateException("无法安全记录脚本任务，已阻止启动：${error.message}", error))
             return
         }
@@ -448,6 +458,7 @@ class PythonTaskCoordinator(context: Context) {
                         scriptTaskActive = false
                         activeScriptId = null
                         scriptPaused = false
+                        processScriptLease.release(scriptOwner)
                     }
                 }
             }
@@ -466,6 +477,7 @@ class PythonTaskCoordinator(context: Context) {
                 // 保留 running 记录供下次启动标记为中断。
             }
             lastScriptTaskOutcome = PythonScriptTaskOutcome.failed(error)
+            processScriptLease.release(scriptOwner)
             onError(error)
         }
     }
@@ -478,7 +490,7 @@ class PythonTaskCoordinator(context: Context) {
         onError: (Throwable) -> Unit,
     ) {
         check(!closed.get()) { "Python 任务协调器已关闭" }
-        check(activeToken == null) { "已有 Python 任务正在运行" }
+        check(!hasActiveTask()) { "已有 Python 任务正在运行" }
         val token = PythonCancellationToken()
         lastScriptTaskOutcome = null
         activeToken = token
@@ -525,7 +537,7 @@ class PythonTaskCoordinator(context: Context) {
         }
         val expectedTaskId = activeScriptId
         val expectedEpoch = scriptControlEpoch
-        if (expectedTaskId == null && (activeToken != null || action != "toggle_breakpoint")) {
+        if (expectedTaskId == null && (hasActiveTask() || action != "toggle_breakpoint")) {
             onError(IllegalStateException("当前没有可控制的脚本任务"))
             return
         }
@@ -570,5 +582,8 @@ class PythonTaskCoordinator(context: Context) {
             executor.shutdown()
             controlExecutor.shutdown()
         }
+    }
+    companion object {
+        private val processScriptLease = AndroidProcessScriptLease()
     }
 }

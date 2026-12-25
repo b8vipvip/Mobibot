@@ -888,3 +888,57 @@ def test_frozen_script_interpreter_missing_is_detectable(tmp_path):
     interpreter = PythonEditorPanel._resolve_script_interpreter(executable, frozen=True)
     assert interpreter == tmp_path / "runtime" / "python.exe"
     assert not interpreter.is_file()
+
+
+def test_old_process_signals_cannot_clear_replacement_process_or_unlock_editor():
+    from PySide6.QtCore import QProcess
+
+    app = _app()
+    panel = PythonEditorPanel()
+    old = QProcess(panel)
+    replacement = QProcess(panel)
+    panel._connect_python_process_signals(old)
+    panel._connect_python_process_signals(replacement)
+    panel.process = replacement
+    panel._stopping = False
+    panel._lock_python(True)
+    panel.output.setPlainText("replacement")
+    try:
+        old.started.emit()
+        old.readyReadStandardOutput.emit()
+        old.errorOccurred.emit(QProcess.ProcessError.FailedToStart)
+        old.finished.emit(1, QProcess.ExitStatus.CrashExit)
+
+        assert panel.process is replacement
+        assert panel.editor.isReadOnly()
+        assert panel.output.toPlainText() == "replacement"
+    finally:
+        panel.process = None
+        panel._lock_python(False)
+        old.deleteLater()
+        replacement.deleteLater()
+        panel.close()
+        app.processEvents()
+
+
+def test_run_python_refuses_debug_session_started_during_confirmation(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    app = _app()
+    panel = _run_panel(tmp_path, monkeypatch, "print('synthetic')")
+
+    def confirm(*args):
+        panel._debug_session = object()
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", confirm)
+    try:
+        panel.run_python()
+        assert panel.process is None
+    finally:
+        panel._debug_session = None
+        if panel.process is not None:
+            panel.stop_python()
+            _wait_python(panel)
+        panel.close()
+        app.processEvents()
