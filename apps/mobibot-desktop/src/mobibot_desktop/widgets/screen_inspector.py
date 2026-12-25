@@ -347,11 +347,34 @@ class ScreenImageView(QLabel):
         self.update()
         return True
 
+    def _screenshot_identity(self) -> str:
+        """Hash the visible image pixels, independent of Qt's storage format."""
+        width, height = self._image.width(), self._image.height()
+        if self._image.isNull() or not (0 < width * height <= 32_000_000):
+            raise ValueError("截图为空或超过标注身份校验的像素限制")
+        normalized = self._image.convertToFormat(QImage.Format.Format_RGBA8888)
+        if normalized.isNull():
+            raise ValueError("无法转换截图像素以校验身份")
+        pixels = normalized.constBits()
+        stride = normalized.bytesPerLine()
+        row_bytes = width * 4
+        digest = hashlib.sha256(b"mobibot-annotation-rgba8888-v2\0")
+        digest.update(width.to_bytes(4, "big"))
+        digest.update(height.to_bytes(4, "big"))
+        if stride == row_bytes:
+            digest.update(pixels[: row_bytes * height])
+        else:
+            for row in range(height):
+                start = row * stride
+                digest.update(pixels[start: start + row_bytes])
+        return digest.hexdigest()
+
     def annotation_project_data(self) -> dict:
         if self._image.isNull():
             raise ValueError("没有可保存标注的截图")
         return {
-            "schema_version": 1,
+            "schema_version": 2,
+            "screenshot_sha256": self._screenshot_identity(),
             "screenshot_width": self._image.width(),
             "screenshot_height": self._image.height(),
             "annotations": [
@@ -367,19 +390,30 @@ class ScreenImageView(QLabel):
             ],
         }
 
-    def load_annotation_project_data(self, data: object) -> None:
+    def load_annotation_project_data(
+        self, data: object, *, allow_legacy: bool = False
+    ) -> None:
         if (
             not isinstance(data, dict)
             or type(data.get("schema_version")) is not int
-            or data.get("schema_version") != 1
+            or data.get("schema_version") not in {1, 2}
         ):
             raise ValueError("不支持的截图标注文件版本")
+        version = data["schema_version"]
+        if version == 1 and not allow_legacy:
+            raise ValueError("旧标注文件没有截图身份，需要明确确认后才能加载")
         if self._image.isNull():
             raise ValueError("请先获取与标注文件对应的手机截图")
         saved_size = (data.get("screenshot_width"), data.get("screenshot_height"))
         current_size = (self._image.width(), self._image.height())
-        if saved_size != current_size:
+        if any(type(value) is not int for value in saved_size) or saved_size != current_size:
             raise ValueError("标注文件的截图尺寸与当前截图不一致，已拒绝加载")
+        if version == 2:
+            identity = data.get("screenshot_sha256")
+            if not isinstance(identity, str) or not re.fullmatch(r"[0-9a-f]{64}", identity):
+                raise ValueError("标注文件缺少有效截图身份")
+            if identity != self._screenshot_identity():
+                raise ValueError("标注文件的截图像素与当前截图不一致，已拒绝加载")
         raw_items = data.get("annotations")
         if not isinstance(raw_items, list) or len(raw_items) > 1000:
             raise ValueError("标注列表格式无效或超过 1000 项限制")
@@ -413,9 +447,10 @@ class ScreenImageView(QLabel):
                     and isinstance(raw.get("text"), str)
                     and 0 < len(raw["text"].strip()) <= 500
                 )
-            if not valid:
+            label = raw.get("text", "")
+            if not valid or not isinstance(label, str) or (kind != "text" and label):
                 raise ValueError("标注坐标或文字内容无效")
-            parsed.append(ScreenshotAnnotation(kind, x1, y1, x2, y2, raw.get("text", "")))
+            parsed.append(ScreenshotAnnotation(kind, x1, y1, x2, y2, label))
         self._annotations = parsed
         self._redo_annotations.clear()
         self.annotation_changed.emit()
@@ -1242,7 +1277,10 @@ class ScreenInspectorPanel(QGroupBox):
         scope = self._annotation_scope()
         try:
             data = self.image_view.annotation_project_data()
-        except ValueError as exc:
+            serialized = json.dumps(data, ensure_ascii=False, indent=2)
+            if len(serialized.encode("utf-8")) > 256 * 1024:
+                raise ValueError("标注项目文件超过 256 KiB 限制，请减少标注内容")
+        except (ValueError, UnicodeError) as exc:
             self.status_changed.emit(str(exc))
             return
         path, _ = QFileDialog.getSaveFileName(
@@ -1265,7 +1303,7 @@ class ScreenInspectorPanel(QGroupBox):
                 delete=False,
             ) as temporary:
                 temporary_path = temporary.name
-                temporary.write(json.dumps(data, ensure_ascii=False, indent=2))
+                temporary.write(serialized)
                 temporary.flush()
                 os.fsync(temporary.fileno())
             os.replace(temporary_path, target)
@@ -1294,7 +1332,23 @@ class ScreenInspectorPanel(QGroupBox):
             if len(payload) > 256 * 1024:
                 raise ValueError("标注项目文件超过 256 KiB 限制")
             data = json.loads(payload.decode("utf-8"))
-            self.image_view.load_annotation_project_data(data)
+            legacy = (
+                isinstance(data, dict)
+                and type(data.get("schema_version")) is int
+                and data["schema_version"] == 1
+            )
+            if legacy:
+                answer = QMessageBox.question(
+                    self, "旧标注文件",
+                    "旧文件没有截图身份。确认将标注应用到当前截图？",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+                if not self._annotation_scope_current(scope):
+                    return
+            self.image_view.load_annotation_project_data(data, allow_legacy=legacy)
         except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
             self.status_changed.emit(f"加载标注项目失败：{exc}")
             return

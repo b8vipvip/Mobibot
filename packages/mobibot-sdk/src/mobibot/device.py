@@ -154,9 +154,33 @@ class Phone:
         self, x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.3,
         should_cancel: Callable[[], bool] | None = None,
     ) -> None:
+        self._swipe_checked(
+            x1, y1, x2, y2, duration=duration, should_cancel=should_cancel,
+        )
+
+    def swipe_at_screen_size(
+        self, x1: int, y1: int, x2: int, y2: int, expected_size: ScreenSize, *,
+        duration: float = 0.3, should_cancel: Callable[[], bool] | None = None,
+    ) -> None:
+        """仅在坐标来源对应的逻辑屏幕尺寸仍匹配时发送滑动。"""
+        if not isinstance(expected_size, ScreenSize):
+            raise TypeError("预期屏幕尺寸必须为 ScreenSize")
+        self._swipe_checked(
+            x1, y1, x2, y2, duration=duration, expected_size=expected_size,
+            should_cancel=should_cancel,
+        )
+
+    def _swipe_checked(
+        self, x1: int, y1: int, x2: int, y2: int, *, duration: float,
+        expected_size: ScreenSize | None = None,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> None:
         duration_ms = self._duration_ms(duration, "滑动时长")
         self._check_cancel(should_cancel)
-        self._validate_points((x1, y1), (x2, y2))
+        self._validate_points(
+            (x1, y1), (x2, y2), expected_size=expected_size,
+            size_change_message="设备逻辑屏幕尺寸已改变，已阻止旧坐标滑动。",
+        )
         self._check_cancel(should_cancel)
         self.backend.swipe(x1, y1, x2, y2, duration_ms)
 

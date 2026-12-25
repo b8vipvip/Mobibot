@@ -966,7 +966,7 @@ def test_annotation_project_save_uses_atomic_replace(monkeypatch, tmp_path) -> N
     panel._save_annotation_project()
 
     assert target.exists()
-    assert '"schema_version": 1' in target.read_text(encoding="utf-8")
+    assert '"schema_version": 2' in target.read_text(encoding="utf-8")
     assert not (tmp_path / ".annotations.json.tmp").exists()
     assert statuses and "已保存" in statuses[-1]
     panel.close()
@@ -1291,5 +1291,111 @@ def test_new_screenshot_clears_old_pixel_copy_selection():
     assert panel._last_selection == ""
     assert not panel.copy_button.isEnabled()
     assert panel.coordinate_value.text() == "—"
+    panel.close()
+    app.processEvents()
+
+
+def test_annotation_identity_rejects_same_size_different_pixels_and_legacy() -> None:
+    import copy
+
+    import pytest
+
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    source, target = ScreenImageView(), ScreenImageView()
+    image = QImage(21, 20, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    source.set_image(image)
+    source.add_annotation((1, 1, 5, 5))
+    data = source.annotation_project_data()
+    assert data["schema_version"] == 2
+    assert len(data["screenshot_sha256"]) == 64
+    target.set_image(image.convertToFormat(QImage.Format.Format_RGBA8888))
+    target.load_annotation_project_data(data)
+    assert target.annotation_items == source.annotation_items
+    different = image.copy()
+    different.setPixel(20, 19, 0xFF123457)
+    target.set_image(different)
+    target.add_annotation((2, 2, 4, 4))
+    original = target.annotation_items
+    with pytest.raises(ValueError, match="像素"):
+        target.load_annotation_project_data(data)
+    assert target.annotation_items == original
+    legacy = copy.deepcopy(data)
+    legacy["schema_version"] = 1
+    legacy.pop("screenshot_sha256")
+    with pytest.raises(ValueError, match="明确确认"):
+        target.load_annotation_project_data(legacy)
+    assert target.annotation_items == original
+    target.load_annotation_project_data(legacy, allow_legacy=True)
+    assert target.annotation_items == source.annotation_items
+    assert target.annotation_project_data()["screenshot_sha256"] != data["screenshot_sha256"]
+    source.close()
+    target.close()
+    app.processEvents()
+
+
+def test_legacy_annotation_confirmation_rechecks_screenshot(monkeypatch, tmp_path) -> None:
+    import json
+
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    image = QImage(20, 20, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    replacement = image.copy()
+    replacement.setPixel(0, 0, 0xFF654321)
+    panel.image_view.set_image(image)
+    panel.image_view.add_annotation((1, 1, 5, 5))
+    data = panel.image_view.annotation_project_data()
+    data["schema_version"] = 1
+    data.pop("screenshot_sha256")
+    path = tmp_path / "legacy.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    panel.image_view.clear_annotations()
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(path), ""))
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    panel._load_annotation_project()
+    assert not panel.image_view.annotation_items
+
+    def replace_during_confirmation(*args):
+        panel.image_view.set_image(replacement)
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", replace_during_confirmation)
+    panel._load_annotation_project()
+    assert not panel.image_view.annotation_items
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    panel._load_annotation_project()
+    assert panel.image_view.annotations == ((1, 1, 5, 5),)
+    panel.close()
+    app.processEvents()
+
+
+def test_annotation_save_rejects_unreadable_size_before_replacing_file(
+    monkeypatch, tmp_path
+) -> None:
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    image = QImage(20, 20, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    panel.image_view.set_image(image)
+    for _ in range(200):
+        panel.image_view.add_text_annotation(1, 1, "字" * 500)
+    path = tmp_path / "existing.json"
+    path.write_bytes(b"previous")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    panel._save_annotation_project()
+    assert path.read_bytes() == b"previous"
+    assert "超过 256 KiB" in statuses[-1]
     panel.close()
     app.processEvents()

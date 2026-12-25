@@ -449,17 +449,75 @@ def test_manual_gesture_rechecks_actual_screen_size_before_dispatch(monkeypatch)
             assert "屏幕尺寸已变化" in str(exc)
         else:
             raise AssertionError("逻辑屏幕改变不能沿用旧坐标")
-        phone.tap.assert_not_called()
+        phone.tap_at_screen_size.assert_not_called()
         thread.completed.emit("取消", False)
         thread.finished.emit()
         phone.screen_size.return_value = ScreenSize(1080, 2400)
         panel.tap_at(10, 20)
         thread = panel._thread
         thread.action()
-        phone.tap.assert_called_once()
-        assert phone.tap.call_args.args == (10, 20)
-        assert phone.tap.call_args.kwargs["should_cancel"]() is False
+        phone.tap_at_screen_size.assert_called_once()
+        assert phone.tap_at_screen_size.call_args.args == (10, 20, ScreenSize(1080, 2400))
+        assert phone.tap_at_screen_size.call_args.kwargs["should_cancel"]() is False
         thread.completed.emit("完成", True)
+        thread.finished.emit()
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_manual_coordinates_bind_second_sdk_measurement_to_selected_size(monkeypatch):
+    from unittest.mock import Mock
+
+    from PySide6.QtCore import QObject, Signal
+    import pytest
+
+    from mobibot import Phone
+    from mobibot.errors import ScreenCaptureError
+    from mobibot_desktop.widgets import touch_controls
+
+    class PendingThread(QObject):
+        completed = Signal(str, bool)
+        finished = Signal()
+
+        def __init__(self, action, parent):
+            super().__init__(parent)
+            self.action = action
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(touch_controls, "_ActionThread", PendingThread)
+    backend = Mock()
+    backend.serial = "one"
+    expected = ScreenSize(1080, 2400)
+    actual = ScreenSize(2400, 1080)
+    phone = Phone.from_backend(backend)
+    monkeypatch.setattr(touch_controls, "Phone", Mock(return_value=phone))
+    monkeypatch.setattr(touch_controls, "AdbClient", Mock())
+    app = QApplication.instance() or QApplication([])
+    panel = TouchControlPanel()
+    panel.set_device(DeviceInfo(serial="one", state=DeviceState.DEVICE, screen_size=expected))
+    try:
+        for action in (
+            lambda: panel.tap_at(10, 20), lambda: panel.long_press_at(10, 20),
+            lambda: panel.swipe_between(10, 20, 30, 40), panel.drag,
+        ):
+            backend.screen_size.side_effect = [expected, actual]
+            action()
+            thread = panel._thread
+            with pytest.raises(ScreenCaptureError, match="屏幕尺寸已改变"):
+                thread.action()
+            thread.completed.emit("拒绝", False)
+            thread.finished.emit()
+        backend.tap.assert_not_called()
+        backend.swipe.assert_not_called()
+        backend.screen_size.side_effect = [expected, expected]
+        panel.swipe_between(10, 20, 30, 40)
+        thread = panel._thread
+        thread.action()
+        backend.swipe.assert_called_once_with(10, 20, 30, 40, 300)
+        thread.completed.emit("成功", True)
         thread.finished.emit()
     finally:
         panel.close()

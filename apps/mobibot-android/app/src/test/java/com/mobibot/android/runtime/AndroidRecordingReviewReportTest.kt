@@ -37,4 +37,44 @@ class AndroidRecordingReviewReportTest {
             assertThrows(IllegalArgumentException::class.java) { AndroidRecordingReviewReport.parse(changed) }
         }
     }
+
+    @Test
+    fun rejectsBodyBeyondUtf8BudgetEvenWhenCharacterCountFits() {
+        val session = UUID.randomUUID().toString()
+        fun envelope(script: String): String = JSONObject()
+            .put("session_id", session).put("name", "录制")
+            .put("script_json", script).put("stop_reason", JSONObject.NULL).toString()
+        val prefix = "{\"version\":1,\"name\":\"录制\",\"steps\":[{\"action\":\"text\",\"value\":\""
+        val suffix = "\"}]}"
+        val wide = prefix + "字".repeat(350_000) + suffix
+        require(wide.length < AndroidScriptStore.MAX_SCRIPT_BYTES)
+        require(wide.toByteArray(Charsets.UTF_8).size > AndroidScriptStore.MAX_SCRIPT_BYTES)
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidRecordingReviewReport.parse(envelope(wide))
+        }
+        val basic = """{"version":1,"name":"录制","steps":[]}"""
+        val exact = basic + " ".repeat(
+            AndroidScriptStore.MAX_SCRIPT_BYTES - basic.toByteArray(Charsets.UTF_8).size,
+        )
+        assertEquals(exact, AndroidRecordingReviewReport.parse(envelope(exact)).scriptJson)
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidRecordingReviewReport.parse(envelope(exact + " "))
+        }
+    }
+
+    @Test
+    fun rejectsExcessiveOrNonObjectRecordingSteps() {
+        val session = UUID.randomUUID().toString()
+        fun envelope(steps: String): String = JSONObject()
+            .put("session_id", session).put("name", "录制")
+            .put("script_json", """{"version":1,"name":"录制","steps":[$steps]}""")
+            .put("stop_reason", JSONObject.NULL).toString()
+        for (steps in listOf("null", "1", "[]", List(10_001) { "{}" }.joinToString(","))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                AndroidRecordingReviewReport.parse(envelope(steps))
+            }
+        }
+        val valid = List(10_000) { "{}" }.joinToString(",")
+        assertEquals(session, AndroidRecordingReviewReport.parse(envelope(valid)).sessionId)
+    }
 }
