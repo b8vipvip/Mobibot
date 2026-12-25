@@ -54,6 +54,7 @@ from ..file_io import FileIdentity, file_identity, read_utf8_snapshot, write_utf
 from ..process_outcome import describe_python_exit
 from ..verified_script import verified_script_arguments
 from ..python_debugger import PythonDebugSession
+from ..structured_editor_json import parse_editor_object
 
 
 _AUTO_SAVE_IDENTITY = object()
@@ -622,11 +623,17 @@ class PythonEditorPanel(QWidget):
         expression = self.watch_input.text().strip()
         if not expression:
             return
+        if len(expression) > 256:
+            self.status_changed.emit("变量监视表达式不能超过 256 个字符。")
+            return
         for index in range(self.watch_list.count()):
             if self.watch_list.item(index).data(Qt.ItemDataRole.UserRole) == expression:
                 self.watch_list.setCurrentRow(index)
                 self.watch_input.clear()
                 return
+        if self.watch_list.count() >= 20:
+            self.status_changed.emit("最多添加 20 条变量监视表达式。")
+            return
         item = QListWidgetItem(f"{expression}  =  （等待断点）")
         item.setData(Qt.ItemDataRole.UserRole, expression)
         self.watch_list.addItem(item)
@@ -1179,9 +1186,10 @@ class PythonEditorPanel(QWidget):
         self.editor.document().setModified(False)
         self._file_path = source
         self._file_identity = identity
-        self._load_breakpoints(source)
+        metadata_loaded = self._load_breakpoints(source)
         self.file_label.setText(str(source))
-        self.status_changed.emit(f"已打开 Python 脚本：{source}")
+        if metadata_loaded:
+            self.status_changed.emit(f"已打开 Python 脚本：{source}")
         return True
 
     def save_file(
@@ -1257,13 +1265,13 @@ class PythonEditorPanel(QWidget):
             return False
         return True
 
-    def _load_breakpoints(self, path: Path) -> None:
+    def _load_breakpoints(self, path: Path) -> bool:
         metadata = self._breakpoint_metadata_path(path)
         self._breakpoint_identity_path = metadata
         self._breakpoint_file_identity = None
         try:
             raw, identity = read_utf8_snapshot(metadata)
-            payload = json.loads(raw)
+            payload = parse_editor_object(raw)
             if (not isinstance(payload, dict) or type(payload.get("version")) is not int
                     or payload.get("version") not in (1, 2, 3, 4)):
                 raise ValueError("不支持的断点文件版本")
@@ -1276,7 +1284,12 @@ class PythonEditorPanel(QWidget):
                 not isinstance(line, int) or isinstance(line, bool) for line in lines
             ):
                 raise ValueError("断点行号格式无效")
-            self.editor.set_breakpoints(lines)
+            if payload["version"] == 4 and (
+                len(set(lines)) != len(lines)
+                or any(not 1 <= line <= self.editor.blockCount() for line in lines)
+            ):
+                raise ValueError("断点行号重复或超出当前正文")
+            valid_lines = {line for line in lines if 1 <= line <= self.editor.blockCount()}
             raw_conditions = payload.get("conditions", {}) if payload.get("version") in (2, 3, 4) else {}
             if not isinstance(raw_conditions, dict):
                 raise ValueError("条件断点配置格式无效")
@@ -1286,15 +1299,23 @@ class PythonEditorPanel(QWidget):
                     line = int(raw_line)
                 except (TypeError, ValueError):
                     raise ValueError("条件断点行号格式无效") from None
-                if (str(line) != str(raw_line) or line not in self.editor.breakpoints
-                        or not isinstance(condition, str) or not condition.strip()):
+                if (str(line) != str(raw_line) or line not in valid_lines
+                        or not isinstance(condition, str) or not condition.strip()
+                        or len(condition.strip()) > 256):
                     raise ValueError("条件断点内容无效")
+                condition.encode("utf-8")
                 conditions[line] = condition.strip()
-            self._breakpoint_conditions = conditions
             raw_watches = payload.get("watch_expressions", []) if payload.get("version") in (3, 4) else []
             if (not isinstance(raw_watches, list) or len(raw_watches) > 20
-                    or any(not isinstance(item, str) or not item.strip() for item in raw_watches)):
+                    or any(
+                        not isinstance(item, str) or not item.strip() or len(item.strip()) > 256
+                        for item in raw_watches
+                    )):
                 raise ValueError("变量监视表达式配置无效")
+            for expression in raw_watches:
+                expression.encode("utf-8")
+            self.editor.set_breakpoints(valid_lines)
+            self._breakpoint_conditions = conditions
             self.watch_list.clear()
             seen: set[str] = set()
             for expression in raw_watches:
@@ -1306,17 +1327,20 @@ class PythonEditorPanel(QWidget):
                     self.watch_list.addItem(item)
             self.watch_list.setVisible(self.watch_list.count() > 0)
             self._breakpoint_file_identity = identity
+            return True
         except FileNotFoundError:
             self.editor.clear_breakpoints()
             self._breakpoint_conditions.clear()
             self.watch_list.clear()
             self.watch_list.hide()
+            return True
         except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
             self.editor.clear_breakpoints()
             self._breakpoint_conditions.clear()
             self.watch_list.clear()
             self.watch_list.hide()
-            self.status_changed.emit(f"读取断点配置失败，已忽略旧配置：{exc}")
+            self.status_changed.emit(f"脚本已打开，但读取断点配置失败，已忽略旧配置：{exc}")
+            return False
 
     def choose_project(self) -> None:
         path = QFileDialog.getExistingDirectory(
