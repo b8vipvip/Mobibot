@@ -180,11 +180,24 @@ class AndroidTaskJournal(private val directory: File) {
                 throw IOException("上一持久化步骤边界损坏，拒绝覆盖未知动作", error)
             }
         }
+        val completedCount = if (previous == null) 0 else {
+            val count = previous.opt("completed_count")
+            val exact = when (count) {
+                is Int -> count
+                is Long -> count.takeIf { it in 0L..100_000L }?.toInt()
+                else -> null
+            } ?: throw IOException("上一持久化步骤缺少准确完成计数")
+            if (exact !in 0..100_000 || previous.exactPositiveInt("total") != total) {
+                throw IOException("脚本总步数或完成计数与上一边界不一致")
+            }
+            exact
+        }
         val normalized = JSONObject()
             .put("type", type)
             .put("index", index)
             .put("total", total)
             .put("action", action)
+            .put("completed_count", completedCount)
         if (type == "step_result") {
             if (
                 previous == null || previous.opt("type") != "step" ||
@@ -198,12 +211,44 @@ class AndroidTaskJournal(private val directory: File) {
             if (status !in setOf("completed", "failed") || policy !in setOf("safe", "confirm")) {
                 throw IOException("脚本步骤结果或重放策略无效")
             }
+            if (status == "completed" && completedCount >= 100_000) {
+                throw IOException("脚本完成计数超过执行上限")
+            }
             normalized.put("status", status).put("replay_policy", policy)
-        } else if (previous?.opt("type") == "step") {
-            throw IOException("上一步结果尚未记录，拒绝覆盖未知动作边界")
+                .put("completed_count", completedCount + if (status == "completed") 1 else 0)
+        } else if (previous != null &&
+            (previous.opt("type") != "step_result" || previous.opt("status") != "completed")
+        ) {
+            throw IOException("上一动作尚未确认完成，拒绝覆盖未知或失败边界")
         }
         updateProgress(id, normalized.toString(), nowMillis)
         return@synchronized type
+    }
+
+    /** Successful runtime claims must agree with the durable step boundary, including loops. */
+    internal fun finishRuntimeCompleted(
+        id: String, steps: Int, executed: Int, message: String,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Unit = synchronized(processJournalLock) {
+        val current = load() ?: throw IOException("任务记录不存在，无法核对终态")
+        check(current.id == id && current.status == STATUS_RUNNING) { "任务身份或运行状态已变化" }
+        if (executed == 0) {
+            check(steps == 0 && current.progress == null) { "空脚本终态与持久化进度不一致" }
+        } else {
+            val boundary = try {
+                val progress = current.progress ?: error("缺少持久化步骤边界")
+                StrictAndroidJsonObject.requireValid(progress, maximumChars = MAX_PROGRESS_CHARS)
+                JSONObject(progress)
+            } catch (error: Exception) {
+                throw IllegalStateException("脚本终态缺少有效的持久化步骤边界", error)
+            }
+            check(
+                boundary.opt("type") == "step_result" && boundary.opt("status") == "completed" &&
+                    boundary.exactPositiveInt("total") == steps &&
+                    boundary.exactPositiveInt("completed_count") == executed
+            ) { "脚本完成终态与持久化完成计数不一致" }
+        }
+        finish(id, STATUS_SUCCEEDED, message, nowMillis)
     }
 
     fun finish(

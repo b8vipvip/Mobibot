@@ -880,4 +880,32 @@ class AndroidTaskJournalTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun failedProgressAndChangedTotalCannotBeReplacedByNewStart() {
+        val directory = Files.createTempDirectory("mobibot-task-boundary-count").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}", 100L)
+            journal.recordScriptProgress(task.id, """{"type":"step","index":1,"total":2,"action":"wait"}""")
+            journal.recordScriptProgress(task.id, """{"type":"step_result","index":1,"total":2,"action":"wait","status":"completed","replay_policy":"safe"}""")
+            assertEquals(1, JSONObject(journal.load()!!.progress!!).getInt("completed_count"))
+            val prior = journal.load()!!.progress
+            assertThrows(IOException::class.java) {
+                journal.recordScriptProgress(task.id, """{"type":"step","index":2,"total":3,"action":"tap"}""")
+            }
+            assertEquals(prior, journal.load()!!.progress)
+            journal.recordScriptProgress(task.id, """{"type":"step","index":2,"total":2,"action":"tap"}""")
+            journal.recordScriptProgress(task.id, """{"type":"step_result","index":2,"total":2,"action":"tap","status":"failed","replay_policy":"confirm"}""")
+            val failed = journal.load()!!.progress
+            assertEquals(1, JSONObject(failed!!).getInt("completed_count"))
+            assertThrows(IOException::class.java) {
+                journal.recordScriptProgress(task.id, """{"type":"step","index":1,"total":2,"action":"wait"}""")
+            }
+            assertEquals(failed, journal.load()!!.progress)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
