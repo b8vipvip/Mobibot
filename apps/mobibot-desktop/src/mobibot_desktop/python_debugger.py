@@ -397,22 +397,37 @@ class PythonDebugSession:
             namespace = {"__name__": "__main__", "__file__": self.filename}
             code = compile(self.source, self.filename, "exec")
             debugger.runctx(code, namespace, namespace)
-            self._emit({"type": "stopped" if self._stop_requested.is_set() else "finished"})
+            terminal = {"type": "stopped" if self._stop_requested.is_set() else "finished"}
         except bdb.BdbQuit:
-            self._emit({"type": "stopped"})
+            terminal = {"type": "stopped"}
         except BaseException as exc:
-            self._emit({
+            terminal = {
                 "type": "exception",
                 "exception": type(exc).__name__,
                 "message": str(exc),
                 "traceback": traceback.format_exc(),
-            })
+            }
         finally:
-            if self._debugger is not None:
-                self._debugger.clear_all_breaks()
-                if previous_cache is None:
-                    linecache.cache.pop(cache_key, None)
-                else:
-                    linecache.cache[cache_key] = previous_cache
-            self._paused.clear()
-            self._finished.set()
+            try:
+                if self._debugger is not None:
+                    try:
+                        self._debugger.clear_all_breaks()
+                    finally:
+                        if previous_cache is None:
+                            linecache.cache.pop(cache_key, None)
+                        else:
+                            linecache.cache[cache_key] = previous_cache
+            except BaseException as cleanup_error:
+                if terminal.get("type") != "exception":
+                    terminal = {
+                        "type": "exception",
+                        "exception": type(cleanup_error).__name__,
+                        "message": str(cleanup_error),
+                        "traceback": traceback.format_exc(),
+                    }
+            finally:
+                self._paused.clear()
+                self._finished.set()
+        # Do not enable a replacement debugger until this worker has released
+        # linecache and breakpoint state. The terminal callback runs last.
+        self._emit(terminal)

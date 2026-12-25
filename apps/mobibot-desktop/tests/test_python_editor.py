@@ -986,3 +986,50 @@ def test_run_python_rejects_editor_and_disk_both_changed_during_confirmation(tmp
             _wait_python(panel)
         panel.close()
         app.processEvents()
+
+
+def test_debugger_ignores_old_owner_terminal_and_paused_events():
+    app = _app()
+    panel = PythonEditorPanel()
+    replacement = object()
+    owner = object()
+    panel._debug_session = replacement
+    panel._debug_session_owner = owner
+    panel.editor.setReadOnly(True)
+    panel.output.setPlainText("replacement")
+    try:
+        panel._dispatch_debugger_event((object(), {"type": "finished"}))
+        panel._dispatch_debugger_event((object(), {"type": "paused", "line": 1}))
+        assert panel._debug_session is replacement
+        assert panel._debug_session_owner is owner
+        assert panel.editor.isReadOnly()
+        assert panel.output.toPlainText() == "replacement"
+    finally:
+        panel._debug_session = None
+        panel._debug_session_owner = None
+        panel.editor.setReadOnly(False)
+        panel.close()
+        app.processEvents()
+
+
+def test_debugger_rejects_editor_and_disk_changes_during_confirmation(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    app = _app()
+    panel = _run_panel(tmp_path, monkeypatch, "x = 1\n")
+    panel.editor.toggle_breakpoint(1)
+
+    def confirm(*args):
+        panel.set_code("x = 2\n")
+        panel.file_path.write_text(panel.code(), encoding="utf-8")
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", confirm)
+    try:
+        panel.start_debugging()
+        assert panel._debug_session is None
+    finally:
+        if panel._debug_session is not None:
+            panel._debug_session.command("stop")
+        panel.close()
+        app.processEvents()

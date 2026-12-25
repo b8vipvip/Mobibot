@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Mobibot 本地实机验收靶场</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; }
+    body { background: #f8fafc; color: #172033; margin: 0; padding: 12px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    p { line-height: 1.4; margin: 4px 0; }
+    .muted { color: #475569; font-size: 13px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
+    .target { border: 2px solid #111827; border-radius: 12px; min-height: 74px;
+      font: 700 19px system-ui, sans-serif; color: #111827; touch-action: manipulation; }
+    .a { background: #fde68a; }
+    .b { background: #bfdbfe; }
+    .c { background: #bbf7d0; }
+    .d { background: #fecdd3; }
+    .center { background: #e9d5ff; grid-column: span 2; }
+    .target:focus-visible { outline: 4px solid #0f172a; outline-offset: 1px; }
+    .target:active { transform: scale(.98); }
+    output { display: block; padding: 8px; background: #ffffff; border: 1px solid #94a3b8;
+      overflow-wrap: anywhere; min-height: 1.4em; }
+    .scroll { height: 96px; overflow: auto; border: 1px solid #94a3b8; background: white; }
+    .scroll p { padding: 8px; margin: 0; border-bottom: 1px solid #e2e8f0; }
+    #reset { margin-top: 8px; padding: 9px 18px; border-radius: 8px; }
+    @media (orientation: landscape) and (min-width: 620px) {
+      .grid { grid-template-columns: repeat(5, 1fr); gap: 8px; }
+      .center { grid-column: auto; }
+      .target { min-height: 60px; font-size: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <h1>Mobibot 实机验收靶场</h1>
+  <p class="muted">仅本地合成测试，不联网、不保存数据。点击只更新本页计数。</p>
+  <output id="viewport" aria-live="polite"></output>
+  <section aria-label="点击测试目标" class="grid">
+    <button class="target a" data-target="A" type="button">A 蛋黄</button>
+    <button class="target b" data-target="B" type="button">B 天蓝</button>
+    <button class="target center" data-target="C" type="button">C 中央</button>
+    <button class="target c" data-target="D" type="button">D 青绿</button>
+    <button class="target d" data-target="E" type="button">E 粉红</button>
+  </section>
+  <output id="result" aria-live="polite">点击 0 次 · 最后目标：无</output>
+  <p class="muted">触点坐标为浏览器 CSS 视口坐标，不等于 Android 原生屏幕绝对坐标。</p>
+  <div class="scroll" id="scroll-area" tabindex="0" aria-label="无副作用滚动区域">
+    <p>合成内容 01</p><p>合成内容 02</p><p>合成内容 03</p>
+    <p>合成内容 04</p><p>合成内容 05</p><p>合成内容 06</p>
+  </div>
+  <output id="scroll-result" aria-live="polite">滚动 0 次</output>
+  <button id="reset" type="button">重置本页计数</button>
+  <script>
+    "use strict";
+    let clicks = 0;
+    let scrolls = 0;
+    let pointer = null;
+    const result = document.getElementById("result");
+    const viewport = document.getElementById("viewport");
+    const scrollArea = document.getElementById("scroll-area");
+    const scrollResult = document.getElementById("scroll-result");
+    function describeViewport() {
+      const w = window.innerWidth, h = window.innerHeight;
+      viewport.textContent = "CSS 视口 " + w + "×" + h
+        + " · " + (w >= h ? "横向" : "纵向")
+        + " · DPR " + window.devicePixelRatio;
+    }
+    function reset() {
+      clicks = 0;
+      scrolls = 0;
+      pointer = null;
+      result.textContent = "点击 0 次 · 最后目标：无";
+      scrollResult.textContent = "滚动 0 次";
+    }
+    for (const button of document.querySelectorAll("[data-target]")) {
+      button.addEventListener("pointerdown", event => {
+        pointer = {target: button.dataset.target, x: event.clientX, y: event.clientY};
+      });
+      button.addEventListener("click", () => {
+        clicks++;
+        const id = button.dataset.target;
+        const position = pointer && pointer.target === id
+          ? " · CSS 触点 " + Math.round(pointer.x) + "," + Math.round(pointer.y)
+          : " · 无指针坐标（键盘/语义激活）";
+        result.textContent = "点击 " + clicks + " 次 · 最后目标：" + id + position;
+        pointer = null;
+      });
+    }
+    scrollArea.addEventListener("scroll", () => {
+      scrolls++;
+      scrollResult.textContent = "滚动 " + scrolls + " 次 · scrollTop " + Math.round(scrollArea.scrollTop);
+    });
+    document.getElementById("reset").addEventListener("click", reset);
+    window.addEventListener("resize", describeViewport);
+    if (screen.orientation) screen.orientation.addEventListener("change", describeViewport);
+    describeViewport();
+  </script>
+</body>
+</html>

@@ -385,8 +385,9 @@ class PythonEditorPanel(QWidget):
         layout.addWidget(splitter, 1)
         self.process = None
         self._debug_session: PythonDebugSession | None = None
+        self._debug_session_owner: object | None = None
         self._debug_path: Path | None = None
-        self.debugger_event.connect(self._handle_debugger_event)
+        self.debugger_event.connect(self._dispatch_debugger_event)
         self.can_run = lambda: True
         row = QHBoxLayout()
         self.check_syntax_button = QPushButton("检查语法")
@@ -513,9 +514,15 @@ class PythonEditorPanel(QWidget):
         if path.suffix.lower() != ".py":
             self.status_changed.emit("请选择 Python .py 脚本进行调试。")
             return
+        approved_code = self.code()
         if not self.check_syntax():
             return
-        if not self.editor.breakpoints:
+        if self.code() != approved_code:
+            self.status_changed.emit("脚本在检查过程中变化，请重新检查。")
+            return
+        approved_breakpoints = self.editor.breakpoints
+        approved_conditions = dict(self._breakpoint_conditions)
+        if not approved_breakpoints:
             self.status_changed.emit("请先在行号栏设置至少一个断点。")
             return
         answer = QMessageBox.question(
@@ -524,23 +531,35 @@ class PythonEditorPanel(QWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-        if answer != QMessageBox.StandardButton.Yes:
+        if (answer != QMessageBox.StandardButton.Yes or self.process is not None
+                or self._debug_session is not None):
             return
         try:
             if (not self.can_run() or self._file_path is None
                     or self._file_path.absolute() != path
-                    or path.read_text(encoding="utf-8") != self.code()):
+                    or self.code() != approved_code
+                    or self.editor.breakpoints != approved_breakpoints
+                    or self._breakpoint_conditions != approved_conditions):
+                self.status_changed.emit("确认期间脚本、断点或运行状态已变化，请重新检查。")
+                return
+            max_bytes = len(approved_code.encode("utf-8")) + approved_code.count("\n")
+            with path.open("rb") as stream:
+                raw = stream.read(max_bytes + 1)
+            disk_text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+            if len(raw) > max_bytes or disk_text != approved_code:
                 self.status_changed.emit("脚本或运行状态已变化，请重新检查后调试。")
                 return
         except (OSError, UnicodeError) as exc:
             self.status_changed.emit(f"无法核对脚本：{exc}")
             return
         self._debug_path = path
+        owner = object()
         session = PythonDebugSession(
-            self.code(), str(path), self.editor.breakpoints,
-            lambda event: self.debugger_event.emit(event),
-            self._breakpoint_conditions,
+            approved_code, str(path), approved_breakpoints,
+            lambda event: self.debugger_event.emit((owner, event)),
+            approved_conditions,
         )
+        self._debug_session_owner = owner
         self._debug_session = session
         self._set_debug_controls(active=True, paused=False)
         self.editor.setReadOnly(True)
@@ -552,6 +571,7 @@ class PythonEditorPanel(QWidget):
             session.start()
         except Exception as exc:
             self._debug_session = None
+            self._debug_session_owner = None
             self._debug_path = None
             self._set_debug_controls(active=False, paused=False)
             self.editor.setReadOnly(False)
@@ -686,6 +706,15 @@ class PythonEditorPanel(QWidget):
             return None
         return target
 
+    def _dispatch_debugger_event(self, payload: object) -> None:
+        if not isinstance(payload, tuple) or len(payload) != 2:
+            return
+        owner, event = payload
+        if owner is not self._debug_session_owner or self._debug_session is None:
+            return
+        if isinstance(event, dict):
+            self._handle_debugger_event(event)
+
     def _handle_debugger_event(self, event: dict) -> None:
         kind = event.get("type")
         if kind == "paused":
@@ -740,6 +769,7 @@ class PythonEditorPanel(QWidget):
         else:
             return
         self._debug_session = None
+        self._debug_session_owner = None
         self._debug_path = None
         self.call_stack.clear()
         self.call_stack.hide()
