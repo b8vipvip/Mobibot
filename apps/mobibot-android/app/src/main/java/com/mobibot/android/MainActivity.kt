@@ -2296,7 +2296,12 @@ class MainActivity : Activity() {
         if (::coordinator.isInitialized) coordinator else null
 
     private fun showInterruptedTaskReview(recovered: AndroidTaskRecord) {
-        val report = AndroidInterruptedTaskReport.build(recovered, scriptInput.text.toString())
+        val report = AndroidInterruptedTaskReport.build(
+            recovered, scriptInput.text.toString(),
+            if (recovered.projectAssetsSha256 != null) {
+                runCatching { currentProjectAssetsJson() }.getOrNull()
+            } else null,
+        )
         val details = buildString {
             append(report.summary)
             recovered.message?.let { append("\n").append(it) }
@@ -2310,7 +2315,12 @@ class MainActivity : Activity() {
             .setNeutralButton("复制诊断摘要") { _, _ ->
                 try {
                     require(coordinator.peekRecoveredTask() == recovered) { "中断记录已变化，请重新查看" }
-                    val current = AndroidInterruptedTaskReport.build(recovered, scriptInput.text.toString())
+                    val current = AndroidInterruptedTaskReport.build(
+                        recovered, scriptInput.text.toString(),
+                        if (recovered.projectAssetsSha256 != null) {
+                            runCatching { currentProjectAssetsJson() }.getOrNull()
+                        } else null,
+                    )
                     val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                     clipboard.setPrimaryClip(ClipData.newPlainText("Mobibot 中断诊断", current.copyText))
                     status.text = "已复制中断诊断摘要（不含脚本正文或完整日志）；仍需核对设备并确认。"

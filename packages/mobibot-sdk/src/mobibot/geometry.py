@@ -66,12 +66,21 @@ class ViewportTransform:
         if not (self.offset_y <= viewport_y < bottom):
             raise ValueError("点击位置位于手机画面之外（垂直黑边）")
 
-        device_x = int((viewport_x - self.offset_x) / self.scale)
-        device_y = int((viewport_y - self.offset_y) / self.scale)
         return (
-            min(device_x, self.device_size.width - 1),
-            min(device_y, self.device_size.height - 1),
+            self._device_pixel(viewport_x, self.offset_x, self.device_size.width),
+            self._device_pixel(viewport_y, self.offset_y, self.device_size.height),
         )
+
+    def _device_pixel(self, point: float, offset: float, size: int) -> int:
+        # Division can round an exact displayed pixel boundary down (or an
+        # immediately preceding point up). Compare with the same displayed
+        # boundaries used by to_viewport; preserve floor semantics otherwise.
+        pixel = min(int((point - offset) / self.scale), size - 1)
+        if pixel > 0 and point < offset + pixel * self.scale:
+            pixel -= 1
+        elif pixel + 1 < size and point >= offset + (pixel + 1) * self.scale:
+            pixel += 1
+        return pixel
 
     @staticmethod
     def _validate_finite(x: float, y: float) -> None:

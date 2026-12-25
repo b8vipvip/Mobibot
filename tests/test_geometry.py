@@ -1,3 +1,5 @@
+import math
+
 import pytest
 from mobibot.geometry import ViewportTransform
 from mobibot.models import ScreenSize
@@ -101,3 +103,23 @@ def test_screen_size_rejects_non_integer_dimensions(width, height):
 def test_screen_size_rejects_non_positive_dimensions(width, height):
     with pytest.raises(ValueError, match="必须大于 0"):
         ScreenSize(width=width, height=height)
+
+
+@pytest.mark.parametrize("width,height,vw,vh", [
+    (1080, 2400, 1000, 1000),
+    (2400, 1080, 1000, 1000),
+    (720, 1600, 503, 891),
+    (1080, 1920, 613, 777),
+])
+def test_fractional_scale_round_trip_preserves_every_device_pixel(width, height, vw, vh):
+    transform = ViewportTransform(ScreenSize(width, height), vw, vh)
+    for x in range(width):
+        assert transform.to_device(*transform.to_viewport(x, 0)) == (x, 0)
+    for y in range(height):
+        assert transform.to_device(*transform.to_viewport(0, y)) == (0, y)
+    for x in (1, width // 2, width - 1):
+        boundary, y = transform.to_viewport(x, 0)
+        assert transform.to_device(math.nextafter(boundary, -math.inf), y) == (x - 1, 0)
+    for y in (1, height // 2, height - 1):
+        x, boundary = transform.to_viewport(0, y)
+        assert transform.to_device(x, math.nextafter(boundary, -math.inf)) == (0, y - 1)

@@ -7,7 +7,7 @@ import org.json.JSONObject
 internal object AndroidInterruptedTaskReport {
     data class Report(val summary: String, val copyText: String)
 
-    fun build(record: AndroidTaskRecord, currentScript: String): Report {
+    fun build(record: AndroidTaskRecord, currentScript: String, currentAssetsJson: String? = null): Report {
         require(record.status == AndroidTaskJournal.STATUS_INTERRUPTED) { "记录不是待确认的中断任务" }
         val currentDigest = runCatching {
             val bytes = AndroidScriptTransfer.encodeUtf8(currentScript, AndroidScriptStore.MAX_SCRIPT_BYTES)
@@ -15,22 +15,37 @@ internal object AndroidInterruptedTaskReport {
         }.getOrNull()
         val safeName = record.scriptName?.map { if (it.isISOControl()) ' ' else it }?.joinToString("")?.take(80)
             ?: "任务身份未知"
-        val match = when (currentDigest) {
+        val match = if (!record.scriptIdentityKnown) "最新任务脚本身份未知；历史备份摘要不可用于核对" else when (currentDigest) {
             null -> "当前编辑器脚本身份无法核对"
             record.scriptSha256 -> "当前编辑器脚本正文摘要一致"
             else -> "当前编辑器脚本正文摘要不一致"
         }
-        val boundary = boundarySummary(record.progress)
-        val limitation = "仅核对脚本正文摘要，不证明资源、变量、设备状态相同；禁止自动续跑或重放。"
-        val summary = "上一次脚本任务已中断：$safeName\n$match\n$boundary\n$limitation"
+        val currentAssetsDigest = if (record.projectAssetsSha256 != null && currentAssetsJson != null) {
+            runCatching { AndroidTaskJournal.digestAssetPayload(currentAssetsJson) }.getOrNull()
+        } else null
+        val assetsMatch = when {
+            !record.scriptIdentityKnown || record.projectAssetsSha256 == null -> "原任务资源载荷摘要未知"
+            currentAssetsDigest == null -> "当前编辑器资源载荷摘要无法核对"
+            currentAssetsDigest == record.projectAssetsSha256 -> "当前编辑器资源运行载荷摘要一致"
+            else -> "当前编辑器资源运行载荷摘要不一致"
+        }
+        val boundary = if (record.scriptIdentityKnown) boundarySummary(record.progress) else boundarySummary(null)
+        val limitation = "摘要仅核对正文和资源运行载荷，不证明变量、设备状态相同；禁止自动续跑或重放。"
+        val summary = "上一次脚本任务已中断：$safeName\n$match\n$assetsMatch\n$boundary\n$limitation"
         val copy = buildString {
             appendLine("Mobibot 中断诊断（不含脚本正文或完整日志）")
             appendLine("任务 ID：${record.id}")
             appendLine("脚本名：$safeName")
-            appendLine("记录脚本 SHA-256：${record.scriptSha256}")
+            if (record.scriptIdentityKnown) {
+                appendLine("记录脚本 SHA-256：${record.scriptSha256}")
+                record.projectAssetsSha256?.let { appendLine("记录资源载荷 SHA-256：$it") }
+            } else {
+                appendLine("最新记录脚本/资源 SHA-256：未知")
+            }
             appendLine("开始时间(ms)：${record.startedAtMillis}")
             appendLine("更新时间(ms)：${record.updatedAtMillis}")
             appendLine(match)
+            appendLine(assetsMatch)
             appendLine(boundary)
             append(limitation)
         }
