@@ -735,4 +735,78 @@ class AndroidTaskJournalTest {
             directory.deleteRecursively()
         }
     }
+    @Test
+    fun concurrentJournalInstancesCanOnlyStartOneTask() {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            repeat(8) {
+                val dir = Files.createTempDirectory("mobibot-task-cross-instance").toFile()
+                try {
+                    val first = AndroidTaskJournal(dir)
+                    val second = AndroidTaskJournal(dir)
+                    val ready = java.util.concurrent.CountDownLatch(2)
+                    val start = java.util.concurrent.CountDownLatch(1)
+                    val futures = listOf(first, second).mapIndexed { index, journal ->
+                        pool.submit<AndroidTaskRecord?> {
+                            ready.countDown()
+                            check(start.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                            try {
+                                journal.start("script-$index", "{}", 100L)
+                            } catch (_: IOException) {
+                                null
+                            }
+                        }
+                    }
+                    assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    start.countDown()
+                    val winners = futures.map { it.get(5, java.util.concurrent.TimeUnit.SECONDS) }.filterNotNull()
+                    assertEquals(1, winners.size)
+                    assertEquals(winners.single(), AndroidTaskJournal(dir).load())
+                    assertFalse(File(dir, ".active-task.backup").exists())
+                } finally {
+                    dir.deleteRecursively()
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun abnormalJournalDirectoriesAreNeverTreatedAsMissingOrRemoved() {
+        for (name in listOf("active-task.json", ".active-task.backup")) {
+            val dir = Files.createTempDirectory("mobibot-task-directory").toFile()
+            try {
+                val abnormal = File(dir, name)
+                assertTrue(abnormal.mkdir())
+                val journal = AndroidTaskJournal(dir)
+                assertThrows(IOException::class.java) { journal.load() }
+                assertThrows(IOException::class.java) { journal.start("new", "{}", 100L) }
+                assertTrue(abnormal.isDirectory)
+                assertEquals(setOf(name), dir.list()!!.toSet())
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun repeatedCorruptionKeepsBothHistoricalAndCurrentEvidence() {
+        val dir = Files.createTempDirectory("mobibot-task-repeated-corruption").toFile()
+        try {
+            val journal = AndroidTaskJournal(dir)
+            val record = journal.start("demo", "{}", 100L)
+            val active = File(dir, "active-task.json")
+            val backup = active.copyTo(File(dir, ".active-task.backup"))
+            val quarantine = File(dir, ".active-task.corrupt")
+            quarantine.writeText("historical evidence")
+            active.writeText("new corrupted evidence")
+            assertThrows(IOException::class.java) { journal.load() }
+            assertEquals("historical evidence", quarantine.readText())
+            assertEquals("new corrupted evidence", active.readText())
+            assertTrue(backup.readText().contains(record.id))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
