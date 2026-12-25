@@ -6,6 +6,8 @@ on:
       - "apps/mobibot-desktop/**"
       - "packaging/windows/**"
       - "scripts/windows_artifact_report.py"
+      - "scripts/windows_license_inventory.py"
+      - "tests/test_windows_license_inventory.py"
       - "scripts/windows_smoke.py"
       - "tests/test_windows_smoke.py"
       - "tests/test_windows_artifact_report.py"
@@ -18,6 +20,8 @@ on:
       - "apps/mobibot-desktop/**"
       - "packaging/windows/**"
       - "scripts/windows_artifact_report.py"
+      - "scripts/windows_license_inventory.py"
+      - "tests/test_windows_license_inventory.py"
       - "scripts/windows_smoke.py"
       - "tests/test_windows_smoke.py"
       - "tests/test_windows_artifact_report.py"
@@ -193,6 +197,21 @@ jobs:
           python scripts/windows_artifact_report.py --portable ".\dist\Mobibot-Windows-x64.zip" --installer $setup --version $version --commit $env:GITHUB_SHA --portable-signature-status ($appSignature.Status.ToString()) --installer-signature-status ($setupSignature.Status.ToString()) "--portable-certificate-sha256=$appSha" "--installer-certificate-sha256=$setupSha" --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-built.json") --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-portable.json") --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-installed.json") --output "dist/windows-artifact-report.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: 盘点实际 Windows 包内许可证材料
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -p test_windows_license_inventory.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/windows_license_inventory.py --portable "dist/Mobibot-Windows-x64.zip" --commit $env:GITHUB_SHA --distribution-report "dist/windows-artifact-report.json" --output "dist/windows-license-inventory.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 上传独立 Windows 许可证材料盘点报告
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobibot-windows-license-inventory
+          if-no-files-found: error
+          path: dist/windows-license-inventory.json
+
       - name: 上传 Windows 便携版与安装程序
         uses: actions/upload-artifact@v4
         with:
@@ -202,3 +221,4 @@ jobs:
             dist/Mobibot-Windows-x64.zip
             dist/installer/Mobibot-Setup-x64.exe
             dist/windows-artifact-report.json
+            dist/windows-license-inventory.json
