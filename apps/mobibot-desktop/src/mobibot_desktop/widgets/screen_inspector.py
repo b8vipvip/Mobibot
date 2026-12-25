@@ -9,9 +9,11 @@ import re
 import os
 from pathlib import Path
 import tempfile
+from threading import Event
 
 from mobibot import AdbClient, DeviceInfo, Phone, TextMatch, find_text
 from mobibot.errors import MobibotError
+from mobibot.project_assets import load_relative_template
 from mobibot.vision import ColorMatch, ImageMatch, find_color, find_image
 from mobibot_desktop.template_library import TemplateLibrary
 from PySide6.QtCore import (
@@ -41,17 +43,41 @@ from PySide6.QtWidgets import (
 class _ScreenshotThread(QThread):
     completed = Signal(bytes, str)
 
-    def __init__(self, serial: str, parent: QWidget) -> None:
+    def __init__(
+        self, serial: str, parent: QWidget, *, approved_device: DeviceInfo | None = None,
+    ) -> None:
         super().__init__(parent)
         self._serial = serial
+        self._approved_device = approved_device
+        self._cancelled = Event()
+
+    def cancel_pending(self) -> None:
+        self._cancelled.set()
 
     def run(self) -> None:
         try:
-            image = Phone(AdbClient(), self._serial).screenshot()
+            if self._cancelled.is_set():
+                return
+            adb = AdbClient()
+            approved = self._approved_device
+            if approved is not None:
+                if approved.serial != self._serial or not approved.is_ready:
+                    raise ValueError("截图设备与确认连接不一致")
+                if approved.transport_id is not None:
+                    adb = adb.bound_to(approved)
+            if self._cancelled.is_set():
+                return
+            phone = Phone(adb, self._serial)
+            if self._cancelled.is_set():
+                return
+            image = phone.screenshot()
         except (MobibotError, OSError, ValueError) as exc:
-            self.completed.emit(b"", str(exc))
+            if not self._cancelled.is_set():
+                self.completed.emit(b"", str(exc))
         else:
-            self.completed.emit(image, "")
+            # A sent screenshot cannot be undone; do not publish it after revocation.
+            if not self._cancelled.is_set():
+                self.completed.emit(image, "")
 
 
 class _ColorSearchThread(QThread):
@@ -950,9 +976,13 @@ class ScreenInspectorPanel(QGroupBox):
                 "# 需要先在脚本中定义 phone（当前设备的 Phone 实例）\n"
                 "import hashlib\n"
                 "from pathlib import Path\n"
-                "from mobibot import AutomationSession\n\n"
-                f"with Path({template_path}).open('rb') as stream:\n"
-                f"    template = stream.read({image_template_size + 1})\n"
+                "from mobibot import AutomationSession\n"
+                "from mobibot.project_assets import load_relative_template\n\n"
+                f"template_path = Path({template_path})\n"
+                "try:\n"
+                "    template = load_relative_template(template_path.parent, template_path.name)\n"
+                "except (OSError, ValueError) as exc:\n"
+                "    raise RuntimeError('模板图片已变化，请重新选择并生成脚本') from exc\n"
                 f"if len(template) != {image_template_size} or "
                 f"hashlib.sha256(template).hexdigest() != {image_template_sha256!r}:\n"
                 "    raise RuntimeError('模板图片已变化，请重新选择并生成脚本')\n"
@@ -1063,6 +1093,7 @@ class ScreenInspectorPanel(QGroupBox):
             self._clear_device_capture()
             if self._thread is not None:
                 self._capture_invalidated = True
+                self._thread.cancel_pending()
         self._device = device
         self.capture_button.setEnabled(ready_serial is not None and self._thread is None)
         if device is None:
@@ -1129,13 +1160,14 @@ class ScreenInspectorPanel(QGroupBox):
         if self._thread is not None:
             self.status_changed.emit("正在获取截图，请稍候。")
             return
+        approved = self._device
         self.capture_button.setEnabled(False)
-        self.status_changed.emit(
-            f"正在获取设备 {self._device.serial} 的屏幕截图……"
-        )
-        thread = _ScreenshotThread(self._device.serial, self)
+        thread = _ScreenshotThread(approved.serial, self, approved_device=approved)
         self._thread = thread
         self._capture_invalidated = False
+        self.status_changed.emit(
+            f"正在获取设备 {approved.serial} 的屏幕截图……"
+        )
         thread.completed.connect(self._apply_capture)
         thread.finished.connect(self._capture_finished)
         thread.finished.connect(thread.deleteLater)
@@ -1605,21 +1637,21 @@ class ScreenInspectorPanel(QGroupBox):
 
 
     def _load_template(self) -> None:
+        approved = (self._template_path, self._template_payload)
         path, _ = QFileDialog.getOpenFileName(
             self, "选择找图模板", "", "图片文件 (*.png *.jpg *.jpeg *.bmp *.webp)"
         )
         if not path:
             return
+        if approved != (self._template_path, self._template_payload):
+            self.status_changed.emit("选择期间当前模板已变化，请重新选择。")
+            return
         try:
-            with open(path, "rb") as template_file:
-                payload = template_file.read(TemplateLibrary.MAX_TEMPLATE_BYTES + 1)
-        except OSError as exc:
+            selected = Path(path)
+            payload = load_relative_template(selected.parent, selected.name)
+        except (OSError, ValueError) as exc:
             self._clear_current_template()
             self.status_changed.emit(f"读取模板失败：{exc}")
-            return
-        if not payload or len(payload) > TemplateLibrary.MAX_TEMPLATE_BYTES:
-            self._clear_current_template()
-            self.status_changed.emit("模板图片为空或超过 5 MiB。")
             return
         self._set_template(payload, path)
         self.status_changed.emit("模板图片已载入，可以执行找图。")

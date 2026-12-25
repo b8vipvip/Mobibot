@@ -124,8 +124,13 @@ def test_capture_result_only_applies_to_original_device_selection(
         completed = Signal(bytes, str)
         finished = Signal()
 
-        def __init__(self, serial, parent):
+        def __init__(self, serial, parent, *, approved_device=None):
             super().__init__(parent)
+            self.approved = approved_device
+            self.cancelled = False
+
+        def cancel_pending(self):
+            self.cancelled = True
 
         def start(self):
             pass
@@ -160,6 +165,7 @@ def test_capture_result_only_applies_to_original_device_selection(
         if selection == "away-and-back":
             panel.set_device(phone_a)
 
+    assert thread.cancelled == (selection != "same")
     thread.completed.emit(b"", "测试截图状态")
     assert ("截图失败：测试截图状态" in statuses) == (selection == "same")
     assert not panel.capture_button.isEnabled()
@@ -1505,3 +1511,83 @@ def test_same_serial_transport_replacement_clears_image_and_derived_coordinates(
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_screenshot_worker_uses_selected_transport_and_discard_on_cancel(monkeypatch):
+    from unittest.mock import Mock
+    from PySide6.QtWidgets import QApplication
+    from mobibot import DeviceInfo, DeviceState
+    from mobibot_desktop.widgets import screen_inspector as module
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    approved = DeviceInfo("same", DeviceState.DEVICE, transport_id="7")
+    adb = Mock()
+    bound = Mock()
+    adb.bound_to.return_value = bound
+    phone = Mock()
+    phone.screenshot.return_value = b"fixture"
+    phone_factory = Mock(return_value=phone)
+    monkeypatch.setattr(module, "AdbClient", Mock(return_value=adb))
+    monkeypatch.setattr(module, "Phone", phone_factory)
+    reports = []
+    try:
+        thread = module._ScreenshotThread("same", panel, approved_device=approved)
+        thread.completed.connect(lambda *args: reports.append(args))
+        thread.run()
+        adb.bound_to.assert_called_once_with(approved)
+        phone_factory.assert_called_once_with(bound, "same")
+        assert reports == [(b"fixture", "")]
+        second = module._ScreenshotThread("same", panel, approved_device=approved)
+        second.completed.connect(lambda *args: reports.append(args))
+        second.cancel_pending()
+        second.run()
+        phone.screenshot.assert_called_once()
+        assert reports == [(b"fixture", "")]
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_external_template_dialog_does_not_replace_newer_selection(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    panel._set_template(b"original", "old.png")
+    chosen = tmp_path / "chosen.png"
+    chosen.write_bytes(b"selected")
+
+    def select(*args):
+        panel._set_template(b"replacement", "new.png")
+        return str(chosen), ""
+
+    try:
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", select)
+        panel._load_template()
+        assert panel._template_payload == b"replacement"
+        assert panel._template_path == "new.png"
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_generated_template_code_refuses_fifo_without_waiting_for_writer(tmp_path):
+    import hashlib
+    import os
+    import subprocess
+    import sys
+
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFO unsupported")
+    template = tmp_path / "template.png"
+    os.mkfifo(template)
+    snippet = ScreenInspectorPanel.build_image_python_snippet(
+        template_path=str(template), threshold=0.9, match_bounds=(1, 2, 3, 4),
+        template_sha256=hashlib.sha256(b"selected").hexdigest(), template_size=8,
+    )
+    result = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", snippet], capture_output=True, timeout=5,
+    )
+    assert result.returncode != 0
+    assert "模板图片已变化" in result.stderr.decode("utf-8")
