@@ -1,3 +1,4 @@
+import shlex
 from unittest.mock import Mock
 
 import pytest
@@ -574,3 +575,46 @@ def test_iter_screenshots_accepts_frame_after_display_rotation():
     frame = next(phone.iter_screenshots(max_frames=1))
 
     assert (frame.width, frame.height) == (2400, 1080)
+
+
+@pytest.mark.parametrize("value", ["hello world", "a&b!", "a'b", 'a"b', "100% ready", "x/y\\z"])
+def test_adb_text_preserves_literal_printable_characters_as_one_remote_argument(value):
+    from mobibot.adb_backend import AdbBackend
+
+    adb = ready_adb()
+    AdbBackend(adb, "phone-1").text(value)
+    target, *remote = adb.shell.call_args.args
+    assert target == "phone-1"
+    args = shlex.split(" ".join(remote))
+    assert args[:2] == ["input", "text"]
+    assert len(args) == 3
+    assert args[2].replace("%s", " ") == value
+
+
+@pytest.mark.parametrize("value", ["你好", "hello\nworld", "literal %s", "\x00"])
+def test_adb_text_fails_before_any_unsupported_or_ambiguous_input(value):
+    from mobibot.adb_backend import AdbBackend
+
+    adb = ready_adb()
+    with pytest.raises(ValueError, match="ADB 文本"):
+        AdbBackend(adb, "phone-1").text(value)
+    adb.shell.assert_not_called()
+
+
+def test_adb_backend_empty_text_and_invalid_direct_arguments_do_not_send_commands():
+    from mobibot.adb_backend import AdbBackend
+
+    adb = ready_adb()
+    backend = AdbBackend(adb, "phone-1")
+    backend.text("")
+    for call in (
+        lambda: backend.tap("not a coordinate", 1),
+        lambda: backend.swipe(1, 2, 3, 4, "not a duration"),
+        lambda: backend.press("invalid key"),
+        lambda: backend.is_app_installed("not a package"),
+        lambda: backend.launch_app("not a package"),
+        lambda: backend.stop_app("not a package"),
+    ):
+        with pytest.raises(ValueError):
+            call()
+    adb.shell.assert_not_called()
