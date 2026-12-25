@@ -495,3 +495,58 @@ def test_interrupted_recording_review_entrypoint_survives_retry_and_requires_mat
         {"action": "tap", "params": {"x": 12, "y": 34}},
     ]
     assert ANDROID_ENTRY["start_recording"](bridge) != session
+
+
+def test_idle_android_phones_do_not_keep_recreated_native_hosts_alive():
+    import gc
+    import weakref
+
+    refs = []
+    for _ in range(200):
+        bridge = FakeBridge()
+        phone = ANDROID_ENTRY["create_phone"](bridge)
+        assert ANDROID_ENTRY["create_phone"](bridge) is phone
+        refs.append((weakref.ref(bridge), weakref.ref(phone)))
+    del phone, bridge
+    gc.collect()
+    assert all(bridge() is None and phone() is None for bridge, phone in refs)
+
+
+def test_active_and_pending_recording_stay_pinned_until_exact_ack():
+    import gc
+    import weakref
+
+    bridge = FakeBridge()
+    phone = ANDROID_ENTRY["create_phone"](bridge)
+    ref = weakref.ref(phone)
+    session = phone.start_recording()
+    del phone
+    gc.collect()
+    assert ref() is not None
+    ANDROID_ENTRY["pause_recording"](bridge)
+    ANDROID_ENTRY["resume_recording"](bridge)
+    ANDROID_ENTRY["create_phone"](bridge).tap(12, 34)
+    report = json.loads(ANDROID_ENTRY["stop_recording_report"](bridge))
+    assert report["session_id"] == session
+    with pytest.raises(RuntimeError, match="身份已变化"):
+        ANDROID_ENTRY["acknowledge_recording_report"](bridge, "wrong")
+    gc.collect()
+    assert ref() is not None
+    assert json.loads(ANDROID_ENTRY["stop_recording_report"](bridge)) == report
+    ANDROID_ENTRY["acknowledge_recording_report"](bridge, session)
+    gc.collect()
+    assert ref() is None
+
+
+def test_legacy_recording_export_releases_phone_after_success():
+    import gc
+    import weakref
+
+    bridge = FakeBridge()
+    session = ANDROID_ENTRY["start_recording"](bridge)
+    ref = weakref.ref(ANDROID_ENTRY["create_phone"](bridge))
+    ANDROID_ENTRY["create_phone"](bridge).tap(12, 34)
+    assert session
+    ANDROID_ENTRY["stop_recording"](bridge)
+    gc.collect()
+    assert ref() is None

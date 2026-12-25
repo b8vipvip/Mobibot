@@ -10,6 +10,7 @@ import re
 import sys
 import threading
 import time
+import weakref
 from typing import Any
 
 import mobibot
@@ -30,7 +31,11 @@ def runtime_info() -> str:
     )
 
 
-_PHONE_CACHE: dict[tuple[str, int], tuple[Any, mobibot.Phone]] = {}
+_PHONE_CACHE: weakref.WeakValueDictionary[tuple[str, int], mobibot.Phone] = (
+    weakref.WeakValueDictionary()
+)
+_RECORDING_PHONES: dict[tuple[str, int], mobibot.Phone] = {}
+_PHONE_LOCK = threading.RLock()
 _SCRIPT_EXECUTION_CONTROL: mobibot.ScriptExecutionControl | None = None
 _SCRIPT_EXECUTION_OWNER: str | None = None
 _SCRIPT_CONTROL_LOCK = threading.RLock()
@@ -38,16 +43,48 @@ _UNSCOPED_CONTROL = object()
 _PENDING_SCRIPT_BREAKPOINTS: set[int] = set()
 
 
+class _EntryPhone(mobibot.Phone):
+    """Keep explicit recording ownership across otherwise stateless host calls."""
+
+    def _entry_cache_key(self) -> tuple[str, int]:
+        if not isinstance(self.backend, mobibot.AndroidRuntimeBackend):
+            raise RuntimeError("当前设备后端不支持原生录制")
+        return (self.serial, id(self.backend.bridge))
+
+    def start_recording(self) -> str:
+        with _PHONE_LOCK:
+            key = self._entry_cache_key()
+            session = super().start_recording()
+            _RECORDING_PHONES[key] = self
+            return session
+
+    def stop_recording_json(self, name: str = "录制脚本") -> str:
+        with _PHONE_LOCK:
+            result = super().stop_recording_json(name)
+            self._release_recording_pin()
+            return result
+
+    def _release_recording_pin(self) -> None:
+        key = self._entry_cache_key()
+        if _RECORDING_PHONES.get(key) is self:
+            del _RECORDING_PHONES[key]
+
+
 def create_phone(bridge: Any, serial: str = "android-local") -> mobibot.Phone:
-    """Return the process-scoped Phone for this native bridge and device."""
+    """Share live Phones by exact bridge identity, without retaining idle hosts forever."""
     cache_key = (serial, id(bridge))
-    cached = _PHONE_CACHE.get(cache_key)
-    if cached is not None and cached[0] is bridge:
-        return cached[1]
-    backend = mobibot.AndroidRuntimeBackend(bridge, serial=serial)
-    phone = mobibot.Phone.from_backend(backend)
-    _PHONE_CACHE[cache_key] = (bridge, phone)
-    return phone
+    with _PHONE_LOCK:
+        cached = _PHONE_CACHE.get(cache_key)
+        if (
+            cached is not None
+            and isinstance(cached.backend, mobibot.AndroidRuntimeBackend)
+            and cached.backend.bridge is bridge
+        ):
+            return cached
+        backend = mobibot.AndroidRuntimeBackend(bridge, serial=serial)
+        phone = _EntryPhone.from_backend(backend)
+        _PHONE_CACHE[cache_key] = phone
+        return phone
 
 
 def start_recording(bridge: Any, serial: str = "android-local") -> str:
@@ -56,12 +93,14 @@ def start_recording(bridge: Any, serial: str = "android-local") -> str:
 
 
 def pause_recording(bridge: Any, serial: str = "android-local") -> str:
-    create_phone(bridge, serial).pause_recording()
+    with _PHONE_LOCK:
+        create_phone(bridge, serial).pause_recording()
     return json.dumps({"status": "paused"}, ensure_ascii=False)
 
 
 def resume_recording(bridge: Any, serial: str = "android-local") -> str:
-    create_phone(bridge, serial).resume_recording()
+    with _PHONE_LOCK:
+        create_phone(bridge, serial).resume_recording()
     return json.dumps({"status": "recording"}, ensure_ascii=False)
 
 
@@ -74,10 +113,12 @@ def stop_recording_report(
     bridge: Any, name: str = "录制脚本", serial: str = "android-local",
 ) -> str:
     """Return the frozen review envelope, keeping it pending until explicitly acknowledged."""
-    backend = create_phone(bridge, serial).backend
-    if not isinstance(backend, mobibot.AndroidRuntimeBackend):
-        raise RuntimeError("当前录制后端不支持结果复核")
-    report = backend.stop_recording_report(name)
+    with _PHONE_LOCK:
+        phone = create_phone(bridge, serial)
+        backend = phone.backend
+        if not isinstance(backend, mobibot.AndroidRuntimeBackend):
+            raise RuntimeError("当前录制后端不支持结果复核")
+        report = backend.stop_recording_report(name)
     return json.dumps({
         "session_id": report.session_id,
         "name": report.name,
@@ -89,10 +130,16 @@ def stop_recording_report(
 def acknowledge_recording_report(
     bridge: Any, session_id: str, serial: str = "android-local",
 ) -> str:
-    backend = create_phone(bridge, serial).backend
-    if not isinstance(backend, mobibot.AndroidRuntimeBackend):
-        raise RuntimeError("当前录制后端不支持结果复核")
-    backend.acknowledge_recording_report(session_id)
+    with _PHONE_LOCK:
+        phone = create_phone(bridge, serial)
+        backend = phone.backend
+        if (
+            not isinstance(backend, mobibot.AndroidRuntimeBackend)
+            or not isinstance(phone, _EntryPhone)
+        ):
+            raise RuntimeError("当前录制后端不支持结果复核")
+        backend.acknowledge_recording_report(session_id)
+        phone._release_recording_pin()
     return json.dumps({"status": "acknowledged"}, ensure_ascii=False)
 
 

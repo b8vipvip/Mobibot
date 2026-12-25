@@ -1124,3 +1124,66 @@ def test_external_breakpoint_metadata_is_preserved_and_warning_not_overwritten(t
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_breakpoint_metadata_rejects_ambiguous_or_invalid_fields_and_preserves_evidence(tmp_path: Path):
+    import hashlib
+
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "strict.py"
+    target.write_text("x = 1\ny = 2\n", encoding="utf-8")
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    prefix = '{"version":4,"source_sha256":"' + digest + '",'
+    payloads = [
+        prefix + '"lines":[1],"lines":[2]}',
+        prefix + '"lines":[1],"conditions":{"1":"x","1":"y"}}',
+        prefix + '"lines":[1],"extra":NaN}',
+        prefix + '"lines":[1],"watch_expressions":["\\ud800"]}',
+        prefix + '"lines":[1,1]}',
+        prefix + '"lines":[1,999]}',
+        prefix + '"lines":[1],"conditions":{"1":"' + "x" * 257 + '"}}',
+    ]
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    sidecar = panel._breakpoint_metadata_path(target)
+    try:
+        for payload in payloads:
+            sidecar.write_text(payload, encoding="utf-8")
+            assert panel.load_file(target)
+            assert not panel.editor.breakpoints
+            assert not panel._breakpoint_conditions
+            assert panel.watch_list.count() == 0
+            assert "读取断点配置失败" in statuses[-1]
+            assert panel._breakpoint_file_identity is None
+            assert panel.save_file()
+            assert sidecar.read_text(encoding="utf-8") == payload
+            assert "断点保存失败" in statuses[-1]
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_debug_watch_ui_respects_persisted_budget():
+    app = _app()
+    panel = PythonEditorPanel()
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    try:
+        panel.watch_input.setText("x" * 257)
+        panel._add_debug_watch()
+        assert panel.watch_list.count() == 0
+        assert "256" in statuses[-1]
+        for i in range(20):
+            panel.watch_input.setText(f"value_{i}")
+            panel._add_debug_watch()
+        panel.watch_input.setText("extra")
+        panel._add_debug_watch()
+        assert panel.watch_list.count() == 20
+        assert "20" in statuses[-1]
+        panel.watch_input.setText("value_0")
+        panel._add_debug_watch()
+        assert panel.watch_list.currentRow() == 0
+    finally:
+        panel.close()
+        app.processEvents()
