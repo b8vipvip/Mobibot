@@ -34,6 +34,7 @@ import com.mobibot.android.runtime.AndroidProjectStore
 import com.mobibot.android.runtime.AndroidProjectSnapshot
 import com.mobibot.android.runtime.AndroidScriptStore
 import com.mobibot.android.runtime.AndroidScriptSnapshot
+import com.mobibot.android.runtime.AndroidStoredEditorIdentity
 import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
 import com.mobibot.android.runtime.AndroidScriptForegroundGuard
@@ -1980,9 +1981,18 @@ class MainActivity : Activity() {
             outState.putBoolean(STATE_HAS_EDITOR_DRAFT, true)
             outState.putBoolean(STATE_DRAFT_IS_PROJECT, isProject)
             outState.putBoolean(STATE_DRAFT_IS_DIRTY, isProject && hasUnsavedProjectChanges())
+            // These are the original file identities, never a fresh read of a replacement.
+            outState.putString(STATE_DRAFT_STORED_PROJECT_NAME, activeProjectStoredIdentity?.first.takeIf { isProject })
+            outState.putString(STATE_DRAFT_STORED_PROJECT_SHA, activeProjectStoredIdentity?.second.takeIf { isProject })
+            outState.putString(STATE_DRAFT_STORED_SCRIPT_NAME, standaloneStoredIdentity?.first)
+            outState.putString(STATE_DRAFT_STORED_SCRIPT_SHA, standaloneStoredIdentity?.second)
         } catch (error: Throwable) {
             // A failed replacement must never delete the previous valid draft.
             outState.remove(STATE_DRAFT_SHA256)
+            outState.remove(STATE_DRAFT_STORED_PROJECT_NAME)
+            outState.remove(STATE_DRAFT_STORED_PROJECT_SHA)
+            outState.remove(STATE_DRAFT_STORED_SCRIPT_NAME)
+            outState.remove(STATE_DRAFT_STORED_SCRIPT_SHA)
             outState.putBoolean(STATE_HAS_EDITOR_DRAFT, false)
             if (::status.isInitialized) {
                 status.text = "暂存编辑草稿失败，已保留此前草稿：${error.message}"
@@ -2008,8 +2018,19 @@ class MainActivity : Activity() {
                 scriptName = restoredName,
                 scriptContent = restoredScript,
             )
+            val originalProjectIdentity = AndroidStoredEditorIdentity.forExactDraft(
+                expected, snapshot.sha256,
+                savedInstanceState.getString(STATE_DRAFT_STORED_PROJECT_NAME),
+                savedInstanceState.getString(STATE_DRAFT_STORED_PROJECT_SHA),
+            )
+            val originalScriptIdentity = AndroidStoredEditorIdentity.forExactDraft(
+                expected, snapshot.sha256,
+                savedInstanceState.getString(STATE_DRAFT_STORED_SCRIPT_NAME),
+                savedInstanceState.getString(STATE_DRAFT_STORED_SCRIPT_SHA),
+            )
             if (savedInstanceState.getBoolean(STATE_DRAFT_IS_PROJECT)) {
-                applyProject(restoredDraft)
+                applyProject(restoredDraft, originalProjectIdentity)
+                standaloneStoredIdentity = originalScriptIdentity
                 activeProjectAssetsDirty =
                     savedInstanceState.getBoolean(STATE_DRAFT_IS_DIRTY)
                 status.text = if (activeProjectAssetsDirty) {
@@ -2020,7 +2041,7 @@ class MainActivity : Activity() {
             } else {
                 activeProject = null
                 activeProjectStoredIdentity = null
-                standaloneStoredIdentity = null
+                standaloneStoredIdentity = originalScriptIdentity
                 activeProjectAssetsDirty = false
                 scriptNameInput.setText(restoredDraft.scriptName)
                 scriptInput.setText(restoredDraft.scriptContent)
@@ -2214,5 +2235,9 @@ class MainActivity : Activity() {
         private const val STATE_DRAFT_IS_DIRTY = "draft_is_dirty"
         private const val STATE_DRAFT_NAME_OVERRIDE = "draft_name_override"
         private const val STATE_DRAFT_SCRIPT_OVERRIDE = "draft_script_override"
+        private const val STATE_DRAFT_STORED_PROJECT_NAME = "draft_stored_project_name"
+        private const val STATE_DRAFT_STORED_PROJECT_SHA = "draft_stored_project_sha"
+        private const val STATE_DRAFT_STORED_SCRIPT_NAME = "draft_stored_script_name"
+        private const val STATE_DRAFT_STORED_SCRIPT_SHA = "draft_stored_script_sha"
     }
 }
