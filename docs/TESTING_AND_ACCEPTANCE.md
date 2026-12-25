@@ -167,3 +167,22 @@ Android 系统或连接层拒绝操作时，后端不得返回成功。
 - 录制结果必须是可读、可编辑、可维护的 Python 代码。
 - PC 与 Android 端分别记录支持、部分支持和不支持的能力，不得以模糊描述掩盖差异。
 - 核心功能全部完成前，云端和商业化功能不作为首期发布门槛，也不得替代核心功能验收。
+
+
+## 下载构建产物后的字节核验
+
+仅选择已通过主线 CI 的确切提交及其原始 GitHub Actions artifact，先核对外层归档 SHA-256（如 GitHub 提供）。解压后，用可信 artifact 中的分发报告核对将要安装的每一个实际文件，显式传入完整主线提交 SHA，不扫描其他文件。此检查不执行安装或设备操作。
+
+Windows 示例（路径按实际解压位置替换）：
+
+```bash
+python scripts/verify_downloaded_artifacts.py --kind windows --report windows-artifact-report.json --expected-commit <40位主线SHA> --artifact Mobibot-Windows-x64.zip --artifact installer/Mobibot-Setup-x64.exe
+```
+
+Android 示例（两个 APK 文件名以真实报告为准）：
+
+```bash
+python scripts/verify_downloaded_artifacts.py --kind android --report artifacts/android-distribution-report.json --expected-commit <40位主线SHA> --artifact <开发版APK路径> --artifact <生产版APK路径>
+```
+
+成功仅代表文件大小与 SHA-256 和指定报告一致。报告来源必须可信，不能用此命令替代 APK/Authenticode 签名、预期发布证书指纹、真实安装升级/回滚或授权设备验收。
