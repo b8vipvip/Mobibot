@@ -6,6 +6,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -273,4 +277,82 @@ class AndroidProjectStoreTest {
         assertTrue(Files.isSymbolicLink(alias.toPath()))
     }
 
+
+    @Test
+    fun anotherStoreCannotRecoverOrReplaceWhileTransactionIsHeld() {
+        val second = AndroidProjectStore(File(root, "projects"))
+        store.save(AndroidProjectBundle("demo", """{"initial":true}""", emptyList()))
+        val locked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val called = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val owner = pool.submit {
+                AndroidProjectStoreTransactions.run {
+                    locked.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(locked.await(5, TimeUnit.SECONDS))
+            val competing = pool.submit<StoredAndroidProject> {
+                called.countDown()
+                second.save(AndroidProjectBundle("demo", """{"next":true}""", emptyList()))
+            }
+            assertTrue(called.await(5, TimeUnit.SECONDS))
+            try {
+                assertThrows(TimeoutException::class.java) { competing.get(100, TimeUnit.MILLISECONDS) }
+            } finally {
+                release.countDown()
+            }
+            owner.get(5, TimeUnit.SECONDS)
+            competing.get(5, TimeUnit.SECONDS)
+            assertEquals("""{"next":true}""", store.load("demo").scriptContent)
+            assertFalse(File(root, "projects/.demo.mobiproj.backup").exists())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun concurrentStoreInstancesLeaveOneCompleteScriptAndAssetPair() {
+        val second = AndroidProjectStore(File(root, "projects"))
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val tasks = (1..16).map { index ->
+                pool.submit {
+                    val writer = if (index % 2 == 0) store else second
+                    writer.save(AndroidProjectBundle(
+                        "parallel", """{"id":$index}""",
+                        listOf(AndroidProjectAsset("icon", ".png", byteArrayOf(index.toByte()))),
+                    ))
+                    val opened = writer.load("parallel")
+                    val id = org.json.JSONObject(opened.scriptContent).getInt("id")
+                    assertEquals(id.toByte(), opened.assets.single().content.single())
+                }
+            }
+            tasks.forEach { it.get(10, TimeUnit.SECONDS) }
+            assertEquals(listOf("parallel"), store.list().map { it.name })
+            assertFalse(File(root, "projects/.parallel.mobiproj.backup").exists())
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun quarantineAliasCannotDiscardExistingRecoveryEvidence() {
+        val project = AndroidProjectBundle("alias-corrupt", """{"version":1}""", emptyList())
+        store.save(project)
+        val active = File(root, "projects/alias-corrupt.mobiproj")
+        val backup = active.copyTo(File(root, "projects/.alias-corrupt.mobiproj.backup"))
+        active.writeText("invalid-active")
+        val outside = File(root, "untouched.txt").apply { writeText("external evidence") }
+        val quarantine = File(root, "projects/.alias-corrupt.mobiproj.corrupt")
+        Files.createSymbolicLink(quarantine.toPath(), outside.toPath())
+        assertThrows(IllegalArgumentException::class.java) { store.load("alias-corrupt") }
+        assertEquals("external evidence", outside.readText())
+        assertTrue(Files.isSymbolicLink(quarantine.toPath()))
+        assertEquals("invalid-active", active.readText())
+        assertTrue(backup.isFile)
+    }
 }
