@@ -54,17 +54,23 @@ object AndroidProjectArchive {
             require(asset.content.isNotEmpty()) { "项目资源不能为空：$name" }
             require(asset.content.size <= MAX_ASSET_BYTES) { "项目资源超过 5 MiB：$name" }
             totalBytes += asset.content.size
+            require(totalBytes <= MAX_TOTAL_BYTES) {
+                "项目解压后总大小不能超过 20 MiB"
+            }
+            // The caller owns mutable ByteArrays. Hash and ZIP the same bounded snapshot,
+            // even if a writer/callback changes the original bytes during output.
+            val bytes = asset.content.copyOf()
             val path = "assets/$name$extension"
-            val digest = sha256(asset.content)
+            val digest = sha256(bytes)
             manifestAssets.put(
                 JSONObject()
                     .put("name", name)
                     .put("extension", extension)
                     .put("path", path)
                     .put("sha256", digest)
-                    .put("sizeBytes", asset.content.size),
+                    .put("sizeBytes", bytes.size),
             )
-            path to asset.content
+            path to bytes
         }
         val scriptPath = "scripts/$scriptName.json"
         val manifest = JSONObject()

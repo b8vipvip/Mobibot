@@ -63,4 +63,18 @@ class AndroidProjectAssetPayloadTest {
             )
         }
     }
+    @Test
+    fun encoderCannotMutateTheOriginalProjectAsset() {
+        val original = byteArrayOf(1, 2, 3)
+        val payload = AndroidProjectAssetPayload.encode(
+            listOf(AndroidProjectAsset("icon", ".png", original)),
+            base64Encoder = { snapshot ->
+                val encoded = java.util.Base64.getEncoder().encodeToString(snapshot)
+                snapshot.fill(9)
+                encoded
+            },
+        )
+        assertEquals(listOf<Byte>(1, 2, 3), original.toList())
+        assertEquals("AQID", JSONArray(payload).getJSONObject(0).getString("contentBase64"))
+    }
 }
