@@ -1048,3 +1048,37 @@ def test_legacy_recorder_capacity_preserves_valid_prior_steps():
     with pytest.raises(ValueError, match="10000"):
         recorder.record("wait", seconds=0)
     assert recorder.stop() == saved
+
+
+def test_conditional_breakpoint_normalizes_json_arrays_and_detaches_snapshot():
+    control = ScriptExecutionControl()
+    source = ({"$var": "count"},)
+    control.add_conditional_breakpoint(0, left=source, operator="eq", right=[2])
+    source[0]["$var"] = "changed"
+    hits = []
+    def on_breakpoint(index):
+        hits.append(index)
+        control.resume()
+    assert control.wait_for_permission(
+        step_index=0, variables={"count": 2}, on_breakpoint=on_breakpoint
+    )
+    assert hits == [0]
+
+
+def test_conditional_breakpoint_rejects_ambiguous_and_resource_heavy_data_before_replacement():
+    control = ScriptExecutionControl()
+    control.add_breakpoint(0)
+    cycle = []
+    cycle.append(cycle)
+    for value in ({1: "number", "1": "string"}, cycle, "x" * 65537,
+                  1 << 5000, float("inf"), [0] * 4097, "\ud800"):
+        with pytest.raises(ValueError):
+            control.add_conditional_breakpoint(0, left=value, operator="eq", right=None)
+        assert control.breakpoints == (0,)
+    with pytest.raises(ValueError):
+        control.add_conditional_breakpoint(0, left=1, operator=[], right=1)
+    with pytest.raises(ValueError):
+        control.add_breakpoint(10000)
+    with pytest.raises(ValueError):
+        control.toggle_breakpoint(10000)
+    assert control.breakpoints == (0,)

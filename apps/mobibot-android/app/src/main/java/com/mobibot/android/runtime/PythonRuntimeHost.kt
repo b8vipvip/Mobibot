@@ -12,7 +12,7 @@ class PythonRuntimeHost(context: Context) {
 
     @Synchronized
     fun module(): PyObject {
-        if (!Python.isStarted()) {
+        initializationGate.ensureStarted({ Python.isStarted() }) {
             Python.start(AndroidPlatform(applicationContext))
         }
         return Python.getInstance().getModule("mobibot_android_entry")
@@ -85,4 +85,9 @@ class PythonRuntimeHost(context: Context) {
 
     fun controlScript(action: String, stepIndex: Int?, expectedTaskId: String?): String =
         module().callAttr("control_script", action, stepIndex, expectedTaskId).toString()
+
+    companion object {
+        // All Activity hosts use the same process-global Chaquopy runtime.
+        private val initializationGate = AndroidPythonInitializationGate()
+    }
 }
