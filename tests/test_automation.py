@@ -400,3 +400,46 @@ def test_visual_tap_bound_to_same_frame_dimensions_still_sends_valid_coordinate(
     match = AutomationSession(Phone.from_backend(backend)).tap_color((0, 0, 255))
     assert match is not None
     assert backend.taps == [(3, 4)]
+
+
+def test_native_visual_fingerprint_cannot_authorize_truncated_png():
+    screenshot, template = _sample()
+    truncated = screenshot[:-12]
+    phone = NativeVisionPhone(truncated)
+    session = AutomationSession(phone)
+    with pytest.raises(ValueError, match="PNG"):
+        session.tap_color((0, 0, 255))
+    with pytest.raises(ValueError, match="PNG"):
+        session.tap_image(template)
+    assert not phone.taps
+
+
+def test_native_image_and_ocr_cannot_click_center_of_out_of_frame_box():
+    screenshot, template = _sample()
+    fingerprint = hashlib.sha256(screenshot).hexdigest()
+    image_phone = NativeVisionPhone(screenshot)
+    image_phone.backend.find_image = lambda *args, **kwargs: [
+        ImageMatch(35, 9, 8, 6, 0.99, fingerprint),
+    ]
+    # The center (39, 12) fits, but the complete rightedge (43) does not.
+    with pytest.raises(ValueError, match="匹配框"):
+        AutomationSession(image_phone).tap_image(template)
+    assert not image_phone.taps
+    ocr_phone = NativeOcrPhone(
+        screenshot, matches=[TextMatch("登录", -2, 8, 8, 6, None, fingerprint)],
+    )
+    with pytest.raises(ValueError, match="匹配框"):
+        AutomationSession(ocr_phone).tap_text("登录")
+    assert not ocr_phone.taps
+
+
+def test_native_color_boolean_coordinate_is_not_a_pixel_identity():
+    screenshot, _ = _sample()
+    phone = NativeVisionPhone(screenshot)
+    fingerprint = hashlib.sha256(screenshot).hexdigest()
+    phone.backend.find_color = lambda *args, **kwargs: [
+        ColorMatch(True, 4, (0, 0, 255), fingerprint),
+    ]
+    with pytest.raises(ValueError, match="坐标必须是整数"):
+        AutomationSession(phone).tap_color((0, 0, 255))
+    assert not phone.taps
