@@ -455,4 +455,73 @@ class AndroidTaskJournalTest {
             directory.deleteRecursively()
         }
     }
+    @Test
+    fun activeJournalAliasCannotReadOrReplaceAnotherRecord() {
+        val directory = Files.createTempDirectory("mobibot-task-active-alias").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}", 100L)
+            val active = File(directory, "active-task.json")
+            val other = File(directory, "other.json")
+            assertTrue(active.renameTo(other))
+            val before = other.readBytes().toList()
+            Files.createSymbolicLink(active.toPath(), other.toPath())
+
+            assertThrows(IOException::class.java) { journal.load() }
+            assertThrows(IOException::class.java) {
+                journal.finish(task.id, AndroidTaskJournal.STATUS_SUCCEEDED, "done", 200L)
+            }
+            assertEquals(before, other.readBytes().toList())
+            assertTrue(Files.isSymbolicLink(active.toPath()))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backupAliasCannotRestoreAnUnrelatedRecord() {
+        val directory = Files.createTempDirectory("mobibot-task-backup-alias").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            journal.start("demo", "{}", 100L)
+            val active = File(directory, "active-task.json")
+            val other = File(directory, "other.json")
+            assertTrue(active.renameTo(other))
+            val before = other.readBytes().toList()
+            val backup = File(directory, ".active-task.backup")
+            Files.createSymbolicLink(backup.toPath(), other.toPath())
+
+            assertThrows(IOException::class.java) { journal.load() }
+            assertThrows(IOException::class.java) { journal.start("new", "{}", 200L) }
+            assertFalse(active.exists())
+            assertEquals(before, other.readBytes().toList())
+            assertTrue(Files.isSymbolicLink(backup.toPath()))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun quarantineAliasDoesNotRemoveRecoveryEvidence() {
+        val directory = Files.createTempDirectory("mobibot-task-quarantine-alias").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            journal.start("demo", "{}", 100L)
+            val active = File(directory, "active-task.json")
+            val backup = active.copyTo(File(directory, ".active-task.backup"))
+            active.writeText("{broken")
+            val other = File(directory, "other.json")
+            other.writeText("evidence")
+            val quarantine = File(directory, ".active-task.corrupt")
+            Files.createSymbolicLink(quarantine.toPath(), other.toPath())
+
+            assertThrows(IOException::class.java) { journal.load() }
+            assertEquals("{broken", active.readText())
+            assertTrue(backup.isFile)
+            assertEquals("evidence", other.readText())
+            assertTrue(Files.isSymbolicLink(quarantine.toPath()))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }
