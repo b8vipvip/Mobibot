@@ -31,7 +31,7 @@ from .widgets.python_editor import PythonEditorPanel
 
 
 class MainWindow(QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, *, auto_scan_devices: bool = True) -> None:
         super().__init__()
         self.setWindowTitle("Mobibot 手机自动化工作台")
         self.resize(1280, 800)
@@ -150,8 +150,9 @@ class MainWindow(QMainWindow):
         self.refresh_timer = QTimer(self)
         self.refresh_timer.setInterval(2000)
         self.refresh_timer.timeout.connect(self.device_panel.refresh_devices)
-        self.refresh_timer.start()
-        self.device_panel.refresh_devices()
+        if auto_scan_devices:
+            self.refresh_timer.start()
+            self.device_panel.refresh_devices()
 
     def _insert_generated_code(self, source: str) -> None:
         if getattr(self.python_editor, "process", None) is not None:

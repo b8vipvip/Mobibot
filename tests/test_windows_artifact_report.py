@@ -76,7 +76,7 @@ class WindowsArtifactReportTests(unittest.TestCase):
     def test_rejects_ambiguous_windows_paths_before_extraction(self) -> None:
         unsafe = [
             "../outside.txt", "/absolute.txt", "Other/file.txt",
-            "Mobibot/../outside.txt", "Mobibot/a\\b.txt",
+            "Mobibot/../outside.txt",
             "Mobibot/a.txt:stream", "Mobibot/runtime./bad.txt",
             "Mobibot/CON.txt", "Mobibot/runtime /bad.txt",
             "Mobibot/RUNTIME/other.txt", "Mobibot/Mobibot.exe/child",
@@ -88,6 +88,22 @@ class WindowsArtifactReportTests(unittest.TestCase):
                     archive.writestr(name, b"fixture")
                 with self.assertRaises(ValueError):
                     REPORT.check_portable_before_extraction(self.portable)
+
+    def test_rejects_raw_backslash_in_zip_directory_on_every_host(self) -> None:
+        self.write_portable()
+        with zipfile.ZipFile(self.portable, "a") as archive:
+            archive.writestr("Mobibot/a/b.txt", b"fixture")
+        # ZipInfo normalizes the host separator when writing on Windows; create
+        # the same raw local-header/central-directory name on all platforms.
+        original = self.portable.read_bytes()
+        raw_name = b"Mobibot/a/b.txt"
+        self.assertEqual(2, original.count(raw_name))
+        self.portable.write_bytes(original.replace(raw_name, b"Mobibot/a\\b.txt"))
+        with zipfile.ZipFile(self.portable) as archive:
+            self.assertTrue(any(info.orig_filename == "Mobibot/a\\b.txt"
+                                for info in archive.infolist()))
+        with self.assertRaisesRegex(ValueError, "不安全"):
+            REPORT.check_portable_before_extraction(self.portable)
 
     def test_rejects_special_file_without_extracting(self) -> None:
         self.write_portable()
