@@ -76,10 +76,18 @@ class Phone:
     def tap(
         self, x: int, y: int, *, should_cancel: Callable[[], bool] | None = None
     ) -> None:
+        self._tap_checked(x, y, should_cancel=should_cancel)
+
+    def _tap_checked(
+        self, x: int, y: int, *,
+        should_cancel: Callable[[], bool] | None = None,
+        expected_size: ScreenSize | None = None,
+    ) -> ScreenSize:
         self._check_cancel(should_cancel)
-        self._validate_points((x, y))
+        size = self._validate_points((x, y), expected_size=expected_size)
         self._check_cancel(should_cancel)
         self.backend.tap(x, y)
+        return size
 
     def double_tap(
         self, x: int, y: int, *, interval: float = 0.1,
@@ -94,12 +102,11 @@ class Phone:
             raise TypeError("双击间隔必须是有限数字")
         if interval < 0.05 or interval > 1.0:
             raise ValueError("双击间隔必须在 0.05～1.0 秒之间")
+        size = self._tap_checked(x, y, should_cancel=should_cancel)
         if should_cancel is None:
-            self.tap(x, y)
             time.sleep(float(interval))
-            self.tap(x, y)
+            self._tap_checked(x, y, expected_size=size)
             return
-        self.tap(x, y, should_cancel=should_cancel)
         deadline = time.monotonic() + interval
         while True:
             if should_cancel():
@@ -112,7 +119,7 @@ class Phone:
                 break
             time.sleep(min(0.05, remaining))
         try:
-            self.tap(x, y, should_cancel=should_cancel)
+            self._tap_checked(x, y, should_cancel=should_cancel, expected_size=size)
         except ScriptCancelledError as exc:
             raise ScriptCancelledError(
                 "双击在第一次点击后取消，可能已有部分操作",
@@ -380,7 +387,9 @@ class Phone:
             raise ValueError(f"{label}不能超过 10 秒（Android 手势上限为 10000 毫秒）")
         return max(1, round(duration * 1000))
 
-    def _validate_points(self, *points: tuple[int, int]) -> None:
+    def _validate_points(
+        self, *points: tuple[int, int], expected_size: ScreenSize | None = None,
+    ) -> ScreenSize:
         """Validate a gesture against one fresh logical-screen measurement.
 
         Do not cache dimensions: rotation, display mode changes and foldable
@@ -400,9 +409,15 @@ class Phone:
         size = self.screen_size()
         if not isinstance(size, ScreenSize):
             raise TypeError("设备后端必须返回有效的 ScreenSize 屏幕尺寸")
+        if expected_size is not None and size != expected_size:
+            raise ScreenCaptureError(
+                "双击第一次点击后屏幕尺寸已改变，已阻止第二次点击；"
+                "第一次点击可能已产生设备效果。"
+            )
         for x, y in points:
             if x >= size.width or y >= size.height:
                 raise ValueError(
                     f"屏幕坐标超出当前屏幕范围：({x}, {y})，"
                     f"屏幕尺寸：{size.width}x{size.height}"
                 )
+        return size
