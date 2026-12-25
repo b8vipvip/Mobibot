@@ -128,3 +128,10 @@
 - `Phone.capabilities()` 返回后端能力清单的防御性副本，调用方修改返回字典不会污染后端真实能力。
 
 该测试只验证静态接口和模拟桥接契约，不替代 Android/Windows 真机输入、权限及视觉识别验收。
+
+
+## 2026-12-26 原生尺寸绑定桥接契约
+
+- Android 新宿主通过 `supports_screen_bound_gestures(serial)` 明确声明原生尺寸绑定；Python 只接受精确布尔 `True`，再调用 `tap_at_screen_size(serial, x, y, width, height)` 或 `swipe_at_screen_size(serial, x1, y1, x2, y2, duration_ms, width, height)`。
+- Native 返回 `False` 仅表示已确定在提交前检测到尺寸变化，不可将未知结果或运行异常转化为成功，也不可据此自动重放。旧宿主没有该能力时保留前置再测尺寸检查，这不是原子原生尺寸绑定。
+- SDK AST 契约守卫登记全部直接及动态桥接名称；Android JVM 单测核对真实编译桥接类的公开方法、参数类型和布尔/字节/列表等返回类型，防止 Python 拼写或 Kotlin ABI 漂移。CI 不证明真机手势、厂商行为或授权变化已验收。

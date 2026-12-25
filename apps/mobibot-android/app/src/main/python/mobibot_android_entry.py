@@ -39,10 +39,12 @@ _RECORDING_PHONES: dict[tuple[str, int], mobibot.Phone] = {}
 _PHONE_LOCK = threading.RLock()
 _SCRIPT_EXECUTION_CONTROL: mobibot.ScriptExecutionControl | None = None
 _SCRIPT_EXECUTION_OWNER: str | None = None
+_SCRIPT_EXECUTION_HOST: str | None = None
 _SCRIPT_EXECUTION_STEP_COUNT: int | None = None
 _SCRIPT_CONTROL_LOCK = threading.RLock()
 _UNSCOPED_CONTROL = object()
-_PENDING_SCRIPT_BREAKPOINTS: set[int] = set()
+_PENDING_SCRIPT_BREAKPOINTS: dict[str | None, set[int]] = {}
+_MAX_PENDING_CONTROL_HOSTS = 64
 
 
 class _EntryPhone(mobibot.Phone):
@@ -664,14 +666,33 @@ def run_probe(
     )
 
 
+def _validate_control_host(host_id: str | None) -> None:
+    if host_id is not None and (
+        type(host_id) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", host_id)
+    ):
+        raise ValueError("脚本控制宿主 ID 无效")
+
+
+def clear_pending_script_breakpoints(host_id: str | None) -> str:
+    """Forget only this host's unfinished editor controls, never an active task."""
+    _validate_control_host(host_id)
+    with _SCRIPT_CONTROL_LOCK:
+        removed = len(_PENDING_SCRIPT_BREAKPOINTS.pop(host_id, set()))
+    return json.dumps({"status": "cleared", "removed": removed}, ensure_ascii=False)
+
+
 def control_script(
     action: str,
     step_index: int | None = None,
     expected_task_id: Any = _UNSCOPED_CONTROL,
+    host_id: str | None = None,
 ) -> str:
     """Control an explicitly identified Android script; legacy SDK calls remain compatible."""
+    _validate_control_host(host_id)
     with _SCRIPT_CONTROL_LOCK:
         control = _SCRIPT_EXECUTION_CONTROL
+        if control is not None and _SCRIPT_EXECUTION_HOST != host_id:
+            raise RuntimeError("脚本控制请求属于其他宿主")
         if expected_task_id is not _UNSCOPED_CONTROL:
             if expected_task_id is None:
                 if control is not None:
@@ -686,11 +707,19 @@ def control_script(
             ):
                 raise ValueError("断点步骤索引超出当前脚本允许范围")
         if action == "toggle_breakpoint" and control is None:
-            if step_index in _PENDING_SCRIPT_BREAKPOINTS:
-                _PENDING_SCRIPT_BREAKPOINTS.remove(step_index)
+            pending = _PENDING_SCRIPT_BREAKPOINTS.get(host_id)
+            if pending is None:
+                if len(_PENDING_SCRIPT_BREAKPOINTS) >= _MAX_PENDING_CONTROL_HOSTS:
+                    raise RuntimeError("待设断点宿主数量超过限制")
+                pending = set()
+                _PENDING_SCRIPT_BREAKPOINTS[host_id] = pending
+            if step_index in pending:
+                pending.remove(step_index)
+                if not pending:
+                    _PENDING_SCRIPT_BREAKPOINTS.pop(host_id, None)
                 enabled = False
             else:
-                _PENDING_SCRIPT_BREAKPOINTS.add(step_index)
+                pending.add(step_index)
                 enabled = True
             return json.dumps(
                 {"status": "breakpoint_updated", "index": step_index + 1, "enabled": enabled, "pending": True},
@@ -733,9 +762,12 @@ def run_script(
     project_assets_json: str = "[]",
     serial: str = "android-local",
     task_id: str | None = None,
+    host_id: str | None = None,
 ) -> str:
     """Validate and execute a user-authored Mobibot JSON script on this device."""
     global _SCRIPT_EXECUTION_CONTROL, _SCRIPT_EXECUTION_OWNER, _SCRIPT_EXECUTION_STEP_COUNT
+    global _SCRIPT_EXECUTION_HOST
+    _validate_control_host(host_id)
     if task_id is not None and (not isinstance(task_id, str) or not task_id):
         raise ValueError("脚本任务 ID 无效")
     if not isinstance(script_json, str) or not script_json.strip():
@@ -749,12 +781,12 @@ def run_script(
     with _SCRIPT_CONTROL_LOCK:
         if _SCRIPT_EXECUTION_CONTROL is not None:
             raise RuntimeError("已有脚本控制会话；拒绝替换活动任务")
-        for breakpoint_index in sorted(_PENDING_SCRIPT_BREAKPOINTS):
+        for breakpoint_index in sorted(_PENDING_SCRIPT_BREAKPOINTS.pop(host_id, set())):
             if breakpoint_index < len(script.steps):
                 control.add_breakpoint(breakpoint_index)
-        _PENDING_SCRIPT_BREAKPOINTS.clear()
         _SCRIPT_EXECUTION_CONTROL = control
         _SCRIPT_EXECUTION_OWNER = task_id
+        _SCRIPT_EXECUTION_HOST = host_id
         _SCRIPT_EXECUTION_STEP_COUNT = len(script.steps)
 
     def report_step(index: int, step: mobibot.ScriptStep) -> None:
@@ -831,6 +863,7 @@ def run_script(
             if _SCRIPT_EXECUTION_CONTROL is control:
                 _SCRIPT_EXECUTION_CONTROL = None
                 _SCRIPT_EXECUTION_OWNER = None
+                _SCRIPT_EXECUTION_HOST = None
                 _SCRIPT_EXECUTION_STEP_COUNT = None
     return json.dumps(
         {

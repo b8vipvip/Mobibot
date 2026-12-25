@@ -5,10 +5,14 @@ import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import com.mobibot.android.accessibility.AndroidNativeDeviceBridge
+import java.util.UUID
 
 class PythonRuntimeHost(context: Context) {
     private val applicationContext = context.applicationContext
     private val deviceBridge = AndroidNativeDeviceBridge()
+    private val controlHostId = UUID.randomUUID().toString()
+    private var controlsClosed = false
+    private var controlUsed = false
 
     @Synchronized
     fun module(): PyObject {
@@ -79,12 +83,26 @@ class PythonRuntimeHost(context: Context) {
         taskId: String,
     ): String = module()
         .callAttr(
-            "run_script", deviceBridge, scriptJson, cancellation, progress, projectAssetsJson, "android-local", taskId
+            "run_script", deviceBridge, scriptJson, cancellation, progress, projectAssetsJson,
+            "android-local", taskId, controlHostId
         )
         .toString()
 
-    fun controlScript(action: String, stepIndex: Int?, expectedTaskId: String?): String =
-        module().callAttr("control_script", action, stepIndex, expectedTaskId).toString()
+    @Synchronized
+    fun controlScript(action: String, stepIndex: Int?, expectedTaskId: String?): String {
+        check(!controlsClosed) { "脚本控制宿主已关闭" }
+        controlUsed = true
+        return module().callAttr("control_script", action, stepIndex, expectedTaskId, controlHostId).toString()
+    }
+
+    @Synchronized
+    fun closePendingScriptControls() {
+        if (controlsClosed) return
+        controlsClosed = true
+        if (controlUsed && Python.isStarted()) {
+            module().callAttr("clear_pending_script_breakpoints", controlHostId)
+        }
+    }
 
     companion object {
         // All Activity hosts use the same process-global Chaquopy runtime.

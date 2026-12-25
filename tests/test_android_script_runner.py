@@ -587,3 +587,49 @@ def test_live_breakpoint_rejects_indices_outside_exact_running_plan():
     assert result["status"] == "completed"
     assert observed == [True]
     assert bridge.actions == [("tap", "android-local", 1, 2)]
+
+
+def test_distinct_host_pending_breakpoints_and_active_ownership_are_isolated():
+    source = json.dumps({
+        "version": 1, "name": "host-scoped",
+        "steps": [{"action": "tap", "params": {"x": 1, "y": 2}}],
+    })
+    host_a, host_b = "activity-A", "activity-B"
+
+    def run(host, other, task_id):
+        bridge = FakeBridge()
+        cancellation = FakeCancellation()
+        events = []
+
+        class Progress(FakeProgress):
+            def onProgress(self, payload):
+                super().onProgress(payload)
+                event = json.loads(payload)
+                events.append(event["type"])
+                if event["type"] == "breakpoint":
+                    with pytest.raises(RuntimeError, match="其他宿主"):
+                        ANDROID_ENTRY["control_script"]("resume", None, task_id, other)
+                    ANDROID_ENTRY["control_script"]("resume", None, task_id, host)
+
+        result = json.loads(ANDROID_ENTRY["run_script"](
+            bridge, source, cancellation, Progress(cancellation),
+            task_id=task_id, host_id=host,
+        ))
+        assert result["status"] == "completed"
+        assert bridge.actions == [("tap", "android-local", 1, 2)]
+        return events
+
+    try:
+        assert json.loads(ANDROID_ENTRY["control_script"](
+            "toggle_breakpoint", 0, None, host_a,
+        ))["enabled"]
+        assert "breakpoint" not in run(host_b, host_a, "task-B")
+        assert json.loads(ANDROID_ENTRY["control_script"](
+            "toggle_breakpoint", 0, None, host_b,
+        ))["enabled"]
+        assert json.loads(ANDROID_ENTRY["clear_pending_script_breakpoints"](host_b))["removed"] == 1
+        assert "breakpoint" in run(host_a, host_b, "task-A")
+        assert "breakpoint" not in run(host_b, host_a, "task-B2")
+    finally:
+        ANDROID_ENTRY["clear_pending_script_breakpoints"](host_a)
+        ANDROID_ENTRY["clear_pending_script_breakpoints"](host_b)
