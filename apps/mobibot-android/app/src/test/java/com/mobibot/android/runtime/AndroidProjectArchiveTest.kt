@@ -417,4 +417,20 @@ class AndroidProjectArchiveTest {
         val restored = AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
         assertEquals(content.toList(), restored.assets.single().content.toList())
     }
+    @Test
+    fun duplicateManifestFieldsAreRejectedBeforePlatformJsonParsing() {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            val manifest = """{"format":"mobibot-project","version":1,"versi\u006fn":1,"scriptName":"demo","scriptPath":"scripts/demo.json","assets":[]}"""
+            zip.write(manifest.toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("scripts/demo.json"))
+            zip.write("{}".toByteArray())
+            zip.closeEntry()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
+        }
+    }
 }

@@ -130,6 +130,8 @@ object AndroidProjectArchive {
         val manifestBytes = entries["manifest.json"]
             ?: throw IllegalArgumentException("项目包缺少 manifest.json")
         val manifestText = decodeUtf8(manifestBytes, "项目包清单")
+        // Android and JVM JSONObject implementations differ on duplicate keys and leniency.
+        StrictAndroidJsonObject.requireValid(manifestText)
         val manifest = try {
             JSONObject(manifestText)
         } catch (error: Exception) {
