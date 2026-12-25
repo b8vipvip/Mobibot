@@ -194,21 +194,22 @@ class MobibotAccessibilityService : AccessibilityService() {
 
     fun inputText(value: String) {
         gestureFence.withSynchronousInput({ instance === this }) { recheck ->
-            val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                ?: throw IllegalStateException("当前没有可输入文本的焦点控件")
-            try {
+            withFocusedInputNode(
+                root = rootInActiveWindow,
+                findFocus = { it.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) },
+                recycle = { it.recycle() },
+                refreshAndFocused = { it.refresh() && it.isFocused },
+                recheckOwner = recheck,
+            ) { node ->
                 val arguments = Bundle().apply {
                     putCharSequence(
                         AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
                         value,
                     )
                 }
-                recheck()
                 check(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
                     "当前输入控件不允许设置文本"
                 }
-            } finally {
-                node.recycle()
             }
         }
     }

@@ -443,3 +443,45 @@ def test_display_dimensions_reject_overflow_without_falling_back(coordinate):
         run.side_effect = ["no viewport", "Physical size: " + coordinate + "x1080"]
         with pytest.raises(DeviceInfoError):
             client().get_screen_size("serial-1")
+
+
+@pytest.mark.parametrize("mode", ["exit", "timeout", "oserror"])
+def test_text_input_failure_diagnostics_never_expose_input_or_echo(mode):
+    import subprocess
+    import traceback
+
+    from mobibot.errors import AdbNotFoundError
+
+    text = "synthetic-private-text"
+    with patch("mobibot.adb.subprocess.run") as run:
+        if mode == "exit":
+            run.return_value.returncode = 1
+            run.return_value.stderr = text.encode()
+        elif mode == "timeout":
+            run.side_effect = subprocess.TimeoutExpired(
+                ["adb", "shell", "input", "text", text], 1,
+                output=text.encode(), stderr=text.encode(),
+            )
+        else:
+            run.side_effect = OSError(text)
+        expected = AdbNotFoundError if mode == "oserror" else AdbCommandError
+        with pytest.raises(expected) as caught:
+            client().shell("serial-1", "input", "text", text)
+        error = caught.value
+        assert text not in str(error)
+        assert text not in "".join(traceback.format_exception(error))
+        assert error.__context__ is None and error.__cause__ is None
+        if isinstance(error, AdbCommandError):
+            assert text not in error.stderr and text not in error.command
+            assert error.command[-1] == "<文本已隐藏>"
+        assert run.call_args.args[0][-1] == text
+
+
+def test_non_text_command_error_preserves_normal_diagnostics():
+    with patch("mobibot.adb.subprocess.run") as run:
+        run.return_value.returncode = 1
+        run.return_value.stderr = b"device offline"
+        with pytest.raises(AdbCommandError) as caught:
+            client().shell("serial-1", "input", "tap", "1", "2")
+        assert caught.value.stderr == "device offline"
+        assert caught.value.command[-2:] == ["1", "2"]

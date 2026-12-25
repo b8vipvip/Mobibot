@@ -6,6 +6,7 @@ internal class RecordingHistory(
     initial: String,
     val reportSessionId: String? = null,
     val stopReason: String? = null,
+    val retired: Boolean = false,
 ) {
     private val versions = mutableListOf(initial)
     private var position = 0

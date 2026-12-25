@@ -97,6 +97,11 @@ class OperationRecorder:
         return self._state
 
     @property
+    def session_id(self) -> str | None:
+        """Current opaque identity without copying or revealing recorded events."""
+        return self._session_id
+
+    @property
     def remaining_event_capacity(self) -> int:
         return max(0, self.MAX_EVENTS - len(self._events))
 
