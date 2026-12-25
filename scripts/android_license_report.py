@@ -52,13 +52,14 @@ def read_declared_licenses(
         for item in licenses_node:
             if item.tag.rsplit("}", 1)[-1] != "license":
                 continue
-            licenses.append(
-                {
-                    "name": child_text(item, "name"),
-                    "url": child_text(item, "url"),
-                    "distribution": child_text(item, "distribution"),
-                }
-            )
+            declaration = {
+                "name": child_text(item, "name"),
+                "url": child_text(item, "url"),
+                "distribution": child_text(item, "distribution"),
+            }
+            # Empty or distribution-only elements identify no actual license.
+            if declaration["name"] or declaration["url"]:
+                licenses.append(declaration)
     if licenses:
         return licenses, "declared"
 
@@ -182,6 +183,22 @@ def render_markdown(report: dict[str, Any]) -> str:
         "|---|---|---|---|",
     ]
 
+    for item in report["dependencies"]:
+        names = "; ".join(
+            license_item["name"] or "未提供名称"
+            for license_item in item["licenses"]
+        ) or "未声明"
+        urls = "; ".join(
+            license_item["url"] or "未提供 URL"
+            for license_item in item["licenses"]
+        ) or "—"
+        lines.append(
+            f"| {item['coordinate']} | {item['status']} | {names} | {urls} |"
+        )
+
+    if summary["total"] == 0:
+        lines.extend(["", "注意：运行时依赖坐标为空，不能据此判断许可证覆盖完整。"])
+
     if "build_plugins" in report:
         plugin_summary = report["build_plugin_summary"]
         lines.extend(
@@ -219,18 +236,6 @@ def render_markdown(report: dict[str, Any]) -> str:
                     "这不表示没有构建插件依赖，需检查 Gradle 输出格式及插件解析方式。",
                 ]
             )
-    for item in report["dependencies"]:
-        names = "; ".join(
-            license_item["name"] or "未提供名称"
-            for license_item in item["licenses"]
-        ) or "未声明"
-        urls = "; ".join(
-            license_item["url"] or "未提供 URL"
-            for license_item in item["licenses"]
-        ) or "—"
-        lines.append(
-            f"| {item['coordinate']} | {item['status']} | {names} | {urls} |"
-        )
     lines.extend(
         [
             "",
