@@ -235,4 +235,47 @@ class AndroidProjectDraftStoreTest {
             directory.deleteRecursively()
         }
     }
+    @Test
+    fun preservedOrRestoredSnapshotRequiresExactOwnerToReplace() {
+        val directory = Files.createTempDirectory("mobibot-draft-owned-save").toFile()
+        try {
+            val first = AndroidProjectDraftStore(directory)
+            val second = AndroidProjectDraftStore(directory)
+            val original = AndroidProjectBundle("original", """{"id":1}""", emptyList())
+            val newer = AndroidProjectBundle("newer", """{"id":2}""", emptyList())
+            val token = first.saveExpected(original, null)
+
+            // A restart can recover repeatedly; reading is not a destructive claim.
+            assertEquals(original.scriptContent, second.loadSnapshot(token)?.project?.scriptContent)
+            assertEquals(original.scriptContent, first.loadSnapshot(token)?.project?.scriptContent)
+            assertThrows(IOException::class.java) { second.saveExpected(newer, null) }
+            assertEquals(token, first.loadSnapshot()?.sha256)
+
+            val replacement = second.saveExpected(newer, token)
+            assertThrows(IOException::class.java) { first.saveExpected(original, token) }
+            assertFalse(first.clearExpected(token))
+            assertEquals(newer.scriptContent, first.loadSnapshot(replacement)?.project?.scriptContent)
+            assertTrue(second.clearExpected(replacement))
+            assertNull(first.loadSnapshot())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+    @Test
+    fun refusesDirectoryAtBackupPathWithoutDeletingCurrentDraft() {
+        val directory = Files.createTempDirectory("mobibot-draft-backup-directory").toFile()
+        try {
+            val store = AndroidProjectDraftStore(directory)
+            val token = store.saveExpected(AndroidProjectBundle("demo", "{}", emptyList()), null)
+            val active = File(directory, "active.mobiproj")
+            val before = active.readBytes().toList()
+            val backup = File(directory, ".active-draft.backup")
+            assertTrue(backup.mkdir())
+            assertFalse(store.clearExpected(token))
+            assertEquals(before, active.readBytes().toList())
+            assertTrue(backup.isDirectory)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }

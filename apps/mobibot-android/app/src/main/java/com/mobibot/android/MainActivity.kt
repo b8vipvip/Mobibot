@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private lateinit var projectDraftStore: AndroidProjectDraftStore
     private var activeProject: AndroidProjectBundle? = null
     private var activeProjectAssetsDirty = false
+    private var retainedEditorDraftSha256: String? = null
     private lateinit var status: TextView
     private lateinit var accessibilityStatus: TextView
     private lateinit var runtimeButton: Button
@@ -849,7 +850,8 @@ class MainActivity : Activity() {
                     activeProject = activeProject
                         ?.copy(scriptName = saved.name, scriptContent = source)
                     activeProjectAssetsDirty = activeProject != null
-                    status.text = "脚本已保存：${saved.name}"
+                    val draftNote = if (activeProject == null) resolveRetainedEditorDraft() else ""
+                    status.text = "脚本已保存：${saved.name}$draftNote"
                 } catch (error: Throwable) {
                     status.text = "保存脚本失败：${error.message}"
                 }
@@ -873,7 +875,7 @@ class MainActivity : Activity() {
                                     scriptNameInput.setText(selected.name)
                                     activeProject = null
                                     activeProjectAssetsDirty = false
-                                    status.text = "已打开脚本：${selected.name}"
+                                    status.text = "已打开脚本：${selected.name}${resolveRetainedEditorDraft()}"
                                 } catch (error: Throwable) {
                                     status.text = "打开脚本失败：${error.message}"
                                 }
@@ -960,7 +962,7 @@ class MainActivity : Activity() {
                     val saved = projectStore.save(project)
                     activeProject = project
                     activeProjectAssetsDirty = false
-                    status.text = "完整项目已保存：${saved.name}（资源 ${project.assets.size} 项）"
+                    status.text = "完整项目已保存：${saved.name}（资源 ${project.assets.size} 项）${resolveRetainedEditorDraft()}"
                 } catch (error: Throwable) {
                     status.text = "保存完整项目失败：${error.message}"
                 }
@@ -981,7 +983,7 @@ class MainActivity : Activity() {
                                 try {
                                     val project = projectStore.load(projects[index].name)
                                     applyProject(project)
-                                    status.text = "已打开项目：${project.scriptName}（资源 ${project.assets.size} 项）"
+                                    status.text = "已打开项目：${project.scriptName}（资源 ${project.assets.size} 项）${resolveRetainedEditorDraft()}"
                                 } catch (error: Throwable) {
                                     status.text = "打开项目失败：${error.message}"
                                 }
@@ -1012,11 +1014,12 @@ class MainActivity : Activity() {
                                             if (!projectStore.delete(selected.name)) {
                                                 throw IllegalStateException("无法删除项目文件")
                                             }
-                                            if (activeProject?.scriptName == selected.name) {
+                                            val draftNote = if (activeProject?.scriptName == selected.name) {
                                                 activeProject = null
                                                 activeProjectAssetsDirty = false
-                                            }
-                                            status.text = "已删除项目：${selected.name}"
+                                                resolveRetainedEditorDraft()
+                                            } else ""
+                                            status.text = "已删除项目：${selected.name}$draftNote"
                                         } catch (error: Throwable) {
                                             status.text = "删除项目失败：${error.message}"
                                         }
@@ -1437,7 +1440,7 @@ class MainActivity : Activity() {
                         activeProjectAssetsDirty = false
                         scriptNameInput.setText(saved.name)
                         scriptInput.setText(source)
-                        status.text = "脚本导入成功并已保存到手机：${saved.name}"
+                        status.text = "脚本导入成功并已保存到手机：${saved.name}${resolveRetainedEditorDraft()}"
                     } catch (error: Throwable) {
                         status.text = "脚本导入失败：${error.message}"
                     }
@@ -1495,6 +1498,10 @@ class MainActivity : Activity() {
     }
 
     private fun hasUnsavedProjectChanges(): Boolean {
+        // A recovered standalone script is not durable merely because no project is active.
+        if (retainedEditorDraftSha256 != null && activeProject == null &&
+            (scriptInput.text.isNotBlank() || scriptNameInput.text.isNotBlank())
+        ) return true
         return AndroidProjectDraftGuard.hasUnsavedChanges(
             activeProject,
             scriptNameInput.text.toString().trim(),
@@ -1509,8 +1516,8 @@ class MainActivity : Activity() {
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("项目有未保存的修改")
-            .setMessage("当前完整项目的脚本或图片资源已修改。继续操作将放弃这些修改，是否继续？")
+            .setTitle("编辑器有未保存的修改")
+            .setMessage("当前脚本或图片资源尚未保存。成功打开其他内容后将放弃这些修改，是否继续？")
             .setPositiveButton("放弃修改并继续") { _, _ -> onContinue() }
             .setNegativeButton("返回编辑", null)
             .show()
@@ -1564,7 +1571,7 @@ class MainActivity : Activity() {
         try {
             val saved = projectStore.save(project)
             applyProject(project)
-            status.text = "完整项目导入成功：${saved.name}（资源 ${project.assets.size} 项）"
+            status.text = "完整项目导入成功：${saved.name}（资源 ${project.assets.size} 项）${resolveRetainedEditorDraft()}"
         } catch (error: Throwable) {
             status.text = "完整项目导入失败：${error.message}"
         }
@@ -1770,11 +1777,12 @@ class MainActivity : Activity() {
     @Deprecated("使用系统返回导航回调")
     override fun onBackPressed() {
         if (!::scriptInput.isInitialized || !hasUnsavedProjectChanges()) {
+            resolveRetainedEditorDraft()
             super.onBackPressed()
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("完整项目有未保存的修改")
+            .setTitle("编辑器有未保存的修改")
             .setMessage("退出前是否保存当前脚本和图片资源？")
             .setPositiveButton("保存完整项目并退出") { _, _ ->
                 try {
@@ -1782,12 +1790,14 @@ class MainActivity : Activity() {
                     projectStore.save(project)
                     activeProject = project
                     activeProjectAssetsDirty = false
+                    resolveRetainedEditorDraft()
                     finishBackNavigation()
                 } catch (error: Throwable) {
                     status.text = "保存项目失败，仍停留在编辑器：${error.message}"
                 }
             }
             .setNeutralButton("放弃修改并退出") { _, _ ->
+                resolveRetainedEditorDraft()
                 finishBackNavigation()
             }
             .setNegativeButton("继续编辑", null)
@@ -1796,7 +1806,7 @@ class MainActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        if (!::scriptNameInput.isInitialized || !::scriptInput.isInitialized ||
+        if (isFinishing || !::scriptNameInput.isInitialized || !::scriptInput.isInitialized ||
             !::projectDraftStore.isInitialized
         ) return
 
@@ -1813,9 +1823,11 @@ class MainActivity : Activity() {
             }
             val isProject = activeProject != null
             val assets = activeProject?.assets.orEmpty()
-            val draftSha256 = projectDraftStore.save(
-                AndroidProjectBundle(archiveName, source.ifBlank { " " }, assets)
+            val draftSha256 = projectDraftStore.saveExpected(
+                AndroidProjectBundle(archiveName, source.ifBlank { " " }, assets),
+                retainedEditorDraftSha256,
             )
+            retainedEditorDraftSha256 = draftSha256
             outState.putString(STATE_DRAFT_SHA256, draftSha256)
             outState.putString(STATE_DRAFT_NAME_OVERRIDE, if (validName) null else name)
             outState.putString(STATE_DRAFT_SCRIPT_OVERRIDE, source.takeIf { it.isBlank() })
@@ -1866,12 +1878,24 @@ class MainActivity : Activity() {
                 scriptInput.setText(restoredDraft.scriptContent)
                 status.text = "已恢复上次编辑的脚本草稿"
             }
-            if (!projectDraftStore.clearExpected(snapshot.sha256)) {
-                status.text = "${status.text}（草稿身份已变化，未清理其他记录）"
-            }
+            // Keep the exact archive until a successful save or explicit discard.
+            retainedEditorDraftSha256 = snapshot.sha256
         } catch (error: Throwable) {
             status.text = "恢复编辑草稿失败，草稿已保留：${error.message}"
             offerUnclaimedEditorDraft()
+        }
+    }
+
+    /** Called only after a durable save, completed replacement or explicit exit/discard. */
+    private fun resolveRetainedEditorDraft(): String {
+        val expected = retainedEditorDraftSha256 ?: return ""
+        // Relinquish this Activity's token even if another record has replaced it.
+        retainedEditorDraftSha256 = null
+        return try {
+            if (projectDraftStore.clearExpected(expected)) ""
+            else "（草稿身份已变化，未清理其他记录）"
+        } catch (error: Throwable) {
+            "（草稿清理未完成：${error.message}）"
         }
     }
 
@@ -1892,9 +1916,7 @@ class MainActivity : Activity() {
                     applyProject(current.project)
                     activeProjectAssetsDirty = true
                     status.text = "已恢复未确认草稿，请保存完整项目。"
-                    if (!projectDraftStore.clearExpected(current.sha256)) {
-                        status.text = "${status.text}（草稿身份已变化，未清理其他记录）"
-                    }
+                    retainedEditorDraftSha256 = current.sha256
                 } catch (error: Throwable) {
                     status.text = "恢复草稿失败，已保留记录：${error.message}"
                 }

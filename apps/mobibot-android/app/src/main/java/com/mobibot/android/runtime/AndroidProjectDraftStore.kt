@@ -26,6 +26,20 @@ class AndroidProjectDraftStore(private val directory: File) {
 
     fun save(project: AndroidProjectBundle): String = synchronized(processLock) { saveLocked(project) }
 
+    /**
+     * Replace only an owned draft. Null means no existing draft may be present.
+     * A preserved orphan or another Activity's replacement is never overwritten.
+     */
+    fun saveExpected(project: AndroidProjectBundle, expectedSha256: String?): String =
+        synchronized(processLock) {
+            val current = loadLocked()
+            val currentSha256 = if (current == null) null else draftDigest(draftFile())
+            if (currentSha256 != expectedSha256) {
+                throw IOException("草稿身份已变化，拒绝覆盖其他编辑草稿")
+            }
+            saveLocked(project)
+        }
+
     private fun saveLocked(project: AndroidProjectBundle): String {
         val target = draftFile()
         val backup = directDraftFile(".active-draft.backup")
@@ -80,6 +94,9 @@ class AndroidProjectDraftStore(private val directory: File) {
     private fun loadLocked(): AndroidProjectBundle? {
         val file = draftFile()
         val backup = directDraftFile(".active-draft.backup")
+        if ((file.exists() && !file.isFile) || (backup.exists() && !backup.isFile)) {
+            throw IOException("项目草稿路径不是普通文件，已保留原记录")
+        }
         if (!file.isFile && backup.isFile) {
             val restored = readDraft(backup)
             if (!backup.renameTo(file)) throw IOException("无法恢复项目草稿备份")
@@ -141,9 +158,12 @@ class AndroidProjectDraftStore(private val directory: File) {
     private fun clearLocked(): Boolean {
         val file = draftFile()
         val backup = directDraftFile(".active-draft.backup")
-        val targetDeleted = !file.exists() || file.delete()
-        val backupDeleted = !backup.exists() || backup.delete()
-        return targetDeleted && backupDeleted
+        if ((file.exists() && !file.isFile) || (backup.exists() && !backup.isFile)) {
+            return false
+        }
+        // Removal must never leave only an older backup that can resurrect later.
+        if (backup.exists() && !backup.delete()) return false
+        return !file.exists() || file.delete()
     }
 
     private fun draftDigest(file: File): String {
