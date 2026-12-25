@@ -84,6 +84,19 @@ data class PythonScriptTaskOutcome(
         fun failed(error: Throwable): PythonScriptTaskOutcome =
             PythonScriptTaskOutcome(PythonScriptTerminalStatus.FAILED, error.message ?: error.javaClass.simpleName)
 
+        /** The task owner knows no Python invocation was made when cancellation precedes dispatch. */
+        fun persistCancelledBeforeRuntime(journal: AndroidTaskJournal, taskId: String): PythonScriptTaskOutcome {
+            val outcome = PythonScriptTaskOutcome(
+                PythonScriptTerminalStatus.CANCELLED, "脚本在运行时调用前取消，未开始执行设备动作。"
+            )
+            return try {
+                journal.finish(taskId, outcome.status.journalStatus, outcome.message)
+                outcome
+            } catch (error: Exception) {
+                outcome.copy(message = outcome.message + "（任务记录更新失败：${error.message}）")
+            }
+        }
+
         fun persistRuntimeResult(
             journal: AndroidTaskJournal,
             taskId: String,
