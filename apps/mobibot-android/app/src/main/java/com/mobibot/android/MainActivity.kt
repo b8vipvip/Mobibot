@@ -1813,31 +1813,35 @@ class MainActivity : Activity() {
             }
             val isProject = activeProject != null
             val assets = activeProject?.assets.orEmpty()
-            projectDraftStore.save(
+            val draftSha256 = projectDraftStore.save(
                 AndroidProjectBundle(archiveName, source.ifBlank { " " }, assets)
             )
+            outState.putString(STATE_DRAFT_SHA256, draftSha256)
             outState.putString(STATE_DRAFT_NAME_OVERRIDE, if (validName) null else name)
             outState.putString(STATE_DRAFT_SCRIPT_OVERRIDE, source.takeIf { it.isBlank() })
             outState.putBoolean(STATE_HAS_EDITOR_DRAFT, true)
             outState.putBoolean(STATE_DRAFT_IS_PROJECT, isProject)
             outState.putBoolean(STATE_DRAFT_IS_DIRTY, isProject && hasUnsavedProjectChanges())
         } catch (error: Throwable) {
-            projectDraftStore.clear()
+            // A failed replacement must never delete the previous valid draft.
+            outState.remove(STATE_DRAFT_SHA256)
             outState.putBoolean(STATE_HAS_EDITOR_DRAFT, false)
             if (::status.isInitialized) {
-                status.text = "暂存编辑草稿失败：${error.message}"
+                status.text = "暂存编辑草稿失败，已保留此前草稿：${error.message}"
             }
         }
     }
 
     private fun restoreEditorDraft(savedInstanceState: Bundle?) {
-        if (savedInstanceState?.getBoolean(STATE_HAS_EDITOR_DRAFT) != true) {
-            projectDraftStore.clear()
+        val expected = savedInstanceState?.getString(STATE_DRAFT_SHA256)
+        if (savedInstanceState?.getBoolean(STATE_HAS_EDITOR_DRAFT) != true || expected == null) {
+            offerUnclaimedEditorDraft()
             return
         }
         try {
-            val draft = projectDraftStore.load()
+            val snapshot = projectDraftStore.loadSnapshot(expected)
                 ?: throw IllegalStateException("找不到上次暂存的项目草稿")
+            val draft = snapshot.project
             val restoredName = savedInstanceState.getString(STATE_DRAFT_NAME_OVERRIDE)
                 ?: draft.scriptName
             val restoredScript = savedInstanceState.getString(STATE_DRAFT_SCRIPT_OVERRIDE)
@@ -1862,12 +1866,52 @@ class MainActivity : Activity() {
                 scriptInput.setText(restoredDraft.scriptContent)
                 status.text = "已恢复上次编辑的脚本草稿"
             }
-            if (!projectDraftStore.clear()) {
-                status.text = "${status.text}（草稿暂存文件清理失败）"
+            if (!projectDraftStore.clearExpected(snapshot.sha256)) {
+                status.text = "${status.text}（草稿身份已变化，未清理其他记录）"
             }
         } catch (error: Throwable) {
-            status.text = "恢复编辑草稿失败：${error.message}"
+            status.text = "恢复编辑草稿失败，草稿已保留：${error.message}"
+            offerUnclaimedEditorDraft()
         }
+    }
+
+    private fun offerUnclaimedEditorDraft() {
+        val snapshot = try {
+            projectDraftStore.loadSnapshot()
+        } catch (error: Throwable) {
+            status.text = "草稿无法读取，原文件已保留：${error.message}"
+            return
+        } ?: return
+        AlertDialog.Builder(this)
+            .setTitle("发现未确认的项目草稿")
+            .setMessage("上次暂存的“${snapshot.project.scriptName}”没有对应的界面状态。可作为未保存的完整项目恢复，或先保留。")
+            .setPositiveButton("恢复草稿") { _, _ ->
+                try {
+                    val current = projectDraftStore.loadSnapshot(snapshot.sha256)
+                        ?: throw IllegalStateException("草稿已变化，请重新打开")
+                    applyProject(current.project)
+                    activeProjectAssetsDirty = true
+                    status.text = "已恢复未确认草稿，请保存完整项目。"
+                    if (!projectDraftStore.clearExpected(current.sha256)) {
+                        status.text = "${status.text}（草稿身份已变化，未清理其他记录）"
+                    }
+                } catch (error: Throwable) {
+                    status.text = "恢复草稿失败，已保留记录：${error.message}"
+                }
+            }
+            .setNeutralButton("明确删除此草稿") { _, _ ->
+                try {
+                    status.text = if (projectDraftStore.clearExpected(snapshot.sha256)) {
+                        "已按确认删除该草稿。"
+                    } else {
+                        "草稿身份已变化，未删除其他记录。"
+                    }
+                } catch (error: Throwable) {
+                    status.text = "删除草稿失败：${error.message}"
+                }
+            }
+            .setNegativeButton("保留草稿", null)
+            .show()
     }
 
     override fun onResume() {
@@ -1995,6 +2039,7 @@ class MainActivity : Activity() {
         private const val REQUEST_EXPORT_PROJECT = 7406
         private const val REQUEST_IMPORT_PROJECT_ASSET = 7407
         private const val STATE_HAS_EDITOR_DRAFT = "has_editor_draft"
+        private const val STATE_DRAFT_SHA256 = "draft_sha256"
         private const val STATE_DRAFT_IS_PROJECT = "draft_is_project"
         private const val STATE_DRAFT_IS_DIRTY = "draft_is_dirty"
         private const val STATE_DRAFT_NAME_OVERRIDE = "draft_name_override"

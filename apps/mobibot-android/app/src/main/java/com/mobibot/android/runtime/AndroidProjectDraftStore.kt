@@ -4,11 +4,15 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.security.MessageDigest
+
+data class AndroidProjectDraftSnapshot(val project: AndroidProjectBundle, val sha256: String)
 
 /** 将编辑器草稿安全暂存到应用私有目录，供 Activity 重建后恢复。 */
 class AndroidProjectDraftStore(private val directory: File) {
     companion object {
         private const val MAX_DRAFT_BYTES = AndroidProjectArchive.MAX_TOTAL_BYTES + 1_048_576
+        private val processLock = Any()
     }
 
     init {
@@ -20,11 +24,13 @@ class AndroidProjectDraftStore(private val directory: File) {
         }
     }
 
-    fun save(project: AndroidProjectBundle) {
+    fun save(project: AndroidProjectBundle): String = synchronized(processLock) { saveLocked(project) }
+
+    private fun saveLocked(project: AndroidProjectBundle): String {
         val target = draftFile()
         val backup = directDraftFile(".active-draft.backup")
         // Validate and recover any previous interrupted write before replacing it.
-        if (backup.exists()) load()
+        if (target.exists() || backup.exists()) loadLocked()
         val temporary = File.createTempFile(".mobibot-draft-", ".tmp", directory)
         var preserveBackup = false
         try {
@@ -32,6 +38,7 @@ class AndroidProjectDraftStore(private val directory: File) {
                 AndroidProjectArchive.write(output, project)
                 output.fd.sync()
             }
+            val digest = draftDigest(temporary)
             if (!target.exists() && backup.exists() && !backup.renameTo(target)) {
                 throw IOException("无法恢复上一次项目草稿")
             }
@@ -51,13 +58,26 @@ class AndroidProjectDraftStore(private val directory: File) {
             if (backup.exists() && !backup.delete()) {
                 preserveBackup = true
             }
+            return digest
         } finally {
             temporary.delete()
             if (!preserveBackup && backup.exists()) backup.delete()
         }
     }
 
-    fun load(): AndroidProjectBundle? {
+    fun load(): AndroidProjectBundle? = synchronized(processLock) { loadLocked() }
+
+    fun loadSnapshot(expectedSha256: String? = null): AndroidProjectDraftSnapshot? =
+        synchronized(processLock) {
+            val project = loadLocked() ?: return@synchronized null
+            val digest = draftDigest(draftFile())
+            if (expectedSha256 != null && digest != expectedSha256) {
+                throw IOException("编辑草稿身份已变化，拒绝应用过期界面状态")
+            }
+            AndroidProjectDraftSnapshot(project, digest)
+        }
+
+    private fun loadLocked(): AndroidProjectBundle? {
         val file = draftFile()
         val backup = directDraftFile(".active-draft.backup")
         if (!file.isFile && backup.isFile) {
@@ -102,12 +122,49 @@ class AndroidProjectDraftStore(private val directory: File) {
         }
     }
 
-    fun clear(): Boolean {
+    /** Explicit discard, used only for the current exact snapshot by Activity. */
+    fun clearExpected(sha256: String): Boolean = synchronized(processLock) {
+        require(sha256.matches(Regex("^[0-9a-f]{64}$"))) { "草稿摘要无效" }
+        val active = draftFile()
+        val backup = directDraftFile(".active-draft.backup")
+        val current = when {
+            active.isFile -> active
+            backup.isFile -> backup
+            else -> return@synchronized false
+        }
+        if (draftDigest(current) != sha256) return@synchronized false
+        clearLocked()
+    }
+
+    fun clear(): Boolean = synchronized(processLock) { clearLocked() }
+
+    private fun clearLocked(): Boolean {
         val file = draftFile()
         val backup = directDraftFile(".active-draft.backup")
         val targetDeleted = !file.exists() || file.delete()
         val backupDeleted = !backup.exists() || backup.delete()
         return targetDeleted && backupDeleted
+    }
+
+    private fun draftDigest(file: File): String {
+        if (file.length() !in 1..MAX_DRAFT_BYTES.toLong()) {
+            throw IOException("项目草稿为空或超过大小限制")
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(8192)
+            var total = 0L
+            while (true) {
+                val size = input.read(buffer)
+                if (size < 0) break
+                if (size == 0) continue
+                total += size
+                if (total > MAX_DRAFT_BYTES) throw IOException("项目草稿超过大小限制")
+                digest.update(buffer, 0, size)
+            }
+            if (total <= 0L) throw IOException("项目草稿为空")
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun draftFile(): File = directDraftFile("active.mobiproj")

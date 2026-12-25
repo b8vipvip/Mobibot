@@ -200,4 +200,39 @@ class AndroidProjectDraftStoreTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun oldActivityIdentityCannotLoadOrClearReplacementDraft() {
+        val directory = Files.createTempDirectory("mobibot-exact-draft").toFile()
+        try {
+            val first = AndroidProjectDraftStore(directory)
+            val second = AndroidProjectDraftStore(directory)
+            val old = first.save(AndroidProjectBundle("old", """{"id":1}""", emptyList()))
+            val next = second.save(AndroidProjectBundle("new", """{"id":2}""", emptyList()))
+            assertTrue(old != next)
+            assertThrows(IOException::class.java) { first.loadSnapshot(old) }
+            assertFalse(first.clearExpected(old))
+            assertEquals("new", second.loadSnapshot(next)?.project?.scriptName)
+            assertTrue(second.clearExpected(next))
+            assertNull(first.load())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun corruptActiveDraftIsNotOverwrittenByAnUnrelatedSave() {
+        val directory = Files.createTempDirectory("mobibot-preserve-corrupt-draft").toFile()
+        try {
+            val store = AndroidProjectDraftStore(directory)
+            val active = File(directory, "active.mobiproj")
+            active.writeText("unreadable draft evidence")
+            assertThrows(IOException::class.java) {
+                store.save(AndroidProjectBundle("new", "{}", emptyList()))
+            }
+            assertEquals("unreadable draft evidence", active.readText())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }
