@@ -163,4 +163,26 @@ class AndroidScriptStoreTest {
             workers.shutdownNow()
         }
     }
+    @Test
+    fun staleEditorSaveAndImplicitOverwriteCannotReplaceAnotherScript() {
+        val other = AndroidScriptStore(File(root, "scripts"))
+        assertEquals(null, store.loadSnapshotIfPresent("demo"))
+        val first = store.saveSnapshotExpected("demo", """{"id":1}""", null)
+        assertEquals(first.sha256, other.loadSnapshotIfPresent("demo")?.sha256)
+        assertThrows(IOException::class.java) { other.saveSnapshotExpected("demo", """{"id":2}""", null) }
+        val second = other.saveSnapshotExpected("demo", """{"id":2}""", first.sha256)
+        assertThrows(IOException::class.java) { store.saveSnapshotExpected("demo", """{"id":3}""", first.sha256) }
+        assertEquals(second.sha256, store.loadSnapshot("demo").sha256)
+        assertEquals("""{"id":2}""", store.load("demo"))
+    }
+
+    @Test
+    fun aDirectoryAtTheScriptPathIsNotReplacedOrRemoved() {
+        val target = File(root, "scripts/demo.json")
+        assertTrue(target.mkdir())
+        assertThrows(IOException::class.java) { store.saveSnapshotExpected("demo", "{}", null) }
+        assertThrows(IOException::class.java) { store.save("demo", "{}") }
+        assertFalse(store.delete("demo"))
+        assertTrue(target.isDirectory)
+    }
 }

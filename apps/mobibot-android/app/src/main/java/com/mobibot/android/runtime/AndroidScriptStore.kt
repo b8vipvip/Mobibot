@@ -39,11 +39,23 @@ class AndroidScriptStore(private val directory: File) {
         saveLocked(name, content)
     }
 
+    /** Null is an empty slot, never implicit authorization to overwrite an existing script. */
+    fun saveSnapshotExpected(name: String, content: String, expectedSha256: String?): AndroidScriptSnapshot =
+        synchronized(processLock) {
+            val safeName = validateName(name)
+            val target = scriptFile(safeName)
+            val current = if (target.exists()) snapshotLocked(safeName).sha256 else null
+            if (current != expectedSha256) throw IOException("脚本已变化，请重新确认保存")
+            saveLocked(safeName, content)
+            snapshotLocked(safeName)
+        }
+
     private fun saveLocked(name: String, content: String): StoredAndroidScript {
         val safeName = validateName(name)
         val bytes = AndroidScriptTransfer.encodeUtf8(content, MAX_SCRIPT_BYTES)
 
         val target = scriptFile(safeName)
+        if (target.exists() && !target.isFile) throw IOException("脚本路径不是普通文件")
         val temporary = File.createTempFile(".mobibot-", ".tmp", directory)
         try {
             FileOutputStream(temporary).use { output ->
@@ -82,6 +94,11 @@ class AndroidScriptStore(private val directory: File) {
         snapshotLocked(name)
     }
 
+    fun loadSnapshotIfPresent(name: String): AndroidScriptSnapshot? = synchronized(processLock) {
+        val safeName = validateName(name)
+        if (!scriptFile(safeName).exists()) null else snapshotLocked(safeName)
+    }
+
     private fun snapshotLocked(name: String): AndroidScriptSnapshot {
         val safeName = validateName(name)
         val file = scriptFile(safeName)
@@ -106,7 +123,7 @@ class AndroidScriptStore(private val directory: File) {
 
     fun delete(name: String): Boolean = synchronized(processLock) {
         val file = scriptFile(validateName(name))
-        !file.exists() || file.delete()
+        !file.exists() || (file.isFile && file.delete())
     }
 
     fun list(): List<StoredAndroidScript> = synchronized(processLock) { listLocked() }
