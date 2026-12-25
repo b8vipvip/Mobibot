@@ -102,7 +102,8 @@ object AndroidProjectArchive {
     internal fun readWithCompressedLimit(input: InputStream, compressedByteLimit: Int): AndroidProjectBundle {
         val entries = linkedMapOf<String, ByteArray>()
         var totalBytes = 0L
-        ZipInputStream(ProjectCompressedInput(input, compressedByteLimit)).use { zip ->
+        val compressedInput = ProjectCompressedInput(input, compressedByteLimit)
+        ZipInputStream(compressedInput).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 require(!entry.isDirectory) { "项目包不能包含目录条目" }
@@ -121,6 +122,9 @@ object AndroidProjectArchive {
                 entries[entry.name] = bytes
                 zip.closeEntry()
             }
+            // ZipInputStream can accept complete local entries even when the central
+            // directory was never written. Drain the bounded raw source and require EOCD.
+            compressedInput.requireCompleteContainer(entries.size)
         }
 
         val manifestBytes = entries["manifest.json"]
@@ -263,14 +267,22 @@ internal class ProjectCompressedInput(
     private val limit: Int,
 ) : InputStream() {
     private var consumed = 0
+    private var exceeded = false
+    // EOCD can contain a 65,535-byte comment. Retain only its bounded possible tail.
+    private val tail = ByteArray(65_535 + 22)
     init {
         require(limit > 0) { "压缩项目包大小限制无效" }
     }
 
     override fun read(): Int {
+        if (exceeded) throw IOException("项目压缩文件超过大小限制")
         val value = source.read()
         if (value < 0) return -1
-        if (consumed >= limit) throw IOException("项目压缩文件超过大小限制")
+        if (consumed >= limit) {
+            exceeded = true
+            throw IOException("项目压缩文件超过大小限制")
+        }
+        tail[consumed % tail.size] = value.toByte()
         consumed++
         return value
     }
@@ -280,6 +292,7 @@ internal class ProjectCompressedInput(
             throw IndexOutOfBoundsException("输入缓冲区范围无效")
         }
         if (length == 0) return 0
+        if (exceeded) throw IOException("项目压缩文件超过大小限制")
         val remaining = limit - consumed
         if (remaining == 0) return read()
         val count = source.read(buffer, offset, minOf(length, remaining))
@@ -290,8 +303,45 @@ internal class ProjectCompressedInput(
             buffer[offset] = single.toByte()
             return 1
         }
+        var copied = 0
+        while (copied < count) {
+            val ringOffset = (consumed + copied) % tail.size
+            val chunk = minOf(count - copied, tail.size - ringOffset)
+            buffer.copyInto(tail, ringOffset, offset + copied, offset + copied + chunk)
+            copied += chunk
+        }
         consumed += count
         return count
+    }
+
+    /** Validate terminal directory bounds/counts, not every central/local field. */
+    fun requireCompleteContainer(expectedEntries: Int) {
+        val buffer = ByteArray(8192)
+        while (read(buffer, 0, buffer.size) >= 0) {
+            // Drain through the same compressed limit even after local entries end.
+        }
+        val first = maxOf(0, consumed - tail.size)
+        fun byte(index: Int): Int = tail[index % tail.size].toInt() and 0xff
+        fun short(index: Int): Int = byte(index) or (byte(index + 1) shl 8)
+        fun uint(index: Int): Long = short(index).toLong() or (short(index + 2).toLong() shl 16)
+        var sawTerminalSignature = false
+        for (offset in consumed - 22 downTo first) {
+            if (uint(offset) != 0x06054b50L || offset + 22 + short(offset + 20) != consumed) continue
+            sawTerminalSignature = true
+            val directorySize = uint(offset + 12)
+            val directoryOffset = uint(offset + 16)
+            if (short(offset + 4) != 0 || short(offset + 6) != 0 ||
+                short(offset + 8) != expectedEntries || short(offset + 10) != expectedEntries ||
+                directorySize < 46L * expectedEntries || directoryOffset <= 0L ||
+                directoryOffset + directorySize != offset.toLong()
+            ) continue
+            // Normal project archives fit non-ZIP64 bounds and have a direct central directory.
+            if (directoryOffset >= first && uint(directoryOffset.toInt()) != 0x02014b50L) {
+                continue
+            }
+            return
+        }
+        throw IOException(if (sawTerminalSignature) "项目 ZIP 中央目录终止记录不一致" else "项目 ZIP 缺少完整中央目录终止记录")
     }
 
     override fun close() = source.close()
