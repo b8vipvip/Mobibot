@@ -29,6 +29,40 @@ def device_state_label(state: str) -> str:
     }.get(state, "状态未知")
 
 
+def scan_device_snapshot(adb: AdbClient) -> list[DeviceInfo]:
+    """Use the final discovery result as the authority for operation readiness."""
+    initial = adb.list_devices()
+    details: dict[str, DeviceInfo] = {}
+    attempted = False
+    for device in initial:
+        if not device.is_ready:
+            continue
+        attempted = True
+        try:
+            detail = adb.get_device_info(device.serial)
+        except MobibotError:
+            # Detail calls can fail during disconnect or authorization changes.
+            # Never reuse the earlier ready record as final authorization.
+            continue
+        if detail.serial == device.serial and detail.is_ready:
+            details[device.serial] = detail
+    if not attempted:
+        return initial
+    latest = adb.list_devices()
+    result: list[DeviceInfo] = []
+    for device in latest:
+        detail = details.get(device.serial)
+        if (
+            device.is_ready and detail is not None
+            and (device.model, device.product, device.device)
+            == (detail.model, detail.product, detail.device)
+        ):
+            result.append(detail)
+        else:
+            result.append(device)
+    return result
+
+
 class DeviceScanThread(QThread):
     """扫描设备并读取详情，不在 GUI 主线程执行 ADB 阻塞调用。"""
 
@@ -37,18 +71,7 @@ class DeviceScanThread(QThread):
     def run(self) -> None:
         try:
             adb = AdbClient()
-            devices = adb.list_devices()
-            detailed: list[DeviceInfo] = []
-            for device in devices:
-                if device.is_ready:
-                    try:
-                        detailed.append(adb.get_device_info(device.serial))
-                    except MobibotError:
-                        # 保留基础连接状态；详情读取失败不能隐藏设备。
-                        detailed.append(device)
-                else:
-                    detailed.append(device)
-            self.completed.emit(detailed, "")
+            self.completed.emit(scan_device_snapshot(adb), "")
         except MobibotError as exc:
             self.completed.emit([], str(exc))
 
