@@ -15,11 +15,6 @@ interface PythonFrameSink {
     fun onFrame(base64Jpeg: String)
 }
 
-data class PythonScriptTaskOutcome(
-    val succeeded: Boolean,
-    val message: String,
-)
-
 class PythonCancellationToken {
     private val cancelled = AtomicBoolean(false)
 
@@ -335,7 +330,7 @@ class PythonTaskCoordinator(context: Context) {
         projectAssetsJson: String = "[]",
         scriptName: String? = null,
         onProgress: (String) -> Unit,
-        onCompleted: (String) -> Unit,
+        onCompleted: (PythonScriptTaskOutcome) -> Unit,
         onError: (Throwable) -> Unit,
     ) {
         if (closed.get()) {
@@ -370,64 +365,59 @@ class PythonTaskCoordinator(context: Context) {
         try {
             executor.execute {
                 var lastJournalProgressAt = 0L
+                var failure: Throwable? = null
                 try {
-                    val sink = object : PythonProgressSink {
-                        override fun onProgress(payload: String) {
-                            val now = System.currentTimeMillis()
-                            val eventType = try {
-                                JSONObject(payload).optString("type")
-                            } catch (_: Throwable) {
-                                ""
-                            }
-                            val isStepBoundary = eventType == "step" || eventType == "step_result"
-                            if (isStepBoundary || now - lastJournalProgressAt >= 1_000L) {
-                                try {
-                                    journal.updateProgress(taskId, payload, now)
-                                    lastJournalProgressAt = now
-                                } catch (error: Throwable) {
-                                    if (isStepBoundary) {
-                                        // 步骤开始/结果是恢复诊断的安全边界；落盘失败时必须中止脚本，
-                                        // 不能继续执行一个没有持久化边界的设备副作用。
-                                        throw IllegalStateException(
-                                            "无法持久化脚本步骤状态，已中止后续设备操作：${error.message}",
-                                            error,
-                                        )
+                    val outcome = try {
+                        val sink = object : PythonProgressSink {
+                            override fun onProgress(payload: String) {
+                                val now = System.currentTimeMillis()
+                                val eventType = try {
+                                    JSONObject(payload).optString("type")
+                                } catch (_: Throwable) {
+                                    ""
+                                }
+                                val isStepBoundary = eventType == "step" || eventType == "step_result"
+                                if (isStepBoundary || now - lastJournalProgressAt >= 1_000L) {
+                                    try {
+                                        journal.updateProgress(taskId, payload, now)
+                                        lastJournalProgressAt = now
+                                    } catch (error: Throwable) {
+                                        if (isStepBoundary) {
+                                            // 步骤开始/结果是恢复诊断的安全边界；落盘失败时必须中止脚本，
+                                            // 不能继续执行一个没有持久化边界的设备副作用。
+                                            throw IllegalStateException(
+                                                "无法持久化脚本步骤状态，已中止后续设备操作：${error.message}",
+                                                error,
+                                            )
+                                        }
                                     }
                                 }
+                                if (eventType == "breakpoint") scriptPaused = true
+                                onProgress(payload)
                             }
-                            if (eventType == "breakpoint") scriptPaused = true
-                            onProgress(payload)
                         }
-                    }
-                    val result = runtime.runScript(
-                        scriptJson, token, sink, projectAssetsJson
-                    )
-                    val journalWarning = try {
-                        journal.finish(taskId, AndroidTaskJournal.STATUS_SUCCEEDED, result)
-                        null
-                    } catch (error: Throwable) {
-                        "（任务已完成，但任务记录更新失败：${error.message}）"
-                    }
-                    val displayResult = if (journalWarning == null) result else result + journalWarning
-                    lastScriptTaskOutcome = PythonScriptTaskOutcome(true, displayResult)
-                    onCompleted(displayResult)
-                } catch (error: Throwable) {
-                    val taskStatus = if (token.isCancelled()) {
-                        AndroidTaskJournal.STATUS_CANCELLED
-                    } else {
-                        AndroidTaskJournal.STATUS_FAILED
-                    }
-                    try {
-                        journal.finish(
-                            taskId, taskStatus, AndroidTaskJournal.formatFailure(error)
+                        val result = runtime.runScript(
+                            scriptJson, token, sink, projectAssetsJson
                         )
-                    } catch (_: Throwable) {
-                        // 任务执行结果仍通过回调报告；启动记录保留供下次启动诊断。
+                        PythonScriptTaskOutcome.persistRuntimeResult(journal, taskId, result)
+                    } catch (error: Throwable) {
+                        // A cancellation request is not proof of a cooperative stop. The
+                        // Python bridge reports that explicitly; an exception is a failure.
+                        failure = error
+                        try {
+                            journal.finish(
+                                taskId, AndroidTaskJournal.STATUS_FAILED, AndroidTaskJournal.formatFailure(error)
+                            )
+                        } catch (_: Throwable) {
+                            // Preserve the running record for recovery if terminal persistence fails.
+                        }
+                        PythonScriptTaskOutcome.failed(error)
                     }
-                    lastScriptTaskOutcome = PythonScriptTaskOutcome(
-                        false, error.message ?: error.javaClass.simpleName
-                    )
-                    onError(error)
+                    lastScriptTaskOutcome = outcome
+                    // Notify outside execution's catch so a UI callback cannot rewrite
+                    // the already committed terminal status.
+                    val callbackError = failure
+                    if (callbackError == null) onCompleted(outcome) else onError(callbackError)
                 } finally {
                     synchronized(this) {
                         if (activeToken === token) activeToken = null
@@ -449,9 +439,7 @@ class PythonTaskCoordinator(context: Context) {
             } catch (_: Throwable) {
                 // 保留 running 记录供下次启动标记为中断。
             }
-            lastScriptTaskOutcome = PythonScriptTaskOutcome(
-                false, error.message ?: error.javaClass.simpleName
-            )
+            lastScriptTaskOutcome = PythonScriptTaskOutcome.failed(error)
             onError(error)
         }
     }

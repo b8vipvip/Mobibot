@@ -1119,11 +1119,11 @@ class MainActivity : Activity() {
                             }
                         }
                     },
-                    onCompleted = { result ->
+                    onCompleted = { outcome ->
                         PythonTaskForegroundService.stop(appContext)
                         activityReference.get()?.let { activity ->
                             activity.postUi {
-                                activity.status.text = "脚本执行结束：\\n$result"
+                                activity.status.text = outcome.displayMessage()
                                 activity.runButton.isEnabled = true
                                 activity.cancelButton.isEnabled = false
                                 activity.pauseScriptButton?.isEnabled = false
@@ -1859,11 +1859,7 @@ class MainActivity : Activity() {
         if (!coordinator.hasActiveScriptTask()) {
             val outcome = coordinator.takeLastScriptTaskOutcome()
             if (outcome != null) {
-                status.text = if (outcome.succeeded) {
-                    "上一次脚本执行结束：\\n${outcome.message}"
-                } else {
-                    "上一次脚本执行失败：${outcome.message}"
-                }
+                status.text = outcome.displayMessage(previous = true)
             } else {
                 val recovered = coordinator.takeRecoveredTask()
                 if (recovered != null) {
@@ -1911,11 +1907,7 @@ class MainActivity : Activity() {
                 resumeScriptButton?.isEnabled = false
                 stepScriptButton?.isEnabled = false
                 val outcome = coordinator.takeLastScriptTaskOutcome()
-                status.text = when {
-                    outcome == null -> "上一次设备任务已结束"
-                    outcome.succeeded -> "上一次脚本执行结束：\\n${outcome.message}"
-                    else -> "上一次脚本执行失败：${outcome.message}"
-                }
+                status.text = outcome?.displayMessage(previous = true) ?: "上一次设备任务已结束"
                 retainedTaskPoll = null
             }
         }
