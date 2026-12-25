@@ -70,6 +70,9 @@ def test_switching_selected_device_stops_old_device_mirroring() -> None:
         def set_device_size(self, size) -> None:
             self.device_size = size
 
+        def setEnabled(self, enabled):
+            self.enabled = enabled
+
     class ControlsStub:
         def set_device(self, device) -> None:
             self.device = device
@@ -128,6 +131,9 @@ def test_selecting_same_device_keeps_current_mirroring_session() -> None:
         def set_device_size(self, size) -> None:
             self.device_size = size
 
+        def setEnabled(self, enabled):
+            self.enabled = enabled
+
     class ControlsStub:
         def set_device(self, device) -> None:
             self.device = device
@@ -179,6 +185,9 @@ def test_offline_selected_device_stops_mirroring_and_disables_overlay() -> None:
 
         def set_device_size(self, size) -> None:
             self.device_size = size
+
+        def setEnabled(self, enabled):
+            self.enabled = enabled
 
     class ControlsStub:
         def set_device(self, device) -> None:
@@ -431,7 +440,7 @@ def test_selected_device_rotation_stops_scrcpy_and_disables_touch_until_reembedd
     app.quit()
 
 
-def test_rotation_restart_uses_latest_device(monkeypatch) -> None:
+def test_rotation_restart_requires_original_selected_connection(monkeypatch) -> None:
     from types import SimpleNamespace
 
     from mobibot import ScreenSize
@@ -496,6 +505,7 @@ def test_rotation_restart_uses_latest_device(monkeypatch) -> None:
     window.device_panel.selected_device = phone_b
     window._on_device_selected(phone_b)
     assert not window.touch_overlay.enabled
+    assert not window._pending_mirroring_restart
 
     restarted: list[str] = []
     window.start_mirroring = lambda: restarted.append(
@@ -504,7 +514,7 @@ def test_rotation_restart_uses_latest_device(monkeypatch) -> None:
     monkeypatch.setattr(QTimer, "singleShot", lambda delay, callback: callback())
     window._on_scrcpy_finished(0, QProcess.ExitStatus.NormalExit)
 
-    assert restarted == ["phone-B"]
+    assert restarted == []
     assert not window._pending_mirroring_restart
     window.deleteLater()
     app.processEvents()
@@ -527,7 +537,7 @@ def test_scrcpy_finished_restarts_pending_rotation_and_waits_for_embed(monkeypat
         is_running = False
 
     class DevicePanelStub:
-        selected_device = SimpleNamespace(is_ready=True)
+        selected_device = SimpleNamespace(serial="phone-A", is_ready=True)
 
     class HostStub:
         def detach(self) -> None:
@@ -538,6 +548,7 @@ def test_scrcpy_finished_restarts_pending_rotation_and_waits_for_embed(monkeypat
     window._mirroring_serial = None
     window._pending_mirroring_restart = True
     window.device_panel = DevicePanelStub()
+    window._pending_rotation_identity = window._connection_identity(window.device_panel.selected_device)
     window.touch_overlay = OverlayStub()
     window.scrcpy = ScrcpyStub()
     window._window_host = HostStub()
@@ -1043,6 +1054,9 @@ def test_viewport_resize_reopens_touch_only_for_current_embedded_device() -> Non
         def raise_(self) -> None:
             actions.append("raise")
 
+        def setEnabled(self, enabled):
+            self.enabled = enabled
+
     class HostStub:
         is_embedded = True
 
@@ -1253,6 +1267,9 @@ def test_switching_to_another_device_cancels_pending_auto_reconnect() -> None:
         def set_device_size(self, size):
             pass
 
+        def setEnabled(self, enabled):
+            self.enabled = enabled
+
     class ControlsStub:
         def set_device(self, device):
             self.device = device
@@ -1291,3 +1308,53 @@ def test_switching_to_another_device_cancels_pending_auto_reconnect() -> None:
     window.deleteLater()
     app.processEvents()
     app.quit()
+
+
+def test_user_stop_click_does_not_pass_qt_boolean_as_timeout(monkeypatch):
+    from unittest.mock import Mock
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow(auto_scan_devices=False)
+    try:
+        stop = Mock()
+        monkeypatch.setattr(window.scrcpy, "stop", stop)
+        window.stop_mirroring_button.setEnabled(True)
+        window.stop_mirroring_button.click()
+        stop.assert_called_once_with()
+        assert not window._pending_mirroring_restart
+        assert not window.touch_overlay.isEnabled()
+    finally:
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_same_serial_new_transport_stops_old_projection_without_auto_restart():
+    from mobibot import DeviceInfo, DeviceState, ScreenSize
+    from unittest.mock import Mock
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow(auto_scan_devices=False)
+    first = DeviceInfo(
+        serial="same", state=DeviceState.DEVICE, screen_size=ScreenSize(1080, 2400),
+        transport_id="1",
+    )
+    replacement = DeviceInfo(
+        serial="same", state=DeviceState.DEVICE, screen_size=ScreenSize(1080, 2400),
+        transport_id="2",
+    )
+    try:
+        window._on_device_selected(first)
+        window._mirroring_serial = first.serial
+        window._mirroring_identity = first.discovery_identity
+        old = window.scrcpy
+        window.scrcpy = Mock(is_running=True)
+        window._on_device_selected(replacement)
+        window.scrcpy.stop.assert_called_once()
+        assert window._mirroring_serial is None
+        assert not window._pending_mirroring_restart
+        assert window._pending_device_reconnect_serial is None
+        assert not window.touch_overlay.isEnabled()
+        window.scrcpy = old
+    finally:
+        window.deleteLater()
+        app.processEvents()

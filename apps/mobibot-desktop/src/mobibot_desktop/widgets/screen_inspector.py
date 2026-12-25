@@ -1047,12 +1047,12 @@ class ScreenInspectorPanel(QGroupBox):
 
     def set_device(self, device: DeviceInfo | None) -> None:
         previous_context = (
-            (self._device.serial, self._device.screen_size)
+            (self._device.discovery_identity, self._device.screen_size)
             if self._device is not None and self._device.is_ready
             else None
         )
         next_context = (
-            (device.serial, device.screen_size)
+            (device.discovery_identity, device.screen_size)
             if device is not None and device.is_ready
             else None
         )
@@ -1707,25 +1707,43 @@ class ScreenInspectorPanel(QGroupBox):
         self.template_path_label.setText(f"资源库：{asset.name}")
         self.status_changed.emit(f"已从资源库载入模板“{asset.name}”。")
 
+    def _clear_unverified_active_library_template(self, asset) -> None:
+        if not self._template_path:
+            return
+        try:
+            active = Path(self._template_path).resolve()
+            selected = (self._template_library.directory / asset.file_name).resolve()
+        except (OSError, RuntimeError):
+            return
+        if active == selected:
+            try:
+                self._template_library.read(asset.sha256)
+            except (OSError, ValueError):
+                self._clear_current_template()
+
     def _rename_template_in_library(self) -> None:
         sha256 = self.template_library_combo.currentData()
         if not isinstance(sha256, str):
             return
-        asset = next(
-            (item for item in self._template_library.list() if item.sha256 == sha256),
-            None,
-        )
-        if asset is None:
-            self._refresh_template_library()
+        try:
+            snapshot = self._template_library.prepare_mutation(sha256)
+        except (OSError, ValueError) as exc:
+            self.status_changed.emit(f"无法核对模板资源：{exc}")
             return
+        asset = snapshot.asset
+        label = "新模板名称："
+        if snapshot.damaged:
+            self._clear_unverified_active_library_template(asset)
+            label = "图片校验失败，改名不会恢复图片。新模板名称："
         name, accepted = QInputDialog.getText(
-            self, "重命名模板资源", "新模板名称：", text=asset.name
+            self, "重命名模板资源", label, text=asset.name
         )
         if not accepted:
             return
         try:
-            updated = self._template_library.rename(sha256, name)
+            updated = self._template_library.rename(sha256, name, expected=snapshot)
         except (OSError, ValueError) as exc:
+            self._clear_unverified_active_library_template(asset)
             self.status_changed.emit(f"重命名模板资源失败：{exc}")
             return
         self._refresh_template_library(updated.sha256)
@@ -1750,27 +1768,33 @@ class ScreenInspectorPanel(QGroupBox):
         sha256 = self.template_library_combo.currentData()
         if not isinstance(sha256, str):
             return
-        asset = next(
-            (item for item in self._template_library.list() if item.sha256 == sha256),
-            None,
-        )
-        if asset is None:
-            self._refresh_template_library()
+        try:
+            snapshot = self._template_library.prepare_mutation(sha256)
+        except (OSError, ValueError) as exc:
+            self.status_changed.emit(f"无法核对模板资源：{exc}")
             return
+        asset = snapshot.asset
+        question = f"确定从资源库删除“{asset.name}”吗？不会删除原始图片文件。"
+        if snapshot.damaged:
+            self._clear_unverified_active_library_template(asset)
+            question = (
+                f"资源库副本“{asset.name}”校验失败。"
+                "是否清理当前已核对的损坏副本及元数据？不会删除原始图片文件。"
+            )
         answer = QMessageBox.question(
-            self, "删除模板资源",
-            f"确定从资源库删除“{asset.name}”吗？不会删除原始图片文件。",
+            self, "删除模板资源", question,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
-            # Explicit deletion must remain possible for a corrupted template.
-            # The library validates exact managed identity before removing anything.
+            # A damaged ordinary file can be explicitly removed, but only the
+            # exact current entry observed before the confirmation, not a replacement.
             deleted_path = self._template_library.directory / asset.file_name
-            self._template_library.delete(sha256)
+            self._template_library.delete(sha256, expected=snapshot)
         except (OSError, ValueError) as exc:
+            self._clear_unverified_active_library_template(asset)
             self.status_changed.emit(f"删除模板资源失败：{exc}")
             return
         if self._template_path:

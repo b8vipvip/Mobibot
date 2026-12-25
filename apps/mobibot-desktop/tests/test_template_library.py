@@ -410,3 +410,39 @@ def test_mutation_refuses_observable_replacement_after_verification(tmp_path, mo
             library.delete(asset.sha256)
     assert image.read_bytes() == b"other"
     assert metadata.read_bytes() == original
+
+
+@pytest.mark.parametrize("action", ["rename", "delete"])
+def test_explicit_damaged_snapshot_allows_confirmed_mutation(tmp_path, action):
+    library = TemplateLibrary(tmp_path / "templates")
+    asset = library.add("原图", b"original")
+    image = library.directory / asset.file_name
+    image.write_bytes(b"modified")
+    snapshot = library.prepare_mutation(asset.sha256)
+    assert snapshot.damaged
+    assert snapshot.actual_sha256 == hashlib.sha256(b"modified").hexdigest()
+    if action == "rename":
+        assert library.rename(asset.sha256, "新名", expected=snapshot).name == "新名"
+        assert image.read_bytes() == b"modified"
+    else:
+        assert library.delete(asset.sha256, expected=snapshot)
+        assert not image.exists()
+        assert library.list() == []
+
+
+@pytest.mark.parametrize("action", ["rename", "delete"])
+def test_explicit_snapshot_cannot_mutate_new_replacement_after_dialog(tmp_path, action):
+    library = TemplateLibrary(tmp_path / "templates")
+    asset = library.add("原图", b"original")
+    image = library.directory / asset.file_name
+    image.write_bytes(b"modified")
+    snapshot = library.prepare_mutation(asset.sha256)
+    image.write_bytes(b"replaced")
+    os.utime(image, (100, 100))
+    with pytest.raises(ValueError, match="确认期间发生变化"):
+        if action == "rename":
+            library.rename(asset.sha256, "新名", expected=snapshot)
+        else:
+            library.delete(asset.sha256, expected=snapshot)
+    assert image.read_bytes() == b"replaced"
+    assert library.list()[0].name == "原图"
