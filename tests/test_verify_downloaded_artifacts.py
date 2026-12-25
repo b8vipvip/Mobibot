@@ -2,10 +2,12 @@
 
 import hashlib
 import importlib.util
+import os
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_downloaded_artifacts.py"
 SPEC = importlib.util.spec_from_file_location("verify_downloaded_artifacts", SCRIPT)
@@ -42,6 +44,25 @@ class VerifyDownloadedTests(unittest.TestCase):
         result = VERIFY.verify_downloaded(report, "windows", COMMIT, paths)
         self.assertEqual("verified", result["integrity_against_supplied_report"])
         self.assertEqual(2, len(result["files"]))
+
+    def test_later_evidence_cannot_accept_changed_hashed_installer(self):
+        report, paths = self.windows()
+
+        def later_evidence(*args):
+            paths[1].write_bytes(b"tampered!")
+            os.utime(paths[1], (100, 100))
+            return "fixture_evidence"
+
+        with patch.object(VERIFY, "verify_ci_evidence", side_effect=later_evidence):
+            with self.assertRaisesRegex(ValueError, "核验期间发生变化"):
+                VERIFY.verify_downloaded(report, "windows", COMMIT, paths, require_ci_evidence=True)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFO not supported")
+    def test_report_fifo_is_rejected_before_read(self):
+        path = self.root / "report.json"
+        os.mkfifo(path)
+        with self.assertRaisesRegex(ValueError, "文件类型"):
+            VERIFY.load_report(path)
 
     def test_detects_same_size_replacement_and_wrong_commit(self):
         report, paths = self.windows()
