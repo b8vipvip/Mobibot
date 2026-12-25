@@ -24,6 +24,7 @@ import android.view.WindowManager
 import android.view.Display
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Bound screen capture dimensions before allocating an ImageReader or Bitmap.
@@ -85,6 +86,15 @@ internal fun capturePaddedBitmapWidth(
     return paddedWidth
 }
 
+/** Exact service publication survives late stop callbacks from an old instance. */
+internal class CaptureServiceOwner<T : Any> {
+    private val current = AtomicReference<T?>(null)
+
+    fun replace(owner: T) { current.set(owner) }
+    fun get(): T? = current.get()
+    fun clear(owner: T): Boolean = current.compareAndSet(owner, null)
+}
+
 /**
  * 用户在系统投屏授权界面明确同意后启动的屏幕采集前台服务。
  * 仅在授权有效期间采集屏幕，停止服务即释放投影、虚拟显示和图像读取器。
@@ -100,6 +110,8 @@ class MediaProjectionCaptureService : Service() {
     private var worker: HandlerThread? = null
     private var workerHandler: Handler? = null
     private val stopped = AtomicBoolean(false)
+    private val ready = AtomicBoolean(false)
+    private val lifecycleLock = Any()
     private val captureMutex = Any()
     private val frameLock = java.lang.Object()
     private val mailbox = CaptureFrameMailbox()
@@ -117,7 +129,7 @@ class MediaProjectionCaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        instance = this
+        instance.replace(this)
         createNotificationChannel()
         startForegroundCompat()
         worker = HandlerThread("MobibotScreenCapture").also { it.start() }
@@ -125,7 +137,7 @@ class MediaProjectionCaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (projection != null) return START_NOT_STICKY
+        if (isCaptureReady()) return START_NOT_STICKY
         if (intent == null) {
             stopSelf(startId)
             return START_NOT_STICKY
@@ -143,9 +155,10 @@ class MediaProjectionCaptureService : Service() {
         }
         try {
             startProjection(resultCode, data)
-        } catch (error: Throwable) {
+        } catch (error: Exception) {
+            android.util.Log.w("MobibotCapture", "屏幕采集启动失败，已释放资源", error)
+            stopCapture()
             stopSelf(startId)
-            throw error
         }
         return START_NOT_STICKY
     }
@@ -191,8 +204,8 @@ class MediaProjectionCaptureService : Service() {
         }
     }
 
-    private fun startProjection(resultCode: Int, data: Intent) {
-        check(projection == null) { "屏幕采集已经启动" }
+    private fun startProjection(resultCode: Int, data: Intent): Unit = synchronized(lifecycleLock) {
+        check(!stopped.get() && projection == null) { "屏幕采集已停止或已经启动" }
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val activeProjection = manager.getMediaProjection(resultCode, data)
             ?: throw IllegalStateException("系统未授予屏幕采集权限")
@@ -236,7 +249,10 @@ class MediaProjectionCaptureService : Service() {
         (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
             .registerDisplayListener(displayListener, workerHandler)
         displayListenerRegistered = true
+        ready.set(true)
     }
+
+    private fun isCaptureReady(): Boolean = ready.get() && !stopped.get()
 
     private fun createImageReader(width: Int, height: Int): ImageReader {
         val reader = ImageReader.newInstance(
@@ -245,46 +261,51 @@ class MediaProjectionCaptureService : Service() {
             android.graphics.PixelFormat.RGBA_8888,
             2,
         )
-        reader.setOnImageAvailableListener({ source ->
-            val request = synchronized(frameLock) {
-                if (stopped.get() || !mailbox.isCurrentSource(source)) return@setOnImageAvailableListener
-                mailbox.claim(source)
-            }
-            // Drain current-source frames even with no request. A queued event
-            // from a closed/rotated reader must never be used for a replacement.
-            val frame = try {
-                source.acquireLatestImage()
-            } catch (error: IllegalStateException) {
-                val obsolete = synchronized(frameLock) { stopped.get() || !mailbox.isCurrentSource(source) }
-                if (obsolete) return@setOnImageAvailableListener
-                throw error
-            } ?: return@setOnImageAvailableListener
-            frame.use { image ->
-                if (request == null) return@use
-                if (!isCurrentCaptureFrame(
-                    image.width,
-                    image.height,
-                    captureWidth,
-                    captureHeight,
-                )) return@use
-                val frameBytes = try {
-                    if (request.format == FORMAT_JPEG) {
-                        imageToJpeg(image, request.quality)
-                    } else {
-                        imageToPng(image)
-                    }
+        try {
+            reader.setOnImageAvailableListener({ source ->
+                val request = synchronized(frameLock) {
+                    if (stopped.get() || !mailbox.isCurrentSource(source)) return@setOnImageAvailableListener
+                    mailbox.claim(source)
+                }
+                // Drain current-source frames even with no request. A queued event
+                // from a closed/rotated reader must never be used for a replacement.
+                val frame = try {
+                    source.acquireLatestImage()
                 } catch (error: IllegalStateException) {
                     val obsolete = synchronized(frameLock) { stopped.get() || !mailbox.isCurrentSource(source) }
-                    if (obsolete) return@use
+                    if (obsolete) return@setOnImageAvailableListener
                     throw error
-                } ?: return@use
-                synchronized(frameLock) {
-                    if (!stopped.get() && mailbox.complete(source, request, frameBytes)) {
-                        frameLock.notifyAll()
+                } ?: return@setOnImageAvailableListener
+                frame.use { image ->
+                    if (request == null) return@use
+                    if (!isCurrentCaptureFrame(
+                        image.width,
+                        image.height,
+                        captureWidth,
+                        captureHeight,
+                    )) return@use
+                    val frameBytes = try {
+                        if (request.format == FORMAT_JPEG) {
+                            imageToJpeg(image, request.quality)
+                        } else {
+                            imageToPng(image)
+                        }
+                    } catch (error: IllegalStateException) {
+                        val obsolete = synchronized(frameLock) { stopped.get() || !mailbox.isCurrentSource(source) }
+                        if (obsolete) return@use
+                        throw error
+                    } ?: return@use
+                    synchronized(frameLock) {
+                        if (!stopped.get() && mailbox.complete(source, request, frameBytes)) {
+                            frameLock.notifyAll()
+                        }
                     }
                 }
-            }
-        }, workerHandler)
+            }, workerHandler)
+        } catch (error: Exception) {
+            runCatching { reader.close() }
+            throw error
+        }
         return reader
     }
 
@@ -292,8 +313,8 @@ class MediaProjectionCaptureService : Service() {
      * Recreate the capture surface when Android rotates or changes the default display.
      * The virtual display is resized before the old ImageReader is released.
      */
-    private fun refreshDisplayMetrics() {
-        if (stopped.get() || virtualDisplay == null) return
+    private fun refreshDisplayMetrics(): Unit = synchronized(lifecycleLock) {
+        if (!isCaptureReady() || virtualDisplay == null) return@synchronized
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
@@ -301,17 +322,33 @@ class MediaProjectionCaptureService : Service() {
             metrics.widthPixels == captureWidth &&
             metrics.heightPixels == captureHeight &&
             metrics.densityDpi == captureDensityDpi
-        ) return
+        ) return@synchronized
         if (!isSupportedCaptureDimensions(metrics.widthPixels, metrics.heightPixels)) {
             stopCapture()
             stopSelf()
-            return
+            return@synchronized
         }
 
-        val replacement = createImageReader(metrics.widthPixels, metrics.heightPixels)
+        val replacement = try {
+            createImageReader(metrics.widthPixels, metrics.heightPixels)
+        } catch (error: Exception) {
+            android.util.Log.w("MobibotCapture", "无法创建换向采集器，已停止采集", error)
+            stopCapture()
+            stopSelf()
+            return@synchronized
+        }
         val previous = imageReader
-        virtualDisplay?.resize(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
-        virtualDisplay?.setSurface(replacement.surface)
+        try {
+            virtualDisplay?.resize(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
+            virtualDisplay?.setSurface(replacement.surface)
+        } catch (error: Exception) {
+            runCatching { replacement.setOnImageAvailableListener(null, null) }
+            runCatching { replacement.close() }
+            android.util.Log.w("MobibotCapture", "无法切换采集表面，已停止采集", error)
+            stopCapture()
+            stopSelf()
+            return@synchronized
+        }
         imageReader = replacement
         captureWidth = metrics.widthPixels
         captureHeight = metrics.heightPixels
@@ -319,8 +356,16 @@ class MediaProjectionCaptureService : Service() {
         synchronized(frameLock) {
             if (!stopped.get()) mailbox.setSource(replacement)
         }
-        previous?.setOnImageAvailableListener(null, null)
-        previous?.close()
+        try {
+            previous?.setOnImageAvailableListener(null, null)
+        } catch (error: Exception) {
+            android.util.Log.w("MobibotCapture", "旧采集器监听器释放失败", error)
+        }
+        try {
+            previous?.close()
+        } catch (error: Exception) {
+            android.util.Log.w("MobibotCapture", "旧采集器关闭失败", error)
+        }
     }
 
     private fun imageToPng(image: Image): ByteArray? {
@@ -367,7 +412,7 @@ class MediaProjectionCaptureService : Service() {
         timeoutMs: Long,
         jpegQuality: Int = 72,
     ): ByteArray = synchronized(captureMutex) {
-        check(!stopped.get() && projection != null) { "屏幕采集未启动或授权已撤销" }
+        check(isCaptureReady()) { "屏幕采集未启动或授权已撤销" }
         synchronized(frameLock) {
             val request = mailbox.begin(format, jpegQuality)
             try {
@@ -431,28 +476,43 @@ class MediaProjectionCaptureService : Service() {
         }
     }
 
-    private fun stopCapture() {
-        if (!stopped.compareAndSet(false, true)) return
+    private fun stopCapture(): Unit = synchronized(lifecycleLock) {
+        if (!stopped.compareAndSet(false, true)) return@synchronized
+        ready.set(false)
+        // Invalidate only this service's publication before releasing resources.
+        instance.clear(this)
         synchronized(frameLock) {
             mailbox.clear()
             frameLock.notifyAll()
         }
-        if (displayListenerRegistered) {
-            (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
-                .unregisterDisplayListener(displayListener)
-            displayListenerRegistered = false
+        fun cleanup(action: () -> Unit) {
+            try {
+                action()
+            } catch (error: Exception) {
+                android.util.Log.w("MobibotCapture", "释放屏幕采集资源失败", error)
+            }
         }
-        virtualDisplay?.release()
+        if (displayListenerRegistered) {
+            displayListenerRegistered = false
+            cleanup {
+                (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
+                    .unregisterDisplayListener(displayListener)
+            }
+        }
+        val display = virtualDisplay
         virtualDisplay = null
-        imageReader?.setOnImageAvailableListener(null, null)
-        imageReader?.close()
+        cleanup { display?.release() }
+        val reader = imageReader
         imageReader = null
-        projection?.stop()
+        cleanup { reader?.setOnImageAvailableListener(null, null) }
+        cleanup { reader?.close() }
+        val activeProjection = projection
         projection = null
-        worker?.quitSafely()
+        cleanup { activeProjection?.stop() }
+        val activeWorker = worker
         worker = null
         workerHandler = null
-        instance = null
+        cleanup { activeWorker?.quitSafely() }
     }
 
     override fun onDestroy() {
@@ -470,8 +530,7 @@ class MediaProjectionCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "mobibot.media_projection.result_code"
         const val EXTRA_RESULT_DATA = "mobibot.media_projection.result_data"
 
-        @Volatile
-        private var instance: MediaProjectionCaptureService? = null
+        private val instance = CaptureServiceOwner<MediaProjectionCaptureService>()
 
         fun start(context: Context, resultCode: Int, data: Intent) {
             val intent = Intent(context, MediaProjectionCaptureService::class.java).apply {
@@ -486,9 +545,10 @@ class MediaProjectionCaptureService : Service() {
         }
 
         fun current(): MediaProjectionCaptureService =
-            instance ?: throw IllegalStateException("请先通过系统投屏授权启动屏幕采集")
+            instance.get()?.takeIf { it.isCaptureReady() }
+                ?: throw IllegalStateException("请先通过系统投屏授权启动屏幕采集")
 
-        fun isRunning(): Boolean = instance != null
+        fun isRunning(): Boolean = instance.get()?.isCaptureReady() == true
 
         fun stop(context: Context) {
             context.stopService(Intent(context, MediaProjectionCaptureService::class.java))

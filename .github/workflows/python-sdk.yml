@@ -5,6 +5,7 @@ on:
     paths:
       - "packages/mobibot-sdk/**"
       - "tests/**"
+      - "scripts/verify_downloaded_artifacts.py"
       - "pyproject.toml"
       - ".github/workflows/python-sdk.yml"
   push:
@@ -12,6 +13,7 @@ on:
     paths:
       - "packages/mobibot-sdk/**"
       - "tests/**"
+      - "scripts/verify_downloaded_artifacts.py"
       - "pyproject.toml"
       - ".github/workflows/python-sdk.yml"
 
