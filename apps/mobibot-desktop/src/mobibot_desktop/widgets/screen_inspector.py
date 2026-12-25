@@ -154,6 +154,7 @@ class ScreenImageView(QLabel):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._image = QImage()
+        self._image_revision = 0
         self._display_rect = QRectF()
         self._press_point: QPointF | None = None
         self._current_point: QPointF | None = None
@@ -209,7 +210,12 @@ class ScreenImageView(QLabel):
     def image(self) -> QImage:
         return self._image
 
+    @property
+    def image_revision(self) -> int:
+        return self._image_revision
+
     def set_image(self, image: QImage) -> None:
+        self._image_revision += 1
         self._image = image
         self._press_point = None
         self._current_point = None
@@ -1120,6 +1126,14 @@ class ScreenInspectorPanel(QGroupBox):
         self.export_annotations_button.setEnabled(True)
         self.clear_annotations_button.setEnabled(False)
         self._selected_pixel = None
+        self._last_selection = ""
+        self.copy_button.setEnabled(False)
+        self.coordinate_value.setText("—")
+        self.color_value.setText("—")
+        self.hex_value.setText("—")
+        self.magnifier.clear()
+        self.magnifier.setToolTip("")
+        self.magnifier.setStyleSheet("background: #20242a; border: 1px solid #555;")
         self.find_color_button.setEnabled(self._color_thread is None)
         self.find_image_button.setEnabled(
             self._template_payload is not None and self._image_thread is None
@@ -1162,7 +1176,19 @@ class ScreenInspectorPanel(QGroupBox):
         self.undo_annotation_button.setEnabled(self.image_view.can_undo_annotation)
         self.redo_annotation_button.setEnabled(self.image_view.can_redo_annotation)
 
+    def _annotation_scope(self) -> tuple[int, tuple[ScreenshotAnnotation, ...]]:
+        return (self.image_view.image_revision, self.image_view.annotation_items)
+
+    def _annotation_scope_current(
+        self, scope: tuple[int, tuple[ScreenshotAnnotation, ...]],
+    ) -> bool:
+        if scope == self._annotation_scope():
+            return True
+        self.status_changed.emit("截图或标注在对话框打开期间已变化，请重新选择后操作。")
+        return False
+
     def _request_annotation_text(self, x: int, y: int) -> None:
+        scope = self._annotation_scope()
         dialog = QInputDialog(self)
         dialog.setInputMode(QInputDialog.InputMode.TextInput)
         dialog.setWindowTitle("添加文字标注")
@@ -1171,6 +1197,8 @@ class ScreenInspectorPanel(QGroupBox):
         if editor is not None:
             editor.setMaxLength(500)
         if dialog.exec() != QInputDialog.DialogCode.Accepted:
+            return
+        if not self._annotation_scope_current(scope):
             return
         text = dialog.textValue()
         if text.strip():
@@ -1211,6 +1239,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.status_changed.emit("已清除全部截图标注。")
 
     def _save_annotation_project(self) -> None:
+        scope = self._annotation_scope()
         try:
             data = self.image_view.annotation_project_data()
         except ValueError as exc:
@@ -1219,7 +1248,7 @@ class ScreenInspectorPanel(QGroupBox):
         path, _ = QFileDialog.getSaveFileName(
             self, "保存截图标注项目", "mobibot-annotations.json", "JSON 文件 (*.json)"
         )
-        if not path:
+        if not path or not self._annotation_scope_current(scope):
             return
         if not path.lower().endswith(".json"):
             path += ".json"
@@ -1252,16 +1281,19 @@ class ScreenInspectorPanel(QGroupBox):
         self.status_changed.emit(f"标注项目已保存：{path}")
 
     def _load_annotation_project(self) -> None:
+        scope = self._annotation_scope()
         path, _ = QFileDialog.getOpenFileName(
             self, "加载截图标注项目", "", "JSON 文件 (*.json)"
         )
-        if not path:
+        if not path or not self._annotation_scope_current(scope):
             return
         try:
             project_path = Path(path)
-            if project_path.stat().st_size > 256 * 1024:
+            with project_path.open("rb") as stream:
+                payload = stream.read(256 * 1024 + 1)
+            if len(payload) > 256 * 1024:
                 raise ValueError("标注项目文件超过 256 KiB 限制")
-            data = json.loads(project_path.read_text(encoding="utf-8"))
+            data = json.loads(payload.decode("utf-8"))
             self.image_view.load_annotation_project_data(data)
         except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
             self.status_changed.emit(f"加载标注项目失败：{exc}")
@@ -1269,6 +1301,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.status_changed.emit(f"已加载 {len(self.image_view.annotation_items)} 项截图标注。")
 
     def _export_annotated_screenshot(self) -> None:
+        scope = self._annotation_scope()
         if self.image_view.image.isNull():
             self.status_changed.emit("请先获取手机截图。")
             return
@@ -1278,7 +1311,7 @@ class ScreenInspectorPanel(QGroupBox):
         path, _ = QFileDialog.getSaveFileName(
             self, "导出标注截图", "mobibot-annotations.png", "PNG 图片 (*.png)"
         )
-        if not path:
+        if not path or not self._annotation_scope_current(scope):
             return
         if not path.lower().endswith(".png"):
             path += ".png"

@@ -1224,3 +1224,72 @@ def test_failed_external_template_load_clears_previous_selection(tmp_path, monke
     assert not panel.find_image_button.isEnabled()
     panel.close()
     app.processEvents()
+
+
+def test_annotation_dialog_rejects_replaced_frame_without_writing(monkeypatch, tmp_path):
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    image = QImage(20, 20, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    replacement = QImage(20, 20, QImage.Format.Format_RGB32)
+    replacement.fill(0xFF654321)
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    panel.image_view.set_image(image)
+    panel.image_view.add_annotation((1, 1, 5, 5))
+    target = tmp_path / "annotation.png"
+
+    def save(*args):
+        panel.image_view.set_image(replacement)
+        return str(target), ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", save)
+    panel._export_annotated_screenshot()
+    assert not target.exists()
+    assert "已变化" in statuses[-1]
+
+    panel.image_view.set_image(image)
+    panel.image_view.add_annotation((1, 1, 5, 5))
+    target = tmp_path / "annotation.json"
+    panel._save_annotation_project()
+    assert not target.exists()
+
+    def accept(dialog):
+        panel.image_view.set_image(replacement)
+        dialog.setTextValue("旧截图标注")
+        return QInputDialog.DialogCode.Accepted
+
+    panel.image_view.set_image(image)
+    monkeypatch.setattr(QInputDialog, "exec", accept)
+    panel._request_annotation_text(1, 1)
+    assert not panel.image_view.annotation_items
+    assert "已变化" in statuses[-1]
+    panel.close()
+    app.processEvents()
+
+
+def test_new_screenshot_clears_old_pixel_copy_selection():
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    image = QImage(20, 20, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, "PNG")
+    payload = bytes(buffer.data())
+    panel._apply_capture(payload, "")
+    panel._select_pixel(1, 1, QColor(1, 2, 3))
+    assert panel.copy_button.isEnabled()
+    panel._apply_capture(payload, "")
+    assert panel._last_selection == ""
+    assert not panel.copy_button.isEnabled()
+    assert panel.coordinate_value.text() == "—"
+    panel.close()
+    app.processEvents()
