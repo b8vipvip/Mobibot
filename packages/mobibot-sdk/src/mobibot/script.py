@@ -400,6 +400,61 @@ class ScriptRecorder:
         return AutomationScript(name=self.name, steps=list(self._steps))
 
 
+def _snapshot_breakpoint_operands(left: Any, right: Any) -> tuple[Any, Any]:
+    """Capture one bounded, exact JSON-domain condition before acquiring the control lock."""
+    remaining_nodes = 4096
+    remaining_bytes = 64 * 1024
+
+    def consume_text(value: str) -> None:
+        nonlocal remaining_bytes
+        if len(value) > remaining_bytes:
+            raise ValueError("条件断点参数超过安全预算")
+        remaining_bytes -= len(value.encode("utf-8"))
+        if remaining_bytes < 0:
+            raise ValueError("条件断点参数超过安全预算")
+
+    def clone(value: Any, depth: int = 0) -> Any:
+        nonlocal remaining_nodes
+        remaining_nodes -= 1
+        if remaining_nodes < 0 or depth > 32:
+            raise ValueError("条件断点参数超过安全预算")
+        kind = type(value)
+        if value is None or kind is bool:
+            return value
+        if kind is int:
+            if value.bit_length() > 4096:
+                raise ValueError("条件断点整数超过安全预算")
+            consume_text(str(value))
+            return value
+        if kind is float:
+            if not math.isfinite(value):
+                raise ValueError("条件断点数字必须有限")
+            return value
+        if kind is str:
+            consume_text(value)
+            return value
+        if kind is list or kind is tuple:
+            if len(value) > remaining_nodes:
+                raise ValueError("条件断点参数超过安全预算")
+            return [clone(item, depth + 1) for item in value]
+        if kind is dict:
+            if len(value) > remaining_nodes:
+                raise ValueError("条件断点参数超过安全预算")
+            result: dict[str, Any] = {}
+            for key, item in value.items():
+                if type(key) is not str:
+                    raise ValueError("条件断点对象键必须为字符串")
+                consume_text(key)
+                result[key] = clone(item, depth + 1)
+            return result
+        raise ValueError("条件断点参数必须是有效 JSON 数据")
+
+    try:
+        return clone(left), clone(right)
+    except (UnicodeError, RuntimeError) as exc:
+        raise ValueError("条件断点参数编码无效或正在变化") from exc
+
+
 class ScriptExecutionControl:
     """线程安全的脚本暂停、继续和单步执行控制器。"""
 
@@ -432,15 +487,12 @@ class ScriptExecutionControl:
             "eq", "ne", "gt", "gte", "lt", "lte",
             "contains", "not_contains", "truthy",
         }
-        if operator not in operators:
+        if type(operator) is not str or operator not in operators:
             raise ValueError("条件断点运算符不受支持")
-        try:
-            json.dumps([left, right], allow_nan=False)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("条件断点参数必须是有效 JSON 数据") from exc
+        selected_left, selected_right = _snapshot_breakpoint_operands(left, right)
         with self._condition:
             self._breakpoints.discard(step_index)
-            self._conditional_breakpoints[step_index] = (deepcopy(left), operator, deepcopy(right))
+            self._conditional_breakpoints[step_index] = (selected_left, operator, selected_right)
 
     def remove_breakpoint(self, step_index: int) -> None:
         self._validate_breakpoint_index(step_index)
@@ -460,8 +512,8 @@ class ScriptExecutionControl:
 
     @staticmethod
     def _validate_breakpoint_index(step_index: int) -> None:
-        if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
-            raise ValueError("断点步骤索引必须是非负整数")
+        if type(step_index) is not int or not 0 <= step_index < _MAX_SCRIPT_STEPS:
+            raise ValueError("断点步骤索引必须是脚本允许范围内的非负整数")
 
     @staticmethod
     def _variables_available(value: Any, variables: Mapping[str, Any]) -> bool:
