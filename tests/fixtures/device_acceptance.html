@@ -26,6 +26,12 @@
     .scroll { height: 96px; overflow: auto; border: 1px solid #94a3b8; background: white; }
     .scroll p { padding: 8px; margin: 0; border-bottom: 1px solid #e2e8f0; }
     #reset { margin-top: 8px; padding: 9px 18px; border-radius: 8px; }
+    .case { margin: 14px 0; padding: 8px; border: 1px solid #94a3b8; background: white; }
+    .case h2 { font-size: 17px; margin: 0 0 6px; }
+    .ocr { display: grid; gap: 8px; margin: 8px 0; }
+    .ocr button { min-height: 52px; font-size: 18px; background: #e0f2fe; color: #172033; }
+    #synthetic-input { display: block; width: 100%; box-sizing: border-box; font-size: 20px;
+      margin: 8px 0; padding: 8px; }
     @media (orientation: landscape) and (min-width: 620px) {
       .grid { grid-template-columns: repeat(5, 1fr); gap: 8px; }
       .center { grid-column: auto; }
@@ -51,16 +57,43 @@
     <p>合成内容 04</p><p>合成内容 05</p><p>合成内容 06</p>
   </div>
   <output id="scroll-result" aria-live="polite">滚动 0 次</output>
+  <section class="case" aria-label="合成视觉文字测试">
+    <h2>OCR 唯一与重复目标</h2>
+    <div class="ocr">
+      <button type="button" data-ocr="unique">验收唯一 ZETA7</button>
+      <button type="button" data-ocr="duplicate-a">重复目标 ECHO8</button>
+      <button type="button" data-ocr="duplicate-b">重复目标 ECHO8</button>
+    </div>
+    <output id="ocr-result" aria-live="polite">文字目标点击 0 次 · 位置：无</output>
+  </section>
+  <section class="case" aria-label="合成输入语义测试">
+    <h2>插入与全文替换</h2>
+    <label for="synthetic-input">合成输入框（只输入测试文字，勿输入个人信息）</label>
+    <input id="synthetic-input" type="text" value="BASE" maxlength="64"
+      autocomplete="off" autocapitalize="off" spellcheck="false">
+    <output id="input-result" aria-live="polite">输入事件 0 次 · 字符数 4 · 未聚焦</output>
+  </section>
   <button id="reset" type="button">重置本页计数</button>
   <script>
     "use strict";
     let clicks = 0;
     let scrolls = 0;
+    let ocrClicks = 0;
+    let inputEvents = 0;
     let pointer = null;
     const result = document.getElementById("result");
     const viewport = document.getElementById("viewport");
     const scrollArea = document.getElementById("scroll-area");
     const scrollResult = document.getElementById("scroll-result");
+    const ocrResult = document.getElementById("ocr-result");
+    const input = document.getElementById("synthetic-input");
+    const inputResult = document.getElementById("input-result");
+    function describeInput() {
+      // Do not duplicate input contents into status or diagnostics.
+      inputResult.textContent = "输入事件 " + inputEvents + " 次 · 字符数 "
+        + Array.from(input.value).length
+        + (document.activeElement === input ? " · 已聚焦" : " · 未聚焦");
+    }
     function describeViewport() {
       const w = window.innerWidth, h = window.innerHeight;
       viewport.textContent = "CSS 视口 " + w + "×" + h
@@ -71,23 +104,45 @@
       clicks = 0;
       scrolls = 0;
       pointer = null;
+      ocrClicks = 0;
+      inputEvents = 0;
+      input.value = "BASE";
+      ocrResult.textContent = "文字目标点击 0 次 · 位置：无";
+      describeInput();
       result.textContent = "点击 0 次 · 最后目标：无";
       scrollResult.textContent = "滚动 0 次";
     }
     for (const button of document.querySelectorAll("[data-target]")) {
       button.addEventListener("pointerdown", event => {
-        pointer = {target: button.dataset.target, x: event.clientX, y: event.clientY};
+        pointer = {target: button.dataset.target, id: event.pointerId,
+          x: event.clientX, y: event.clientY};
       });
-      button.addEventListener("click", () => {
+      button.addEventListener("pointercancel", event => {
+        if (pointer && pointer.id === event.pointerId) pointer = null;
+      });
+      button.addEventListener("click", event => {
         clicks++;
         const id = button.dataset.target;
-        const position = pointer && pointer.target === id
+        const position = event.detail > 0 && pointer && pointer.target === id
           ? " · CSS 触点 " + Math.round(pointer.x) + "," + Math.round(pointer.y)
           : " · 无指针坐标（键盘/语义激活）";
         result.textContent = "点击 " + clicks + " 次 · 最后目标：" + id + position;
         pointer = null;
       });
     }
+    for (const button of document.querySelectorAll("[data-ocr]")) {
+      button.addEventListener("click", () => {
+        ocrClicks++;
+        const slot = {unique: "U", "duplicate-a": "D1", "duplicate-b": "D2"}[button.dataset.ocr];
+        ocrResult.textContent = "文字目标点击 " + ocrClicks + " 次 · 位置：" + slot;
+      });
+    }
+    input.addEventListener("input", () => {
+      inputEvents++;
+      describeInput();
+    });
+    input.addEventListener("focus", describeInput);
+    input.addEventListener("blur", describeInput);
     scrollArea.addEventListener("scroll", () => {
       scrolls++;
       scrollResult.textContent = "滚动 " + scrolls + " 次 · scrollTop " + Math.round(scrollArea.scrollTop);
