@@ -127,6 +127,39 @@ class VerifiedScriptTests(unittest.TestCase):
             self.assertNotEqual(0, result.returncode)
             self.assertEqual(b"", result.stdout)
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFO not supported")
+    def test_replaced_fifo_cannot_block_verified_interpreter(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "script.py"
+            source = b"print('confirmed')"
+            script.write_bytes(source)
+            args = verified_script_arguments(script, source)
+            script.unlink()
+            os.mkfifo(script)
+            result = subprocess.run(
+                [sys.executable, *args], cwd=root, capture_output=True, timeout=3,
+            )
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("拒绝执行", result.stderr.decode("utf-8"))
+            self.assertEqual(b"", result.stdout)
+
+    def test_replaced_directory_is_rejected_without_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "script.py"
+            source = b"print('confirmed')"
+            script.write_bytes(source)
+            args = verified_script_arguments(script, source)
+            script.unlink()
+            script.mkdir()
+            result = subprocess.run(
+                [sys.executable, *args], cwd=root, capture_output=True, timeout=10,
+            )
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("拒绝执行", result.stderr.decode("utf-8"))
+            self.assertNotIn("Traceback", result.stderr.decode("utf-8"))
+
     def test_utf8_crlf_source_runs_unchanged(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

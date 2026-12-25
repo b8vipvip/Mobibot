@@ -6,10 +6,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
+import stat
 import zipfile
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO, Iterator
 
 MAX_REPORT_BYTES = 1024 * 1024
 MAX_LICENSE_INVENTORY_BYTES = 16 * 1024 * 1024
@@ -28,8 +31,40 @@ def _reject_nonfinite(value: str) -> None:
     raise ValueError(f"构建报告包含非有限值：{value}")
 
 
+def _file_identity(info: os.stat_result) -> tuple[int, int, int, int, int, int]:
+    return (
+        info.st_dev, info.st_ino, info.st_mode, info.st_size,
+        info.st_mtime_ns, info.st_ctime_ns,
+    )
+
+
+@contextmanager
+def _verified_file(path: Path, expected_size: int | None = None) -> Iterator[BinaryIO]:
+    """Keep evidence reads on the hashed descriptor and reject observable replacement."""
+    def open_nonblocking(name: str, flags: int) -> int:
+        return os.open(name, flags | getattr(os, "O_NONBLOCK", 0) |
+                       getattr(os, "O_NOFOLLOW", 0))
+
+    try:
+        initial_path = path.lstat()
+        if (not stat.S_ISREG(initial_path.st_mode)
+                or expected_size is not None and initial_path.st_size != expected_size):
+            raise ValueError(f"{path.name} 文件类型或实际大小不匹配")
+        with open(path, "rb", opener=open_nonblocking) as stream:
+            before = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(before.st_mode) or before.st_size != initial_path.st_size
+                    or os.name != "nt" and _file_identity(before) != _file_identity(initial_path)):
+                raise ValueError(f"{path.name} 文件身份在打开时发生变化")
+            yield stream
+            if (_file_identity(os.fstat(stream.fileno())) != _file_identity(before)
+                    or _file_identity(path.lstat()) != _file_identity(initial_path)):
+                raise ValueError(f"{path.name} 文件在核验期间发生变化")
+    except OSError as error:
+        raise ValueError(f"{path.name} 文件无法安全读取或已经变化") from error
+
+
 def load_report(path: Path, *, max_bytes: int = MAX_REPORT_BYTES) -> dict[str, Any]:
-    with path.open("rb") as stream:
+    with _verified_file(path) as stream:
         content = stream.read(max_bytes + 1)
     if len(content) > max_bytes:
         raise ValueError("构建报告超过大小限制")
@@ -91,7 +126,7 @@ def verify_ci_evidence(
     report: dict[str, Any],
     kind: str,
     commit: str,
-    selected: dict[str, Path],
+    selected: dict[str, Path | BinaryIO],
     expected_version_code: int | None,
     expected_version_name: str | None,
 ) -> str:
@@ -202,7 +237,7 @@ def verify_license_inventory_identity(
 
 
 def verify_windows_version(
-    report: dict[str, Any], commit: str, portable: Path, expected_version: str,
+    report: dict[str, Any], commit: str, portable: Path | BinaryIO, expected_version: str,
 ) -> None:
     if (
         not isinstance(expected_version, str)
@@ -298,15 +333,17 @@ def verify_downloaded(
     if len(selected) != len(paths) or set(selected) != set(expected):
         raise ValueError("实际选中的文件缺失、重复或不属于报告")
 
-    verified = []
-    for name, record in sorted(expected.items()):
-        path = selected[name]
-        expected_size = record["size_bytes"]
-        if path.is_symlink() or not path.is_file() or path.stat().st_size != expected_size:
-            raise ValueError(f"{name} 文件类型或实际大小不匹配")
-        digest = hashlib.sha256()
-        actual_size = 0
-        with path.open("rb") as stream:
+    with ExitStack() as stack:
+        opened = {
+            name: stack.enter_context(_verified_file(selected[name], record["size_bytes"]))
+            for name, record in expected.items()
+        }
+        verified = []
+        for name, record in sorted(expected.items()):
+            stream = opened[name]
+            expected_size = record["size_bytes"]
+            digest = hashlib.sha256()
+            actual_size = 0
             while True:
                 chunk = stream.read(min(1024 * 1024, expected_size - actual_size + 1))
                 if not chunk:
@@ -315,43 +352,44 @@ def verify_downloaded(
                 if actual_size > expected_size:
                     raise ValueError(f"{name} 文件实际大小不匹配")
                 digest.update(chunk)
-        if actual_size != expected_size or digest.hexdigest() != record["sha256"]:
-            raise ValueError(f"{name} SHA-256 或实际大小校验失败")
-        verified.append(record)
+            if actual_size != expected_size or digest.hexdigest() != record["sha256"]:
+                raise ValueError(f"{name} SHA-256 或实际大小校验失败")
+            verified.append(record)
 
-    evidence = "not_requested"
-    if require_ci_evidence:
-        evidence = verify_ci_evidence(
-            report, kind, expected_commit, selected, expected_version_code, expected_version_name,
+        evidence = "not_requested"
+        if require_ci_evidence:
+            evidence = verify_ci_evidence(
+                report, kind, expected_commit, opened, expected_version_code, expected_version_name,
+            )
+        elif expected_version_code is not None or expected_version_name is not None:
+            raise ValueError("必须启用 CI 证据校验才可指定预期版本")
+        windows_version_evidence = "not_requested"
+        if expected_windows_version is not None:
+            if kind != "windows" or not require_ci_evidence:
+                raise ValueError("预期 Windows 版本仅在 Windows CI 证据校验下使用")
+            verify_windows_version(
+                report, expected_commit, opened[report["portable"]["file"]],
+                expected_windows_version,
+            )
+            windows_version_evidence = "windows_expected_version_and_build_commit_verified"
+        signing_evidence = "not_requested"
+        if require_release_signing_evidence:
+            if not require_ci_evidence or (kind == "windows" and expected_windows_version is None):
+                raise ValueError("发布签名证据必须同时启用 CI 证据和明确的预期版本")
+            signing_evidence = verify_reported_release_signers(
+                report, kind, windows_portable_signer=expected_windows_portable_signer,
+                windows_installer_signer=expected_windows_installer_signer,
+                android_production_signers=expected_android_production_signers,
+            )
+        elif any(value is not None for value in (
+            expected_windows_portable_signer, expected_windows_installer_signer,
+            expected_android_production_signers,
+        )):
+            raise ValueError("必须启用发布签名证据校验才可指定证书")
+        inventory_evidence = (
+            verify_license_inventory_identity(report, kind, expected_commit, license_inventory)
+            if license_inventory is not None else "not_requested"
         )
-    elif expected_version_code is not None or expected_version_name is not None:
-        raise ValueError("必须启用 CI 证据校验才可指定预期版本")
-    windows_version_evidence = "not_requested"
-    if expected_windows_version is not None:
-        if kind != "windows" or not require_ci_evidence:
-            raise ValueError("预期 Windows 版本仅在 Windows CI 证据校验下使用")
-        verify_windows_version(
-            report, expected_commit, selected[report["portable"]["file"]], expected_windows_version
-        )
-        windows_version_evidence = "windows_expected_version_and_build_commit_verified"
-    signing_evidence = "not_requested"
-    if require_release_signing_evidence:
-        if not require_ci_evidence or (kind == "windows" and expected_windows_version is None):
-            raise ValueError("发布签名证据必须同时启用 CI 证据和明确的预期版本")
-        signing_evidence = verify_reported_release_signers(
-            report, kind, windows_portable_signer=expected_windows_portable_signer,
-            windows_installer_signer=expected_windows_installer_signer,
-            android_production_signers=expected_android_production_signers,
-        )
-    elif any(value is not None for value in (
-        expected_windows_portable_signer, expected_windows_installer_signer,
-        expected_android_production_signers,
-    )):
-        raise ValueError("必须启用发布签名证据校验才可指定证书")
-    inventory_evidence = (
-        verify_license_inventory_identity(report, kind, expected_commit, license_inventory)
-        if license_inventory is not None else "not_requested"
-    )
     return {
         "kind": kind,
         "commit": expected_commit,

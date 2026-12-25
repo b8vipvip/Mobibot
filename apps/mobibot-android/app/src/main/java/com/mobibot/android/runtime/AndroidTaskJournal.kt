@@ -248,6 +248,17 @@ class AndroidTaskJournal(private val directory: File) {
         ))
     }
 
+    /** Retry marking the reviewed running record and acknowledge it under one transaction. */
+    internal fun acknowledgeReviewedRecord(id: String, nowMillis: Long = System.currentTimeMillis()): Unit =
+        synchronized(processJournalLock) {
+            val current = load() ?: throw IOException("中断任务记录不存在，无法确认")
+            if (current.id != id) throw IOException("任务记录 ID 已变化，拒绝确认过期任务")
+            if (current.status == STATUS_RUNNING) {
+                recoverInterrupted(nowMillis)
+            }
+            acknowledgeInterrupted(id, nowMillis)
+        }
+
     fun recoverInterrupted(nowMillis: Long = System.currentTimeMillis()): AndroidTaskRecord? = synchronized(processJournalLock) {
         val current = load() ?: return@synchronized null
         if (current.status != STATUS_RUNNING) return@synchronized null
@@ -294,6 +305,9 @@ class AndroidTaskJournal(private val directory: File) {
         // A terminal historical backup cannot prove that the missing/corrupt newer
         // active task was never started or had no side effects. Require review.
         val restored = if (terminalBackup) backupRecord.copy(
+            // This is a new uncertainty record, not the previously reviewed task.
+            // Reusing the historical ID would let an old confirmation consume it.
+            id = UUID.randomUUID().toString(),
             scriptName = null,
             status = STATUS_INTERRUPTED,
             updatedAtMillis = maxOf(System.currentTimeMillis(), backupRecord.updatedAtMillis),
