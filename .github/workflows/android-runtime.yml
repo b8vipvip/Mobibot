@@ -50,6 +50,23 @@ jobs:
         with:
           gradle-version: "8.13"
 
+      - name: 校验升级测试版本配置
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(gradle -p apps/mobibot-android :app:printMobibotDistributionVersion --console=plain -q -PmobibotVersionCode=2 -PmobibotVersionName=0.1.1-test)
+          grep -Fx 'MOBIBOT_ANDROID_DISTRIBUTION=2:0.1.1-test' <<< "$version"
+          if gradle -p apps/mobibot-android :app:printMobibotDistributionVersion --console=plain -q -PmobibotVersionCode=0 -PmobibotVersionName=0.1.1-test > invalid-version.log 2>&1; then
+            echo '无效 versionCode 被接受'
+            exit 1
+          fi
+          grep -F 'mobibotVersionCode 必须是' invalid-version.log
+          if gradle -p apps/mobibot-android :app:printMobibotDistributionVersion --console=plain -q -PmobibotVersionCode=2 > incomplete-version.log 2>&1; then
+            echo '不完整版本配置被接受'
+            exit 1
+          fi
+          grep -F '必须成对提供' incomplete-version.log
+
       - name: 运行 Android 报告单元测试
         run: |
           python -m unittest discover -s tests -p 'test_android_apk_report.py'
