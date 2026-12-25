@@ -114,4 +114,21 @@ class AndroidInterruptedTaskReviewTest {
         review.refresh { null }
         assertNull(review.peek())
     }
+
+    @Test
+    fun retainedTerminalAlwaysShowsDurablePendingReviewBeforeOutcomeText() {
+        val pending = record()
+        val outcome = PythonScriptTaskOutcome(PythonScriptTerminalStatus.CANCELLED, "用户停止")
+        val shown = mutableListOf<AndroidTaskRecord>()
+        val statuses = mutableListOf<String>()
+        presentRetainedTaskTerminal(pending, outcome, "fallback", { shown += it }, { statuses += it })
+        assertEquals(listOf(pending), shown)
+        assertEquals(emptyList<String>(), statuses)
+        presentRetainedTaskTerminal(null, outcome, "fallback", { shown += it }, { statuses += it })
+        assertEquals(listOf(outcome.displayMessage(previous = true)), statuses)
+        presentRetainedTaskTerminal(null, null, "fallback", { shown += it }, { statuses += it })
+        assertEquals("fallback", statuses.last())
+        assertEquals(listOf(pending), shown)
+    }
+
 }

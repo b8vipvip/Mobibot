@@ -26,6 +26,15 @@ class AdbBackend:
             raise DeviceNotFoundError(
                 f"设备 {self.serial} 当前不可操作，状态：{state}"
             )
+        # A public Phone/AdbBackend session selects one observed connection.
+        # Do not widen an already-bound client to a replacement of the same serial.
+        if isinstance(self.adb, AdbClient):
+            confirmed = self.adb._bound_device
+            if confirmed is not None:
+                if confirmed.discovery_identity != info.discovery_identity:
+                    raise DeviceNotFoundError("已确认的设备连接失效，请重新选择设备")
+            elif info.transport_id is not None:
+                self.adb = self.adb.bound_to(info)
 
     @staticmethod
     def _coordinate(value: int) -> str:

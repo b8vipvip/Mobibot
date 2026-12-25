@@ -23,10 +23,13 @@ from .models import ScreenFrame, ScreenSize
 
 class Phone:
     def __init__(self, adb: AdbClient, serial: str) -> None:
-        self.adb: AdbClient | None = adb
-        self.backend: DeviceBackend = AdbBackend(adb, serial)
+        backend = AdbBackend(adb, serial)
+        self.backend: DeviceBackend = backend
         self.serial = serial
         self._ensure_ready()
+        # Expose the same confirmed ADB client used by the backend, rather
+        # than leaving a serial-only convenience handle after binding.
+        self.adb: AdbClient | None = backend.adb
 
     @classmethod
     def from_backend(cls, backend: DeviceBackend) -> Phone:
