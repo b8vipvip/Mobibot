@@ -124,31 +124,23 @@ val licenseAuditPomArtifacts = configurations.create("licenseAuditPomArtifacts")
 
 tasks.register("resolveLicenseAuditPoms") {
     doLast {
-        val runtimeCoordinates = layout.buildDirectory
-            .file("reports/production-runtime-coordinates.txt").get().asFile
-        val buildEnvironment = rootProject.file("../../artifacts/android-build-environment.txt")
-        val coordinates = sortedSetOf<String>()
-        val coordinatePattern = Regex(
-            """([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)(?:\s+->\s+([A-Za-z0-9_.+-]+))?"""
-        )
-
-        fun collect(content: String) {
-            coordinatePattern.findAll(content).forEach { match ->
-                val group = match.groupValues[1]
-                val artifact = match.groupValues[2]
-                val version = match.groupValues[4].ifBlank { match.groupValues[3] }
-                if (version !in setOf("unspecified", "latest.integration")) {
-                    coordinates += "$group:$artifact:$version"
-                }
+        // The Python report parser exports its resolved coordinates first.
+        // Do not independently reinterpret Gradle substitutions or failed rows.
+        val coordinateFile = rootProject.file("../../artifacts/android-license-coordinates.txt")
+        require(coordinateFile.isFile) {
+            "缺少许可证预取坐标；请先通过 android_license_report.py 导出"
+        }
+        val coordinatePart = Regex("[A-Za-z0-9_.+-]+")
+        val coordinates = coordinateFile.readLines(Charsets.UTF_8)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSortedSet()
+        require(coordinates.isNotEmpty() && coordinates.all { coordinate ->
+            val parts = coordinate.split(":")
+            parts.size == 3 && parts.all { part ->
+                part != "." && part != ".." && coordinatePart.matches(part)
             }
-        }
-
-        if (runtimeCoordinates.isFile) {
-            collect(runtimeCoordinates.readText(Charsets.UTF_8))
-        }
-        if (buildEnvironment.isFile) {
-            collect(buildEnvironment.readText(Charsets.UTF_8))
-        }
+        }) { "许可证预取坐标为空或格式无效" }
         coordinates.forEach { coordinate ->
             dependencies.add(licenseAuditPomArtifacts.name, "$coordinate@pom")
         }
@@ -177,8 +169,9 @@ tasks.register("resolveLicenseAuditPoms") {
             val parentArtifact = match.groupValues[2].trim()
             val parentVersion = match.groupValues[3].trim()
             if (
-                parentGroup.isBlank() || parentArtifact.isBlank() || parentVersion.isBlank() ||
-                "$" in parentGroup || "$" in parentArtifact || "$" in parentVersion
+                listOf(parentGroup, parentArtifact, parentVersion).any { part ->
+                    part == "." || part == ".." || !coordinatePart.matches(part)
+                }
             ) return null
             return "$parentGroup:$parentArtifact:$parentVersion"
         }
