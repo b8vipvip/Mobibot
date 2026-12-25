@@ -73,6 +73,40 @@ class WindowsArtifactReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "大小写"):
             self.report()
 
+    def test_rejects_ambiguous_windows_paths_before_extraction(self) -> None:
+        unsafe = [
+            "../outside.txt", "/absolute.txt", "Other/file.txt",
+            "Mobibot/../outside.txt", "Mobibot/a\\b.txt",
+            "Mobibot/a.txt:stream", "Mobibot/runtime./bad.txt",
+            "Mobibot/CON.txt", "Mobibot/runtime /bad.txt",
+            "Mobibot/RUNTIME/other.txt", "Mobibot/Mobibot.exe/child",
+        ]
+        for name in unsafe:
+            with self.subTest(name=name):
+                self.write_portable()
+                with zipfile.ZipFile(self.portable, "a") as archive:
+                    archive.writestr(name, b"fixture")
+                with self.assertRaises(ValueError):
+                    REPORT.check_portable_before_extraction(self.portable)
+
+    def test_rejects_special_file_without_extracting(self) -> None:
+        self.write_portable()
+        with zipfile.ZipFile(self.portable, "a") as archive:
+            info = zipfile.ZipInfo("Mobibot/link")
+            info.create_system = 3
+            info.external_attr = 0o120777 << 16
+            archive.writestr(info, "fixture")
+        with self.assertRaisesRegex(ValueError, "特殊文件"):
+            REPORT.check_portable_before_extraction(self.portable)
+
+    def test_accepts_explicit_and_implicit_directories_in_any_order(self) -> None:
+        self.write_portable()
+        with zipfile.ZipFile(self.portable, "a") as archive:
+            archive.writestr("Mobibot/", b"")
+            archive.writestr("Mobibot/runtime/", b"")
+        REPORT.check_portable_before_extraction(self.portable)
+        self.report()
+
     def test_rejects_corrupt_payload_despite_zip_directory(self) -> None:
         self.write_portable()
         self.portable.write_bytes(
