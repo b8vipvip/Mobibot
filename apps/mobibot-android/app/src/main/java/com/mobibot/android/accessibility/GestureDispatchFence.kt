@@ -33,15 +33,44 @@ internal class GestureDispatchReceipt {
  */
 internal class GestureDispatchFence {
     private var active: GestureDispatchReceipt? = null
+    private class SynchronousLease(var revoked: Boolean = false)
+    private var synchronous: SynchronousLease? = null
 
     @Synchronized
     fun begin(): GestureDispatchReceipt {
         check(active == null) { "上一 Android 手势尚未确认终态，拒绝覆盖" }
+        check(synchronous == null) { "已有 Android 输入正在提交，拒绝并发手势" }
         return GestureDispatchReceipt().also { active = it }
     }
 
     @Synchronized
-    fun hasOutstanding(): Boolean = active != null
+    fun hasOutstanding(): Boolean = active != null || synchronous != null
+
+    /** Reserve synchronous Android input against gestures and other input.
+     *  The Binder operation runs outside the monitor; revocation marks the
+     *  lease invalid but does not permit overlapping an in-flight call.
+     */
+    fun <T> withSynchronousInput(
+        serviceCurrent: () -> Boolean,
+        operation: (recheck: () -> Unit) -> T,
+    ): T {
+        val lease = synchronized(this) {
+            check(active == null && synchronous == null) { "已有 Android 输入尚未结束，拒绝并发操作" }
+            SynchronousLease().also { synchronous = it }
+        }
+        val recheck = {
+            val current = synchronized(this) { synchronous === lease && !lease.revoked }
+            check(current && serviceCurrent()) { "无障碍服务已变化，拒绝发送旧请求" }
+        }
+        try {
+            recheck()
+            return operation(recheck)
+        } finally {
+            synchronized(this) {
+                if (synchronous === lease) synchronous = null
+            }
+        }
+    }
 
     @Synchronized
     fun isCurrent(receipt: GestureDispatchReceipt): Boolean = active === receipt
@@ -85,10 +114,12 @@ internal class GestureDispatchFence {
     @Synchronized
     fun interruptWaiter() {
         active?.markUnknown()
+        synchronous?.revoked = true
     }
 
     @Synchronized
     fun invalidate() {
+        synchronous?.revoked = true
         val receipt = active
         active = null
         receipt?.markUnknown()

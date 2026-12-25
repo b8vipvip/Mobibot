@@ -155,40 +155,39 @@ class MobibotAccessibilityService : AccessibilityService() {
         dispatch(path, durationMs.toLong(), size)
     }
 
-    private fun requireKnownDeviceInputBoundary() {
-        check(instance === this) { "无障碍服务已变化，拒绝发送旧请求" }
-        check(!gestureFence.hasOutstanding()) { "上一 Android 手势尚未确认终态，拒绝其他设备输入" }
-    }
-
     fun press(keycode: String) {
-        requireKnownDeviceInputBoundary()
-        val action = when (keycode.uppercase()) {
-            "KEYCODE_HOME", "HOME" -> GLOBAL_ACTION_HOME
-            "KEYCODE_BACK", "BACK" -> GLOBAL_ACTION_BACK
-            "KEYCODE_RECENTS", "RECENTS" -> GLOBAL_ACTION_RECENTS
-            "KEYCODE_NOTIFICATIONS", "NOTIFICATIONS" -> GLOBAL_ACTION_NOTIFICATIONS
-            "KEYCODE_QUICK_SETTINGS", "QUICK_SETTINGS" -> GLOBAL_ACTION_QUICK_SETTINGS
-            else -> throw IllegalArgumentException("暂不支持的系统按键：$keycode")
+        gestureFence.withSynchronousInput({ instance === this }) { recheck ->
+            val action = when (keycode.uppercase()) {
+                "KEYCODE_HOME", "HOME" -> GLOBAL_ACTION_HOME
+                "KEYCODE_BACK", "BACK" -> GLOBAL_ACTION_BACK
+                "KEYCODE_RECENTS", "RECENTS" -> GLOBAL_ACTION_RECENTS
+                "KEYCODE_NOTIFICATIONS", "NOTIFICATIONS" -> GLOBAL_ACTION_NOTIFICATIONS
+                "KEYCODE_QUICK_SETTINGS", "QUICK_SETTINGS" -> GLOBAL_ACTION_QUICK_SETTINGS
+                else -> throw IllegalArgumentException("暂不支持的系统按键：$keycode")
+            }
+            recheck()
+            check(performGlobalAction(action)) { "Android 系统拒绝执行按键：$keycode" }
         }
-        check(performGlobalAction(action)) { "Android 系统拒绝执行按键：$keycode" }
     }
 
     fun inputText(value: String) {
-        requireKnownDeviceInputBoundary()
-        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            ?: throw IllegalStateException("当前没有可输入文本的焦点控件")
-        try {
-            val arguments = Bundle().apply {
-                putCharSequence(
-                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                    value,
-                )
+        gestureFence.withSynchronousInput({ instance === this }) { recheck ->
+            val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?: throw IllegalStateException("当前没有可输入文本的焦点控件")
+            try {
+                val arguments = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        value,
+                    )
+                }
+                recheck()
+                check(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
+                    "当前输入控件不允许设置文本"
+                }
+            } finally {
+                node.recycle()
             }
-            check(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
-                "当前输入控件不允许设置文本"
-            }
-        } finally {
-            node.recycle()
         }
     }
 
@@ -217,14 +216,15 @@ class MobibotAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun launchApp(packageName: String): String {
-        requireKnownDeviceInputBoundary()
-        val intent = packageManager.getLaunchIntentForPackage(packageName)
-            ?: throw IllegalArgumentException("找不到可启动的应用：$packageName")
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        startActivity(intent)
-        return "launched"
-    }
+    fun launchApp(packageName: String): String =
+        gestureFence.withSynchronousInput({ instance === this }) { recheck ->
+            val intent = packageManager.getLaunchIntentForPackage(packageName)
+                ?: throw IllegalArgumentException("找不到可启动的应用：$packageName")
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            recheck()
+            startActivity(intent)
+            "launched"
+        }
 
     private fun dispatch(path: Path, durationMs: Long, expectedSize: IntArray) {
         // Delivery of the result callback must remain possible while the
