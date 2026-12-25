@@ -297,4 +297,32 @@ class AndroidProjectArchiveTest {
             AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
         }
     }
+    @Test
+    fun archiveHashesAndWritesSameBytesWhenCallerMutatesAssetDuringOutput() {
+        val source = byteArrayOf(1, 2, 3)
+        val project = AndroidProjectBundle(
+            "demo", "{}", listOf(AndroidProjectAsset("icon", ".png", source)),
+        )
+        val output = object : ByteArrayOutputStream() {
+            private var mutated = false
+            private fun mutateOnce() {
+                if (!mutated) {
+                    mutated = true
+                    source.fill(9)
+                }
+            }
+            override fun write(value: Int) {
+                mutateOnce()
+                super.write(value)
+            }
+            override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                mutateOnce()
+                super.write(bytes, offset, length)
+            }
+        }
+        AndroidProjectArchive.write(output, project)
+        assertEquals(listOf<Byte>(9, 9, 9), source.toList())
+        val restored = AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
+        assertEquals(listOf<Byte>(1, 2, 3), restored.assets.single().content.toList())
+    }
 }

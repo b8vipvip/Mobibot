@@ -5,6 +5,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.charset.CharacterCodingException
+import java.security.MessageDigest
 
 data class StoredAndroidScript(
     val name: String,
@@ -12,14 +13,21 @@ data class StoredAndroidScript(
     val modifiedAtMillis: Long,
 )
 
+data class AndroidScriptSnapshot(
+    val script: StoredAndroidScript,
+    val content: String,
+    val sha256: String,
+)
+
 class AndroidScriptStore(private val directory: File) {
     companion object {
         const val MAX_SCRIPT_BYTES = 1_048_576
+        private val processLock = Any()
         private val VALID_NAME = Regex("^[\\u4e00-\\u9fffA-Za-z0-9_-]{1,40}$")
     }
 
     init {
-        if (!directory.exists() && !directory.mkdirs()) {
+        if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory) {
             throw IOException("无法创建脚本目录")
         }
         if (!directory.isDirectory) {
@@ -27,7 +35,11 @@ class AndroidScriptStore(private val directory: File) {
         }
     }
 
-    fun save(name: String, content: String): StoredAndroidScript {
+    fun save(name: String, content: String): StoredAndroidScript = synchronized(processLock) {
+        saveLocked(name, content)
+    }
+
+    private fun saveLocked(name: String, content: String): StoredAndroidScript {
         val safeName = validateName(name)
         val bytes = AndroidScriptTransfer.encodeUtf8(content, MAX_SCRIPT_BYTES)
 
@@ -47,7 +59,9 @@ class AndroidScriptStore(private val directory: File) {
         return StoredAndroidScript(safeName, target.name, target.lastModified())
     }
 
-    fun load(name: String): String {
+    fun load(name: String): String = synchronized(processLock) { loadLocked(name) }
+
+    private fun loadLocked(name: String): String {
         val file = scriptFile(validateName(name))
         if (!file.isFile) throw IOException("脚本不存在")
         val length = file.length()
@@ -63,12 +77,41 @@ class AndroidScriptStore(private val directory: File) {
         }
     }
 
-    fun delete(name: String): Boolean {
-        val file = scriptFile(validateName(name))
-        return !file.exists() || file.delete()
+    /** Read bytes and their identity under the same process-wide transaction. */
+    fun loadSnapshot(name: String): AndroidScriptSnapshot = synchronized(processLock) {
+        snapshotLocked(name)
     }
 
-    fun list(): List<StoredAndroidScript> {
+    private fun snapshotLocked(name: String): AndroidScriptSnapshot {
+        val safeName = validateName(name)
+        val file = scriptFile(safeName)
+        val content = loadLocked(safeName)
+        val bytes = AndroidScriptTransfer.encodeUtf8(content, MAX_SCRIPT_BYTES)
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+        return AndroidScriptSnapshot(
+            StoredAndroidScript(safeName, file.name, file.lastModified()),
+            content,
+            digest,
+        )
+    }
+
+    /** Do not let a stale confirmation remove a replacement script. */
+    fun deleteExpected(name: String, sha256: String): Boolean = synchronized(processLock) {
+        require(sha256.matches(Regex("^[0-9a-f]{64}$"))) { "脚本摘要无效" }
+        val file = scriptFile(validateName(name))
+        if (!file.isFile || snapshotLocked(name).sha256 != sha256) return@synchronized false
+        file.delete()
+    }
+
+    fun delete(name: String): Boolean = synchronized(processLock) {
+        val file = scriptFile(validateName(name))
+        !file.exists() || file.delete()
+    }
+
+    fun list(): List<StoredAndroidScript> = synchronized(processLock) { listLocked() }
+
+    private fun listLocked(): List<StoredAndroidScript> {
         val canonicalDirectory = directory.canonicalFile
         return directory.listFiles()
             .orEmpty()
@@ -84,7 +127,7 @@ class AndroidScriptStore(private val directory: File) {
                 if (file.canonicalFile != expectedPath) return@mapNotNull null
                 StoredAndroidScript(name, file.name, file.lastModified())
             }
-            .sortedByDescending { it.modifiedAtMillis }
+            .sortedWith(compareByDescending<StoredAndroidScript> { it.modifiedAtMillis }.thenBy { it.name })
     }
 
     private fun validateName(name: String): String {

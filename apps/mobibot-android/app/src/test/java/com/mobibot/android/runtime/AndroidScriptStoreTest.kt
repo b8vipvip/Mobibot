@@ -3,6 +3,9 @@ package com.mobibot.android.runtime
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -118,5 +121,46 @@ class AndroidScriptStoreTest {
         store.save("demo", "{}")
         assertThrows(IllegalArgumentException::class.java) { store.save("demo", "\uD800") }
         assertEquals("{}", store.load("demo"))
+    }
+    @Test
+    fun staleConfirmationCannotDeleteReplacementAcrossStoreInstances() {
+        val other = AndroidScriptStore(File(root, "scripts"))
+        store.save("demo", """{"steps":[]}""")
+        val selected = store.loadSnapshot("demo")
+        other.save("demo", """{"steps":[{"action":"wait"}]}""")
+        assertFalse(store.deleteExpected(selected.script.name, selected.sha256))
+        val current = other.loadSnapshot("demo")
+        assertFalse(selected.sha256 == current.sha256)
+        assertEquals("""{"steps":[{"action":"wait"}]}""", current.content)
+        assertTrue(store.deleteExpected(current.script.name, current.sha256))
+        assertFalse(other.deleteExpected(current.script.name, current.sha256))
+    }
+
+    @Test
+    fun parallelSavesAndSnapshotReadsAreWholeAndIdentityBound() {
+        val directory = File(root, "scripts")
+        val workers = Executors.newFixedThreadPool(4)
+        val start = CountDownLatch(1)
+        try {
+            val jobs = (1..16).map { number ->
+                workers.submit {
+                    start.await()
+                    val other = AndroidScriptStore(directory)
+                    other.save("shared", """{"name":"$number","steps":[]}""")
+                    val snapshot = other.loadSnapshot("shared")
+                    assertTrue(Regex("""\{"name":"(?:[1-9]|1[0-6])","steps":\[\]\}""").matches(snapshot.content))
+                    val expected = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(snapshot.content.toByteArray(Charsets.UTF_8))
+                        .joinToString("") { "%02x".format(it) }
+                    assertEquals(expected, snapshot.sha256)
+                    assertEquals("shared", snapshot.script.name)
+                }
+            }
+            start.countDown()
+            jobs.forEach { it.get(10, TimeUnit.SECONDS) }
+            assertEquals(listOf("shared"), store.list().map { it.name })
+        } finally {
+            workers.shutdownNow()
+        }
     }
 }
