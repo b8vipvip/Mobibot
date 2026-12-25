@@ -189,4 +189,70 @@ class AndroidProjectArchiveTest {
         org.junit.Assert.assertTrue(error.message.orEmpty().contains("第 1 个"))
     }
 
+    @Test
+    fun malformedUnicodeCannotSilentlyChangeExportedProjectScript() {
+        val output = ByteArrayOutputStream()
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.write(output, AndroidProjectBundle("demo", "\uD800", emptyList()))
+        }
+        assertEquals(0, output.size())
+    }
+
+    @Test
+    fun newManifestDetectsScriptReplacementEvenWhenZipCrcIsRecomputed() {
+        val output = ByteArrayOutputStream()
+        AndroidProjectArchive.write(output, AndroidProjectBundle("demo", """{"steps":[1]}""", emptyList()))
+        val entries = linkedMapOf<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(output.toByteArray())).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entries[entry.name] = zip.readBytes()
+            }
+        }
+        entries["scripts/demo.json"] = """{"steps":[2]}""".toByteArray()
+        val modified = ByteArrayOutputStream()
+        ZipOutputStream(modified).use { zip ->
+            entries.forEach { (name, bytes) ->
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(modified.toByteArray()))
+        }
+        org.junit.Assert.assertTrue(error.message.orEmpty().contains("SHA-256"))
+    }
+
+    @Test
+    fun legacyV1ArchiveWithoutScriptIntegrityFieldsRemainsReadable() {
+        val output = ByteArrayOutputStream()
+        val manifest = """{"format":"mobibot-project","version":1,"scriptName":"demo","scriptPath":"scripts/demo.json","assets":[]}"""
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write(manifest.toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("scripts/demo.json"))
+            zip.write("{}".toByteArray())
+            zip.closeEntry()
+        }
+        assertEquals("{}", AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray())).scriptContent)
+    }
+
+    @Test
+    fun rejectsIncompleteNewScriptIntegrityMetadata() {
+        val output = ByteArrayOutputStream()
+        val manifest = """{"format":"mobibot-project","version":1,"scriptName":"demo","scriptPath":"scripts/demo.json","scriptSizeBytes":2,"assets":[]}"""
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write(manifest.toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("scripts/demo.json"))
+            zip.write("{}".toByteArray())
+            zip.closeEntry()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
+        }
+    }
 }

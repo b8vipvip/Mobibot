@@ -133,4 +133,71 @@ class AndroidProjectDraftStoreTest {
         }
     }
 
+    @Test
+    fun activeDraftAliasCannotOverwriteOrDeleteAnotherArchive() {
+        val directory = Files.createTempDirectory("mobibot-draft-active-alias").toFile()
+        try {
+            val store = AndroidProjectDraftStore(directory)
+            store.save(AndroidProjectBundle("previous", "{}", emptyList()))
+            val active = File(directory, "active.mobiproj")
+            val unrelated = File(directory, "other.mobiproj")
+            assertTrue(active.renameTo(unrelated))
+            val before = unrelated.readBytes().toList()
+            Files.createSymbolicLink(active.toPath(), unrelated.toPath())
+            assertThrows(IOException::class.java) { store.load() }
+            assertThrows(IOException::class.java) {
+                store.save(AndroidProjectBundle("new", "{}", emptyList()))
+            }
+            assertThrows(IOException::class.java) { store.clear() }
+            assertEquals(before, unrelated.readBytes().toList())
+            assertTrue(Files.isSymbolicLink(active.toPath()))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backupAliasCannotRestoreAnotherArchive() {
+        val directory = Files.createTempDirectory("mobibot-draft-backup-alias").toFile()
+        try {
+            val store = AndroidProjectDraftStore(directory)
+            store.save(AndroidProjectBundle("previous", "{}", emptyList()))
+            val active = File(directory, "active.mobiproj")
+            val unrelated = File(directory, "other.mobiproj")
+            assertTrue(active.renameTo(unrelated))
+            val before = unrelated.readBytes().toList()
+            val backup = File(directory, ".active-draft.backup")
+            Files.createSymbolicLink(backup.toPath(), unrelated.toPath())
+            assertThrows(IOException::class.java) { store.load() }
+            assertThrows(IOException::class.java) { store.clear() }
+            assertFalse(active.exists())
+            assertEquals(before, unrelated.readBytes().toList())
+            assertTrue(Files.isSymbolicLink(backup.toPath()))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun quarantiningCorruptedDraftCannotRemoveAliasedEvidence() {
+        val directory = Files.createTempDirectory("mobibot-draft-quarantine-alias").toFile()
+        try {
+            val store = AndroidProjectDraftStore(directory)
+            store.save(AndroidProjectBundle("previous", "{}", emptyList()))
+            val active = File(directory, "active.mobiproj")
+            val backup = active.copyTo(File(directory, ".active-draft.backup"))
+            active.writeText("broken")
+            val unrelated = File(directory, "evidence")
+            unrelated.writeText("preserve")
+            val quarantine = File(directory, ".active-draft.corrupt")
+            Files.createSymbolicLink(quarantine.toPath(), unrelated.toPath())
+            assertThrows(IOException::class.java) { store.load() }
+            assertEquals("broken", active.readText())
+            assertTrue(backup.isFile)
+            assertEquals("preserve", unrelated.readText())
+            assertTrue(Files.isSymbolicLink(quarantine.toPath()))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }

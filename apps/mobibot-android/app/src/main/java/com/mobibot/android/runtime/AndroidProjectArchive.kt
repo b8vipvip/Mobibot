@@ -41,9 +41,7 @@ object AndroidProjectArchive {
 
     fun write(output: OutputStream, project: AndroidProjectBundle) {
         val scriptName = validateName(project.scriptName)
-        val scriptBytes = project.scriptContent.toByteArray(Charsets.UTF_8)
-        require(scriptBytes.isNotEmpty()) { "脚本内容不能为空" }
-        require(scriptBytes.size <= MAX_SCRIPT_BYTES) { "脚本超过 1 MiB 限制" }
+        val scriptBytes = AndroidScriptTransfer.encodeUtf8(project.scriptContent, MAX_SCRIPT_BYTES)
         require(project.assets.size <= MAX_ASSETS) { "项目资源不能超过 100 个" }
 
         val seenNames = mutableSetOf<String>()
@@ -74,6 +72,8 @@ object AndroidProjectArchive {
             .put("version", 1)
             .put("scriptName", scriptName)
             .put("scriptPath", scriptPath)
+            .put("scriptSizeBytes", scriptBytes.size)
+            .put("scriptSha256", sha256(scriptBytes))
             .put("assets", manifestAssets)
         val manifestBytes = manifest.toString().toByteArray(Charsets.UTF_8)
         require(totalBytes + manifestBytes.size <= MAX_TOTAL_BYTES) {
@@ -129,6 +129,18 @@ object AndroidProjectArchive {
         val scriptBytes = entries[scriptPath]
             ?: throw IllegalArgumentException("项目包缺少主脚本")
         require(scriptBytes.isNotEmpty()) { "项目主脚本为空" }
+        val hasSize = manifest.has("scriptSizeBytes")
+        val hasDigest = manifest.has("scriptSha256")
+        require(hasSize == hasDigest) { "项目主脚本完整性字段不完整" }
+        // Older v1 exports have neither field. New exports must validate both.
+        if (hasSize) {
+            require(manifest.optInt("scriptSizeBytes", -1) == scriptBytes.size) {
+                "项目主脚本大小校验失败"
+            }
+            require(manifest.optString("scriptSha256") == sha256(scriptBytes)) {
+                "项目主脚本 SHA-256 校验失败"
+            }
+        }
         val scriptContent = decodeUtf8(scriptBytes, "项目脚本")
 
         val rawAssets = manifest.optJSONArray("assets")

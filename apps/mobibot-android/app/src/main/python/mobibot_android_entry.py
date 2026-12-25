@@ -8,6 +8,7 @@ import json
 import math
 import re
 import sys
+import threading
 import time
 from typing import Any
 
@@ -31,6 +32,9 @@ def runtime_info() -> str:
 
 _PHONE_CACHE: dict[tuple[str, int], tuple[Any, mobibot.Phone]] = {}
 _SCRIPT_EXECUTION_CONTROL: mobibot.ScriptExecutionControl | None = None
+_SCRIPT_EXECUTION_OWNER: str | None = None
+_SCRIPT_CONTROL_LOCK = threading.RLock()
+_UNSCOPED_CONTROL = object()
 _PENDING_SCRIPT_BREAKPOINTS: set[int] = set()
 
 
@@ -498,23 +502,35 @@ def run_probe(
     )
 
 
-def control_script(action: str, step_index: int | None = None) -> str:
-    """Control the currently running Android script from a separate native thread."""
-    global _PENDING_SCRIPT_BREAKPOINTS
-    control = _SCRIPT_EXECUTION_CONTROL
-    if action == "toggle_breakpoint" and control is None:
-        if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
-            raise ValueError("断点步骤索引必须是从 0 开始的非负整数")
-        if step_index in _PENDING_SCRIPT_BREAKPOINTS:
-            _PENDING_SCRIPT_BREAKPOINTS.remove(step_index)
-            enabled = False
-        else:
-            _PENDING_SCRIPT_BREAKPOINTS.add(step_index)
-            enabled = True
-        return json.dumps(
-            {"status": "breakpoint_updated", "index": step_index + 1, "enabled": enabled, "pending": True},
-            ensure_ascii=False,
-        )
+def control_script(
+    action: str,
+    step_index: int | None = None,
+    expected_task_id: Any = _UNSCOPED_CONTROL,
+) -> str:
+    """Control an explicitly identified Android script; legacy SDK calls remain compatible."""
+    with _SCRIPT_CONTROL_LOCK:
+        control = _SCRIPT_EXECUTION_CONTROL
+        if expected_task_id is not _UNSCOPED_CONTROL:
+            if expected_task_id is None:
+                if control is not None:
+                    raise RuntimeError("断点请求已过期：当前已启动脚本")
+            elif control is None or _SCRIPT_EXECUTION_OWNER != expected_task_id:
+                raise RuntimeError("脚本控制请求已过期")
+        if action == "toggle_breakpoint" and control is None:
+            if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
+                raise ValueError("断点步骤索引必须是从 0 开始的非负整数")
+            if step_index in _PENDING_SCRIPT_BREAKPOINTS:
+                _PENDING_SCRIPT_BREAKPOINTS.remove(step_index)
+                enabled = False
+            else:
+                _PENDING_SCRIPT_BREAKPOINTS.add(step_index)
+                enabled = True
+            return json.dumps(
+                {"status": "breakpoint_updated", "index": step_index + 1, "enabled": enabled, "pending": True},
+                ensure_ascii=False,
+            )
+    # The captured control object belongs to the checked owner. Release the registry
+    # lock before acquiring its condition lock to avoid lock-order inversion.
     if control is None:
         raise RuntimeError("当前没有可控制的脚本任务")
     if action == "pause":
@@ -549,9 +565,12 @@ def run_script(
     progress: Any,
     project_assets_json: str = "[]",
     serial: str = "android-local",
+    task_id: str | None = None,
 ) -> str:
     """Validate and execute a user-authored Mobibot JSON script on this device."""
-    global _SCRIPT_EXECUTION_CONTROL
+    global _SCRIPT_EXECUTION_CONTROL, _SCRIPT_EXECUTION_OWNER
+    if task_id is not None and (not isinstance(task_id, str) or not task_id):
+        raise ValueError("脚本任务 ID 无效")
     if not isinstance(script_json, str) or not script_json.strip():
         raise ValueError("脚本内容不能为空")
     script = mobibot.AutomationScript.from_json(script_json)
@@ -560,11 +579,15 @@ def run_script(
     asset_loader = project_assets if len(project_assets) else None
     executed = 0
     control = mobibot.ScriptExecutionControl()
-    for breakpoint_index in sorted(_PENDING_SCRIPT_BREAKPOINTS):
-        if breakpoint_index < len(script.steps):
-            control.add_breakpoint(breakpoint_index)
-    _PENDING_SCRIPT_BREAKPOINTS.clear()
-    _SCRIPT_EXECUTION_CONTROL = control
+    with _SCRIPT_CONTROL_LOCK:
+        if _SCRIPT_EXECUTION_CONTROL is not None:
+            raise RuntimeError("已有脚本控制会话；拒绝替换活动任务")
+        for breakpoint_index in sorted(_PENDING_SCRIPT_BREAKPOINTS):
+            if breakpoint_index < len(script.steps):
+                control.add_breakpoint(breakpoint_index)
+        _PENDING_SCRIPT_BREAKPOINTS.clear()
+        _SCRIPT_EXECUTION_CONTROL = control
+        _SCRIPT_EXECUTION_OWNER = task_id
 
     def report_step(index: int, step: mobibot.ScriptStep) -> None:
         nonlocal executed
@@ -633,7 +656,10 @@ def run_script(
             ensure_ascii=False,
         )
     finally:
-        _SCRIPT_EXECUTION_CONTROL = None
+        with _SCRIPT_CONTROL_LOCK:
+            if _SCRIPT_EXECUTION_CONTROL is control:
+                _SCRIPT_EXECUTION_CONTROL = None
+                _SCRIPT_EXECUTION_OWNER = None
     return json.dumps(
         {
             "status": "completed",
