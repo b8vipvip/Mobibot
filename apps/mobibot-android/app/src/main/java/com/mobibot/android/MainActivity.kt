@@ -33,6 +33,7 @@ import com.mobibot.android.runtime.AndroidProjectBundle
 import com.mobibot.android.runtime.AndroidProjectStore
 import com.mobibot.android.runtime.AndroidProjectSnapshot
 import com.mobibot.android.runtime.AndroidScriptStore
+import com.mobibot.android.runtime.AndroidScriptSnapshot
 import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
 import com.mobibot.android.runtime.AndroidScriptForegroundGuard
@@ -54,6 +55,7 @@ class MainActivity : Activity() {
     private var activeProjectAssetsDirty = false
     private var activeProjectStoredIdentity: Pair<String, String>? = null
     private var retainedEditorDraftSha256: String? = null
+    private var standaloneStoredIdentity: Pair<String, String>? = null
     private var standaloneBaselineName = ""
     private var standaloneBaselineScript = ""
     private lateinit var status: TextView
@@ -851,16 +853,18 @@ class MainActivity : Activity() {
             setOnClickListener {
                 try {
                     val source = scriptInput.text.toString()
-                    val saved = scriptStore.save(scriptNameInput.text.toString(), source)
-                    activeProject = activeProject
-                        ?.copy(scriptName = saved.name, scriptContent = source)
-                    activeProjectAssetsDirty = activeProject != null
-                    val draftNote = if (activeProject == null) {
-                        scriptNameInput.setText(saved.name)
-                        markStandaloneEditorBaseline()
-                        resolveRetainedEditorDraft()
-                    } else ""
-                    status.text = "脚本已保存：${saved.name}$draftNote"
+                    saveScriptWithConfirmation(scriptNameInput.text.toString(), source, fromEditor = true) { saved ->
+                        standaloneStoredIdentity = saved.script.name to saved.sha256
+                        activeProject = activeProject
+                            ?.copy(scriptName = saved.script.name, scriptContent = saved.content)
+                        activeProjectAssetsDirty = activeProject != null
+                        val draftNote = if (activeProject == null) {
+                            scriptNameInput.setText(saved.script.name)
+                            markStandaloneEditorBaseline()
+                            resolveRetainedEditorDraft()
+                        } else ""
+                        status.text = "脚本已保存：${saved.script.name}$draftNote"
+                    }
                 } catch (error: Throwable) {
                     status.text = "保存脚本失败：${error.message}"
                 }
@@ -894,6 +898,7 @@ class MainActivity : Activity() {
                                     activeProject = null
                                     activeProjectStoredIdentity = null
                                     activeProjectAssetsDirty = false
+                                    standaloneStoredIdentity = current.script.name to current.sha256
                                     markStandaloneEditorBaseline()
                                     status.text = "已打开脚本：${current.script.name}${resolveRetainedEditorDraft()}"
                                 } catch (error: Throwable) {
@@ -928,6 +933,9 @@ class MainActivity : Activity() {
                                 .setPositiveButton("删除") { _, _ ->
                                     try {
                                         if (scriptStore.deleteExpected(selected.script.name, selected.sha256)) {
+                                            if (standaloneStoredIdentity?.first == selected.script.name) {
+                                                standaloneStoredIdentity = null
+                                            }
                                             if (activeProject == null && standaloneBaselineName == selected.script.name) {
                                                 // Editor content still exists, but its previously saved copy is gone.
                                                 standaloneBaselineName = ""
@@ -1470,14 +1478,16 @@ class MainActivity : Activity() {
                     .ifBlank { "imported_script" }
                 confirmDiscardUnsavedProject {
                     try {
-                        val saved = scriptStore.save(proposedName, source)
-                        activeProject = null
-                        activeProjectStoredIdentity = null
-                        activeProjectAssetsDirty = false
-                        scriptNameInput.setText(saved.name)
-                        scriptInput.setText(source)
-                        markStandaloneEditorBaseline()
-                        status.text = "脚本导入成功并已保存到手机：${saved.name}${resolveRetainedEditorDraft()}"
+                        saveScriptWithConfirmation(proposedName, source, fromEditor = false) { saved ->
+                            activeProject = null
+                            activeProjectStoredIdentity = null
+                            activeProjectAssetsDirty = false
+                            standaloneStoredIdentity = saved.script.name to saved.sha256
+                            scriptNameInput.setText(saved.script.name)
+                            scriptInput.setText(saved.content)
+                            markStandaloneEditorBaseline()
+                            status.text = "脚本导入成功并已保存到手机：${saved.script.name}${resolveRetainedEditorDraft()}"
+                        }
                     } catch (error: Throwable) {
                         status.text = "脚本导入失败：${error.message}"
                     }
@@ -1531,6 +1541,47 @@ class MainActivity : Activity() {
             }
         } else {
             status.text = "用户取消了屏幕采集授权"
+        }
+    }
+
+    private fun saveScriptWithConfirmation(
+        name: String,
+        source: String,
+        fromEditor: Boolean,
+        onSaved: (AndroidScriptSnapshot) -> Unit,
+    ) {
+        val safeName = name.trim()
+        fun persist(expected: String?) {
+            try {
+                if (fromEditor && (scriptNameInput.text.toString().trim() != safeName ||
+                        scriptInput.text.toString() != source)
+                ) {
+                    throw IllegalStateException("确认期间编辑内容已变化，请重新保存")
+                }
+                onSaved(scriptStore.saveSnapshotExpected(safeName, source, expected))
+            } catch (error: Throwable) {
+                status.text = "脚本保存未确认，编辑内容已保留：${error.message}"
+            }
+        }
+        try {
+            val known = standaloneStoredIdentity?.takeIf { fromEditor && it.first == safeName }
+            if (known != null) {
+                persist(known.second)
+                return
+            }
+            val existing = scriptStore.loadSnapshotIfPresent(safeName)
+            if (existing == null) {
+                persist(null)
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("脚本已存在")
+                    .setMessage("脚本“$safeName”已存在。是否覆盖此次确认的磁盘版本？")
+                    .setPositiveButton("确认覆盖") { _, _ -> persist(existing.sha256) }
+                    .setNegativeButton("取消") { _, _ -> status.text = "已取消脚本保存，原文件未更改" }
+                    .show()
+            }
+        } catch (error: Throwable) {
+            status.text = "脚本读取或保存失败，编辑内容未改变：${error.message}"
         }
     }
 
@@ -1588,6 +1639,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyProject(project: AndroidProjectBundle, storedIdentity: Pair<String, String>? = null) {
+        standaloneStoredIdentity = null
         activeProject = project
         activeProjectStoredIdentity = storedIdentity
         activeProjectAssetsDirty = false
@@ -1869,9 +1921,14 @@ class MainActivity : Activity() {
             .setPositiveButton("保存并退出") { _, _ ->
                 try {
                     if (activeProject == null) {
-                        val saved = scriptStore.save(scriptNameInput.text.toString(), scriptInput.text.toString())
-                        scriptNameInput.setText(saved.name)
-                        markStandaloneEditorBaseline()
+                        saveScriptWithConfirmation(scriptNameInput.text.toString(), scriptInput.text.toString(), fromEditor = true) { saved ->
+                            standaloneStoredIdentity = saved.script.name to saved.sha256
+                            scriptNameInput.setText(saved.script.name)
+                            markStandaloneEditorBaseline()
+                            resolveRetainedEditorDraft()
+                            finishBackNavigation()
+                        }
+                        return@setPositiveButton
                     } else {
                         val project = currentProjectBundle()
                         saveProjectWithConfirmation(project, fromEditor = true) { saved ->
@@ -1881,8 +1938,6 @@ class MainActivity : Activity() {
                         }
                         return@setPositiveButton
                     }
-                    resolveRetainedEditorDraft()
-                    finishBackNavigation()
                 } catch (error: Throwable) {
                     status.text = "保存失败，仍停留在编辑器：${error.message}"
                 }
@@ -1965,6 +2020,7 @@ class MainActivity : Activity() {
             } else {
                 activeProject = null
                 activeProjectStoredIdentity = null
+                standaloneStoredIdentity = null
                 activeProjectAssetsDirty = false
                 scriptNameInput.setText(restoredDraft.scriptName)
                 scriptInput.setText(restoredDraft.scriptContent)
