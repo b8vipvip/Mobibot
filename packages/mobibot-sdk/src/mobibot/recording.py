@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -261,8 +262,13 @@ class OperationRecorder:
         if set(metadata) - allowed_metadata:
             raise ValueError("语义事件包含不允许保存的字段")
         package_name = metadata.get("package_name")
-        if not isinstance(package_name, str) or not package_name.strip():
-            raise ValueError("语义事件缺少应用包名")
+        if (
+            not isinstance(package_name, str) or len(package_name) > 255
+            or not re.fullmatch(
+                r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", package_name,
+            )
+        ):
+            raise ValueError("语义事件缺少有效应用包名")
         params: dict[str, object] = {
             "semantic_action": semantic_action,
             "package_name": package_name,
@@ -278,17 +284,18 @@ class OperationRecorder:
                 raise ValueError("控件边界超出有效范围")
             if right > screen_width or bottom > screen_height:
                 raise ValueError("控件边界超出当前手机屏幕范围")
-            params["view_bounds"] = dict(bounds)
+            # A frozen event must not expose mutable nested evidence.
+            params["view_bounds"] = MappingProxyType(dict(bounds))
         source_timestamp = metadata.get("source_elapsed_realtime_ns")
         if source_timestamp is not None:
-            if type(source_timestamp) is not int or source_timestamp < 0:
+            if type(source_timestamp) is not int or not 0 <= source_timestamp < 2**63:
                 raise ValueError("Android 来源时间戳必须是非负整数")
             params["source_elapsed_realtime_ns"] = source_timestamp
         for key in ("scroll_x", "scroll_y", "max_scroll_x", "max_scroll_y"):
             value = metadata.get(key)
             if value is not None:
-                if type(value) is not int or value < 0:
-                    raise ValueError("滚动元数据必须是非负整数")
+                if type(value) is not int or not 0 <= value < 2**31:
+                    raise ValueError("滚动元数据必须是非负 32 位整数")
                 params[key] = value
 
         now = self._clock()

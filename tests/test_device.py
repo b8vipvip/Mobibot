@@ -618,3 +618,40 @@ def test_adb_backend_empty_text_and_invalid_direct_arguments_do_not_send_command
         with pytest.raises(ValueError):
             call()
     adb.shell.assert_not_called()
+
+
+@pytest.mark.parametrize("second_size", [ScreenSize(2400, 1080), ScreenSize(720, 1600)])
+def test_double_tap_rejects_second_dispatch_after_screen_size_change(monkeypatch, second_size):
+    from mobibot import device as device_module
+
+    adb = ready_adb()
+    adb.get_screen_size.side_effect = [ScreenSize(1080, 2400), second_size]
+    phone = Phone(adb, "phone-1")
+    monkeypatch.setattr(device_module.time, "sleep", lambda _: None)
+    with pytest.raises(ScreenCaptureError, match="第一次点击可能已产生"):
+        phone.double_tap(120, 340)
+    adb.shell.assert_called_once_with("phone-1", "input", "tap", "120", "340")
+
+
+def test_double_tap_cancel_during_second_screen_measurement_has_partial_effect(monkeypatch):
+    import threading
+
+    from mobibot import device as device_module
+    from mobibot.errors import ScriptCancelledError
+
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
+    cancelled = threading.Event()
+    results = iter([ScreenSize(1080, 2400), ScreenSize(1080, 2400)])
+    def measure(_serial):
+        result = next(results)
+        if adb.shell.called:
+            cancelled.set()
+        return result
+    adb.get_screen_size.side_effect = measure
+    times = iter([0.0, 1.0])
+    monkeypatch.setattr(device_module.time, "monotonic", lambda: next(times))
+    with pytest.raises(ScriptCancelledError) as error:
+        phone.double_tap(120, 340, should_cancel=cancelled.is_set)
+    assert error.value.partial_effect_possible is True
+    adb.shell.assert_called_once_with("phone-1", "input", "tap", "120", "340")
