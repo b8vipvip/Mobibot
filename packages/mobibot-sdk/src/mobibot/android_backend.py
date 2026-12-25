@@ -17,8 +17,6 @@ from .ocr import TextMatch
 from .recording import OperationRecorder, RecordedAction, RecordingSnapshot
 from .vision import ColorMatch, ImageMatch, _validate_image_dimensions
 
-
-
 _MAX_NATIVE_VISION_JSON_BYTES = 4 * 1024 * 1024
 
 
