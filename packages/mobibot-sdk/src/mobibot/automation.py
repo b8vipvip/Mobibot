@@ -90,6 +90,8 @@ class AutomationSession:
     ) -> list[TextMatch]:
         if not isinstance(target, (str, type(None))):
             raise TypeError("OCR 目标文字必须是字符串或 None")
+        if target is not None and not target.strip():
+            raise ValueError("目标文字不能为空")
         native_ocr = cast(
             Callable[..., list[TextMatch]] | None,
             getattr(getattr(self.phone, "backend", None), "recognize_text", None),
@@ -102,9 +104,13 @@ class AutomationSession:
                 max_results=max_results,
             )
         else:
+            # The portable default uses Android's zh alias; desktop
+            # Tesseract requires the actual installed language-pack names.
+            # Do not silently substitute a language if the pack is missing.
+            desktop_language = "chi_sim+eng" if language in ("zh", "zh-CN") else language
             matches = find_text(
                 self.phone.screenshot(),
-                language=language,
+                language=desktop_language,
                 region=region,
                 min_confidence=min_confidence,
                 max_results=max_results,
@@ -112,8 +118,6 @@ class AutomationSession:
         if target is None:
             return matches
         needle = target.strip()
-        if not needle:
-            raise ValueError("目标文字不能为空")
         return [item for item in matches if needle in item.text]
 
     def wait_for_text(

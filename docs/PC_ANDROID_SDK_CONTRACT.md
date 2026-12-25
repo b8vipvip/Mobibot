@@ -66,7 +66,7 @@
 
 - Android ML Kit 当前支持 `zh`、`zh-CN`、`chi_sim`、`chi_sim+eng`、`eng`；不支持的语言会显式拒绝。
 - Android ML Kit 不提供与 Tesseract 等价的置信度值，因此 Android 原生识别要求 `min_confidence=0`；返回项的 confidence 不可伪造。
-- PC 使用本机安装的 Tesseract 语言包，支持范围取决于本机环境。
+- PC 使用本机安装的 Tesseract 语言包，支持范围取决于本机环境。跨平台 `AutomationSession.find_text()` / 等待 / 点击默认的 `zh`（或 `zh-CN`）在 PC 映射为 `chi_sim+eng`，Android 保留原语言参数；显式 `eng`、`chi_sim` 等保持原样。缺少所请求语言包时明确失败，不降级为仅英文。
 - 两端统一 max_results 上限为 500，但识别模型、语言覆盖和结果置信度仍不同。
 
 ### 3.5 应用控制与录制

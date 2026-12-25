@@ -443,3 +443,35 @@ def test_native_color_boolean_coordinate_is_not_a_pixel_identity():
     with pytest.raises(ValueError, match="坐标必须是整数"):
         AutomationSession(phone).tap_color((0, 0, 255))
     assert not phone.taps
+
+
+@pytest.mark.parametrize(("language", "expected"), [
+    ("zh", "chi_sim+eng"), ("zh-CN", "chi_sim+eng"), ("eng", "eng"), ("chi_sim", "chi_sim"),
+])
+def test_pc_automation_translates_only_portable_chinese_ocr_aliases(monkeypatch, language, expected):
+    import mobibot.automation as automation_module
+
+    phone = FakePhone(_sample()[0])
+    calls = []
+    def recognize(payload, **kwargs):
+        calls.append((payload, kwargs["language"]))
+        return [TextMatch("继续", 1, 2, 3, 4, 90.0)]
+    monkeypatch.setattr(automation_module, "find_text", recognize)
+    assert AutomationSession(phone).find_text("继续", language=language)
+    assert calls == [(phone.payload, expected)]
+
+
+def test_native_ocr_keeps_portable_language_and_blank_target_does_not_capture(monkeypatch):
+    phone = FakePhone(_sample()[0])
+    calls = []
+    class Native:
+        def recognize_text(self, **kwargs):
+            calls.append(kwargs["language"])
+            return [TextMatch("继续", 1, 2, 3, 4, None)]
+    phone.backend = Native()
+    assert AutomationSession(phone).find_text("继续")
+    assert calls == ["zh"]
+    monkeypatch.setattr(phone, "screenshot", lambda: pytest.fail("空目标不得截图"))
+    with pytest.raises(ValueError, match="目标文字不能为空"):
+        AutomationSession(phone).find_text(" ")
+    assert calls == ["zh"]
