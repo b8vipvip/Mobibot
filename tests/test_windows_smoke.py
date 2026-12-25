@@ -1,8 +1,11 @@
 """Exercise the smoke harness with harmless local subprocesses."""
 import importlib.util
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "windows_smoke.py"
 SCRIPT_SPEC = importlib.util.spec_from_file_location("windows_smoke", SCRIPT_PATH)
@@ -14,6 +17,27 @@ run_smoke = SMOKE.run_smoke
 
 
 class WindowsSmokeTests(unittest.TestCase):
+    def test_record_is_written_only_after_successful_smoke_and_matching_binary(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            exe = Path(directory) / "Mobibot.exe"
+            receipt = Path(directory) / "evidence.json"
+            exe.write_bytes(b"fixture")
+            with patch.object(SMOKE, "run_smoke", side_effect=RuntimeError("failed")):
+                with self.assertRaisesRegex(RuntimeError, "failed"):
+                    SMOKE.run_and_record(exe, stage="built", commit="a" * 40, output=receipt)
+            self.assertFalse(receipt.exists())
+            with patch.object(
+                SMOKE, "run_smoke", side_effect=lambda *a, **k: exe.write_bytes(b"x"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "changed"):
+                    SMOKE.run_and_record(exe, stage="built", commit="a" * 40, output=receipt)
+            self.assertFalse(receipt.exists())
+            with patch.object(SMOKE, "run_smoke"):
+                SMOKE.run_and_record(exe, stage="built", commit="a" * 40, output=receipt)
+                self.assertEqual("built", json.loads(receipt.read_text(encoding="utf-8"))["stage"])
+                with self.assertRaisesRegex(ValueError, "already exists"):
+                    SMOKE.run_and_record(exe, stage="built", commit="a" * 40, output=receipt)
+
     def test_zero_exit_without_application_receipt_fails(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "receipt"):
             run_smoke([sys.executable, "-c", "pass"])

@@ -135,13 +135,30 @@ def inspect_variant(directory: Path, variant: str, sdk_tools: Path) -> dict[str,
 def build_report(
     development: Path, production: Path, sdk_tools: Path, commit: str,
     expected_production_signers: list[str] | None = None,
+    *,
+    expected_version_code: int | None = None,
+    expected_version_name: str | None = None,
 ) -> dict[str, Any]:
+    if (expected_version_code is None) != (expected_version_name is None):
+        raise ValueError("预期版本号与名称必须成对提供")
+    if expected_version_code is not None and (
+        type(expected_version_code) is not int
+        or not 1 <= expected_version_code <= 2_100_000_000
+        or expected_version_name is None
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}", expected_version_name)
+    ):
+        raise ValueError("预期版本号或名称无效")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("构建提交 SHA 无效")
     dev = inspect_variant(development, "developmentDebug", sdk_tools)
     prod = inspect_variant(production, "productionRelease", sdk_tools)
     if (dev["version_code"], dev["version_name"]) != (prod["version_code"], prod["version_name"]):
         raise ValueError("开发版和生产版 APK 版本不一致")
+    expected_version_verified = expected_version_code is not None
+    if expected_version_verified and (dev["version_code"], dev["version_name"]) != (
+        expected_version_code, expected_version_name
+    ):
+        raise ValueError("实际 APK 版本与明确指定的预期版本不一致")
     production_signer_matches = verify_expected_signers(
         prod["signer_certificate_sha256"], expected_production_signers or []
     )
@@ -149,6 +166,7 @@ def build_report(
         "commit": commit,
         "apks": [dev, prod],
         "expected_production_signer_verified": production_signer_matches,
+        "expected_version_verified": expected_version_verified,
         "note": (
             "签名验证不代表升级兼容或真机验收。"
             "仅在提供预期发布证书且实际指纹完全匹配时才确认发布签名身份；否则不得作为正式安装包发布。"
@@ -166,11 +184,15 @@ def main() -> int:
         "--expected-production-cert-sha256", action="append", default=[],
         help="正式构建必须与预期发布证书指纹（可多次提供）完全匹配；原型构建可省略",
     )
+    parser.add_argument("--expected-version-code", type=int)
+    parser.add_argument("--expected-version-name")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     report = build_report(
         args.development_dir, args.production_dir, args.sdk_tools, args.commit,
         args.expected_production_cert_sha256,
+        expected_version_code=args.expected_version_code,
+        expected_version_name=args.expected_version_name,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
