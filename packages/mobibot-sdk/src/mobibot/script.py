@@ -864,17 +864,19 @@ class ScriptRunner:
                 while True:
                     if should_cancel is not None and should_cancel():
                         raise ScriptCancelledError("等待模板图片期间被取消")
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("等待模板图片超时或未找到模板")
                     matches = self.automation.find_image(
                         template, threshold=params.get("threshold", 0.90),
                         region=params.get("region"), max_results=1,
                         scales=tuple(params.get("scales", (1.0,))),
                     )
                     self._check_cancel(should_cancel)
-                    if matches:
-                        return matches[0]
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise TimeoutError("等待模板图片超时或未找到模板")
+                    if matches:
+                        return matches[0]
                     self._wait(min(params.get("interval", 0.5), remaining), should_cancel)
             if match is None:
                 raise TimeoutError("未找到模板图片")
@@ -897,13 +899,18 @@ class ScriptRunner:
             while True:
                 if should_cancel is not None and should_cancel():
                     raise ScriptCancelledError("等待屏幕文字期间被取消")
+                target = params["target"].strip()
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"等待屏幕文字超时：{target}")
                 text_matches = self.automation.find_text(
                     language=params.get("language", "zh"),
                     region=params.get("region"),
                     min_confidence=0,
                 )
                 self._check_cancel(should_cancel)
-                target = params["target"].strip()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"等待屏幕文字超时：{target}")
                 text_found = [
                     item for item in text_matches
                     if (
@@ -912,6 +919,8 @@ class ScriptRunner:
                         else target in item.text
                     )
                 ]
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"等待屏幕文字超时：{target}")
                 if len(text_found) == 1:
                     return text_found[0]
                 if len(text_found) > 1:
@@ -937,17 +946,19 @@ class ScriptRunner:
             while True:
                 if should_cancel is not None and should_cancel():
                     raise ScriptCancelledError("等待目标颜色期间被取消")
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("等待目标颜色超时或未找到颜色")
                 color_matches = self.automation.find_color(
                     rgb, tolerance=params.get("tolerance", 0),
                     region=params.get("region"), max_results=1,
                     mode=params.get("mode", "channel"),
                 )
                 self._check_cancel(should_cancel)
-                if color_matches:
-                    return color_matches[0]
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError("等待目标颜色超时或未找到颜色")
+                if color_matches:
+                    return color_matches[0]
                 self._wait(min(params.get("interval", 0.5), remaining), should_cancel)
         raise ValueError(f"不支持的脚本动作：{action}")
 
