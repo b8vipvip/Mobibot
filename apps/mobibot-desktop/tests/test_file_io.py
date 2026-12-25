@@ -70,3 +70,29 @@ def test_snapshot_checks_opened_descriptor_before_reading_fifo(tmp_path, monkeyp
     monkeypatch.setattr(file_io, "_read_only_open", swap)
     with pytest.raises(OSError, match="不是普通文件"):
         file_io.read_utf8_snapshot(target)
+
+
+def test_snapshot_windows_descriptor_and_path_stat_are_not_compared_directly(
+    tmp_path, monkeypatch,
+):
+    target = tmp_path / "script.py"
+    target.write_bytes(b"confirmed")
+    monkeypatch.setattr(file_io, "_WINDOWS_DESCRIPTOR_STAT", True)
+    original = file_io._snapshot_stat
+    descriptor_stats = []
+    original_fstat = file_io.os.fstat
+
+    # Simulate platforms where fd and pathname stat report different identity
+    # fields while each source remains stable over time.
+    def fstat(fd):
+        info = original_fstat(fd)
+        descriptor_stats.append(info)
+        return info
+
+    def snapshot_stat(info):
+        values = original(info)
+        return (0, 0, *values[2:]) if any(info is item for item in descriptor_stats) else values
+
+    monkeypatch.setattr(file_io.os, "fstat", fstat)
+    monkeypatch.setattr(file_io, "_snapshot_stat", snapshot_stat)
+    assert file_io.read_utf8_snapshot(target)[0] == "confirmed"

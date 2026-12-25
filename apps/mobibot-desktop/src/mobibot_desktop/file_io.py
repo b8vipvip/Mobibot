@@ -13,6 +13,7 @@ from PySide6.QtCore import QIODevice, QSaveFile
 MAX_EDITOR_BYTES = 16 * 1024 * 1024
 _UNCONDITIONAL = object()
 _write_lock = RLock()
+_WINDOWS_DESCRIPTOR_STAT = os.name == "nt"
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,8 @@ def _read_snapshot(target: Path) -> tuple[bytes, FileIdentity] | None:
         if target.is_symlink():
             raise OSError("文件路径是失效的符号链接。")
         return None
-    if not resolved.is_file():
+    path_before = resolved.stat()
+    if not stat.S_ISREG(path_before.st_mode):
         raise OSError("文件路径不是普通文件。")
     with open(resolved, "rb", opener=_read_only_open) as stream:
         before = os.fstat(stream.fileno())
@@ -55,11 +57,29 @@ def _read_snapshot(target: Path) -> tuple[bytes, FileIdentity] | None:
         after = os.fstat(stream.fileno())
     if len(data) > MAX_EDITOR_BYTES:
         raise OSError("脚本文件超过 16 MiB 限制。")
+    if len(data) != before.st_size or _snapshot_stat(before) != _snapshot_stat(after):
+        raise OSError("文件读取期间内容或路径已变化，请重新选择。")
+    if _WINDOWS_DESCRIPTOR_STAT:
+        # Windows path and descriptor stat are not interchangeable on all
+        # CPython/filesystem combinations. Compare like with like and verify
+        # the current path through a second bounded descriptor read.
+        with open(resolved, "rb", opener=_read_only_open) as confirmation:
+            confirm_before = os.fstat(confirmation.fileno())
+            if not stat.S_ISREG(confirm_before.st_mode) or confirm_before.st_size != len(data):
+                raise OSError("文件读取期间内容或路径已变化，请重新选择。")
+            confirmed = confirmation.read(len(data) + 1)
+            confirm_after = os.fstat(confirmation.fileno())
+        if (
+            confirmed != data
+            or _snapshot_stat(confirm_before) != _snapshot_stat(confirm_after)
+            or _snapshot_stat(before) != _snapshot_stat(confirm_before)
+        ):
+            raise OSError("文件读取期间内容或路径已变化，请重新选择。")
+    elif _snapshot_stat(path_before) != _snapshot_stat(before):
+        raise OSError("文件读取期间内容或路径已变化，请重新选择。")
     if (
-        len(data) != before.st_size
-        or _snapshot_stat(before) != _snapshot_stat(after)
-        or target.resolve(strict=True) != resolved
-        or _snapshot_stat(resolved.stat()) != _snapshot_stat(after)
+        target.resolve(strict=True) != resolved
+        or _snapshot_stat(resolved.stat()) != _snapshot_stat(path_before)
     ):
         raise OSError("文件读取期间内容或路径已变化，请重新选择。")
     return data, FileIdentity(resolved, sha256(data).hexdigest())
