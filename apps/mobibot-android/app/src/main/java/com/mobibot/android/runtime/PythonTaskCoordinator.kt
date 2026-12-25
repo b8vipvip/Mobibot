@@ -409,7 +409,7 @@ class PythonTaskCoordinator(context: Context) {
             return
         }
         val taskRecord = try {
-            journal.start(scriptName, scriptJson)
+            journal.start(scriptName, scriptJson, projectAssetsJson = projectAssetsJson)
         } catch (error: Throwable) {
             processScriptLease.release(scriptOwner)
             onError(IllegalStateException("无法安全记录脚本任务，已阻止启动：${error.message}", error))

@@ -21,6 +21,8 @@ data class AndroidTaskRecord(
     val updatedAtMillis: Long,
     val progress: String?,
     val message: String?,
+    val projectAssetsSha256: String? = null,
+    val scriptIdentityKnown: Boolean = true,
 )
 
 /**
@@ -37,6 +39,27 @@ class AndroidTaskJournal(private val directory: File) {
         private const val MAX_RECORD_BYTES = 128 * 1024
         private const val MAX_PROGRESS_CHARS = 1_000
         private const val MAX_MESSAGE_CHARS = 5_000
+        private const val MAX_ASSET_PAYLOAD_BYTES = 32 * 1024 * 1024
+        private const val UNKNOWN_RECOVERY_MESSAGE =
+            "当前任务记录缺失或损坏；历史备份仅能证明更早任务的终态，最新任务身份与结果未知。请人工确认，未自动重放。"
+
+        /** Hash the exact UTF-8 payload supplied to Python, without persisting resource contents. */
+        internal fun digestAssetPayload(payload: String): String {
+            require(payload.isNotEmpty() && payload.length <= MAX_ASSET_PAYLOAD_BYTES) { "资源运行载荷大小无效" }
+            val digest = MessageDigest.getInstance("SHA-256")
+            var start = 0
+            var total = 0
+            while (start < payload.length) {
+                var end = minOf(start + 8192, payload.length)
+                if (end < payload.length && payload[end - 1].isHighSurrogate()) end--
+                val bytes = AndroidScriptTransfer.encodeUtf8(payload.substring(start, end), 4 * 8192)
+                total += bytes.size
+                require(total <= MAX_ASSET_PAYLOAD_BYTES) { "资源运行载荷超过大小限制" }
+                digest.update(bytes)
+                start = end
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
 
         /** 保留本地任务失败的完整调用栈，但严格遵守单条记录大小上限。 */
         fun formatFailure(error: Throwable): String {
@@ -59,7 +82,10 @@ class AndroidTaskJournal(private val directory: File) {
     }
 
     @Synchronized
-    fun start(scriptName: String?, scriptJson: String, nowMillis: Long = System.currentTimeMillis()): AndroidTaskRecord {
+    fun start(
+        scriptName: String?, scriptJson: String, nowMillis: Long = System.currentTimeMillis(),
+        projectAssetsJson: String? = null,
+    ): AndroidTaskRecord {
         require(scriptJson.isNotBlank()) { "脚本内容不能为空" }
         require(nowMillis >= 0L) { "任务启动时间无效" }
         val existing = load()
@@ -69,12 +95,13 @@ class AndroidTaskJournal(private val directory: File) {
         val record = AndroidTaskRecord(
             id = UUID.randomUUID().toString(),
             scriptName = scriptName?.take(80),
-            scriptSha256 = sha256(scriptJson.toByteArray(Charsets.UTF_8)),
+            scriptSha256 = sha256(AndroidScriptTransfer.encodeUtf8(scriptJson, AndroidScriptStore.MAX_SCRIPT_BYTES)),
             status = STATUS_RUNNING,
             startedAtMillis = nowMillis,
             updatedAtMillis = nowMillis,
             progress = null,
             message = "脚本已启动",
+            projectAssetsSha256 = projectAssetsJson?.let { digestAssetPayload(it) },
         )
         write(record)
         return record
@@ -267,7 +294,9 @@ class AndroidTaskJournal(private val directory: File) {
             status = STATUS_INTERRUPTED,
             updatedAtMillis = maxOf(System.currentTimeMillis(), backupRecord.updatedAtMillis),
             progress = null,
-            message = "当前任务记录缺失或损坏；历史备份仅能证明更早任务的终态，最新任务身份与结果未知。请人工确认，未自动重放。",
+            message = UNKNOWN_RECOVERY_MESSAGE,
+            projectAssetsSha256 = null,
+            scriptIdentityKnown = false,
         ) else backupRecord
         val quarantine = if (activeError != null) directRecordFile(".active-task.corrupt") else null
         // Persist the uncertain state before moving evidence. Never expose the
@@ -351,6 +380,14 @@ class AndroidTaskJournal(private val directory: File) {
                 updatedAtMillis = json.integerField("updatedAtMillis"),
                 progress = json.optionalStringField("progress"),
                 message = json.optionalStringField("message"),
+                projectAssetsSha256 = if (json.has("projectAssetsSha256") && !json.isNull("projectAssetsSha256")) {
+                    json.stringField("projectAssetsSha256")
+                } else null,
+                // Old records written from terminal backups retained historical script hashes.
+                scriptIdentityKnown = if (json.has("scriptIdentityKnown")) {
+                    json.opt("scriptIdentityKnown") as? Boolean
+                        ?: throw IOException("任务脚本身份状态无效")
+                } else json.optionalStringField("message") != UNKNOWN_RECOVERY_MESSAGE,
             )
         } catch (error: Exception) {
             throw IOException("任务记录字段缺失或类型无效", error)
@@ -386,6 +423,8 @@ class AndroidTaskJournal(private val directory: File) {
             .put("updatedAtMillis", record.updatedAtMillis)
             .put("progress", record.progress)
             .put("message", record.message)
+            .put("projectAssetsSha256", record.projectAssetsSha256)
+            .put("scriptIdentityKnown", record.scriptIdentityKnown)
             .toString()
             .toByteArray(Charsets.UTF_8)
         require(json.size <= MAX_RECORD_BYTES) { "任务记录超过大小限制" }
@@ -479,6 +518,10 @@ class AndroidTaskJournal(private val directory: File) {
         require(record.scriptSha256.matches(Regex("^[a-f0-9]{64}$"))) {
             "任务脚本 SHA-256 无效"
         }
+        require(record.projectAssetsSha256 == null || record.projectAssetsSha256.matches(Regex("^[a-f0-9]{64}$"))) {
+            "任务资源载荷 SHA-256 无效"
+        }
+        require(record.scriptIdentityKnown || record.projectAssetsSha256 == null) { "未知任务身份不能声明资源摘要" }
         require(record.status in setOf(
             STATUS_RUNNING, STATUS_SUCCEEDED, STATUS_FAILED, STATUS_CANCELLED, STATUS_INTERRUPTED,
             STATUS_ACKNOWLEDGED
