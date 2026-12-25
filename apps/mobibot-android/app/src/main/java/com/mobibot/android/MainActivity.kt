@@ -49,6 +49,7 @@ import com.mobibot.android.runtime.AndroidTaskRecord
 import com.mobibot.android.runtime.AndroidInterruptedTaskReport
 import com.mobibot.android.runtime.PythonTaskForegroundService
 import com.mobibot.android.runtime.AndroidRecordingControlState
+import com.mobibot.android.runtime.AndroidRetiredRecordingSessions
 import com.mobibot.android.runtime.AndroidRecordingReviewReport
 import com.mobibot.android.runtime.RecordingHistory
 import com.mobibot.android.runtime.RecordingScriptEditor
@@ -104,6 +105,7 @@ class MainActivity : Activity() {
     private var pauseRecordingButton: Button? = null
     private var resumeRecordingButton: Button? = null
     private var stopRecordingButton: Button? = null
+    private var retiredRecordingButton: Button? = null
     private var recordingStatusView: TextView? = null
     private var pendingRecordingHistory: RecordingHistory? = null
     private var recordingReviewBusy = false
@@ -117,6 +119,7 @@ class MainActivity : Activity() {
         pauseRecordingButton?.isEnabled = false
         resumeRecordingButton?.isEnabled = false
         stopRecordingButton?.isEnabled = false
+        retiredRecordingButton?.isEnabled = false
         recordingStatusView?.text = "正在核对录制状态（旧录制可能仍在进行）"
         fun unable(message: String) {
             if (epoch != recordingStatusQueryEpoch) return
@@ -130,6 +133,13 @@ class MainActivity : Activity() {
                     if (epoch != recordingStatusQueryEpoch) return@postUi
                     try {
                         val state = AndroidRecordingControlState.parse(payload)
+                        if (pendingRecordingHistory?.retired == true && state == AndroidRecordingControlState.IDLE) {
+                            recordingStateKnown = true
+                            recordingStatusView?.text = listOfNotNull(prefix, "中断录制待人工复核").joinToString("；")
+                            stopRecordingButton?.text = "查看待确认录制结果"
+                            stopRecordingButton?.isEnabled = true
+                            return@postUi
+                        }
                         if (pendingRecordingHistory != null && state != AndroidRecordingControlState.REVIEW) {
                             unable("原待确认结果与当前状态不一致，已保留原结果")
                             return@postUi
@@ -140,6 +150,8 @@ class MainActivity : Activity() {
                         pauseRecordingButton?.isEnabled = state.pauseEnabled
                         resumeRecordingButton?.isEnabled = state.resumeEnabled
                         stopRecordingButton?.isEnabled = state.stopEnabled
+                        retiredRecordingButton?.isEnabled = state == AndroidRecordingControlState.IDLE &&
+                            pendingRecordingHistory == null && !recordingReviewBusy
                         stopRecordingButton?.text = if (state == AndroidRecordingControlState.REVIEW) {
                             "查看待确认录制结果"
                         } else "停止／查看录制结果"
@@ -149,6 +161,76 @@ class MainActivity : Activity() {
                 }
             },
             onError = { error -> postUi { unable("无法核对录制状态：${error.message}") } },
+        )
+    }
+
+    private fun openRetiredRecordingPicker() {
+        if (!recordingStateKnown || recordingReviewBusy || pendingRecordingHistory != null) return
+        recordingReviewBusy = true
+        ++recordingStatusQueryEpoch
+        startRecordingButton?.isEnabled = false
+        retiredRecordingButton?.isEnabled = false
+        stopRecordingButton?.isEnabled = false
+        recordingStatusView?.text = "正在查询本应用进程内已终止的录制会话"
+        fun finish(message: String? = null) {
+            recordingReviewBusy = false
+            refreshRecordingControls(message)
+        }
+        coordinator.listRetiredRecordingSessions(
+            onResult = { payload ->
+                postUi {
+                    val sessions = try {
+                        AndroidRetiredRecordingSessions.parse(payload)
+                    } catch (error: Throwable) {
+                        finish("中断录制列表无效：${error.message}")
+                        return@postUi
+                    }
+                    if (sessions.isEmpty()) {
+                        finish("没有可复核的中断录制")
+                        return@postUi
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("选择并查看已终止的录制（不会自动执行）")
+                        .setItems(sessions.toTypedArray()) { _, index ->
+                            if (index !in sessions.indices) {
+                                finish("中断录制选择已失效")
+                                return@setItems
+                            }
+                            val selected = sessions[index]
+                            coordinator.inspectRetiredRecordingReport(
+                                selected,
+                                onResult = { reportPayload ->
+                                    postUi {
+                                        try {
+                                            val report = AndroidRecordingReviewReport.parse(reportPayload)
+                                            require(report.sessionId == selected) { "中断录制身份已变化" }
+                                            val history = RecordingHistory(
+                                                report.name, report.scriptJson, report.sessionId,
+                                                report.stopReason, retired = true,
+                                            )
+                                            pendingRecordingHistory = history
+                                            recordingReviewBusy = false
+                                            recordingStateKnown = true
+                                            recordingStatusView?.text = "中断录制待人工复核"
+                                            stopRecordingButton?.text = "查看待确认录制结果"
+                                            stopRecordingButton?.isEnabled = true
+                                            showRecordingEventPreview(history)
+                                        } catch (error: Throwable) {
+                                            finish("中断录制解析失败，已保留原结果：${error.message}")
+                                        }
+                                    }
+                                },
+                                onError = { error ->
+                                    postUi { finish("无法查看中断录制：${error.message}") }
+                                },
+                            )
+                        }
+                        .setNegativeButton("取消") { _, _ -> finish() }
+                        .setOnCancelListener { finish() }
+                        .show()
+                }
+            },
+            onError = { error -> postUi { finish("无法查询中断录制：${error.message}") } },
         )
     }
 
@@ -229,28 +311,27 @@ class MainActivity : Activity() {
         val sessionId = history.reportSessionId ?: return
         recordingReviewBusy = true
         stopRecordingButton?.isEnabled = false
-        coordinator.acknowledgeRecordingReport(
-            sessionId,
-            onResult = {
-                postUi {
-                    if (pendingRecordingHistory === history) {
-                        pendingRecordingHistory = null
-                        recordingReviewBusy = false
-                        startRecordingButton?.isEnabled = true
-                        stopRecordingButton?.isEnabled = false
-                        stopRecordingButton?.text = "停止／查看录制结果"
-                        recordingStatusView?.text = message
-                    }
-                }
-            },
-            onError = { error ->
-                postUi {
+        val onResult: (String) -> Unit = {
+            postUi {
+                if (pendingRecordingHistory === history) {
+                    pendingRecordingHistory = null
                     recordingReviewBusy = false
-                    stopRecordingButton?.isEnabled = true
-                    recordingStatusView?.text = "录制确认失败，保留结果：${error.message}"
+                    refreshRecordingControls(message)
                 }
-            },
-        )
+            }
+        }
+        val onError: (Throwable) -> Unit = { error ->
+            postUi {
+                recordingReviewBusy = false
+                stopRecordingButton?.isEnabled = true
+                recordingStatusView?.text = "录制确认失败，保留结果：${error.message}"
+            }
+        }
+        if (history.retired) {
+            coordinator.acknowledgeRetiredRecordingReport(sessionId, onResult, onError)
+        } else {
+            coordinator.acknowledgeRecordingReport(sessionId, onResult, onError)
+        }
     }
 
     private fun showRecordingEventActions(source: String, index: Int, history: RecordingHistory) {
@@ -887,6 +968,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 isEnabled = false
                 recordingStatus.text = "正在启动录制器……"
+                retiredRecordingButton?.isEnabled = false
                 coordinator.startRecording(
                     onResult = { session ->
                         postUi {
@@ -987,6 +1069,12 @@ class MainActivity : Activity() {
                     },
                 )
             }
+        }
+
+        retiredRecordingButton = Button(this).apply {
+            text = "查看中断录制"
+            isEnabled = false
+            setOnClickListener { openRetiredRecordingPicker() }
         }
 
         val scriptLabel = TextView(this).apply {
@@ -1589,6 +1677,7 @@ class MainActivity : Activity() {
         content.addView(pauseRecordingButton!!)
         content.addView(resumeRecordingButton!!)
         content.addView(stopRecordingButton!!)
+        content.addView(retiredRecordingButton!!)
         content.addView(scriptLabel)
         content.addView(scriptNameInput)
         content.addView(scriptInput)

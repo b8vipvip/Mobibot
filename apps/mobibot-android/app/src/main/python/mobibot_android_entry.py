@@ -36,6 +36,9 @@ _PHONE_CACHE: weakref.WeakValueDictionary[tuple[str, int], mobibot.Phone] = (
     weakref.WeakValueDictionary()
 )
 _RECORDING_PHONES: dict[tuple[str, int], mobibot.Phone] = {}
+_RETIRED_RECORDING_PHONES: dict[str, mobibot.Phone] = {}
+_RETIRED_RECORDING_CLAIMS: dict[str, str] = {}
+_MAX_PINNED_RECORDING_HOSTS = 32
 _PHONE_LOCK = threading.RLock()
 _SCRIPT_EXECUTION_CONTROL: mobibot.ScriptExecutionControl | None = None
 _SCRIPT_EXECUTION_OWNER: str | None = None
@@ -58,6 +61,8 @@ class _EntryPhone(mobibot.Phone):
     def start_recording(self) -> str:
         with _PHONE_LOCK:
             key = self._entry_cache_key()
+            if key not in _RECORDING_PHONES and len(_RECORDING_PHONES) >= _MAX_PINNED_RECORDING_HOSTS:
+                raise RuntimeError("待确认录制数量已达上限，请先人工复核旧录制")
             session = super().start_recording()
             _RECORDING_PHONES[key] = self
             return session
@@ -72,6 +77,10 @@ class _EntryPhone(mobibot.Phone):
         key = self._entry_cache_key()
         if _RECORDING_PHONES.get(key) is self:
             del _RECORDING_PHONES[key]
+        for session, retired in tuple(_RETIRED_RECORDING_PHONES.items()):
+            if retired is self:
+                del _RETIRED_RECORDING_PHONES[session]
+                _RETIRED_RECORDING_CLAIMS.pop(session, None)
 
 
 def create_phone(bridge: Any, serial: str = "android-local") -> mobibot.Phone:
@@ -108,9 +117,16 @@ def recording_status(bridge: Any, serial: str = "android-local") -> str:
         return json.dumps({"status": state}, ensure_ascii=False)
 
 
-def finalize_recording_host(bridge: Any, serial: str = "android-local") -> str:
-    """Stop only the retiring host's pinned recorder after its device work drains."""
+def finalize_recording_host(
+    bridge: Any, serial: str = "android-local", review_host_id: str | None = None,
+) -> str:
+    """Freeze the retiring host and release only its review claims after work drains."""
+    _validate_control_host(review_host_id)
     with _PHONE_LOCK:
+        if review_host_id is not None:
+            for session, owner in tuple(_RETIRED_RECORDING_CLAIMS.items()):
+                if owner == review_host_id:
+                    del _RETIRED_RECORDING_CLAIMS[session]
         phone = _RECORDING_PHONES.get((serial, id(bridge)))
         if phone is None:
             return json.dumps({"status": "idle"}, ensure_ascii=False)
@@ -118,7 +134,80 @@ def finalize_recording_host(bridge: Any, serial: str = "android-local") -> str:
         if not isinstance(backend, mobibot.AndroidRuntimeBackend) or backend.bridge is not bridge:
             raise RuntimeError("录制宿主身份不匹配")
         backend.finalize_recording_host()
+        if backend.recorder.state == "stopped":
+            session = backend.recorder.session_id
+            if session is None or (
+                session in _RETIRED_RECORDING_PHONES and _RETIRED_RECORDING_PHONES[session] is not phone
+            ):
+                raise RuntimeError("中断录制身份无效")
+            _RETIRED_RECORDING_PHONES[session] = phone
         return recording_status(bridge, serial)
+
+
+def _require_review_host(host_id: str) -> None:
+    _validate_control_host(host_id)
+    if host_id is None:
+        raise ValueError("复核宿主 ID 无效")
+
+
+def list_retired_recording_sessions(host_id: str) -> str:
+    """List opaque identities only, never automatically expose recorded text."""
+    _require_review_host(host_id)
+    with _PHONE_LOCK:
+        sessions = [
+            session for session in _RETIRED_RECORDING_PHONES
+            if _RETIRED_RECORDING_CLAIMS.get(session) in (None, host_id)
+        ]
+    return json.dumps({"sessions": sessions}, ensure_ascii=False)
+
+
+def _validate_retired_session_id(session_id: str) -> None:
+    if type(session_id) is not str or not re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", session_id,
+    ):
+        raise ValueError("中断录制身份格式无效")
+
+
+def inspect_retired_recording_report(session_id: str, host_id: str) -> str:
+    """Open one explicitly selected frozen session, claiming review for this host."""
+    _require_review_host(host_id)
+    _validate_retired_session_id(session_id)
+    with _PHONE_LOCK:
+        phone = _RETIRED_RECORDING_PHONES.get(session_id)
+        if phone is None or _RETIRED_RECORDING_CLAIMS.get(session_id) not in (None, host_id):
+            raise RuntimeError("中断录制不存在或正在其他窗口复核")
+        backend = phone.backend
+        if not isinstance(backend, mobibot.AndroidRuntimeBackend) or backend.recorder.state != "stopped":
+            raise RuntimeError("中断录制尚未安全停止")
+        report = backend.stop_recording_report("中断录制")
+        if report.session_id != session_id:
+            raise RuntimeError("中断录制身份已变化")
+        _RETIRED_RECORDING_CLAIMS[session_id] = host_id
+        return json.dumps({
+            "session_id": report.session_id,
+            "name": report.name,
+            "script_json": report.script_json,
+            "stop_reason": report.stop_reason,
+        }, ensure_ascii=False)
+
+
+def acknowledge_retired_recording_report(session_id: str, host_id: str) -> str:
+    """Release the selected frozen report only after its claimant explicitly confirms."""
+    _require_review_host(host_id)
+    _validate_retired_session_id(session_id)
+    with _PHONE_LOCK:
+        phone = _RETIRED_RECORDING_PHONES.get(session_id)
+        if (
+            not isinstance(phone, _EntryPhone)
+            or _RETIRED_RECORDING_CLAIMS.get(session_id) != host_id
+        ):
+            raise RuntimeError("中断录制复核身份已变化")
+        backend = phone.backend
+        if not isinstance(backend, mobibot.AndroidRuntimeBackend):
+            raise RuntimeError("中断录制后端无效")
+        backend.acknowledge_recording_report(session_id)
+        phone._release_recording_pin()
+    return json.dumps({"status": "acknowledged"}, ensure_ascii=False)
 
 
 def start_recording(bridge: Any, serial: str = "android-local") -> str:

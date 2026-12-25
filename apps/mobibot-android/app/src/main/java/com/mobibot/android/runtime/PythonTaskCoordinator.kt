@@ -346,6 +346,25 @@ class PythonTaskCoordinator(context: Context) {
     }
 
     @Synchronized
+    fun listRetiredRecordingSessions(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
+        enqueueRecordingCommand(onResult, onError) { runtime.listRetiredRecordingSessions() }
+    }
+
+    @Synchronized
+    fun inspectRetiredRecordingReport(
+        sessionId: String, onResult: (String) -> Unit, onError: (Throwable) -> Unit,
+    ) {
+        enqueueRecordingCommand(onResult, onError) { runtime.inspectRetiredRecordingReport(sessionId) }
+    }
+
+    @Synchronized
+    fun acknowledgeRetiredRecordingReport(
+        sessionId: String, onResult: (String) -> Unit, onError: (Throwable) -> Unit,
+    ) {
+        enqueueRecordingCommand(onResult, onError) { runtime.acknowledgeRetiredRecordingReport(sessionId) }
+    }
+
+    @Synchronized
     fun startRecording(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
         enqueueRecordingCommand(onResult, onError) { runtime.startRecording() }
     }
