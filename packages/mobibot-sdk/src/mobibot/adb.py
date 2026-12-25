@@ -101,7 +101,10 @@ class AdbClient:
         assert isinstance(output, str)
         lines = output.splitlines()
         header = next(
-            (index for index, line in enumerate(lines) if line.strip() == "List of devices attached"),
+            (
+                index for index, line in enumerate(lines)
+                if line.strip() == "List of devices attached"
+            ),
             None,
         )
         if header is None:

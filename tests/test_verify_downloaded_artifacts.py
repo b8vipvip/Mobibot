@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_downloaded_artifacts.py"
@@ -83,6 +84,86 @@ class VerifyDownloadedTests(unittest.TestCase):
         report["apks"][1]["variant"] = "developmentDebug"
         with self.assertRaisesRegex(ValueError, "变体"):
             VERIFY.verify_downloaded(report, "android", COMMIT, [dev, prod])
+
+    def test_windows_strict_receipts_bind_to_actual_downloaded_exe(self):
+        report, paths = self.windows()
+        executable = b"fixture"
+        with zipfile.ZipFile(paths[0], "w") as archive:
+            archive.writestr("Mobibot/Mobibot.exe", executable)
+        report["portable"].update(
+            size_bytes=paths[0].stat().st_size,
+            sha256=hashlib.sha256(paths[0].read_bytes()).hexdigest(),
+        )
+        with self.assertRaisesRegex(ValueError, "缺少"):
+            VERIFY.verify_downloaded(
+                report, "windows", COMMIT, paths, require_ci_evidence=True,
+            )
+        report["gui_smoke_verified"] = True
+        report["gui_smoke_evidence"] = [
+            {
+                "stage": stage, "commit": COMMIT, "exit_code": 0,
+                "application_receipt_verified": True,
+                "executable_size": len(executable),
+                "executable_sha256": hashlib.sha256(executable).hexdigest(),
+            }
+            for stage in ["built", "portable", "installed"]
+        ]
+        result = VERIFY.verify_downloaded(
+            report, "windows", COMMIT, paths, require_ci_evidence=True,
+        )
+        self.assertEqual(
+            "windows_gui_receipts_bound_to_downloaded_executable",
+            result["ci_evidence_against_supplied_report"],
+        )
+        report["gui_smoke_evidence"][-1]["executable_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            VERIFY.verify_downloaded(
+                report, "windows", COMMIT, paths, require_ci_evidence=True,
+            )
+        report["gui_smoke_evidence"].pop()
+        with self.assertRaisesRegex(ValueError, "不完整"):
+            VERIFY.verify_downloaded(
+                report, "windows", COMMIT, paths, require_ci_evidence=True,
+            )
+
+    def test_android_strict_evidence_requires_expected_versions(self):
+        dev, d = self.file_record("dev.apk", b"dev")
+        prod, p = self.file_record("prod.apk", b"prod")
+        report = {
+            "commit": COMMIT,
+            "apks": [
+                {**item, "variant": variant, "application_id": "com.mobibot.android",
+                 "version_code": 2, "version_name": "0.1.1-test"}
+                for item, variant in [(d, "developmentDebug"), (p, "productionRelease")]
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "需明确"):
+            VERIFY.verify_downloaded(report, "android", COMMIT, [dev, prod],
+                                      require_ci_evidence=True)
+        with self.assertRaisesRegex(ValueError, "证据与预期"):
+            VERIFY.verify_downloaded(report, "android", COMMIT, [dev, prod],
+                                      require_ci_evidence=True, expected_version_code=2,
+                                      expected_version_name="0.1.1-test")
+        report["expected_version_verified"] = True
+        result = VERIFY.verify_downloaded(
+            report, "android", COMMIT, [dev, prod], require_ci_evidence=True,
+            expected_version_code=2, expected_version_name="0.1.1-test",
+        )
+        self.assertEqual(
+            "android_expected_version_verified_against_report",
+            result["ci_evidence_against_supplied_report"],
+        )
+        with self.assertRaisesRegex(ValueError, "不一致"):
+            VERIFY.verify_downloaded(
+                report, "android", COMMIT, [dev, prod], require_ci_evidence=True,
+                expected_version_code=3, expected_version_name="0.1.1-test",
+            )
+
+    def test_rejects_casefolded_filename_collision(self):
+        report, _ = self.windows()
+        report["installer"]["file"] = report["portable"]["file"].upper()
+        with self.assertRaisesRegex(ValueError, "重复"):
+            VERIFY.expected_artifacts(report, "windows")
 
     def test_oversized_report_is_rejected_before_parsing(self):
         path = self.root / "report.json"

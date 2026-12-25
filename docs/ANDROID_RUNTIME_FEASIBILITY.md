@@ -259,3 +259,23 @@ gradle -p apps/mobibot-android assembleDevelopmentDebug -PmobibotVersionCode=2 -
 ```
 
 版本参数只控制 Android 包版本，不改变 SDK 或桌面端版本、不配置签名、不自动安装、不发布正式版。使用同一签名身份验证安装升级，并先备份测试项目。若签名不同或需要恢复，必须使用经过验证的导出/导入或兼容的递增版本恢复包；不得把降低 versionCode 当作普通覆盖安装。CI 版本配置检查不等于真机安装升级验收。
+
+
+### APK 版本验收与许可证 POM 预取
+
+自动构建明确传入一组预期 `versionCode/versionName`，并由 `aapt` 读取实际开发版和生产版 APK；两包彼此一致但是与预期版本不一致时也必须失败。报告 `expected_version_verified` 为 true 仅代表版本字段校验，不代表签名或设备升级验收。
+
+许可证预取与报告共享同一实际解析坐标列表，而不是分别解释 Gradle 的 `->` 替换及 FAILED/约束行。本地运行完整审计时，先导出运行时坐标和构建插件依赖树，再导出实际 Maven POM 请求列表：
+
+```bash
+mkdir -p artifacts
+gradle -p apps/mobibot-android :app:writeProductionRuntimeCoordinates
+gradle -p apps/mobibot-android buildEnvironment :app:buildEnvironment --console=plain > artifacts/android-build-environment.txt
+python scripts/android_license_report.py \
+  --coordinates apps/mobibot-android/app/build/reports/production-runtime-coordinates.txt \
+  --plugin-environment artifacts/android-build-environment.txt \
+  --export-resolved-coordinates artifacts/android-license-coordinates.txt
+gradle -p apps/mobibot-android :app:resolveLicenseAuditPoms
+```
+
+原始依赖树和实际预取坐标均作为 CI 证据上传。未解析 POM 和未声明许可证仍保留为待核对项；元数据报告不等于第三方分发许可已验收。
