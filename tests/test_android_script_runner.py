@@ -155,6 +155,31 @@ def test_run_script_cancels_at_safe_step_boundary(cancel_after_progress, expecte
     )
 
 
+def test_cancelled_double_tap_reports_partial_effect_without_counting_completed_step():
+    bridge = FakeBridge()
+
+    class CancelAfterFirstTap(FakeCancellation):
+        def isCancelled(self) -> bool:
+            return bool(bridge.actions)
+
+    cancellation = CancelAfterFirstTap()
+    progress = FakeProgress(cancellation)
+    source = json.dumps({
+        "version": 1, "name": "双击取消",
+        "steps": [
+            {"action": "double_tap", "params": {"x": 10, "y": 20, "interval": 0.1}},
+            {"action": "tap", "params": {"x": 30, "y": 40}},
+        ],
+    })
+    result = json.loads(ANDROID_ENTRY["run_script"](bridge, source, cancellation, progress))
+    assert result == {
+        "status": "cancelled", "name": "双击取消", "executed_steps": 0,
+        "partial_effect_possible": True,
+    }
+    assert bridge.actions == [("tap", "android-local", 10, 20)]
+    assert not any(event["type"] == "step_result" for event in progress.events)
+
+
 @pytest.mark.parametrize("source", ["", "not-json", "[]"])
 def test_run_script_rejects_invalid_script_document(source):
     with pytest.raises(ValueError):

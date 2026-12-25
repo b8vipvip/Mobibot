@@ -103,7 +103,10 @@ class Phone:
         deadline = time.monotonic() + interval
         while True:
             if should_cancel():
-                raise ScriptCancelledError("双击在第一次点击后取消，可能已有部分操作")
+                raise ScriptCancelledError(
+                    "双击在第一次点击后取消，可能已有部分操作",
+                    partial_effect_possible=True,
+                )
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
@@ -111,7 +114,10 @@ class Phone:
         try:
             self.tap(x, y, should_cancel=should_cancel)
         except ScriptCancelledError as exc:
-            raise ScriptCancelledError("双击在第一次点击后取消，可能已有部分操作") from exc
+            raise ScriptCancelledError(
+                "双击在第一次点击后取消，可能已有部分操作",
+                partial_effect_possible=True,
+            ) from exc
 
     def swipe(
         self, x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.3,

@@ -12,6 +12,7 @@ enum class PythonScriptTerminalStatus(val journalStatus: String) {
 data class PythonScriptTaskOutcome(
     val status: PythonScriptTerminalStatus,
     val message: String,
+    val partialEffectPossible: Boolean = false,
 ) {
     val succeeded: Boolean get() = status == PythonScriptTerminalStatus.COMPLETED
     val cancelled: Boolean get() = status == PythonScriptTerminalStatus.CANCELLED
@@ -20,8 +21,10 @@ data class PythonScriptTaskOutcome(
         val prefix = if (previous) "上一次脚本" else "脚本"
         return when (status) {
             PythonScriptTerminalStatus.COMPLETED -> "${prefix}执行结束：\n$message"
-            PythonScriptTerminalStatus.CANCELLED ->
-                "${prefix}已取消：\n$message\n已发送的设备动作可能已生效；请核对设备状态，不会自动重放。"
+            PythonScriptTerminalStatus.CANCELLED -> {
+                val partial = if (partialEffectPossible) "\n当前步骤已发送部分动作，最终效果未知。" else ""
+                "${prefix}已取消：\n$message$partial\n已发送的设备动作可能已生效；请核对设备状态，不会自动重放。"
+            }
             PythonScriptTerminalStatus.FAILED -> "${prefix}执行失败：$message"
         }
     }
@@ -60,6 +63,13 @@ data class PythonScriptTaskOutcome(
                 .put("status", payload.opt("status"))
                 .put("name", name.take(80))
                 .put("executed_steps", executed)
+            val partial = if (payload.has("partial_effect_possible")) {
+                if (status != PythonScriptTerminalStatus.CANCELLED || payload.opt("partial_effect_possible") != true) {
+                    throw IllegalStateException("Python 脚本返回无效的部分动作标记")
+                }
+                normalized.put("partial_effect_possible", true)
+                true
+            } else false
             if (status == PythonScriptTerminalStatus.COMPLETED) {
                 val steps = count("steps", Int.MAX_VALUE)
                 val results = count("results", 100_000)
@@ -68,7 +78,7 @@ data class PythonScriptTaskOutcome(
                 }
                 normalized.put("steps", steps).put("results", results)
             }
-            return PythonScriptTaskOutcome(status, normalized.toString())
+            return PythonScriptTaskOutcome(status, normalized.toString(), partial)
         }
 
         fun failed(error: Throwable): PythonScriptTaskOutcome =

@@ -120,12 +120,12 @@ object AndroidProjectArchive {
         } catch (error: Exception) {
             throw IllegalArgumentException("项目包清单格式无效", error)
         }
-        require(manifest.optString("format") == "mobibot-project") { "不是 Mobibot 项目包" }
-        require(manifest.optInt("version", -1) == 1) { "不支持的项目包版本" }
+        require(manifest.stringField("format") == "mobibot-project") { "不是 Mobibot 项目包" }
+        require(manifest.integerField("version") == 1L) { "不支持的项目包版本" }
 
-        val scriptName = validateName(manifest.optString("scriptName"))
+        val scriptName = validateName(manifest.stringField("scriptName"))
         val scriptPath = "scripts/$scriptName.json"
-        require(manifest.optString("scriptPath") == scriptPath) { "项目脚本路径与名称不匹配" }
+        require(manifest.stringField("scriptPath") == scriptPath) { "项目脚本路径与名称不匹配" }
         val scriptBytes = entries[scriptPath]
             ?: throw IllegalArgumentException("项目包缺少主脚本")
         require(scriptBytes.isNotEmpty()) { "项目主脚本为空" }
@@ -134,10 +134,10 @@ object AndroidProjectArchive {
         require(hasSize == hasDigest) { "项目主脚本完整性字段不完整" }
         // Older v1 exports have neither field. New exports must validate both.
         if (hasSize) {
-            require(manifest.optInt("scriptSizeBytes", -1) == scriptBytes.size) {
+            require(manifest.integerField("scriptSizeBytes") == scriptBytes.size.toLong()) {
                 "项目主脚本大小校验失败"
             }
-            require(manifest.optString("scriptSha256") == sha256(scriptBytes)) {
+            require(manifest.stringField("scriptSha256") == sha256(scriptBytes)) {
                 "项目主脚本 SHA-256 校验失败"
             }
         }
@@ -152,21 +152,32 @@ object AndroidProjectArchive {
         for (index in 0 until rawAssets.length()) {
             val item = rawAssets.optJSONObject(index)
                 ?: throw IllegalArgumentException("第 ${index + 1} 个项目资源清单无效")
-            val name = validateName(item.optString("name"))
-            val extension = validateExtension(item.optString("extension"))
+            val name = validateName(item.stringField("name"))
+            val extension = validateExtension(item.stringField("extension"))
             require(seenNames.add(name)) { "项目资源名称重复：$name" }
             val path = "assets/$name$extension"
-            require(item.optString("path") == path) { "项目资源路径与名称不匹配：$name" }
+            require(item.stringField("path") == path) { "项目资源路径与名称不匹配：$name" }
             require(expectedPaths.add(path)) { "项目资源路径重复：$path" }
             val bytes = entries[path]
                 ?: throw IllegalArgumentException("项目包缺少资源文件：$name")
             require(bytes.isNotEmpty()) { "项目资源为空：$name" }
-            require(item.optInt("sizeBytes", -1) == bytes.size) { "项目资源大小校验失败：$name" }
-            require(item.optString("sha256") == sha256(bytes)) { "项目资源 SHA-256 校验失败：$name" }
+            require(item.integerField("sizeBytes") == bytes.size.toLong()) { "项目资源大小校验失败：$name" }
+            require(item.stringField("sha256") == sha256(bytes)) { "项目资源 SHA-256 校验失败：$name" }
             assets += AndroidProjectAsset(name, extension, bytes)
         }
         require(entries.keys == expectedPaths) { "项目包包含未在清单中声明的文件" }
         return AndroidProjectBundle(scriptName, scriptContent, assets)
+    }
+
+    // JSONObject.optString/optInt coerce numbers and strings, and even
+    // truncate fractional sizes. The archive integrity fields are typed facts.
+    private fun JSONObject.stringField(key: String): String =
+        opt(key) as? String ?: throw IllegalArgumentException("项目包字段必须为字符串：$key")
+
+    private fun JSONObject.integerField(key: String): Long = when (val value = opt(key)) {
+        is Int -> value.toLong()
+        is Long -> value
+        else -> throw IllegalArgumentException("项目包字段必须为整数：$key")
     }
 
     private fun validateEntryPath(path: String) {
