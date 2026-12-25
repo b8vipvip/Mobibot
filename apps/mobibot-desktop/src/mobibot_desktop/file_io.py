@@ -1,20 +1,92 @@
-"""桌面端 UTF-8 文件的安全写入。"""
+"""桌面端 UTF-8 文件的安全写入和已选文件身份检查。"""
 
+from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
+from threading import RLock
 
 from PySide6.QtCore import QIODevice, QSaveFile
 
 
-def write_utf8_atomically(target: Path, content: str) -> None:
-    """完整写入并提交后才替换目标；失败时不回退到原地覆盖。"""
+MAX_EDITOR_BYTES = 16 * 1024 * 1024
+_UNCONDITIONAL = object()
+_write_lock = RLock()
+
+
+@dataclass(frozen=True)
+class FileIdentity:
+    resolved_path: Path
+    sha256: str
+
+
+def _read_snapshot(target: Path) -> tuple[bytes, FileIdentity] | None:
+    try:
+        resolved = target.resolve(strict=True)
+    except FileNotFoundError:
+        if target.is_symlink():
+            raise OSError("文件路径是失效的符号链接。")
+        return None
+    if not resolved.is_file():
+        raise OSError("文件路径不是普通文件。")
+    with resolved.open("rb") as stream:
+        data = stream.read(MAX_EDITOR_BYTES + 1)
+    if len(data) > MAX_EDITOR_BYTES:
+        raise OSError("脚本文件超过 16 MiB 限制。")
+    if target.resolve(strict=True) != resolved:
+        raise OSError("文件路径已变化，请重新选择。")
+    return data, FileIdentity(resolved, sha256(data).hexdigest())
+
+
+def file_identity(target: Path) -> FileIdentity | None:
+    snapshot = _read_snapshot(target)
+    return None if snapshot is None else snapshot[1]
+
+
+def read_utf8_snapshot(target: Path) -> tuple[str, FileIdentity]:
+    snapshot = _read_snapshot(target)
+    if snapshot is None:
+        raise FileNotFoundError(str(target))
+    data, identity = snapshot
+    return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"), identity
+
+
+def write_utf8_atomically(
+    target: Path, content: str, *, expected_identity: FileIdentity | None | object = _UNCONDITIONAL,
+) -> FileIdentity | None:
+    """提交前再次检查选定内容；进程内串行，但外部非协作写入仍有最终替换窗口。"""
     payload = content.encode("utf-8")
-    output = QSaveFile(str(target))
-    output.setDirectWriteFallback(False)
-    if not output.open(QIODevice.OpenModeFlag.WriteOnly):
-        raise OSError(output.errorString())
-    if output.write(payload) != len(payload):
-        error = output.errorString()
-        output.cancelWriting()
-        raise OSError(error)
-    if not output.commit():
-        raise OSError(output.errorString())
+    guarded = expected_identity is not _UNCONDITIONAL
+    if guarded and len(payload) > MAX_EDITOR_BYTES:
+        raise OSError("脚本文件超过 16 MiB 限制。")
+    with _write_lock:
+        intended_path = target.resolve(strict=False) if guarded else None
+
+        def check_expected() -> None:
+            if guarded and (target.resolve(strict=False) != intended_path or
+                            file_identity(target) != expected_identity):
+                raise OSError("磁盘脚本已变化，拒绝覆盖；请重新打开或另存为。")
+
+        check_expected()
+        output = QSaveFile(str(target))
+        output.setDirectWriteFallback(False)
+        if not output.open(QIODevice.OpenModeFlag.WriteOnly):
+            raise OSError(output.errorString())
+        if output.write(payload) != len(payload):
+            error = output.errorString()
+            output.cancelWriting()
+            raise OSError(error)
+        try:
+            check_expected()
+        except (OSError, RuntimeError):
+            output.cancelWriting()
+            raise
+        if not output.commit():
+            raise OSError(output.errorString())
+        if not guarded:
+            return None
+        # A non-cooperating external writer may still replace the file at commit.
+        committed = file_identity(target)
+        if (committed is None or committed.resolved_path != intended_path or
+                committed.sha256 != sha256(payload).hexdigest()):
+            raise OSError("保存后磁盘内容已变化，无法确认保存结果。")
+        return committed
