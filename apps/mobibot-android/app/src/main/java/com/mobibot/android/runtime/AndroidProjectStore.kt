@@ -6,12 +6,19 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.security.MessageDigest
 
 data class StoredAndroidProject(
     val name: String,
     val fileName: String,
     val modifiedAtMillis: Long,
     val sizeBytes: Long,
+)
+
+data class AndroidProjectSnapshot(
+    val project: AndroidProjectBundle,
+    val stored: StoredAndroidProject,
+    val sha256: String,
 )
 
 /** Single app-process transaction boundary for all Activity/store instances. */
@@ -29,7 +36,7 @@ class AndroidProjectStore(private val directory: File) {
     }
 
     init {
-        if (!directory.exists() && !directory.mkdirs()) {
+        if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory) {
             throw IOException("无法创建项目目录")
         }
         if (!directory.isDirectory) {
@@ -39,6 +46,22 @@ class AndroidProjectStore(private val directory: File) {
 
     fun save(project: AndroidProjectBundle): StoredAndroidProject =
         AndroidProjectStoreTransactions.run { saveLocked(project) }
+
+    /** Null means a new project only; a replacement requires the exact existing archive. */
+    fun saveExpected(project: AndroidProjectBundle, expectedSha256: String?): StoredAndroidProject =
+        saveSnapshotExpected(project, expectedSha256).stored
+
+    /** Return the actual committed archive identity before releasing the shared transaction. */
+    fun saveSnapshotExpected(project: AndroidProjectBundle, expectedSha256: String?): AndroidProjectSnapshot =
+        AndroidProjectStoreTransactions.run {
+            val name = validateName(project.scriptName)
+            val target = projectFile(name)
+            val backup = projectBackupFile(name)
+            val current = if (target.exists() || backup.exists()) snapshotLocked(name).sha256 else null
+            if (current != expectedSha256) throw IOException("项目已变化，请重新确认保存")
+            saveLocked(project)
+            snapshotLocked(name)
+        }
 
     private fun saveLocked(project: AndroidProjectBundle): StoredAndroidProject {
         val name = validateName(project.scriptName)
@@ -87,10 +110,49 @@ class AndroidProjectStore(private val directory: File) {
     fun load(name: String): AndroidProjectBundle =
         AndroidProjectStoreTransactions.run { loadLocked(name) }
 
+    fun loadSnapshot(name: String): AndroidProjectSnapshot =
+        AndroidProjectStoreTransactions.run { snapshotLocked(name) }
+
+    fun loadSnapshotIfPresent(name: String): AndroidProjectSnapshot? =
+        AndroidProjectStoreTransactions.run {
+            val safeName = validateName(name)
+            if (!projectFile(safeName).exists() && !projectBackupFile(safeName).exists()) null
+            else snapshotLocked(safeName)
+        }
+
+    private fun snapshotLocked(name: String): AndroidProjectSnapshot {
+        val safeName = validateName(name)
+        val project = loadLocked(safeName)
+        val file = projectFile(safeName)
+        return AndroidProjectSnapshot(project, storedProject(safeName, file), archiveDigest(file))
+    }
+
+    private fun archiveDigest(file: File): String {
+        if (file.length() !in 1..MAX_ARCHIVE_BYTES.toLong()) throw IOException("项目包大小无效")
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(8192)
+            var total = 0L
+            while (true) {
+                val size = input.read(buffer)
+                if (size < 0) break
+                if (size == 0) continue
+                total += size
+                if (total > MAX_ARCHIVE_BYTES) throw IOException("项目包超过大小限制")
+                digest.update(buffer, 0, size)
+            }
+            if (total == 0L) throw IOException("项目包为空")
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     private fun loadLocked(name: String): AndroidProjectBundle {
         val safeName = validateName(name)
         val file = projectFile(safeName)
         val backup = projectBackupFile(safeName)
+        if ((file.exists() && !file.isFile) || (backup.exists() && !backup.isFile)) {
+            throw IOException("项目路径不是普通文件，原记录已保留")
+        }
         if (!file.isFile && backup.isFile) {
             val restored = readProject(backup, safeName)
             if (!backup.renameTo(file)) throw IOException("无法恢复项目备份")
@@ -144,13 +206,24 @@ class AndroidProjectStore(private val directory: File) {
     fun delete(name: String): Boolean =
         AndroidProjectStoreTransactions.run { deleteLocked(name) }
 
+    fun deleteExpected(name: String, sha256: String): Boolean =
+        AndroidProjectStoreTransactions.run {
+            require(sha256.matches(Regex("^[0-9a-f]{64}$"))) { "项目摘要无效" }
+            val safeName = validateName(name)
+            if (!projectFile(safeName).exists() && !projectBackupFile(safeName).exists()) {
+                return@run false
+            }
+            if (snapshotLocked(safeName).sha256 != sha256) return@run false
+            deleteLocked(safeName)
+        }
+
     private fun deleteLocked(name: String): Boolean {
         val safeName = validateName(name)
         val file = projectFile(safeName)
         val backup = projectBackupFile(safeName)
-        val targetDeleted = !file.exists() || file.delete()
-        val backupDeleted = !backup.exists() || backup.delete()
-        return targetDeleted && backupDeleted
+        if ((file.exists() && !file.isFile) || (backup.exists() && !backup.isFile)) return false
+        if (backup.exists() && !backup.delete()) return false
+        return !file.exists() || file.delete()
     }
 
     fun list(): List<StoredAndroidProject> =
