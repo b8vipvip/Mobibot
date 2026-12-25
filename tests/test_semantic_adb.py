@@ -1,5 +1,7 @@
 import json
+import socket
 import unittest
+from threading import Event
 from unittest.mock import patch
 
 from mobibot.recording import OperationRecorder
@@ -41,3 +43,75 @@ class TransportTest(unittest.TestCase):
             with self.assertRaises(ConnectionError):
                 AdbSemanticSession(recorder, "0" * 16)
             connect.return_value.close.assert_called_once()
+
+
+    def test_cancel_before_connect_does_not_open_socket(self):
+        recorder = OperationRecorder()
+        recorder.start("phone", 100, 200)
+        cancelled = Event()
+        cancelled.set()
+        with patch("socket.create_connection") as connect:
+            with self.assertRaisesRegex(RuntimeError, "取消"):
+                AdbSemanticSession(recorder, "0" * 16, cancel_event=cancelled)
+            connect.assert_not_called()
+
+    def test_cancel_during_connection_aborts_before_pairing(self):
+        recorder = OperationRecorder()
+        recorder.start("phone", 100, 200)
+        cancelled = Event()
+
+        def stop(transport):
+            cancelled.set()
+            transport.abort_transport()
+
+        with patch("socket.create_connection") as connect:
+            sock = connect.return_value
+            with self.assertRaisesRegex(RuntimeError, "取消"):
+                AdbSemanticSession(
+                    recorder, "0" * 16, cancel_event=cancelled, on_connected=stop,
+                )
+            sock.sendall.assert_not_called()
+            sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
+            sock.close.assert_called_once()
+
+    def test_cancel_during_payload_never_returns_late_events(self):
+        recorder = OperationRecorder()
+        recorder.start("phone", 100, 200)
+        cancelled = Event()
+        session = "00000000-0000-4000-8000-000000000001"
+        payload = json.dumps({"events": [{"device_serial": "android-local"}]}).encode()
+        with patch("socket.create_connection") as connect:
+            sock = connect.return_value
+            sock.recv.side_effect = [b"OKAY", b"OKAY", session.encode()]
+            bridge = AdbSemanticSession(recorder, "0" * 16, cancel_event=cancelled)
+            fragments = iter([len(payload).to_bytes(4, "big"), payload])
+
+            def receive(size):
+                value = next(fragments)
+                if value == payload:
+                    cancelled.set()
+                    bridge.abort_transport()
+                return value
+
+            sock.recv.side_effect = receive
+            with self.assertRaisesRegex(RuntimeError, "取消"):
+                bridge.read_page(0)
+            sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
+            sock.close.assert_called_once()
+            with self.assertRaisesRegex(RuntimeError, "关闭"):
+                bridge.read_page(0)
+
+    def test_malformed_page_closes_transport_without_returning_partial_rows(self):
+        recorder = OperationRecorder()
+        recorder.start("phone", 100, 200)
+        session = "00000000-0000-4000-8000-000000000001"
+        payload = json.dumps({"events": [{"device_serial": "android-local"}, None]}).encode()
+        with patch("socket.create_connection") as connect:
+            sock = connect.return_value
+            sock.recv.side_effect = [
+                b"OKAY", b"OKAY", session.encode(), len(payload).to_bytes(4, "big"), payload,
+            ]
+            bridge = AdbSemanticSession(recorder, "0" * 16)
+            with self.assertRaisesRegex(ValueError, "来源或批次"):
+                bridge.read_page(0)
+            sock.close.assert_called_once()

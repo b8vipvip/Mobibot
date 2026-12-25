@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import cast
 
 from .device import Phone
+from .errors import ScriptCancelledError
 from .models import ScreenSize
 from .ocr import TextMatch, find_text
 from .vision import ColorMatch, ImageMatch, find_color, find_image
@@ -155,12 +156,15 @@ class AutomationSession:
         exact: bool = True,
         language: str = "zh",
         region: tuple[int, int, int, int] | None = None,
+        should_cancel: Callable[[], bool] | None = None,
     ) -> TextMatch | None:
+        self._check_cancel(should_cancel)
         if not isinstance(target, str) or not target.strip():
             raise ValueError("目标文字不能为空")
         matches = self.find_text(
             language=language, region=region, min_confidence=0
         )
+        self._check_cancel(should_cancel)
         needle = target.strip()
         found = [
             item for item in matches
@@ -172,6 +176,7 @@ class AutomationSession:
             raise RuntimeError(f"OCR 目标文字存在多个匹配项，拒绝点击：{needle}")
         match = found[0]
         payload = self.phone.screenshot()
+        self._check_cancel(should_cancel)
         if (
             not match.frame_sha256
             or hashlib.sha256(payload).hexdigest() != match.frame_sha256
@@ -180,7 +185,7 @@ class AutomationSession:
         self._tap_screenshot_point(
             match.x + match.width // 2,
             match.y + match.height // 2,
-            payload,
+            payload, should_cancel=should_cancel,
         )
         return match
 
@@ -244,8 +249,10 @@ class AutomationSession:
         threshold: float = 0.90,
         region: tuple[int, int, int, int] | None = None,
         scales: tuple[float, ...] = (1.0,),
+        should_cancel: Callable[[], bool] | None = None,
     ) -> ImageMatch | None:
         """找到模板后点击匹配框中心；未找到返回 None。"""
+        self._check_cancel(should_cancel)
         native_find = cast(
             Callable[..., list[ImageMatch]] | None,
             getattr(getattr(self.phone, "backend", None), "find_image", None),
@@ -255,10 +262,12 @@ class AutomationSession:
                 template, threshold=threshold, region=region, max_results=1,
                 scales=scales,
             )
+            self._check_cancel(should_cancel)
             if not matches:
                 return None
             match = matches[0]
             payload = self.phone.screenshot()
+            self._check_cancel(should_cancel)
             if (
                 not match.frame_sha256
                 or hashlib.sha256(payload).hexdigest() != match.frame_sha256
@@ -270,13 +279,14 @@ class AutomationSession:
                 payload, template, threshold=threshold, region=region, max_results=1,
                 scales=scales,
             )
+            self._check_cancel(should_cancel)
             if not matches:
                 return None
             match = matches[0]
         self._tap_screenshot_point(
             match.x + match.width // 2,
             match.y + match.height // 2,
-            payload,
+            payload, should_cancel=should_cancel,
         )
         return match
 
@@ -287,8 +297,10 @@ class AutomationSession:
         tolerance: int = 0,
         region: tuple[int, int, int, int] | None = None,
         mode: str = "channel",
+        should_cancel: Callable[[], bool] | None = None,
     ) -> ColorMatch | None:
         """找到第一个匹配像素后点击；未找到返回 None。"""
+        self._check_cancel(should_cancel)
         native_find = cast(
             Callable[..., list[ColorMatch]] | None,
             getattr(getattr(self.phone, "backend", None), "find_color", None),
@@ -298,10 +310,12 @@ class AutomationSession:
                 target_rgb, tolerance=tolerance, region=region, max_results=1,
                 mode=mode,
             )
+            self._check_cancel(should_cancel)
             if not matches:
                 return None
             match = matches[0]
             payload = self.phone.screenshot()
+            self._check_cancel(should_cancel)
             if (
                 not match.frame_sha256
                 or hashlib.sha256(payload).hexdigest() != match.frame_sha256
@@ -317,17 +331,28 @@ class AutomationSession:
                 max_results=1,
                 mode=mode,
             )
+            self._check_cancel(should_cancel)
             if not matches:
                 return None
             match = matches[0]
-        self._tap_screenshot_point(match.x, match.y, payload)
+        self._tap_screenshot_point(match.x, match.y, payload, should_cancel=should_cancel)
         return match
 
-    def _tap_screenshot_point(self, x: int, y: int, payload: bytes) -> None:
+    @staticmethod
+    def _check_cancel(should_cancel: Callable[[], bool] | None) -> None:
+        if should_cancel is not None and should_cancel():
+            raise ScriptCancelledError("视觉定位后、点击发送前已取消")
+
+    def _tap_screenshot_point(
+        self, x: int, y: int, payload: bytes, *,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> None:
+        self._check_cancel(should_cancel)
         if len(payload) < 24 or payload[12:16] != b"IHDR":
             raise ValueError("截图缺少有效 PNG 图像尺寸信息")
         width, height = struct.unpack(">II", payload[16:24])
         screen_size: ScreenSize = self.phone.screen_size()
+        self._check_cancel(should_cancel)
         if (width, height) != (screen_size.width, screen_size.height):
             raise ValueError(
                 "截图尺寸与设备逻辑屏幕尺寸不一致，已阻止点击："
@@ -335,7 +360,11 @@ class AutomationSession:
             )
         if not (0 <= x < width and 0 <= y < height):
             raise ValueError("视觉匹配坐标超出设备屏幕范围，已阻止点击")
-        self.phone.tap(x, y)
+        self._check_cancel(should_cancel)
+        if should_cancel is None:
+            self.phone.tap(x, y)
+        else:
+            self.phone.tap(x, y, should_cancel=should_cancel)
 
     @staticmethod
     def _validate_polling(timeout: float, interval: float) -> None:

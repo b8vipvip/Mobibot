@@ -590,8 +590,6 @@ def run_script(
         _SCRIPT_EXECUTION_OWNER = task_id
 
     def report_step(index: int, step: mobibot.ScriptStep) -> None:
-        nonlocal executed
-        executed += 1
         progress.onProgress(
             json.dumps(
                 {
@@ -612,6 +610,9 @@ def run_script(
         duration: float,
         error: str | None,
     ) -> None:
+        nonlocal executed
+        if error is None:
+            executed += 1
         event: dict[str, Any] = {
             "type": "step_result",
             "index": index + 1,

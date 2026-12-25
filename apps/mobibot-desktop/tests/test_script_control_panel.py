@@ -1190,9 +1190,14 @@ def test_phone_pairing_lifecycle(monkeypatch) -> None:
     panel.set_device(_ready_phone("phone"))
     panel.start_recording()
     monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("0" * 16, True))
-    monkeypatch.setattr(module, "PhoneLink", lambda snapshot, code: SimpleNamespace(
-        desktop=snapshot.session_id, cancel=Event(), pages=Queue(), acks=Queue(), receiver=None,
-    ))
+    def fake_link(snapshot, code):
+        cancel = Event()
+        return SimpleNamespace(
+            desktop=snapshot.session_id, cancel=cancel, pages=Queue(), acks=Queue(),
+            receiver=None, stop=cancel.set,
+        )
+
+    monkeypatch.setattr(module, "PhoneLink", fake_link)
     panel.phone_button.click()
     link = panel._link
     page = dict(version=1, source="accessibility_semantic", session_id="android",
@@ -1793,3 +1798,30 @@ def test_run_failure_keeps_traceback_when_workspace_screenshot_fails(
     assert not list(tmp_path.glob("mobibot-run-error-*.png"))
     panel.close()
     app.quit()
+
+
+def test_phone_link_stop_aborts_inflight_socket_and_discards_queued_page(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from mobibot import OperationRecorder
+    from mobibot_desktop.widgets import script_control_panel as module
+
+    recorder = OperationRecorder()
+    recorder.start("phone", 100, 200, "portrait")
+    monkeypatch.setattr(
+        module.threading, "Thread", lambda **kwargs: SimpleNamespace(start=lambda: None),
+    )
+    link = module.PhoneLink(recorder.snapshot(), "0" * 16)
+    transport = Mock()
+    link._register_transport(transport)
+    link.pages.put_nowait(("old-session", {"events": []}))
+    link.stop()
+    assert link.cancel.is_set()
+    assert link.pages.empty()
+    transport.abort_transport.assert_called_once()
+    link.stop()
+    transport.abort_transport.assert_called_once()
+    late_transport = Mock()
+    link._register_transport(late_transport)
+    late_transport.abort_transport.assert_called_once()

@@ -239,3 +239,49 @@ def test_automation_forwards_vision_options_to_native_backend() -> None:
 
     assert observed["image"]["scales"] == (0.8, 1.0, 1.2)
     assert observed["color"]["mode"] == "euclidean"
+
+
+@pytest.mark.parametrize("method", ["tap_image", "tap_color"])
+def test_visual_match_cancelled_during_screen_size_check_never_taps(method):
+    import threading
+
+    from mobibot.errors import ScriptCancelledError
+
+    screenshot, template = _sample()
+    cancelled = threading.Event()
+
+    class SlowSizePhone(FakePhone):
+        def screen_size(self):
+            cancelled.set()
+            return super().screen_size()
+
+    phone = SlowSizePhone(screenshot)
+    session = AutomationSession(phone)
+    with pytest.raises(ScriptCancelledError):
+        if method == "tap_image":
+            session.tap_image(template, threshold=0.99, should_cancel=cancelled.is_set)
+        else:
+            session.tap_color((0, 0, 255), should_cancel=cancelled.is_set)
+    assert phone.taps == []
+
+
+def test_ocr_cancelled_during_detection_never_taps():
+    import threading
+
+    from mobibot.errors import ScriptCancelledError
+
+    screenshot, _ = _sample()
+    cancelled = threading.Event()
+    phone = NativeOcrPhone(screenshot)
+    session = AutomationSession(phone)
+    original = session.find_text
+
+    def delayed(*args, **kwargs):
+        result = original(*args, **kwargs)
+        cancelled.set()
+        return result
+
+    session.find_text = delayed
+    with pytest.raises(ScriptCancelledError):
+        session.tap_text("登录", should_cancel=cancelled.is_set)
+    assert phone.taps == []

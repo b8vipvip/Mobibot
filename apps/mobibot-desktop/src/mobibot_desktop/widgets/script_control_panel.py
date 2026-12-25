@@ -159,7 +159,29 @@ class PhoneLink:
         self.pages = Queue(maxsize=1)
         self.acks = Queue(maxsize=1)
         self.receiver = None
+        self._transport_lock = threading.Lock()
+        self._transport: AdbSemanticSession | None = None
         threading.Thread(target=self._run, args=(snapshot, code), daemon=True).start()
+
+    def _register_transport(self, transport: AdbSemanticSession) -> None:
+        with self._transport_lock:
+            self._transport = transport
+            if self.cancel.is_set():
+                transport.abort_transport()
+
+    def stop(self) -> None:
+        with self._transport_lock:
+            if self.cancel.is_set():
+                return
+            self.cancel.set()
+            if self._transport is not None:
+                self._transport.abort_transport()
+            # A late reply is never retained or offered to the UI after stop.
+            while not self.pages.empty():
+                try:
+                    self.pages.get_nowait()
+                except Empty:
+                    break
 
     def _run(self, snapshot, code: str) -> None:
         transport = None
@@ -167,11 +189,16 @@ class PhoneLink:
             local = OperationRecorder()
             local.start(snapshot.device_serial, snapshot.screen_width,
                         snapshot.screen_height, snapshot.orientation)
-            transport = AdbSemanticSession(local, code)
+            transport = AdbSemanticSession(
+                local, code, cancel_event=self.cancel, on_connected=self._register_transport,
+            )
             cursor = 0
             while not self.cancel.is_set():
                 page = transport.read_page(cursor)
-                self.pages.put_nowait((transport.android_session, page))
+                with self._transport_lock:
+                    if self.cancel.is_set():
+                        break
+                    self.pages.put_nowait((transport.android_session, page))
                 while not self.cancel.is_set():
                     try:
                         cursor = self.acks.get(timeout=0.1)
@@ -181,11 +208,16 @@ class PhoneLink:
                 if not page["has_more"]:
                     self.cancel.wait(0.4)
         except Exception:
-            if not self.cancel.is_set() and self.pages.empty():
-                self.pages.put_nowait(None)
+            with self._transport_lock:
+                if not self.cancel.is_set() and self.pages.empty():
+                    self.pages.put_nowait(None)
         finally:
-            if transport is not None:
-                transport.close()
+            try:
+                if transport is not None:
+                    transport.close()
+            finally:
+                with self._transport_lock:
+                    self._transport = None
 
 
 class ScriptControlPanel(QGroupBox):
@@ -791,7 +823,9 @@ class ScriptControlPanel(QGroupBox):
 
     def _disconnect_phone(self) -> None:
         if self._link is not None:
-            self._link.cancel.set()
+            if self._link.receiver is not None:
+                self._link.receiver.close()
+            self._link.stop()
             self._link = None
         self._phone_timer.stop()
         self.phone_button.setText("连接手机语义录制")

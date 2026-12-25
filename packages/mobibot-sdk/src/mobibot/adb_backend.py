@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from urllib.parse import quote
+import re
+import shlex
 
 from .adb import AdbClient, require_device_serial
 from .errors import DeviceNotFoundError
@@ -26,20 +27,35 @@ class AdbBackend:
                 f"设备 {self.serial} 当前不可操作，状态：{state}"
             )
 
+    @staticmethod
+    def _coordinate(value: int) -> str:
+        if type(value) is not int or value < 0:
+            raise ValueError("ADB 坐标必须是非负整数")
+        return str(value)
+
+    @staticmethod
+    def _check_package_name(package_name: str) -> None:
+        if not isinstance(package_name, str) or not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+", package_name
+        ):
+            raise ValueError("Android 应用包名格式不正确")
+
     def tap(self, x: int, y: int) -> None:
-        self.adb.shell(self.serial, "input", "tap", str(x), str(y))
+        self.adb.shell(self.serial, "input", "tap", self._coordinate(x), self._coordinate(y))
 
     def swipe(
         self, x1: int, y1: int, x2: int, y2: int, duration_ms: int
     ) -> None:
+        if type(duration_ms) is not int or not 1 <= duration_ms <= 10_000:
+            raise ValueError("ADB 手势时长必须是 1 到 10000 毫秒的整数")
         self.adb.shell(
             self.serial,
             "input",
             "swipe",
-            str(x1),
-            str(y1),
-            str(x2),
-            str(y2),
+            self._coordinate(x1),
+            self._coordinate(y1),
+            self._coordinate(x2),
+            self._coordinate(y2),
             str(duration_ms),
         )
 
@@ -48,6 +64,10 @@ class AdbBackend:
         return None
 
     def press(self, keycode: str) -> None:
+        if not isinstance(keycode, str) or not re.fullmatch(
+            r"[A-Za-z][A-Za-z0-9_]*|[0-9]+", keycode
+        ):
+            raise ValueError("ADB 按键名称或数字编号格式不正确")
         self.adb.shell(self.serial, "input", "keyevent", keycode)
 
     def text_input_semantics(self) -> str:
@@ -55,8 +75,19 @@ class AdbBackend:
         return "insert_at_cursor"
 
     def text(self, value: str) -> None:
-        encoded = quote(value, safe="-_.~").replace("%20", "%s")
-        self.adb.shell(self.serial, "input", "text", encoded)
+        if not isinstance(value, str):
+            raise TypeError("输入内容必须是字符串")
+        if not value:
+            return
+        # AOSP input text recognizes %s as a space, not URI percent encoding.
+        # Virtual keyboard limitations differ by device; fail closed for
+        # unsupported or ambiguous values rather than silently typing URL text.
+        if any(not 32 <= ord(char) <= 126 for char in value) or "%s" in value:
+            raise ValueError("ADB 文本仅支持可打印 ASCII，且不能包含字面 %s；请使用原生文本输入")
+        encoded = value.replace(" ", "%s")
+        # ADB joins remote shell arguments. Quote the single text argument for
+        # the Android shell while the host subprocess remains an argv list.
+        self.adb.shell(self.serial, "input", "text", shlex.quote(encoded))
 
     def screenshot(self) -> bytes:
         return self.adb.screenshot(self.serial)
@@ -65,10 +96,12 @@ class AdbBackend:
         return self.adb.get_screen_size(self.serial)
 
     def is_app_installed(self, package_name: str) -> bool:
+        self._check_package_name(package_name)
         output = self.adb.shell(self.serial, "pm", "path", package_name)
         return any(line.strip().startswith("package:") for line in output.splitlines())
 
     def launch_app(self, package_name: str) -> str:
+        self._check_package_name(package_name)
         return self.adb.shell(
             self.serial,
             "monkey",
@@ -80,6 +113,7 @@ class AdbBackend:
         )
 
     def stop_app(self, package_name: str) -> None:
+        self._check_package_name(package_name)
         self.adb.shell(self.serial, "am", "force-stop", package_name)
 
     def capabilities(self) -> dict[str, bool]:

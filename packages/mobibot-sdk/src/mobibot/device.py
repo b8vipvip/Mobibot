@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from .adb import AdbClient
 from .adb_backend import AdbBackend
@@ -13,6 +13,7 @@ from .backend import DeviceBackend
 from .errors import (
     AppNotFoundError,
     ScreenCaptureError,
+    ScriptCancelledError,
 )
 from .models import ScreenFrame, ScreenSize, validate_png_payload
 
@@ -67,12 +68,22 @@ class Phone:
             raise TypeError("设备后端能力清单必须是字符串到布尔值的字典")
         return dict(capabilities)
 
-    def tap(self, x: int, y: int) -> None:
+    @staticmethod
+    def _check_cancel(should_cancel: Callable[[], bool] | None) -> None:
+        if should_cancel is not None and should_cancel():
+            raise ScriptCancelledError("设备操作发送前已取消")
+
+    def tap(
+        self, x: int, y: int, *, should_cancel: Callable[[], bool] | None = None
+    ) -> None:
+        self._check_cancel(should_cancel)
         self._validate_points((x, y))
+        self._check_cancel(should_cancel)
         self.backend.tap(x, y)
 
     def double_tap(
-        self, x: int, y: int, *, interval: float = 0.1
+        self, x: int, y: int, *, interval: float = 0.1,
+        should_cancel: Callable[[], bool] | None = None,
     ) -> None:
         """在指定坐标双击；interval 为两次点击之间的秒数。"""
         if (
@@ -83,21 +94,44 @@ class Phone:
             raise TypeError("双击间隔必须是有限数字")
         if interval < 0.05 or interval > 1.0:
             raise ValueError("双击间隔必须在 0.05～1.0 秒之间")
-        self.tap(x, y)
-        time.sleep(float(interval))
-        self.tap(x, y)
+        if should_cancel is None:
+            self.tap(x, y)
+            time.sleep(float(interval))
+            self.tap(x, y)
+            return
+        self.tap(x, y, should_cancel=should_cancel)
+        deadline = time.monotonic() + interval
+        while True:
+            if should_cancel():
+                raise ScriptCancelledError("双击在第一次点击后取消，可能已有部分操作")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.05, remaining))
+        try:
+            self.tap(x, y, should_cancel=should_cancel)
+        except ScriptCancelledError as exc:
+            raise ScriptCancelledError("双击在第一次点击后取消，可能已有部分操作") from exc
 
     def swipe(
-        self, x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.3
+        self, x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.3,
+        should_cancel: Callable[[], bool] | None = None,
     ) -> None:
         duration_ms = self._duration_ms(duration, "滑动时长")
+        self._check_cancel(should_cancel)
         self._validate_points((x1, y1), (x2, y2))
+        self._check_cancel(should_cancel)
         self.backend.swipe(x1, y1, x2, y2, duration_ms)
 
-    def long_press(self, x: int, y: int, *, duration: float = 1.0) -> None:
+    def long_press(
+        self, x: int, y: int, *, duration: float = 1.0,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> None:
         """在指定屏幕坐标长按；具体手势由当前设备后端实现。"""
         duration_ms = self._duration_ms(duration, "长按时长")
+        self._check_cancel(should_cancel)
         self._validate_points((x, y))
+        self._check_cancel(should_cancel)
         self.backend.swipe(x, y, x, y, duration_ms)
 
     def drag(
@@ -108,9 +142,13 @@ class Phone:
         y2: int,
         *,
         duration: float = 0.5,
+        should_cancel: Callable[[], bool] | None = None,
     ) -> None:
         """从起点拖动到终点；坐标使用设备当前逻辑屏幕像素。"""
-        self.swipe(x1, y1, x2, y2, duration=duration)
+        if should_cancel is None:
+            self.swipe(x1, y1, x2, y2, duration=duration)
+        else:
+            self.swipe(x1, y1, x2, y2, duration=duration, should_cancel=should_cancel)
 
     def supported_keycodes(self) -> frozenset[str] | None:
         """返回规范化的后端按键 allowlist；None 表示不声明封闭集合。
@@ -141,7 +179,9 @@ class Phone:
             raise TypeError("设备后端按键能力不能包含重复名称")
         return frozenset(normalized)
 
-    def press(self, keycode: str) -> None:
+    def press(
+        self, keycode: str, *, should_cancel: Callable[[], bool] | None = None
+    ) -> None:
         if not isinstance(keycode, str):
             raise TypeError("按键名称必须是字符串")
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", keycode):
@@ -160,6 +200,7 @@ class Phone:
                     f"当前设备后端不支持按键 {keycode}；"
                     f"可用按键：{available or '无'}"
                 )
+        self._check_cancel(should_cancel)
         self.backend.press(keycode)
 
     def text_input_semantics(self) -> str | None:
@@ -180,9 +221,12 @@ class Phone:
             raise TypeError("设备后端文本输入语义必须是受支持的标识或 None")
         return semantics
 
-    def text(self, value: str) -> None:
+    def text(
+        self, value: str, *, should_cancel: Callable[[], bool] | None = None
+    ) -> None:
         if not isinstance(value, str):
             raise TypeError("输入内容必须是字符串")
+        self._check_cancel(should_cancel)
         self.backend.text(value)
 
     def start_recording(self) -> str:
