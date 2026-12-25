@@ -96,6 +96,82 @@ class AndroidTaskJournal(private val directory: File) {
         ))
     }
 
+    /**
+     * Keep only validated durable step boundaries for recovery. UI-only events
+     * cannot replace a confirmed result, and long display fields are omitted
+     * instead of truncating JSON partway through a value.
+     */
+    @Synchronized
+    fun recordScriptProgress(
+        id: String, payload: String, nowMillis: Long = System.currentTimeMillis(),
+    ): String {
+        val event = try {
+            if (payload.length > MAX_RECORD_BYTES) throw IOException("脚本进度事件过大")
+            JSONObject(payload)
+        } catch (error: Exception) {
+            throw IOException("脚本进度事件格式无效", error)
+        }
+        val type = event.opt("type") as? String ?: throw IOException("脚本进度事件缺少类型")
+        val current = load() ?: throw IOException("任务记录不存在，无法安全持久化步骤进度")
+        if (current.id != id || current.status != STATUS_RUNNING) {
+            throw IOException("过期或已结束任务拒绝记录脚本步骤")
+        }
+        if (type == "breakpoint" || type == "variables") {
+            // Transient UI events do not carry evidence of an executed action.
+            return type
+        }
+        if (type != "step" && type != "step_result") {
+            throw IOException("脚本进度事件类型无效")
+        }
+        fun positiveInt(key: String): Int {
+            val value = event.opt(key)
+            return when (value) {
+                is Int -> value.takeIf { it > 0 }
+                is Long -> value.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt()
+                else -> null
+            } ?: throw IOException("脚本步骤序号无效")
+        }
+        val index = positiveInt("index")
+        val total = positiveInt("total")
+        if (index > total) throw IOException("脚本步骤序号超出总步数")
+        val action = event.opt("action") as? String
+            ?: throw IOException("脚本动作标识无效")
+        if (!action.matches(Regex("[a-z][a-z0-9_]{0,63}"))) {
+            throw IOException("脚本动作标识无效")
+        }
+        val previous = current.progress?.let {
+            try {
+                JSONObject(it)
+            } catch (error: Exception) {
+                throw IOException("上一持久化步骤边界损坏，拒绝覆盖未知动作", error)
+            }
+        }
+        val normalized = JSONObject()
+            .put("type", type)
+            .put("index", index)
+            .put("total", total)
+            .put("action", action)
+        if (type == "step_result") {
+            if (
+                previous == null || previous.opt("type") != "step" ||
+                previous.optInt("index", -1) != index ||
+                previous.optInt("total", -1) != total || previous.opt("action") != action
+            ) {
+                throw IOException("脚本步骤结果与已记录的开始边界不匹配")
+            }
+            val status = event.opt("status") as? String
+            val policy = event.opt("replay_policy") as? String
+            if (status !in setOf("completed", "failed") || policy !in setOf("safe", "confirm")) {
+                throw IOException("脚本步骤结果或重放策略无效")
+            }
+            normalized.put("status", status).put("replay_policy", policy)
+        } else if (previous?.opt("type") == "step") {
+            throw IOException("上一步结果尚未记录，拒绝覆盖未知动作边界")
+        }
+        updateProgress(id, normalized.toString(), nowMillis)
+        return type
+    }
+
     @Synchronized
     fun finish(
         id: String,
