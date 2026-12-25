@@ -223,4 +223,54 @@ class AndroidProjectStoreTest {
         assertThrows(IllegalArgumentException::class.java) { store.load("external") }
     }
 
+    @Test
+    fun rejectsInternalAliasWithoutDeletingOrOverwritingOtherProject() {
+        store.save(AndroidProjectBundle("original", """{"version":1}""", emptyList()))
+        val original = File(root, "projects/original.mobiproj")
+        val alias = File(root, "projects/alias.mobiproj")
+        Files.createSymbolicLink(alias.toPath(), original.toPath())
+        val before = original.readBytes().toList()
+
+        assertThrows(IllegalArgumentException::class.java) { store.load("alias") }
+        assertThrows(IllegalArgumentException::class.java) { store.delete("alias") }
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(AndroidProjectBundle("alias", """{"version":2}""", emptyList()))
+        }
+        assertEquals(before, original.readBytes().toList())
+        assertTrue(Files.isSymbolicLink(alias.toPath()))
+        assertEquals(listOf("original"), store.list().map { it.name })
+    }
+
+    @Test
+    fun rejectsMismatchedArchiveIdentityAndDoesNotRestoreWrongBackup() {
+        store.save(AndroidProjectBundle("other", """{"version":1}""", emptyList()))
+        val other = File(root, "projects/other.mobiproj")
+        val wrongActive = other.copyTo(File(root, "projects/requested.mobiproj"))
+        val wrongBackup = other.copyTo(File(root, "projects/.missing.mobiproj.backup"))
+
+        val before = wrongActive.readBytes().toList()
+        assertThrows(IOException::class.java) { store.load("requested") }
+        assertThrows(IOException::class.java) {
+            store.save(AndroidProjectBundle("requested", """{"version":2}""", emptyList()))
+        }
+        assertEquals(before, wrongActive.readBytes().toList())
+        assertThrows(IOException::class.java) { store.load("missing") }
+        assertTrue(wrongActive.isFile)
+        assertTrue(wrongBackup.isFile)
+        assertFalse(File(root, "projects/missing.mobiproj").exists())
+    }
+
+    @Test
+    fun backupAliasDoesNotRestoreAnotherProjectOrBreakListing() {
+        store.save(AndroidProjectBundle("original", """{"version":1}""", emptyList()))
+        val original = File(root, "projects/original.mobiproj")
+        val alias = File(root, "projects/.alias.mobiproj.backup")
+        Files.createSymbolicLink(alias.toPath(), original.toPath())
+
+        assertThrows(IllegalArgumentException::class.java) { store.load("alias") }
+        assertEquals(listOf("original"), store.list().map { it.name })
+        assertTrue(original.isFile)
+        assertTrue(Files.isSymbolicLink(alias.toPath()))
+    }
+
 }

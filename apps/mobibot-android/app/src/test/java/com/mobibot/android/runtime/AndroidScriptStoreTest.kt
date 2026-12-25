@@ -99,4 +99,24 @@ class AndroidScriptStoreTest {
 
         assertThrows(IOException::class.java) { store.load("bad-utf8") }
     }
+    @Test
+    fun refusesInternalAliasWithoutChangingTheOtherScript() {
+        store.save("original", """{"steps":[]}""")
+        val original = File(root, "scripts/original.json")
+        val alias = File(root, "scripts/alias.json")
+        Files.createSymbolicLink(alias.toPath(), original.toPath())
+        val before = original.readBytes().toList()
+        assertThrows(IllegalArgumentException::class.java) { store.load("alias") }
+        assertThrows(IllegalArgumentException::class.java) { store.delete("alias") }
+        assertThrows(IllegalArgumentException::class.java) { store.save("alias", "{}") }
+        assertEquals(before, original.readBytes().toList())
+        assertTrue(Files.isSymbolicLink(alias.toPath()))
+    }
+
+    @Test
+    fun invalidUnicodeDoesNotReplacePreviouslySavedScript() {
+        store.save("demo", "{}")
+        assertThrows(IllegalArgumentException::class.java) { store.save("demo", "\uD800") }
+        assertEquals("{}", store.load("demo"))
+    }
 }
