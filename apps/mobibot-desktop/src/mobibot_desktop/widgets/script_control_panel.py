@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mobibot import AdbClient, DeviceInfo, OperationRecorder, Phone
+from mobibot import AdbClient, DeviceInfo, OperationRecorder, Phone, ScreenSize
 from mobibot.recording import RecordingCapacityError
 from mobibot.errors import ScriptCancelledError
 from mobibot.script import (
@@ -235,6 +235,7 @@ class ScriptControlPanel(QGroupBox):
         self._recorder: ScriptRecorder | None = None
         self._operation_recorder = OperationRecorder()
         self._recording_paused = False
+        self._interrupted_recording: tuple[str, ScreenSize | None] | None = None
         self._action_pending = False
         self._recording_started_ns = 0
         self._pending_observation_elapsed_ms = 0
@@ -499,17 +500,14 @@ class ScriptControlPanel(QGroupBox):
                 or not device.is_ready
             )
         ):
-            self._disconnect_phone()
-            self._operation_recorder.clear()
-            self._recorder = None
-            self._recording_paused = False
-            self._script = None
-            self._clear_saved_script_identity()
-            self._reset_step_history()
-            self._steps = []
-            self.step_list.clear()
-            self.record_status_label.setText("录制状态：设备已切换，原录制已丢弃")
-            self.status_changed.emit("录制已安全终止：设备发生切换，禁止跨设备混录。")
+            # Stop and preserve only already-confirmed actions from the old device.
+            # Switching devices must never silently erase the user's recording.
+            original = (self._device.serial, self._device.screen_size)
+            self._interrupted_recording = original
+            self.stop_recording()
+            self.record_status_label.setText("录制状态：设备已切换或尺寸变化，原录制待人工复核")
+            self.status_changed.emit("录制因设备状态变化安全终止，已保留原有步骤；不会自动回放。")
+
         self._device = device
         if device is None:
             self.device_label.setText("请先选择已连接并授权的手机")
@@ -561,6 +559,7 @@ class ScriptControlPanel(QGroupBox):
         self.event_timeline_table.setRowCount(0)
         self._recording_paused = False
         self._recording_started_ns = time.monotonic_ns()
+        self._interrupted_recording = None
         self._script = None
         self._clear_saved_script_identity()
         self._reset_step_history()
@@ -622,6 +621,7 @@ class ScriptControlPanel(QGroupBox):
         self.event_timeline_table.setRowCount(0)
         self._recorder = None
         self._recording_paused = False
+        self._interrupted_recording = None
         self._script = None
         self._clear_saved_script_identity()
         self._reset_step_history()
@@ -1564,6 +1564,7 @@ class ScriptControlPanel(QGroupBox):
             return
         self._cancel_delay()
         self._script = script
+        self._interrupted_recording = None
         self._saved_script_snapshot = (script.name, script.to_json())
         self._saved_script_file = source
         self._saved_script_identity = selected
@@ -1590,7 +1591,7 @@ class ScriptControlPanel(QGroupBox):
         if (self._device is None or not self._device.is_ready
                 or self._script is None or not self._script.steps
                 or self._run_thread is not None or self.has_recording_session
-                or self._action_pending):
+                or self._action_pending or self._interrupted_recording is not None):
             return None
         return (self._device.serial, self._device.screen_size, id(self._script),
                 self._script_directory, self.script_name_input.text())
@@ -1684,6 +1685,29 @@ class ScriptControlPanel(QGroupBox):
         if self._run_thread is not None:
             self.status_changed.emit("脚本已经在运行。")
             return
+
+        if self._interrupted_recording is not None:
+            origin = self._interrupted_recording
+            device = self._device
+            approved = self._structured_editor_token()
+            revision = self._delay_revision
+            if QMessageBox.question(
+                self, "确认中断录制",
+                f"原设备 {origin[0]} 的录制已因设备状态变化提前停止，仅保留已确认步骤。\n"
+                "请核对当前设备、屏幕尺寸及脚本内容；确认后才会执行当前脚本。",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            ) != QMessageBox.StandardButton.Yes:
+                return
+            if (
+                self._interrupted_recording != origin or self._structured_editor_busy()
+                or self._device != device or self._delay_revision != revision
+                or self._structured_editor_token() != approved
+            ):
+                self.status_changed.emit("复核期间设备或脚本已变化，请重新确认。")
+                return
+            self._interrupted_recording = None
+            self.record_status_label.setText("录制状态：已人工复核中断结果")
 
         self._cancel_event = threading.Event()
         self._execution_control = ScriptExecutionControl()

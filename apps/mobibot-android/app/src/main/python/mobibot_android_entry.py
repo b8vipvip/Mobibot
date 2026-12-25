@@ -108,6 +108,19 @@ def recording_status(bridge: Any, serial: str = "android-local") -> str:
         return json.dumps({"status": state}, ensure_ascii=False)
 
 
+def finalize_recording_host(bridge: Any, serial: str = "android-local") -> str:
+    """Stop only the retiring host's pinned recorder after its device work drains."""
+    with _PHONE_LOCK:
+        phone = _RECORDING_PHONES.get((serial, id(bridge)))
+        if phone is None:
+            return json.dumps({"status": "idle"}, ensure_ascii=False)
+        backend = phone.backend
+        if not isinstance(backend, mobibot.AndroidRuntimeBackend) or backend.bridge is not bridge:
+            raise RuntimeError("录制宿主身份不匹配")
+        backend.finalize_recording_host()
+        return recording_status(bridge, serial)
+
+
 def start_recording(bridge: Any, serial: str = "android-local") -> str:
     """Start recording native Phone actions for the current Android session."""
     return create_phone(bridge, serial).start_recording()

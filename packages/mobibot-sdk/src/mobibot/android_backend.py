@@ -71,6 +71,7 @@ class AndroidRuntimeBackend:
         self.serial = serial
         self.recorder = OperationRecorder()
         self.recording_error: str | None = None
+        self._recording_host_closed = False
         self._export_pending = False
         self._pending_report: AndroidRecordingExport | None = None
 
@@ -232,6 +233,7 @@ class AndroidRuntimeBackend:
         orientation = "portrait" if size.is_portrait else "landscape"
         session_id = self.recorder.start(self.serial, size.width, size.height, orientation)
         self.recording_error = None
+        self._recording_host_closed = False
         return session_id
 
     def pause_recording(self) -> None:
@@ -267,6 +269,14 @@ class AndroidRuntimeBackend:
         self.acknowledge_recording_report(report.session_id)
         return report.script_json
 
+    def finalize_recording_host(self) -> None:
+        """Freeze this retiring host's recording without exporting or deleting its events."""
+        if self.recorder.state in {"recording", "paused"}:
+            self.recorder.stop()
+            self.recording_error = "录制所属界面已关闭"
+            self._recording_host_closed = True
+            self._export_pending = True
+
     def stop_recording_report(self, name: str = "录制脚本") -> AndroidRecordingExport:
         """Freeze prior successful events for explicit review; never replay them."""
         if self._pending_report is not None:
@@ -280,10 +290,11 @@ class AndroidRuntimeBackend:
             raise ValueError("录制名称必须为 1 到 256 字符的非空字符串")
         snapshot = self.recorder.snapshot()
         script_json = self.recorder.to_script_json(name)
-        reason = (
-            "录制因设备状态或时间线变化提前停止，仅保留此前成功记录的动作，请人工检查。"
-            if self.recording_error is not None else None
-        )
+        reason = None
+        if self._recording_host_closed:
+            reason = "录制所属界面已关闭，仅保留此前成功记录的动作，请人工检查。"
+        elif self.recording_error is not None:
+            reason = "录制因设备状态或时间线变化提前停止，仅保留此前成功记录的动作，请人工检查。"
         self._pending_report = AndroidRecordingExport(
             snapshot.session_id, name, script_json, reason,
         )

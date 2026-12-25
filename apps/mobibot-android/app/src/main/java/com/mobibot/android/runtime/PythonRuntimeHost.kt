@@ -63,6 +63,11 @@ class PythonRuntimeHost(context: Context) {
     fun recordingStatus(): String =
         module().callAttr("recording_status", deviceBridge).toString()
 
+    fun finalizeRecordingHost() {
+        // No Python initialization or device access solely for teardown.
+        if (Python.isStarted()) module().callAttr("finalize_recording_host", deviceBridge)
+    }
+
     fun startRecording(): String =
         module().callAttr("start_recording", deviceBridge).toString()
 
