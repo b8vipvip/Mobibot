@@ -9,12 +9,13 @@ internal object StrictAndroidJsonObject {
     private const val MAX_DEPTH = 16
     private const val MAX_CHARS = 65_536
 
-    fun requireValid(source: String) {
-        require(source.length <= MAX_CHARS) { "JSON 文档超过大小限制" }
-        Parser(source).validate()
+    fun requireValid(source: String, maximumChars: Int = MAX_CHARS, maximumDepth: Int = MAX_DEPTH) {
+        require(maximumChars > 0 && maximumDepth in 1..64) { "JSON 限制无效" }
+        require(source.length <= maximumChars) { "JSON 文档超过大小限制" }
+        Parser(source, maximumDepth).validate()
     }
 
-    private class Parser(private val text: String) {
+    private class Parser(private val text: String, private val maximumDepth: Int) {
         private var index = 0
 
         private fun invalid(detail: String): Nothing =
@@ -45,7 +46,7 @@ internal object StrictAndroidJsonObject {
         }
 
         private fun value(depth: Int) {
-            if (depth > MAX_DEPTH) invalid("嵌套过深")
+            if (depth > maximumDepth) invalid("嵌套过深")
             skipWhitespace()
             when (peek()) {
                 '{' -> objectValue(depth)
