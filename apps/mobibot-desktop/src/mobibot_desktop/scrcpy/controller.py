@@ -118,6 +118,7 @@ class ScrcpyController(QObject):
         self._configured_executable = executable
         self._generation = 0
         self._stopping = False
+        self._stop_timer: QTimer | None = None
         self._process = self._new_process()
 
     def _new_process(self) -> QProcess:
@@ -140,6 +141,7 @@ class ScrcpyController(QObject):
         if self.is_running:
             raise ScrcpyError("当前 scrcpy 投屏进程仍在运行")
         program = find_scrcpy(self._configured_executable)
+        self._clear_stop_timer()
         previous = self._process
         self._process = self._new_process()
         previous.deleteLater()
@@ -152,19 +154,42 @@ class ScrcpyController(QObject):
         self._process.start()
 
     def stop(self, terminate_timeout_ms: int = 1500) -> None:
-        if terminate_timeout_ms < 0:
-            raise ValueError("停止等待时间不能为负数")
+        # Validate before any side effect: Qt timers require a bounded integer.
+        if type(terminate_timeout_ms) is not int or not 0 <= terminate_timeout_ms <= 10_000:
+            raise ValueError("停止等待时间必须是 0 到 10000 毫秒的整数")
         if self._process.state() == QProcess.ProcessState.NotRunning:
             return
         if self._stopping:
             return
-        self._stopping = True
         generation = self._generation
-        self._process.terminate()
-        QTimer.singleShot(
-            terminate_timeout_ms,
-            lambda: self._kill_if_running(generation),
-        )
+        self._clear_stop_timer()
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: self._stop_timeout(timer, generation))
+        self._stop_timer = timer
+        self._stopping = True
+        try:
+            # Arm fallback before terminate, whose signals may synchronously
+            # finish the old process or allow a replacement to start.
+            timer.start(terminate_timeout_ms)
+            self._process.terminate()
+        except Exception:
+            if self._stop_timer is timer:
+                self._clear_stop_timer()
+                self._stopping = False
+            raise
+
+    def _clear_stop_timer(self) -> None:
+        timer, self._stop_timer = self._stop_timer, None
+        if timer is not None:
+            timer.stop()
+            timer.deleteLater()
+
+    def _stop_timeout(self, owner: QTimer, generation: int) -> None:
+        if owner is not self._stop_timer:
+            return
+        self._clear_stop_timer()
+        self._kill_if_running(generation)
 
     def _kill_if_running(self, expected_generation: int) -> None:
         # 旧进程的延迟强杀回调不能误杀随后启动的新投屏进程。
@@ -203,10 +228,14 @@ class ScrcpyController(QObject):
         # Preserve the requested rotation/reconnect lifecycle until finished.
         if self._stopping and error == QProcess.ProcessError.Crashed:
             return
+        if error == QProcess.ProcessError.FailedToStart:
+            self._clear_stop_timer()
+            self._stopping = False
         self.failed.emit(f"scrcpy 进程错误：{error.name}")
 
     def _on_finished(self, exit_code: int, status: QProcess.ExitStatus, owner: QProcess) -> None:
         if owner is not self._process:
             return
+        self._clear_stop_timer()
         self._stopping = False
         self.finished.emit(exit_code, status)

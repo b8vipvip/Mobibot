@@ -44,7 +44,7 @@ def scan_device_snapshot(adb: AdbClient) -> list[DeviceInfo]:
             # Detail calls can fail during disconnect or authorization changes.
             # Never reuse the earlier ready record as final authorization.
             continue
-        if detail.serial == device.serial and detail.is_ready:
+        if detail.is_ready and detail.discovery_identity == device.discovery_identity:
             details[device.serial] = detail
     if not attempted:
         return initial
@@ -54,8 +54,7 @@ def scan_device_snapshot(adb: AdbClient) -> list[DeviceInfo]:
         detail = details.get(device.serial)
         if (
             device.is_ready and detail is not None
-            and (device.model, device.product, device.device)
-            == (detail.model, detail.product, detail.device)
+            and device.discovery_identity == detail.discovery_identity
         ):
             result.append(detail)
         else:

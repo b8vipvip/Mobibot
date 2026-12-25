@@ -233,6 +233,36 @@ class MediaProjectionCaptureServiceTest {
         assertThrows(IllegalStateException::class.java) { mailbox.begin(0, 72) }
     }
     @Test
+    fun readerFailureRevokesPendingFrameWithoutAffectingReplacement() {
+        val mailbox = CaptureFrameMailbox()
+        val old = Any()
+        val replacement = Any()
+        mailbox.setSource(old)
+        val pending = mailbox.begin(0, 72)
+        mailbox.setSource(replacement)
+        assertTrue(mailbox.complete(replacement, pending, byteArrayOf(2)))
+        assertFalse(mailbox.revokeSource(old))
+        assertEquals(listOf(2.toByte()), mailbox.frame(pending)!!.toList())
+        assertTrue(mailbox.revokeSource(replacement))
+        assertNull(mailbox.frame(pending))
+        assertNull(mailbox.claim(replacement))
+        assertFalse(mailbox.complete(replacement, pending, byteArrayOf(3)))
+        assertThrows(IllegalStateException::class.java) { mailbox.begin(0, 72) }
+        assertFalse(mailbox.revokeSource(replacement))
+    }
+
+    @Test
+    fun frameTimeoutIsBoundedBeforeDeadlineArithmetic() {
+        assertTrue(isSupportedCaptureTimeout(1L))
+        assertTrue(isSupportedCaptureTimeout(2_000L))
+        assertTrue(isSupportedCaptureTimeout(10_000L))
+        assertFalse(isSupportedCaptureTimeout(0L))
+        assertFalse(isSupportedCaptureTimeout(-1L))
+        assertFalse(isSupportedCaptureTimeout(10_001L))
+        assertFalse(isSupportedCaptureTimeout(Long.MAX_VALUE))
+    }
+
+    @Test
     fun lateOldServiceStopCannotClearReplacementPublication() {
         val owner = CaptureServiceOwner<Any>()
         val old = Any()
