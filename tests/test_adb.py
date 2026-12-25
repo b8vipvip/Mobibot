@@ -595,3 +595,46 @@ def test_bound_adb_rejects_replacement_without_dispatch(listing):
         with pytest.raises(ValueError, match="绑定与请求设备不一致"):
             adb.shell("other", "input", "tap", "1", "2")
         run.assert_called_once()
+
+
+def test_detail_queries_with_known_transport_never_fall_back_to_serial():
+    import subprocess
+
+    listing = b"List of devices attached\nserial-1 device model:one transport_id:7\n"
+    commands = []
+    def respond(args, **kwargs):
+        commands.append(args)
+        if args[-2:] == ["devices", "-l"]:
+            payload = listing
+        elif args[-2:] == ["getprop", "ro.build.version.release"]:
+            payload = b"15"
+        elif args[-2:] == ["getprop", "ro.build.version.sdk"]:
+            payload = b"35"
+        else:
+            payload = b"DisplayViewport{displayId=0, logicalFrame=Rect(0, 0 - 1080, 2400)}"
+        return subprocess.CompletedProcess(args, 0, payload, b"")
+    with patch("mobibot.adb.subprocess.run", side_effect=respond):
+        info = client().get_device_info("serial-1")
+    detail_commands = [args for args in commands if "shell" in args]
+    assert len(detail_commands) == 3
+    assert all(args[1:3] == ["-t", "7"] for args in detail_commands)
+    assert info.transport_id == "7" and info.android_api_level == 35
+
+
+def test_detail_query_rejects_transport_replacement_before_any_later_shell_dispatch():
+    import subprocess
+
+    commands = []
+    transport = 7
+    def respond(args, **kwargs):
+        nonlocal transport
+        commands.append(args)
+        if args[-2:] == ["devices", "-l"]:
+            payload = f"List of devices attached\nserial-1 device model:one transport_id:{transport}\n"
+            return subprocess.CompletedProcess(args, 0, payload.encode(), b"")
+        transport = 8
+        return subprocess.CompletedProcess(args, 0, b"15", b"")
+    with patch("mobibot.adb.subprocess.run", side_effect=respond):
+        with pytest.raises(DeviceNotFoundError, match="连接失效"):
+            client().get_device_info("serial-1")
+    assert [args[1:3] for args in commands if "shell" in args] == [["-t", "7"]]
