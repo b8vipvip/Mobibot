@@ -93,6 +93,47 @@ def check_portable(path: Path, version: str, commit: str) -> None:
             raise ValueError(f"便携版 ZIP CRC 校验失败：{bad_entry}")
 
 
+def verify_gui_evidence(
+    portable: Path, commit: str, receipts: list[Path],
+) -> list[dict[str, Any]]:
+    if not receipts:
+        return []
+    with zipfile.ZipFile(portable) as archive, archive.open("Mobibot/Mobibot.exe") as stream:
+        digest = hashlib.sha256()
+        size = 0
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            size += len(chunk)
+            digest.update(chunk)
+    expected_hash = digest.hexdigest()
+    by_stage: dict[str, dict[str, Any]] = {}
+    for path in receipts:
+        if not path.is_file() or not 0 < path.stat().st_size <= 16 * 1024:
+            raise ValueError("GUI smoke 证据缺失或大小异常")
+        evidence = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(evidence, dict) or set(evidence) != {
+            "stage", "commit", "executable_size", "executable_sha256",
+            "exit_code", "application_receipt_verified",
+        }:
+            raise ValueError("GUI smoke 证据格式异常")
+        stage = evidence.get("stage")
+        if (
+            stage not in ("built", "portable", "installed")
+            or stage in by_stage
+            or evidence.get("commit") != commit
+            or type(evidence.get("executable_size")) is not int
+            or evidence.get("executable_size") != size
+            or evidence.get("executable_sha256") != expected_hash
+            or type(evidence.get("exit_code")) is not int
+            or evidence.get("exit_code") != 0
+            or evidence.get("application_receipt_verified") is not True
+        ):
+            raise ValueError("GUI smoke 证据与实际分发程序不一致")
+        by_stage[stage] = evidence
+    if set(by_stage) != {"built", "portable", "installed"}:
+        raise ValueError("GUI smoke 缺少构建、便携或安装阶段证据")
+    return [by_stage[stage] for stage in ("built", "portable", "installed")]
+
+
 def normalize_cert_sha256(value: str | None) -> str | None:
     if not value:
         return None
@@ -135,12 +176,15 @@ def build_report(
     installer_certificate_sha256: str | None = None,
     expected_portable_certificate_sha256: str | None = None,
     expected_installer_certificate_sha256: str | None = None,
+    *,
+    smoke_evidence: list[Path] | None = None,
 ) -> dict[str, Any]:
     if not version or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("版本为空或 Git 提交 SHA 无效")
     portable_info = digest_file(portable)
     installer_info = digest_file(installer)
     check_portable(portable, version, commit)
+    verified_smoke = verify_gui_evidence(portable, commit, smoke_evidence or [])
     with installer.open("rb") as stream:
         if stream.read(2) != b"MZ":
             raise ValueError("安装程序不是有效的 Windows 可执行文件头")
@@ -169,6 +213,8 @@ def build_report(
             "installer": installer_cert,
         },
         "expected_release_signers_verified": expected_signers_verified,
+        "gui_smoke_verified": bool(verified_smoke),
+        "gui_smoke_evidence": verified_smoke,
         "note": "只有实际 Authenticode 验证和预期证书匹配均通过才确认发布签名身份；仍需真机及升级验收。",
     }
 
@@ -185,6 +231,7 @@ def main() -> int:
     parser.add_argument("--installer-certificate-sha256")
     parser.add_argument("--expected-portable-certificate-sha256")
     parser.add_argument("--expected-installer-certificate-sha256")
+    parser.add_argument("--smoke-evidence", action="append", type=Path, default=[])
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     report = build_report(
@@ -198,6 +245,7 @@ def main() -> int:
         args.installer_certificate_sha256,
         args.expected_portable_certificate_sha256,
         args.expected_installer_certificate_sha256,
+        smoke_evidence=args.smoke_evidence,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

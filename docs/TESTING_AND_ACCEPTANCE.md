@@ -186,3 +186,12 @@ python scripts/verify_downloaded_artifacts.py --kind android --report artifacts/
 ```
 
 成功仅代表文件大小与 SHA-256 和指定报告一致。报告来源必须可信，不能用此命令替代 APK/Authenticode 签名、预期发布证书指纹、真实安装升级/回滚或授权设备验收。
+
+
+### 下载产物的可选严格 CI 证据校验
+
+仅从可信的指定提交构建报告下载文件。现有 `verify_downloaded_artifacts.py` 默认核对完整提交 SHA、文件名、大小和 SHA-256；需要验证新增 CI 证据时加上 `--require-ci-evidence`：
+
+- Windows：要求报告中有构建目录、实际便携 ZIP 解压和安装三个阶段的 GUI 回执；将三个记录的程序指纹与已核验 ZIP 中的原始 `Mobibot/Mobibot.exe` 对照（不解压执行）。历史报告如果没有回执字段，不满足严格校验。
+- Android：还须显式传入 `--expected-version-code` 和 `--expected-version-name`，与报告中两个 APK 实际版本及预期版本已验证的标志一致。
+- 这些检查只确认所提供可信 CI 报告及文件之间的证据关联。仍需独立核对报告下载来源、签名身份、真实机器与设备、升级回滚；不是正式发布资格证明。

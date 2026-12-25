@@ -124,6 +124,16 @@ def parse_gradle_build_environment(content: str) -> list[str]:
     return sorted(coordinates)
 
 
+def resolved_coordinate_requests(runtime: list[str], build_environment: str) -> list[str]:
+    """One authoritative list for Maven POM prefetch and the license report."""
+    coordinates = {line.strip() for line in runtime if line.strip()}
+    for coordinate in coordinates:
+        if not valid_coordinate(coordinate.split(":")):
+            raise ValueError(f"无效 Maven 坐标：{coordinate}")
+    coordinates.update(parse_gradle_build_environment(build_environment))
+    return sorted(coordinates)
+
+
 def inspect_coordinate(cache: Path, coordinate: str) -> dict[str, Any]:
     parts = coordinate.strip().split(":")
     if not valid_coordinate(parts):
@@ -278,8 +288,9 @@ def main() -> int:
         type=Path,
         default=Path.home() / ".gradle/caches/modules-2/files-2.1",
     )
-    parser.add_argument("--markdown", type=Path, required=True)
-    parser.add_argument("--json", dest="json_path", type=Path, required=True)
+    parser.add_argument("--markdown", type=Path)
+    parser.add_argument("--json", dest="json_path", type=Path)
+    parser.add_argument("--export-resolved-coordinates", type=Path)
     args = parser.parse_args()
 
     coordinates = args.coordinates.read_text(encoding="utf-8").splitlines()
@@ -288,6 +299,18 @@ def main() -> int:
         if args.plugin_environment is not None
         else None
     )
+    if args.export_resolved_coordinates is not None:
+        if args.markdown is not None or args.json_path is not None or build_environment is None:
+            parser.error("导出预取坐标需提供构建插件依赖树，且不能同时生成报告")
+        output = args.export_resolved_coordinates
+        output.parent.mkdir(parents=True, exist_ok=True)
+        requests = resolved_coordinate_requests(coordinates, build_environment)
+        if not requests:
+            raise ValueError("无有效 Maven 坐标，不能假定依赖为空")
+        output.write_text("\n".join(requests) + "\n", encoding="utf-8")
+        return 0
+    if args.markdown is None or args.json_path is None:
+        parser.error("生成报告必须同时提供 --markdown 和 --json")
     report = build_report(args.cache, coordinates, build_environment)
     args.markdown.parent.mkdir(parents=True, exist_ok=True)
     args.json_path.parent.mkdir(parents=True, exist_ok=True)

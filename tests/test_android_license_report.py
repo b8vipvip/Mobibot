@@ -188,6 +188,24 @@ class AndroidLicenseReportTests(unittest.TestCase):
                 with self.subTest(coordinate=coordinate), self.assertRaises(ValueError):
                     LICENSE_REPORT.inspect_coordinate(Path(directory), coordinate)
 
+    def test_prefetch_and_report_share_resolved_coordinates(self) -> None:
+        runtime = ["com.example:runtime:1.0", "com.example:runtime:1.0", ""]
+        plugin_tree = (
+            "+--- old.group:old-plugin:1.0 -> actual.group:plugin:2.0\n"
+            "+--- com.example:runtime:1.0\n"
+            "+--- com.example:failed:3.0 FAILED\n"
+        )
+        requests = LICENSE_REPORT.resolved_coordinate_requests(runtime, plugin_tree)
+        self.assertEqual(["actual.group:plugin:2.0", "com.example:runtime:1.0"], requests)
+        with tempfile.TemporaryDirectory() as directory:
+            report = build_report(Path(directory), runtime, plugin_tree)
+        coordinates = {
+            row["coordinate"] for row in report["dependencies"] + report["build_plugins"]
+        }
+        self.assertEqual(set(requests), coordinates)
+        with self.assertRaisesRegex(ValueError, "无效 Maven 坐标"):
+            LICENSE_REPORT.resolved_coordinate_requests(["../bad:a:1"], plugin_tree)
+
     def test_includes_build_plugin_dependencies_in_report_and_markdown(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory)
