@@ -101,6 +101,7 @@ object AndroidProjectArchive {
     // A low output size alone does not bound input consumed by DEFLATE or ZIP extra fields.
     internal fun readWithCompressedLimit(input: InputStream, compressedByteLimit: Int): AndroidProjectBundle {
         val entries = linkedMapOf<String, ByteArray>()
+        val entryEvidence = linkedMapOf<String, ProjectZipEntryEvidence>()
         var totalBytes = 0L
         val compressedInput = ProjectCompressedInput(input, compressedByteLimit)
         ZipInputStream(compressedInput).use { zip ->
@@ -121,10 +122,16 @@ object AndroidProjectArchive {
                 require(totalBytes <= MAX_TOTAL_BYTES) { "项目包解压后总大小超过 20 MiB" }
                 entries[entry.name] = bytes
                 zip.closeEntry()
+                // For data-descriptor entries Java fills these facts after the
+                // full local payload was consumed and its CRC verified.
+                if (entry.size != bytes.size.toLong() || entry.crc < 0 || entry.compressedSize < 0) {
+                    throw IOException("项目 ZIP 本地文件完整性信息缺失")
+                }
+                entryEvidence[entry.name] = ProjectZipEntryEvidence(
+                    entry.method, entry.crc, entry.compressedSize, entry.size,
+                )
             }
-            // ZipInputStream can accept complete local entries even when the central
-            // directory was never written. Drain the bounded raw source and require EOCD.
-            compressedInput.requireCompleteContainer(entries.size)
+            compressedInput.requireCompleteContainer(entryEvidence)
         }
 
         val manifestBytes = entries["manifest.json"]
@@ -263,6 +270,10 @@ object AndroidProjectArchive {
         }
 }
 
+internal data class ProjectZipEntryEvidence(
+    val method: Int, val crc: Long, val compressedSize: Long, val size: Long,
+)
+
 /** Counts raw compressed bytes as they enter the ZIP parser, including header overhead. */
 internal class ProjectCompressedInput(
     private val source: InputStream,
@@ -270,8 +281,14 @@ internal class ProjectCompressedInput(
 ) : InputStream() {
     private var consumed = 0
     private var exceeded = false
-    // EOCD can contain a 65,535-byte comment. Retain only its bounded possible tail.
-    private val tail = ByteArray(65_535 + 22)
+    companion object {
+        // Project ZIPs have at most 102 short-path entries; a 1 MiB directory
+        // budget allows ordinary ZIP metadata without retaining all raw input.
+        private const val MAX_CENTRAL_DIRECTORY_BYTES = 1_048_576
+        private const val MAX_EOCD_BYTES = 65_535 + 22
+    }
+
+    private val tail = ByteArray(MAX_CENTRAL_DIRECTORY_BYTES + MAX_EOCD_BYTES)
     init {
         require(limit > 0) { "压缩项目包大小限制无效" }
     }
@@ -316,34 +333,70 @@ internal class ProjectCompressedInput(
         return count
     }
 
-    /** Validate terminal directory bounds/counts, not every central/local field. */
-    fun requireCompleteContainer(expectedEntries: Int) {
+    private fun byte(index: Int): Int = tail[index % tail.size].toInt() and 0xff
+    private fun short(index: Int): Int = byte(index) or (byte(index + 1) shl 8)
+    private fun uint(index: Int): Long = short(index).toLong() or (short(index + 2).toLong() shl 16)
+
+    /** Compare every central entry to the independently read local entry facts. */
+    private fun directoryMatches(
+        start: Int, end: Int, evidence: Map<String, ProjectZipEntryEvidence>,
+    ): Boolean {
+        if (start < maxOf(0, consumed - tail.size) || start >= end) return false
+        val names = mutableSetOf<String>()
+        val offsets = mutableSetOf<Long>()
+        var position = start
+        while (position < end) {
+            if (end - position < 46 || uint(position) != 0x02014b50L) return false
+            val nameLength = short(position + 28)
+            val extraLength = short(position + 30)
+            val commentLength = short(position + 32)
+            val next = position.toLong() + 46L + nameLength + extraLength + commentLength
+            if (nameLength == 0 || next > end || short(position + 34) != 0) return false
+            val flags = short(position + 8)
+            if ((flags and 0x0041) != 0) return false // encrypted/strong encryption
+            val nameBytes = ByteArray(nameLength) { tail[(position + 46 + it) % tail.size] }
+            val name = try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(nameBytes)).toString()
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                return false
+            }
+            val expected = evidence[name] ?: return false
+            val localOffset = uint(position + 42)
+            if (!names.add(name) || !offsets.add(localOffset) || localOffset + 30L > start ||
+                short(position + 10) != expected.method ||
+                uint(position + 16) != expected.crc ||
+                uint(position + 20) != expected.compressedSize ||
+                uint(position + 24) != expected.size
+            ) return false
+            position = next.toInt()
+        }
+        return position == end && names == evidence.keys
+    }
+
+    /** Validate the bounded central directory, not just the EOCD count and first signature. */
+    fun requireCompleteContainer(evidence: Map<String, ProjectZipEntryEvidence>) {
         val buffer = ByteArray(8192)
         while (read(buffer, 0, buffer.size) >= 0) {
             // Drain through the same compressed limit even after local entries end.
         }
-        val first = maxOf(0, consumed - tail.size)
-        fun byte(index: Int): Int = tail[index % tail.size].toInt() and 0xff
-        fun short(index: Int): Int = byte(index) or (byte(index + 1) shl 8)
-        fun uint(index: Int): Long = short(index).toLong() or (short(index + 2).toLong() shl 16)
+        val firstEocd = maxOf(0, consumed - MAX_EOCD_BYTES)
         var sawTerminalSignature = false
-        for (offset in consumed - 22 downTo first) {
+        for (offset in consumed - 22 downTo firstEocd) {
             if (uint(offset) != 0x06054b50L || offset + 22 + short(offset + 20) != consumed) continue
             sawTerminalSignature = true
             val directorySize = uint(offset + 12)
             val directoryOffset = uint(offset + 16)
             if (short(offset + 4) != 0 || short(offset + 6) != 0 ||
-                short(offset + 8) != expectedEntries || short(offset + 10) != expectedEntries ||
-                directorySize < 46L * expectedEntries || directoryOffset <= 0L ||
-                directoryOffset + directorySize != offset.toLong()
+                short(offset + 8) != evidence.size || short(offset + 10) != evidence.size ||
+                directorySize < 46L * evidence.size || directorySize > MAX_CENTRAL_DIRECTORY_BYTES ||
+                directoryOffset <= 0L || directoryOffset + directorySize != offset.toLong()
             ) continue
-            // Normal project archives fit non-ZIP64 bounds and have a direct central directory.
-            if (directoryOffset >= first && uint(directoryOffset.toInt()) != 0x02014b50L) {
-                continue
-            }
-            return
+            if (directoryMatches(directoryOffset.toInt(), offset, evidence)) return
         }
-        throw IOException(if (sawTerminalSignature) "项目 ZIP 中央目录终止记录不一致" else "项目 ZIP 缺少完整中央目录终止记录")
+        throw IOException(if (sawTerminalSignature) "项目 ZIP 中央目录与本地文件记录不一致" else "项目 ZIP 缺少完整中央目录终止记录")
     }
 
     override fun close() = source.close()

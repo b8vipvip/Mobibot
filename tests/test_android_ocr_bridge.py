@@ -129,6 +129,7 @@ def test_locate_screen_text_missing():
 def test_locate_screen_text_ambiguous():
     payload = json.loads(FakeBridge().result)
     payload["items"] *= 2
+    payload["count"] = len(payload["items"])
     result = json.loads(
         ANDROID_ENTRY["locate_screen_text"](FakeBridge(json.dumps(payload)), "登录")
     )
@@ -223,6 +224,7 @@ def test_tap_screen_text_skips_invalid_target(target, dimensions, status):
 def test_tap_screen_text_skips_ambiguous_target():
     payload = json.loads(FakeBridge().result)
     payload["items"] *= 2
+    payload["count"] = len(payload["items"])
     bridge = TapBridge(json.dumps(payload))
     result = json.loads(ANDROID_ENTRY["tap_screen_text"](bridge, "登录"))
     assert result["status"] == "ambiguous"
@@ -266,5 +268,47 @@ def test_tap_screen_text_rejects_header_only_screenshot_before_tapping():
     bridge.screenshot_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
     with pytest.raises(ValueError, match="完整有效"):
+        ANDROID_ENTRY["tap_screen_text"](bridge, "登录")
+    assert bridge.taps == []
+
+
+def test_manual_ocr_tap_rejects_rotation_after_fingerprint_still_in_bounds():
+    from mobibot.errors import ScreenCaptureError
+
+    class RotatingBridge(TapBridge):
+        final_screenshot = False
+
+        def screenshot(self, serial):
+            payload = super().screenshot(serial)
+            self.final_screenshot = True
+            return payload
+
+        def screen_size(self, serial):
+            return (2400, 1080) if self.final_screenshot else (1080, 2400)
+
+    bridge = RotatingBridge()
+    with pytest.raises(ScreenCaptureError, match="尺寸已改变"):
+        ANDROID_ENTRY["tap_screen_text"](bridge, "登录")
+    assert bridge.taps == []
+
+
+def test_manual_ocr_bridge_rejects_duplicate_json_coordinates_before_dispatch():
+    bridge = TapBridge()
+    bridge.result = bridge.result.replace('"x": 30', '"x": 30, "x": 90')
+    with pytest.raises(ValueError, match="重复字段"):
+        ANDROID_ENTRY["tap_screen_text"](bridge, "登录")
+    assert bridge.taps == []
+
+
+def test_manual_ocr_bridge_rejects_count_mismatch_and_unmatched_invalid_box():
+    bridge = TapBridge()
+    payload = json.loads(bridge.result)
+    payload["count"] = 2
+    bridge.result = json.dumps(payload)
+    with pytest.raises(ValueError, match="无效识别结果"):
+        ANDROID_ENTRY["tap_screen_text"](bridge, "登录")
+    payload["items"].append({"text": "other", "x": -1, "y": 2, "width": 3, "height": 4})
+    bridge.result = json.dumps(payload)
+    with pytest.raises(ValueError, match="超出屏幕范围"):
         ANDROID_ENTRY["tap_screen_text"](bridge, "登录")
     assert bridge.taps == []
