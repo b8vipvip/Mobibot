@@ -7,6 +7,8 @@ import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.security.MessageDigest
 
 /**
@@ -22,11 +24,27 @@ internal fun releaseAfterTaskCompletion(
     }
 }
 
+/** One exact lease survives caller timeout until native asynchronous completion. */
+internal class AndroidOcrTaskGate {
+    private val active = AtomicReference<Any?>(null)
+
+    class Lease internal constructor(private val release: () -> Boolean) {
+        fun close(): Boolean = release()
+    }
+
+    fun tryAcquire(): Lease? {
+        val token = Any()
+        if (!active.compareAndSet(null, token)) return null
+        return Lease { active.compareAndSet(token, null) }
+    }
+}
+
 /**
  * On-device OCR using the bundled ML Kit Chinese model (Chinese + Latin text).
  * All processing stays on the device; the caller must invoke this off the UI thread.
  */
 object AndroidTextRecognition {
+    private val gate = AndroidOcrTaskGate()
     private val recognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
@@ -50,15 +68,33 @@ object AndroidTextRecognition {
             ),
         ) { "OCR 输入必须是有效 PNG 图片" }
 
-        val bitmap = decodeVisionBitmap(png, "OCR 输入图片")
+        val lease = gate.tryAcquire()
+            ?: throw IllegalStateException("上一次原生 OCR 尚未结束，请稍后再试")
+        var original: android.graphics.Bitmap? = null
         var cropped: android.graphics.Bitmap? = null
+        var processing: com.google.android.gms.tasks.Task<*>? = null
         var releaseDeferred = false
+        val cleaned = AtomicBoolean(false)
+        fun releaseImages() {
+            if (!cleaned.compareAndSet(false, true)) return
+            try {
+                if (cropped !== original) runCatching { cropped?.recycle() }
+                runCatching { original?.recycle() }
+            } finally {
+                lease.close()
+            }
+        }
         try {
+            val bitmap = decodeVisionBitmap(png, "OCR 输入图片").also { original = it }
+            // The completion listener may recycle the image before await()
+            // returns; retain dimensions before native ownership transfers.
+            val imageWidth = bitmap.width
+            val imageHeight = bitmap.height
             val (left, top, width, height) = resolveRegion(
-                bitmap.width, bitmap.height, regionX, regionY, regionWidth, regionHeight
+                imageWidth, imageHeight, regionX, regionY, regionWidth, regionHeight
             )
             val inputBitmap = if (left == 0 && top == 0 &&
-                width == bitmap.width && height == bitmap.height
+                width == imageWidth && height == imageHeight
             ) {
                 bitmap
             } else {
@@ -66,10 +102,8 @@ object AndroidTextRecognition {
                     .also { cropped = it }
             }
             val processingTask = recognizer.process(InputImage.fromBitmap(inputBitmap, 0))
-            releaseAfterTaskCompletion(processingTask) {
-                cropped?.recycle()
-                bitmap.recycle()
-            }
+            processing = processingTask
+            releaseAfterTaskCompletion(processingTask, ::releaseImages)
             releaseDeferred = true
             val result = Tasks.await(processingTask, 15, TimeUnit.SECONDS)
             val items = JSONArray()
@@ -93,8 +127,8 @@ object AndroidTextRecognition {
             return JSONObject()
                 .put("status", "recognized")
                 .put("language", language)
-                .put("width", bitmap.width)
-                .put("height", bitmap.height)
+                .put("width", imageWidth)
+                .put("height", imageHeight)
                 .put("count", count)
                 .put(
                     "image_sha256",
@@ -106,8 +140,14 @@ object AndroidTextRecognition {
                 .toString()
         } finally {
             if (!releaseDeferred) {
-                cropped?.recycle()
-                bitmap.recycle()
+                val pending = processing
+                if (pending == null || pending.isComplete) {
+                    releaseImages()
+                } else {
+                    // Listener registration failure must not recycle an input
+                    // still owned by ML Kit; preserve the gate until completion.
+                    releaseAfterTaskCompletion(pending, ::releaseImages)
+                }
             }
         }
     }

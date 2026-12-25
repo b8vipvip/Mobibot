@@ -33,20 +33,36 @@ def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return fields
 
 
+def _path_identity(info: os.stat_result) -> tuple[int, int, int, int, int, int]:
+    return (
+        info.st_dev, info.st_ino, info.st_mode, info.st_size,
+        info.st_mtime_ns, info.st_ctime_ns,
+    )
+
+
 def _read_regular(path: Path, maximum: int) -> bytes:
+    initial_path = path.lstat()
+    if not stat.S_ISREG(initial_path.st_mode):
+        raise ValueError("模板资源路径不是普通文件")
     with open(path, "rb", opener=_regular_opener) as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise ValueError("模板资源路径不是普通文件")
         if info.st_size > maximum:
             raise ValueError("模板资源超过大小限制")
+        if (
+            info.st_size != initial_path.st_size
+            or os.name != "nt" and _path_identity(info) != _path_identity(initial_path)
+        ):
+            raise ValueError("模板资源在打开时发生变化")
         payload = stream.read(maximum + 1)
         after = os.fstat(stream.fileno())
     if len(payload) > maximum:
         raise ValueError("模板资源超过大小限制")
-    if info.st_size != len(payload) or (
-        info.st_size, info.st_mtime_ns, info.st_ctime_ns
-    ) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+    if (
+        info.st_size != len(payload) or _path_identity(info) != _path_identity(after)
+        or _path_identity(path.lstat()) != _path_identity(initial_path)
+    ):
         raise ValueError("模板资源读取期间发生变化")
     return payload
 
@@ -60,6 +76,23 @@ class TemplateAsset:
     file_name: str
     size_bytes: int
     created_at: int
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateMutationSnapshot:
+    """Exact observed managed entry, including damaged bytes, for an explicit dialog."""
+
+    asset: TemplateAsset
+    metadata_identity: tuple[int, int, int, int, int, int]
+    image_identity: tuple[int, int, int, int, int, int]
+    actual_sha256: str
+
+    @property
+    def damaged(self) -> bool:
+        return (
+            self.actual_sha256 != self.asset.sha256
+            or self.image_identity[3] != self.asset.size_bytes
+        )
 
 
 class TemplateLibrary:
@@ -316,16 +349,72 @@ class TemplateLibrary:
             raise ValueError("模板资源文件校验失败，内容可能已损坏")
         return payload
 
-    def rename(self, sha256: str, name: str) -> TemplateAsset:
+    def prepare_mutation(self, sha256: str) -> TemplateMutationSnapshot:
+        """Read exact bytes for user confirmation; do not mutate damaged content."""
         with self._mutation_lock():
-            return self._rename_locked(sha256, name)
+            return self._mutation_snapshot(sha256, inspect_damaged=True)
 
-    def _rename_locked(self, sha256: str, name: str) -> TemplateAsset:
-        asset = self._read_metadata(self._metadata_path(sha256))
+    def _mutation_snapshot(
+        self, sha256: str, *, inspect_damaged: bool = False,
+    ) -> TemplateMutationSnapshot:
+        metadata = self._metadata_path(sha256)
+        try:
+            metadata_before = _path_identity(metadata.lstat())
+            asset = self._read_metadata(metadata)
+            image = self._asset_path(asset.sha256, Path(asset.file_name).suffix)
+            image_before = _path_identity(image.lstat())
+            try:
+                payload = self._verified_payload(asset)
+            except ValueError:
+                if not inspect_damaged:
+                    raise
+                # A user may explicitly clean up an ordinary damaged file.
+                # Capture its actual, bounded bytes, not the historical hash.
+                payload = _read_regular(image, self.MAX_TEMPLATE_BYTES)
+            self._require_current_files({metadata: metadata_before, image: image_before})
+        except OSError as error:
+            raise ValueError("模板资源文件不存在或无法安全核验") from error
+        return TemplateMutationSnapshot(
+            asset, metadata_before, image_before, hashlib.sha256(payload).hexdigest(),
+        )
+
+    @staticmethod
+    def _require_current_files(
+        snapshot: dict[Path, tuple[int, int, int, int, int, int]],
+    ) -> None:
+        for path, before in snapshot.items():
+            if _path_identity(path.lstat()) != before:
+                raise ValueError("模板资源在确认期间发生变化，拒绝修改")
+
+    def _approved_mutation(
+        self, sha256: str, expected: TemplateMutationSnapshot | None,
+    ) -> TemplateMutationSnapshot:
+        current = self._mutation_snapshot(
+            sha256, inspect_damaged=expected is not None and expected.damaged,
+        )
+        if expected is not None and current != expected:
+            raise ValueError("模板资源在确认期间发生变化，拒绝修改")
+        return current
+
+    def rename(
+        self, sha256: str, name: str, *, expected: TemplateMutationSnapshot | None = None,
+    ) -> TemplateAsset:
+        with self._mutation_lock():
+            return self._rename_locked(sha256, name, expected)
+
+    def _rename_locked(
+        self, sha256: str, name: str, expected: TemplateMutationSnapshot | None,
+    ) -> TemplateAsset:
+        approved = self._approved_mutation(sha256, expected)
+        asset = approved.asset
+        metadata = self._metadata_path(sha256)
+        image = self._asset_path(asset.sha256, Path(asset.file_name).suffix)
+        snapshot = {metadata: approved.metadata_identity, image: approved.image_identity}
         safe_name = self._validate_name(name)
         updated = TemplateAsset(
             safe_name, asset.sha256, asset.file_name, asset.size_bytes, asset.created_at
         )
+        self._require_current_files(snapshot)
         self._atomic_write(
             self._metadata_path(sha256),
             json.dumps(
@@ -343,14 +432,20 @@ class TemplateLibrary:
         )
         return updated
 
-    def delete(self, sha256: str) -> bool:
+    def delete(self, sha256: str, *, expected: TemplateMutationSnapshot | None = None) -> bool:
         with self._mutation_lock():
-            return self._delete_locked(sha256)
+            return self._delete_locked(sha256, expected)
 
-    def _delete_locked(self, sha256: str) -> bool:
-        asset = self._read_metadata(self._metadata_path(sha256))
+    def _delete_locked(self, sha256: str, expected: TemplateMutationSnapshot | None) -> bool:
+        approved = self._approved_mutation(sha256, expected)
+        asset = approved.asset
         metadata = self._metadata_path(sha256)
         image = self._asset_path(asset.sha256, Path(asset.file_name).suffix)
-        metadata.unlink(missing_ok=True)
-        image.unlink(missing_ok=True)
+        snapshot = {metadata: approved.metadata_identity, image: approved.image_identity}
+        self._require_current_files(snapshot)
+        metadata.unlink()
+        # If an outside writer replaced the image after metadata deletion,
+        # never delete that replacement. The process lock covers our writers.
+        self._require_current_files({image: snapshot[image]})
+        image.unlink()
         return True

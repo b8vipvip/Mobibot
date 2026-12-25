@@ -1,17 +1,21 @@
-"""安全加载 Android 完整项目包中的视觉模板资源。"""
+"""安全加载项目包及本地项目中的视觉模板资源。"""
 
 from __future__ import annotations
 
 import base64
 import binascii
 import json
+import os
 import re
+import stat
 from collections.abc import Mapping
+from pathlib import Path, PureWindowsPath
 
 _VALID_NAME = re.compile(r"^[\u4e00-\u9fffA-Za-z0-9_-]{1,40}$")
 _VALID_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 _VALID_FILENAME = re.compile(r"[\u4e00-\u9fffA-Za-z0-9_-]{1,40}\.(png|jpg|jpeg|bmp|webp)")
-_MAX_ASSET_BYTES = 5 * 1024 * 1024
+MAX_TEMPLATE_ASSET_BYTES = 5 * 1024 * 1024
+_MAX_ASSET_BYTES = MAX_TEMPLATE_ASSET_BYTES
 _MAX_ASSETS = 100
 _MAX_TOTAL_BYTES = 20 * 1024 * 1024
 _MAX_JSON_BYTES = 28 * 1024 * 1024
@@ -61,6 +65,59 @@ def _reject_nonfinite(value: str) -> None:
 
 def _encoded_limit(byte_limit: int) -> int:
     return 4 * ((byte_limit + 2) // 3)
+
+
+def _file_identity(info: os.stat_result) -> tuple[int, int, int, int, int, int]:
+    return (
+        info.st_dev, info.st_ino, info.st_mode, info.st_size,
+        info.st_mtime_ns, info.st_ctime_ns,
+    )
+
+
+def load_relative_template(directory: Path, name: str) -> bytes:
+    """Read one bounded ordinary template inside the selected project directory."""
+    if not isinstance(name, str) or not name or "\x00" in name:
+        raise ValueError("模板资源必须使用非空相对路径")
+    relative = Path(name)
+    windows = PureWindowsPath(name)
+    if relative.is_absolute() or windows.drive or windows.root or ".." in relative.parts:
+        raise ValueError("模板资源必须使用项目内相对路径")
+    root = directory.resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("模板项目目录无效")
+    selected = root / relative
+    resolved = selected.resolve(strict=True)
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("模板资源不能访问项目目录以外的文件") from exc
+    path_before = resolved.lstat()
+    if not stat.S_ISREG(path_before.st_mode):
+        raise ValueError("模板资源不是普通文件")
+    if not 0 < path_before.st_size <= MAX_TEMPLATE_ASSET_BYTES:
+        raise ValueError("模板资源为空或超过 5 MiB")
+
+    def safe_open(path: str, flags: int) -> int:
+        return os.open(
+            path, flags | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+        )
+
+    with open(resolved, "rb", opener=safe_open) as stream:
+        before = os.fstat(stream.fileno())
+        if (
+            not stat.S_ISREG(before.st_mode) or before.st_size != path_before.st_size
+            or os.name != "nt" and _file_identity(before) != _file_identity(path_before)
+        ):
+            raise ValueError("模板资源在打开时已变化")
+        payload = stream.read(MAX_TEMPLATE_ASSET_BYTES + 1)
+        after = os.fstat(stream.fileno())
+        if (
+            len(payload) != before.st_size or _file_identity(before) != _file_identity(after)
+            or _file_identity(resolved.lstat()) != _file_identity(path_before)
+            or selected.resolve(strict=True) != resolved or directory.resolve(strict=True) != root
+        ):
+            raise ValueError("模板资源在读取时已变化")
+    return payload
 
 
 class ProjectAssetLoader:
