@@ -533,10 +533,16 @@ class AndroidRuntimeBackend:
         return ScreenSize(*values)
 
     def is_app_installed(self, package_name: str) -> bool:
-        return self.bridge.is_app_installed(self.serial, package_name)
+        installed = self.bridge.is_app_installed(self.serial, package_name)
+        if type(installed) is not bool:
+            raise TypeError("Android 应用安装状态必须是布尔值")
+        return installed
 
     def launch_app(self, package_name: str) -> str:
-        return self.bridge.launch_app(self.serial, package_name)
+        receipt = self.bridge.launch_app(self.serial, package_name)
+        if not isinstance(receipt, str) or not receipt.strip():
+            raise ValueError("Android 应用启动回执无效；实际效果未知，请核对设备")
+        return receipt
 
     def stop_app(self, package_name: str) -> None:
         if not self.capabilities()["stop_app"]:
