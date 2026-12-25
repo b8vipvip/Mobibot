@@ -1399,3 +1399,62 @@ def test_annotation_save_rejects_unreadable_size_before_replacing_file(
     assert "超过 256 KiB" in statuses[-1]
     panel.close()
     app.processEvents()
+
+
+@pytest.mark.parametrize("changed", ["image", "region", "template"])
+def test_save_selected_crop_rejects_stale_dialog_scope(tmp_path, monkeypatch, changed):
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    first = QImage(12, 12, QImage.Format.Format_RGB32)
+    first.fill(0xFF0000)
+    panel.image_view.set_image(first)
+    panel._region_bounds = (1, 1, 4, 5)
+    panel._set_template(b"previous", "previous.png")
+    target = tmp_path / "crop.png"
+
+    def save(*args):
+        if changed == "image":
+            replacement = QImage(12, 12, QImage.Format.Format_RGB32)
+            replacement.fill(0x00FF00)
+            panel.image_view.set_image(replacement)
+        elif changed == "region":
+            panel._region_bounds = (2, 2, 4, 5)
+        else:
+            panel._set_template(b"newer", "newer.png")
+        return str(target), ""
+
+    try:
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", save)
+        panel._save_region_as_template()
+        assert not target.exists()
+        assert panel._template_payload == (b"newer" if changed == "template" else b"previous")
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("suffix", [".png", ".jpg"])
+def test_save_selected_crop_uses_exact_committed_payload(tmp_path, monkeypatch, suffix):
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    image = QImage(12, 12, QImage.Format.Format_RGB32)
+    image.fill(0xFF0000)
+    panel.image_view.set_image(image)
+    panel._region_bounds = (1, 2, 4, 5)
+    target = tmp_path / ("crop" + suffix)
+    try:
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(target), ""))
+        panel._save_region_as_template()
+        assert panel._template_payload == target.read_bytes()
+        restored = QImage.fromData(panel._template_payload)
+        assert (restored.width(), restored.height()) == (4, 5)
+        assert panel._template_path == str(target)
+    finally:
+        panel.close()
+        app.processEvents()
