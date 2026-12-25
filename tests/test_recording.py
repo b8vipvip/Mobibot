@@ -559,3 +559,36 @@ def test_serial_metadata_cannot_escape_generated_python_comment() -> None:
     recorder.start("device-1", 100, 200)
     recorder.stop()
     compile(recorder.to_python(), "<recorded>", "exec")
+
+
+def test_observation_bounds_are_deeply_read_only_and_source_is_detached() -> None:
+    recorder, _ = make_recorder()
+    bounds = {"left": 10, "top": 20, "right": 110, "bottom": 70}
+    event = recorder.record_observation(
+        "view_clicked", {"package_name": "com.example.app", "view_bounds": bounds},
+        device_serial="device-1", screen_width=1080, screen_height=2400,
+        orientation="portrait",
+    )
+    bounds["left"] = 999
+    assert event.params["view_bounds"]["left"] == 10
+    with pytest.raises(TypeError):
+        event.params["view_bounds"]["left"] = 999
+    assert recorder.snapshot().events[0].params["view_bounds"]["left"] == 10
+    assert event.replayable is False
+
+
+@pytest.mark.parametrize("metadata", [
+    {"package_name": "arbitrary message contents"},
+    {"package_name": "com.example.app\ntext"},
+    {"package_name": "a" * 256},
+    {"package_name": "com.example.app", "source_elapsed_realtime_ns": 2**63},
+    {"package_name": "com.example.app", "scroll_x": 2**31},
+])
+def test_observation_rejects_non_package_text_and_unbounded_numeric_metadata(metadata) -> None:
+    recorder, _ = make_recorder()
+    with pytest.raises(ValueError):
+        recorder.record_observation(
+            "view_scrolled", metadata, device_serial="device-1",
+            screen_width=1080, screen_height=2400, orientation="portrait",
+        )
+    assert recorder.snapshot().events == ()
