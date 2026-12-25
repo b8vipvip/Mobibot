@@ -30,15 +30,18 @@ class TemplateLibrary:
     """本地模板图片库；文件名由 SHA-256 决定，避免路径注入和内容重复。"""
 
     MAX_TEMPLATE_BYTES = 5 * 1024 * 1024
+    MAX_METADATA_BYTES = 64 * 1024
 
     def __init__(self, directory: str | Path) -> None:
-        self.directory = Path(directory)
+        self.directory = Path(directory).resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
         if not self.directory.is_dir():
             raise OSError("模板资源库路径不是目录")
 
     @staticmethod
     def _validate_name(name: str) -> str:
+        if not isinstance(name, str):
+            raise ValueError("模板名称必须为文本")
         normalized = name.strip()
         if not _VALID_NAME.fullmatch(normalized):
             raise ValueError("模板名称只能包含中文、英文、数字、下划线或连字符，长度 1～40 个字符")
@@ -46,6 +49,8 @@ class TemplateLibrary:
 
     @staticmethod
     def _validate_extension(extension: str) -> str:
+        if not isinstance(extension, str):
+            raise ValueError("模板扩展名必须为文本")
         normalized = extension.lower()
         if normalized == ".jpeg":
             normalized = ".jpg"
@@ -56,15 +61,21 @@ class TemplateLibrary:
     def _asset_path(self, sha256: str, extension: str) -> Path:
         if not re.fullmatch(r"[a-f0-9]{64}", sha256):
             raise ValueError("模板资源哈希格式无效")
-        target = (self.directory / f"{sha256}{extension}").resolve()
-        if target.parent != self.directory.resolve():
-            raise ValueError("无效的模板资源路径")
-        return target
+        return self._managed_child(f"{sha256}{extension}")
 
     def _metadata_path(self, sha256: str) -> Path:
         if not re.fullmatch(r"[a-f0-9]{64}", sha256):
             raise ValueError("模板资源哈希格式无效")
-        return self.directory / f"{sha256}.json"
+        return self._managed_child(f"{sha256}.json")
+
+    def _managed_child(self, name: str) -> Path:
+        expected = self.directory / name
+        try:
+            if expected.is_symlink() or expected.resolve() != expected:
+                raise ValueError("无效的模板资源路径或别名")
+        except (OSError, RuntimeError) as error:
+            raise ValueError("无法解析模板资源路径") from error
+        return expected
 
     def _atomic_write(self, target: Path, payload: bytes) -> None:
         temporary: str | None = None
@@ -97,7 +108,9 @@ class TemplateLibrary:
         digest = hashlib.sha256(payload).hexdigest()
         metadata_path = self._metadata_path(digest)
         if metadata_path.is_file():
-            return self._read_metadata(metadata_path)
+            asset = self._read_metadata(metadata_path)
+            self._verified_payload(asset)
+            return asset
 
         target = self._asset_path(digest, safe_extension)
         self._atomic_write(target, payload)
@@ -131,8 +144,19 @@ class TemplateLibrary:
 
     def _read_metadata(self, path: Path) -> TemplateAsset:
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(payload, dict) or payload.get("version") != 1:
+            expected = self._managed_child(path.name)
+            if expected != path:
+                raise ValueError("无效的模板资源元数据路径")
+            with path.open("rb") as stream:
+                raw = stream.read(self.MAX_METADATA_BYTES + 1)
+            if len(raw) > self.MAX_METADATA_BYTES:
+                raise ValueError("模板资源元数据超过大小限制")
+            payload = json.loads(raw.decode("utf-8"))
+            if (
+                not isinstance(payload, dict)
+                or type(payload.get("version")) is not int
+                or payload.get("version") != 1
+            ):
                 raise ValueError("不支持的模板资源元数据版本")
             digest = payload.get("sha256")
             name = self._validate_name(payload.get("name", ""))
@@ -167,7 +191,7 @@ class TemplateLibrary:
         for metadata_path in self.directory.glob("*.json"):
             try:
                 asset = self._read_metadata(metadata_path)
-                image_path = self.directory / asset.file_name
+                image_path = self._asset_path(asset.sha256, Path(asset.file_name).suffix)
                 if image_path.is_file() and image_path.stat().st_size == asset.size_bytes:
                     assets.append(asset)
             except (OSError, ValueError):
@@ -177,15 +201,21 @@ class TemplateLibrary:
     def file_path(self, sha256: str) -> Path:
         """返回已校验元数据对应的资源路径。"""
         asset = self._read_metadata(self._metadata_path(sha256))
-        path = self.directory / asset.file_name
-        if not path.is_file() or path.stat().st_size != asset.size_bytes:
-            raise ValueError("模板资源文件不存在或大小不匹配")
+        path = self._asset_path(asset.sha256, Path(asset.file_name).suffix)
+        self._verified_payload(asset)
         return path
 
     def read(self, sha256: str) -> bytes:
         asset = self._read_metadata(self._metadata_path(sha256))
-        path = self.directory / asset.file_name
-        payload = path.read_bytes()
+        return self._verified_payload(asset)
+
+    def _verified_payload(self, asset: TemplateAsset) -> bytes:
+        path = self._asset_path(asset.sha256, Path(asset.file_name).suffix)
+        try:
+            with path.open("rb") as stream:
+                payload = stream.read(asset.size_bytes + 1)
+        except OSError as error:
+            raise ValueError("模板资源文件不存在或无法读取") from error
         if len(payload) != asset.size_bytes or hashlib.sha256(payload).hexdigest() != asset.sha256:
             raise ValueError("模板资源文件校验失败，内容可能已损坏")
         return payload
@@ -216,7 +246,7 @@ class TemplateLibrary:
     def delete(self, sha256: str) -> bool:
         asset = self._read_metadata(self._metadata_path(sha256))
         metadata = self._metadata_path(sha256)
-        image = self.directory / asset.file_name
+        image = self._asset_path(asset.sha256, Path(asset.file_name).suffix)
         metadata.unlink(missing_ok=True)
         image.unlink(missing_ok=True)
         return True
