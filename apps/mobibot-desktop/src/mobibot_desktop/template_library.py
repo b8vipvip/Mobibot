@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 from collections.abc import Iterator
@@ -15,6 +16,39 @@ from pathlib import Path
 
 _VALID_NAME = re.compile(r"^[\u4e00-\u9fffA-Za-z0-9_-]{1,40}$")
 _ALLOWED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+
+
+def _regular_opener(path: str, flags: int) -> int:
+    return os.open(
+        path, flags | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0),
+    )
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields: dict[str, object] = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError("模板元数据包含重复字段")
+        fields[key] = value
+    return fields
+
+
+def _read_regular(path: Path, maximum: int) -> bytes:
+    with open(path, "rb", opener=_regular_opener) as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("模板资源路径不是普通文件")
+        if info.st_size > maximum:
+            raise ValueError("模板资源超过大小限制")
+        payload = stream.read(maximum + 1)
+        after = os.fstat(stream.fileno())
+    if len(payload) > maximum:
+        raise ValueError("模板资源超过大小限制")
+    if info.st_size != len(payload) or (
+        info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    ) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+        raise ValueError("模板资源读取期间发生变化")
+    return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +137,9 @@ class TemplateLibrary:
         on process exit. A timeout never removes another owner's lock.
         """
         path = self._managed_child(".mobibot-library.lock")
-        with path.open("a+b") as stream:
+        with open(path, "a+b", opener=_regular_opener) as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise OSError("模板资源库锁路径不是普通文件")
             deadline = time.monotonic() + self.LOCK_TIMEOUT_SECONDS
             def acquire() -> None:
                 if os.name == "nt":
@@ -164,8 +200,21 @@ class TemplateLibrary:
             self._verified_payload(asset)
             return asset
 
+        if metadata_path.exists():
+            raise ValueError("模板资源元数据路径不是普通文件")
         target = self._asset_path(digest, safe_extension)
-        self._atomic_write(target, payload)
+        # An image can survive a failed metadata commit. Recover only the
+        # exact bytes and never erase a previously retained orphan.
+        orphans = [
+            self._asset_path(digest, ext) for ext in sorted(_ALLOWED_EXTENSIONS)
+            if (self.directory / f"{digest}{ext}").exists()
+        ]
+        if len(orphans) > 1:
+            raise ValueError("存在多个未登记模板资源，请先核实保留文件")
+        if orphans:
+            target = orphans[0]
+        else:
+            self._atomic_write(target, payload)
         asset = TemplateAsset(
             name=safe_name,
             sha256=digest,
@@ -173,25 +222,23 @@ class TemplateLibrary:
             size_bytes=len(payload),
             created_at=int(time.time()),
         )
-        try:
-            self._atomic_write(
-                metadata_path,
-                json.dumps(
-                    {
-                        "version": 1,
-                        "name": asset.name,
-                        "sha256": asset.sha256,
-                        "file_name": asset.file_name,
-                        "size_bytes": asset.size_bytes,
-                        "created_at": asset.created_at,
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                ).encode("utf-8") + b"\n",
-            )
-        except OSError:
-            target.unlink(missing_ok=True)
-            raise
+        if orphans:
+            self._verified_payload(asset)
+        self._atomic_write(
+            metadata_path,
+            json.dumps(
+                {
+                    "version": 1,
+                    "name": asset.name,
+                    "sha256": asset.sha256,
+                    "file_name": asset.file_name,
+                    "size_bytes": asset.size_bytes,
+                    "created_at": asset.created_at,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8") + b"\n",
+        )
         return asset
 
     def _read_metadata(self, path: Path) -> TemplateAsset:
@@ -199,13 +246,11 @@ class TemplateLibrary:
             expected = self._managed_child(path.name)
             if expected != path:
                 raise ValueError("无效的模板资源元数据路径")
-            with path.open("rb") as stream:
-                raw = stream.read(self.MAX_METADATA_BYTES + 1)
-            if len(raw) > self.MAX_METADATA_BYTES:
-                raise ValueError("模板资源元数据超过大小限制")
-            payload = json.loads(raw.decode("utf-8"))
+            raw = _read_regular(path, self.MAX_METADATA_BYTES)
+            payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
             if (
                 not isinstance(payload, dict)
+                or set(payload) != {"version", "name", "sha256", "file_name", "size_bytes", "created_at"}
                 or type(payload.get("version")) is not int
                 or payload.get("version") != 1
             ):
@@ -235,7 +280,7 @@ class TemplateLibrary:
             if file_name != expected_name:
                 raise ValueError("模板资源文件名与哈希不匹配")
             return TemplateAsset(name, digest, file_name, size, created)
-        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeError, json.JSONDecodeError, RecursionError) as exc:
             raise ValueError(f"读取模板资源元数据失败：{exc}") from exc
 
     def list(self) -> list[TemplateAsset]:
@@ -264,9 +309,8 @@ class TemplateLibrary:
     def _verified_payload(self, asset: TemplateAsset) -> bytes:
         path = self._asset_path(asset.sha256, Path(asset.file_name).suffix)
         try:
-            with path.open("rb") as stream:
-                payload = stream.read(asset.size_bytes + 1)
-        except OSError as error:
+            payload = _read_regular(path, asset.size_bytes)
+        except (OSError, ValueError) as error:
             raise ValueError("模板资源文件不存在或无法读取") from error
         if len(payload) != asset.size_bytes or hashlib.sha256(payload).hexdigest() != asset.sha256:
             raise ValueError("模板资源文件校验失败，内容可能已损坏")

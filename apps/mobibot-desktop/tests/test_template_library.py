@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -279,3 +280,75 @@ with TemplateLibrary(sys.argv[1])._mutation_lock():
     # stale lock or require deleting a file while another owner might hold it.
     assert library.delete(asset.sha256)
     assert (library.directory / ".mobibot-library.lock").exists()
+
+
+def test_duplicate_template_metadata_never_selects_or_mutates_ambiguous_asset(tmp_path):
+    library = TemplateLibrary(tmp_path / "templates")
+    asset = library.add("original", b"image")
+    metadata = library.directory / f"{asset.sha256}.json"
+    original = metadata.read_text(encoding="utf-8")
+    changed = original.rstrip()[:-1] + ', "name": "replacement"}'
+    metadata.write_text(changed, encoding="utf-8")
+    assert library.list() == []
+    for action in (
+        lambda: library.read(asset.sha256),
+        lambda: library.rename(asset.sha256, "new"),
+        lambda: library.delete(asset.sha256),
+    ):
+        with pytest.raises(ValueError, match="重复字段"):
+            action()
+    assert metadata.read_text(encoding="utf-8") == changed
+    assert (library.directory / asset.file_name).read_bytes() == b"image"
+
+
+def test_failed_metadata_commit_preserves_exact_orphan_for_retry(tmp_path, monkeypatch):
+    library = TemplateLibrary(tmp_path / "templates")
+    payload = b"retained image"
+    digest = hashlib.sha256(payload).hexdigest()
+    image = library.directory / f"{digest}.png"
+    original = library._atomic_write
+
+    def fail_metadata(target, data):
+        if target.suffix == ".json":
+            raise OSError("simulated metadata write failure")
+        original(target, data)
+
+    monkeypatch.setattr(library, "_atomic_write", fail_metadata)
+    with pytest.raises(OSError, match="simulated"):
+        library.add("first", payload)
+    assert image.read_bytes() == payload
+    assert not (library.directory / f"{digest}.json").exists()
+    monkeypatch.setattr(library, "_atomic_write", original)
+    recovered = library.add("retry", payload, extension=".webp")
+    assert recovered.file_name == image.name
+    assert library.read(digest) == payload
+    assert not (library.directory / f"{digest}.webp").exists()
+
+
+def test_corrupt_orphan_is_not_replaced_by_import(tmp_path):
+    library = TemplateLibrary(tmp_path / "templates")
+    payload = b"expected"
+    digest = hashlib.sha256(payload).hexdigest()
+    path = library.directory / f"{digest}.png"
+    path.write_bytes(b"corrupt!")
+    with pytest.raises(ValueError, match="校验失败"):
+        library.add("retry", payload)
+    assert path.read_bytes() == b"corrupt!"
+    assert not (library.directory / f"{digest}.json").exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFO is POSIX-specific")
+def test_template_non_regular_metadata_and_payload_fail_without_blocking(tmp_path):
+    library = TemplateLibrary(tmp_path / "templates")
+    asset = library.add("existing", b"image")
+    image = library.directory / asset.file_name
+    image.unlink()
+    os.mkfifo(image)
+    with pytest.raises(ValueError, match="无法读取"):
+        library.read(asset.sha256)
+    metadata = library.directory / f"{asset.sha256}.json"
+    metadata.unlink()
+    os.mkfifo(metadata)
+    assert library.list() == []
+    with pytest.raises(ValueError, match="不是普通文件"):
+        library.delete(asset.sha256)
