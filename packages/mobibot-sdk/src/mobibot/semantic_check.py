@@ -65,7 +65,7 @@ def check(serial: str, seconds: int, report: dict[str, object]) -> str:
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
             code = getpass.getpass("手机一次性配对码（输入不显示）：")
-        link = AdbSemanticSession(recorder, code)
+        link = AdbSemanticSession(recorder, code, approved_device=device)
         try:
             stage = "读取基线或采样"
             return _sample(link, seconds, report)

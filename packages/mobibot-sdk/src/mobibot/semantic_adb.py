@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import re
 import socket
 from collections.abc import Callable
@@ -10,6 +11,8 @@ from time import monotonic
 from typing import Any
 from uuid import UUID
 
+from mobibot.adb import AdbClient
+from mobibot.models import DeviceInfo
 from mobibot.recording import OperationRecorder, RecordingEvent
 from mobibot.semantic import SemanticReceiver
 
@@ -78,6 +81,45 @@ def _decode_page(payload: bytes) -> Any:
         raise ValueError("语义事件批次格式错误") from None
 
 
+def _require_local_adb_config() -> None:
+    # This socket client intentionally uses the local IPv4 server. The CLI's
+    # discovery must refer to that same endpoint, not an environment override.
+    spec = os.environ.get("ADB_SERVER_SOCKET")
+    if spec is not None:
+        valid = spec in {"tcp:5037", "tcp:localhost:5037", "tcp:127.0.0.1:5037"}
+    else:
+        host = os.environ.get("ANDROID_ADB_SERVER_ADDRESS")
+        port = os.environ.get("ANDROID_ADB_SERVER_PORT")
+        valid = host in (None, "localhost", "127.0.0.1") and port in (None, "", "5037")
+    if not valid:
+        raise ValueError("语义共享仅支持本机 ADB 5037 服务，请核对连接配置")
+
+
+def _approved_transport(device: DeviceInfo, serial: str) -> str:
+    if device.serial != serial or not device.is_ready:
+        raise ValueError("语义录制设备与已确认连接不一致")
+    transport = device.transport_id
+    if transport is not None and (
+        not isinstance(transport, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", transport)
+        or int(transport) > 2**64 - 1
+    ):
+        raise ValueError("语义录制设备传输身份无效")
+    current = next(
+        (item for item in AdbClient(timeout=3.0).list_devices() if item.serial == serial),
+        None,
+    )
+    if (
+        current is None or not current.is_ready
+        or current.discovery_identity != device.discovery_identity
+    ):
+        raise ConnectionError("语义录制已确认连接失效，请重新选择并在手机明确配对")
+    if transport is not None:
+        # AOSP adb_client.cpp selects a known transport with this service;
+        # refusal is terminal. Never fall back to a replacement by serial.
+        return "host:transport-id:" + transport
+    return "host:transport:" + serial
+
+
 class AdbSemanticSession:
     """在录制器所属工作线程串行调用，停止录制前显式关闭。"""
 
@@ -85,6 +127,7 @@ class AdbSemanticSession:
         self, recorder: OperationRecorder, code: str, *,
         cancel_event: Event | None = None,
         on_connected: Callable[["AdbSemanticSession"], None] | None = None,
+        approved_device: DeviceInfo | None = None,
     ) -> None:
         snapshot = recorder.snapshot()
         if (
@@ -101,6 +144,12 @@ class AdbSemanticSession:
         self._closed = False
         self._cancel_event = cancel_event
         self._ensure_active()
+        _require_local_adb_config()
+        selector = (
+            _approved_transport(approved_device, self._serial)
+            if approved_device is not None else "host:transport:" + self._serial
+        )
+        self._ensure_active()
         self._desktop = snapshot.session_id
         self._recorder = recorder
         self._sock = socket.create_connection(("127.0.0.1", 5037), timeout=3)
@@ -109,7 +158,7 @@ class AdbSemanticSession:
             if on_connected is not None:
                 on_connected(self)
             self._ensure_active()
-            _service(self._sock, "host:transport:" + self._serial, deadline)
+            _service(self._sock, selector, deadline)
             self._ensure_active()
             _service(self._sock, "localabstract:mobibot.semantic." + code[:8], deadline)
             self._ensure_active()

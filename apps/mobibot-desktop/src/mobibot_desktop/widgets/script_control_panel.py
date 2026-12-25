@@ -162,7 +162,7 @@ class _ScriptRunThread(QThread):
 class PhoneLink:
     """一次连接独享队列，界面确认后才请求下一页。"""
 
-    def __init__(self, snapshot, code: str) -> None:
+    def __init__(self, snapshot, code: str, *, approved_device: DeviceInfo | None = None) -> None:
         self.desktop = snapshot.session_id
         self.cancel = threading.Event()
         self.pages = Queue(maxsize=1)
@@ -170,7 +170,9 @@ class PhoneLink:
         self.receiver = None
         self._transport_lock = threading.Lock()
         self._transport: AdbSemanticSession | None = None
-        threading.Thread(target=self._run, args=(snapshot, code), daemon=True).start()
+        threading.Thread(
+            target=self._run, args=(snapshot, code, approved_device), daemon=True
+        ).start()
 
     def _register_transport(self, transport: AdbSemanticSession) -> None:
         with self._transport_lock:
@@ -192,7 +194,7 @@ class PhoneLink:
                 except Empty:
                     break
 
-    def _run(self, snapshot, code: str) -> None:
+    def _run(self, snapshot, code: str, approved_device: DeviceInfo | None) -> None:
         transport = None
         try:
             local = OperationRecorder()
@@ -200,6 +202,7 @@ class PhoneLink:
                         snapshot.screen_height, snapshot.orientation)
             transport = AdbSemanticSession(
                 local, code, cancel_event=self.cancel, on_connected=self._register_transport,
+                approved_device=approved_device,
             )
             cursor = 0
             while not self.cancel.is_set():
@@ -823,8 +826,10 @@ class ScriptControlPanel(QGroupBox):
         if self._link is not None:
             self._disconnect_phone()
             return
-        if not self.is_recording:
+        if not self.is_recording or self._device is None or not self._device.is_ready:
             return
+        approved = self._device
+        revision = self._delay_revision
         snapshot = self._operation_recorder.snapshot()
         code, accepted = QInputDialog.getText(
             self, "连接手机语义录制", "请在手机启动新的语义录制并允许共享，输入 16 位配对码",
@@ -832,12 +837,18 @@ class ScriptControlPanel(QGroupBox):
         )
         if not accepted or not self.is_recording:
             return
-        if self._operation_recorder.snapshot().session_id != snapshot.session_id:
+        if (
+            self._operation_recorder.snapshot().session_id != snapshot.session_id
+            or self._link is not None or self._device is None or not self._device.is_ready
+            or self._device.discovery_identity != approved.discovery_identity
+            or self._delay_revision != revision
+        ):
+            self.status_changed.emit("设备或录制会话已变化，请在手机重新确认共享。")
             return
         if len(code) != 16 or not code.isascii() or not code.isdigit():
             self.status_changed.emit("配对码必须为 16 位数字。")
             return
-        link = PhoneLink(snapshot, code)
+        link = PhoneLink(snapshot, code, approved_device=approved)
         self._link = link
         self.phone_button.setText("取消连接")
         self._phone_timer.start()

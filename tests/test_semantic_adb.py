@@ -1,9 +1,11 @@
 import json
+import os
 import socket
 import unittest
 from threading import Event
 from unittest.mock import patch
 
+from mobibot.models import DeviceInfo, DeviceState
 from mobibot.recording import OperationRecorder
 from mobibot.semantic_adb import AdbSemanticSession
 
@@ -160,3 +162,67 @@ class TransportTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         bridge.read_page(0)
                     sock.close.assert_called_once()
+
+
+    def test_approved_transport_uses_exact_selector_without_serial_fallback(self):
+        recorder = OperationRecorder()
+        recorder.start("phone", 100, 200)
+        approved = DeviceInfo("phone", DeviceState.DEVICE, transport_id="7")
+        session = "00000000-0000-4000-8000-000000000001"
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("mobibot.semantic_adb.AdbClient") as adb,
+            patch("socket.create_connection") as connect,
+        ):
+            adb.return_value.list_devices.return_value = [approved]
+            sock = connect.return_value
+            sock.recv.side_effect = [b"OKAY", b"OKAY", session.encode()]
+            bridge = AdbSemanticSession(recorder, "0" * 16, approved_device=approved)
+            self.assertEqual(
+                sock.sendall.call_args_list[0].args[0], b"0013host:transport-id:7"
+            )
+            bridge.close()
+            # Refusal must close without trying a serial selector or sending a code.
+            sock.reset_mock()
+            sock.recv.side_effect = [b"FAIL"]
+            with self.assertRaises(ConnectionError):
+                AdbSemanticSession(recorder, "0" * 16, approved_device=approved)
+            sock.sendall.assert_called_once_with(b"0013host:transport-id:7")
+            sock.close.assert_called_once()
+
+    def test_transport_change_or_revocation_before_pairing_opens_no_socket(self):
+        recorder = OperationRecorder()
+        recorder.start("phone", 100, 200)
+        approved = DeviceInfo("phone", DeviceState.DEVICE, transport_id="7")
+        for current in (
+            DeviceInfo("phone", DeviceState.DEVICE, transport_id="8"),
+            DeviceInfo("phone", DeviceState.UNAUTHORIZED, transport_id="7"),
+            DeviceInfo("other", DeviceState.DEVICE, transport_id="7"),
+        ):
+            with (
+                self.subTest(current=current),
+                patch.dict(os.environ, {}, clear=True),
+                patch("mobibot.semantic_adb.AdbClient") as adb,
+                patch("socket.create_connection") as connect,
+            ):
+                adb.return_value.list_devices.return_value = [current]
+                with self.assertRaises(ConnectionError):
+                    AdbSemanticSession(recorder, "0" * 16, approved_device=approved)
+                connect.assert_not_called()
+
+    def test_nonlocal_server_config_never_sends_pairing_credentials(self):
+        recorder = OperationRecorder()
+        recorder.start("phone", 100, 200)
+        for env in (
+            {"ADB_SERVER_SOCKET": "tcp:192.0.2.1:5037"},
+            {"ANDROID_ADB_SERVER_PORT": "5038"},
+            {"ANDROID_ADB_SERVER_ADDRESS": "192.0.2.1"},
+        ):
+            with (
+                self.subTest(env=env),
+                patch.dict(os.environ, env, clear=True),
+                patch("socket.create_connection") as connect,
+            ):
+                with self.assertRaisesRegex(ValueError, "本机 ADB"):
+                    AdbSemanticSession(recorder, "0" * 16)
+                connect.assert_not_called()

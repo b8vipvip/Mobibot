@@ -390,6 +390,7 @@ class AndroidProjectStoreTest {
             val before = active.readBytes().toList()
             val backup = File(directory, ".demo.mobiproj.backup")
             assertTrue(backup.mkdir())
+            assertTrue(store.list().none { it.name == "demo" })
             assertFalse(store.delete("demo"))
             assertEquals(before, active.readBytes().toList())
             assertTrue(backup.isDirectory)
@@ -420,5 +421,35 @@ class AndroidProjectStoreTest {
         assertTrue(quarantine.isDirectory)
         assertEquals("new corrupted project", active.readText())
         assertEquals(previous, backup.readBytes().toList())
+    }
+
+
+    @Test
+    fun danglingActiveAndBackupEntriesAreNeverOverwrittenOrListedAsHealthy() {
+        val folder = File(root, "projects")
+        val missing = File(folder, "missing-target")
+        val danglingActive = File(folder, "dangling.mobiproj")
+        Files.createSymbolicLink(danglingActive.toPath(), missing.toPath())
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(AndroidProjectBundle("dangling", "{}", emptyList()))
+        }
+        assertThrows(IllegalArgumentException::class.java) { store.load("dangling") }
+        assertThrows(IllegalArgumentException::class.java) { store.delete("dangling") }
+        assertTrue(Files.isSymbolicLink(danglingActive.toPath()))
+
+        store.save(AndroidProjectBundle("demo", "{}", emptyList()))
+        val active = File(folder, "demo.mobiproj")
+        val preserved = active.readBytes().toList()
+        val danglingBackup = File(folder, ".demo.mobiproj.backup")
+        Files.createSymbolicLink(danglingBackup.toPath(), missing.toPath())
+        assertThrows(IllegalArgumentException::class.java) { store.load("demo") }
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(AndroidProjectBundle("demo", """{"version":2}""", emptyList()))
+        }
+        assertThrows(IllegalArgumentException::class.java) { store.delete("demo") }
+        assertTrue(store.list().none { it.name == "demo" })
+        assertTrue(Files.isSymbolicLink(danglingBackup.toPath()))
+        assertEquals(preserved, active.readBytes().toList())
+        assertFalse(missing.exists())
     }
 }
