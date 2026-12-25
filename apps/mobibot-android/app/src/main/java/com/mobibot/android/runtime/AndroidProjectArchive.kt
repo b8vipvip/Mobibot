@@ -118,6 +118,7 @@ object AndroidProjectArchive {
         val entries = linkedMapOf<String, ByteArray>()
         val entryEvidence = linkedMapOf<String, ProjectZipEntryEvidence>()
         var totalBytes = 0L
+        var nextLocalOffset = 0
         val compressedInput = ProjectCompressedInput(input, compressedByteLimit)
         ZipInputStream(compressedInput).use { zip ->
             while (true) {
@@ -126,6 +127,8 @@ object AndroidProjectArchive {
                 require(entries.size < MAX_ENTRIES) { "项目包文件数量超过限制" }
                 validateEntryPath(entry.name)
                 require(!entries.containsKey(entry.name)) { "项目包包含重复文件：${entry.name}" }
+                // Read the actual raw local header while it remains in the bounded tail.
+                val local = compressedInput.localHeader(nextLocalOffset, entry.name, entry.method)
                 val limit = when {
                     entry.name == "manifest.json" -> MAX_MANIFEST_BYTES
                     entry.name.startsWith("scripts/") -> MAX_SCRIPT_BYTES
@@ -142,11 +145,14 @@ object AndroidProjectArchive {
                 if (entry.size != bytes.size.toLong() || entry.crc < 0 || entry.compressedSize < 0) {
                     throw IOException("项目 ZIP 本地文件完整性信息缺失")
                 }
-                entryEvidence[entry.name] = ProjectZipEntryEvidence(
+                val evidence = ProjectZipEntryEvidence(
                     entry.method, entry.crc, entry.compressedSize, entry.size,
+                    local.offset, local.flags,
                 )
+                entryEvidence[entry.name] = evidence
+                nextLocalOffset = compressedInput.finishLocalEntry(local, evidence)
             }
-            compressedInput.requireCompleteContainer(entryEvidence)
+            compressedInput.requireCompleteContainer(entryEvidence, nextLocalOffset)
         }
 
         val manifestBytes = entries["manifest.json"]
@@ -287,7 +293,10 @@ object AndroidProjectArchive {
 
 internal data class ProjectZipEntryEvidence(
     val method: Int, val crc: Long, val compressedSize: Long, val size: Long,
+    val localOffset: Int, val flags: Int,
 )
+
+internal data class ProjectZipLocalHeader(val offset: Int, val dataOffset: Int, val flags: Int)
 
 /** Counts raw compressed bytes as they enter the ZIP parser, including header overhead. */
 internal class ProjectCompressedInput(
@@ -352,10 +361,67 @@ internal class ProjectCompressedInput(
     private fun short(index: Int): Int = byte(index) or (byte(index + 1) shl 8)
     private fun uint(index: Int): Long = short(index).toLong() or (short(index + 2).toLong() shl 16)
 
+    private fun hasRawRange(offset: Int, length: Int): Boolean =
+        offset >= maxOf(0, consumed - tail.size) && length >= 0 &&
+            offset.toLong() + length <= consumed.toLong()
+
+    fun localHeader(offset: Int, expectedName: String, expectedMethod: Int): ProjectZipLocalHeader {
+        if (!hasRawRange(offset, 30) || uint(offset) != 0x04034b50L) {
+            throw IOException("项目 ZIP 本地文件头偏移不一致")
+        }
+        val flags = short(offset + 6)
+        val nameLength = short(offset + 26)
+        val extraLength = short(offset + 28)
+        val headerLength = 30 + nameLength + extraLength
+        if (nameLength == 0 || !hasRawRange(offset, headerLength) ||
+            short(offset + 8) != expectedMethod || (flags and 0x0041) != 0
+        ) throw IOException("项目 ZIP 本地文件头无效")
+        val nameBytes = ByteArray(nameLength) { tail[(offset + 30 + it) % tail.size] }
+        val name = try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(nameBytes)).toString()
+        } catch (error: java.nio.charset.CharacterCodingException) {
+            throw IOException("项目 ZIP 本地文件名编码无效", error)
+        }
+        if (name != expectedName) throw IOException("项目 ZIP 本地文件名与解析结果不一致")
+        return ProjectZipLocalHeader(offset, offset + headerLength, flags)
+    }
+
+    fun finishLocalEntry(header: ProjectZipLocalHeader, evidence: ProjectZipEntryEvidence): Int {
+        val dataEndLong = header.dataOffset.toLong() + evidence.compressedSize
+        if (dataEndLong > consumed.toLong() || dataEndLong < header.dataOffset) {
+            throw IOException("项目 ZIP 本地压缩数据范围无效")
+        }
+        val dataEnd = dataEndLong.toInt()
+        if ((header.flags and 0x0008) == 0) return dataEnd
+
+        // Data descriptors can omit the signature, and size fields may be
+        // 32-bit or ZIP64. Consume only a uniquely verified exact descriptor.
+        val lengths = mutableSetOf<Int>()
+        for (signature in listOf(false, true)) {
+            val prefix = if (signature) 4 else 0
+            if (signature && (!hasRawRange(dataEnd, 4) || uint(dataEnd) != 0x08074b50L)) continue
+            val position = dataEnd + prefix
+            if (hasRawRange(position, 12) && uint(position) == evidence.crc &&
+                uint(position + 4) == evidence.compressedSize && uint(position + 8) == evidence.size
+            ) lengths.add(prefix + 12)
+            if (hasRawRange(position, 20) && uint(position) == evidence.crc &&
+                uint(position + 4) == evidence.compressedSize && uint(position + 8) == 0L &&
+                uint(position + 12) == evidence.size && uint(position + 16) == 0L
+            ) lengths.add(prefix + 20)
+        }
+        if (lengths.size != 1) throw IOException("项目 ZIP 数据描述符缺失或歧义")
+        return dataEnd + lengths.single()
+    }
+
     /** Compare every central entry to the independently read local entry facts. */
     private fun directoryMatches(
         start: Int, end: Int, evidence: Map<String, ProjectZipEntryEvidence>,
+        expectedCentralOffset: Int,
     ): Boolean {
+        if (start != expectedCentralOffset) return false
         if (start < maxOf(0, consumed - tail.size) || start >= end) return false
         val names = mutableSetOf<String>()
         val offsets = mutableSetOf<Long>()
@@ -381,6 +447,7 @@ internal class ProjectCompressedInput(
             val expected = evidence[name] ?: return false
             val localOffset = uint(position + 42)
             if (!names.add(name) || !offsets.add(localOffset) || localOffset + 30L > start ||
+                localOffset != expected.localOffset.toLong() || flags != expected.flags ||
                 short(position + 10) != expected.method ||
                 uint(position + 16) != expected.crc ||
                 uint(position + 20) != expected.compressedSize ||
@@ -392,7 +459,9 @@ internal class ProjectCompressedInput(
     }
 
     /** Validate the bounded central directory, not just the EOCD count and first signature. */
-    fun requireCompleteContainer(evidence: Map<String, ProjectZipEntryEvidence>) {
+    fun requireCompleteContainer(
+        evidence: Map<String, ProjectZipEntryEvidence>, expectedCentralOffset: Int,
+    ) {
         val buffer = ByteArray(8192)
         while (read(buffer, 0, buffer.size) >= 0) {
             // Drain through the same compressed limit even after local entries end.
@@ -409,7 +478,7 @@ internal class ProjectCompressedInput(
                 directorySize < 46L * evidence.size || directorySize > MAX_CENTRAL_DIRECTORY_BYTES ||
                 directoryOffset <= 0L || directoryOffset + directorySize != offset.toLong()
             ) continue
-            if (directoryMatches(directoryOffset.toInt(), offset, evidence)) return
+            if (directoryMatches(directoryOffset.toInt(), offset, evidence, expectedCentralOffset)) return
         }
         throw IOException(if (sawTerminalSignature) "项目 ZIP 中央目录与本地文件记录不一致" else "项目 ZIP 缺少完整中央目录终止记录")
     }

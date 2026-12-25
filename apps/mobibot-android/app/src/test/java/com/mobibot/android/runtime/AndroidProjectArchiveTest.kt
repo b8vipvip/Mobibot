@@ -488,4 +488,31 @@ class AndroidProjectArchiveTest {
         org.junit.Assert.assertNotEquals(sha(replacementBytes), snapshot.sha256)
     }
 
+
+    @Test
+    fun rejectsDistinctButMisboundCentralLocalOffsets() {
+        val raw = ByteArrayOutputStream().also {
+            AndroidProjectArchive.write(it, AndroidProjectBundle("demo", """{"steps":[]}""", emptyList()))
+        }.toByteArray()
+        fun short(offset: Int): Int = (raw[offset].toInt() and 0xff) or
+            ((raw[offset + 1].toInt() and 0xff) shl 8)
+        fun uint(offset: Int): Int = short(offset) or (short(offset + 2) shl 16)
+        val central = uint(raw.size - 22 + 16)
+        val second = central + 46 + short(central + 28) + short(central + 30) + short(central + 32)
+        val swapped = raw.copyOf()
+        raw.copyInto(swapped, central + 42, second + 42, second + 46)
+        raw.copyInto(swapped, second + 42, central + 42, central + 46)
+        assertTrueLocalEntriesReadable(swapped)
+        assertThrows(IOException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(swapped))
+        }
+        val shifted = raw.copyOf()
+        shifted[central + 42] = 1
+        assertTrueLocalEntriesReadable(shifted)
+        assertThrows(IOException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(shifted))
+        }
+        assertEquals("demo", AndroidProjectArchive.read(ByteArrayInputStream(raw)).scriptName)
+    }
+
 }
