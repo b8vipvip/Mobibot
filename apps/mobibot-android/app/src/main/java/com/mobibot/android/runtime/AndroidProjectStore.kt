@@ -236,7 +236,7 @@ class AndroidProjectStore(private val directory: File) {
     private fun listLocked(): List<StoredAndroidProject> {
         val invalidBackupNames = mutableSetOf<String>()
         directory.listFiles().orEmpty()
-            .filter { it.isFile && it.name.startsWith(".") && it.name.endsWith(".mobiproj.backup") }
+            .filter { it.name.startsWith(".") && it.name.endsWith(".mobiproj.backup") }
             .forEach { backup ->
                 val name = backup.name.removePrefix(".").removeSuffix(".mobiproj.backup")
                 if (VALID_NAME.matches(name)) {
@@ -297,7 +297,9 @@ class AndroidProjectStore(private val directory: File) {
 
     private fun directProjectFile(fileName: String): File {
         val expected = File(directory.canonicalFile, fileName)
-        require(expected.canonicalFile == expected) { "无效的项目路径或别名" }
+        require(expected.canonicalFile == expected && !hasUnreadableManagedEntry(expected)) {
+            "无效的项目路径或别名"
+        }
         return expected
     }
 }

@@ -191,7 +191,7 @@ class AndroidProjectDraftStore(private val directory: File) {
 
     private fun directDraftFile(fileName: String): File {
         val expected = File(directory.canonicalFile, fileName)
-        if (expected.canonicalFile != expected) {
+        if (expected.canonicalFile != expected || hasUnreadableManagedEntry(expected)) {
             throw IOException("无效的项目草稿路径或别名：$fileName")
         }
         return expected
