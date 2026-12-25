@@ -207,36 +207,30 @@ class TouchControlPanel(QGroupBox):
             if cancelled.is_set():
                 raise ValueError("设备选择、屏幕或脚本占用已变化，阻止未发送的手机操作")
             adb = AdbClient()
-            guard = (
-                AdbClient(executable=adb.executable, timeout=3.0)
-                if approved.transport_id is not None else None
-            )
+            if approved.transport_id is not None:
+                guard = AdbClient(executable=adb.executable, timeout=3.0)
+                current = next(
+                    (item for item in guard.list_devices() if item.serial == serial), None
+                )
+                if (
+                    cancelled.is_set() or current is None or not current.is_ready
+                    or current.discovery_identity != approved.discovery_identity
+                ):
+                    cancelled.set()
+                    raise ValueError("设备连接身份已变化，阻止未发送的手机操作")
+                # Every actual command on the selected connection now uses the
+                # dedicated transport selector and checks discovery identity.
+                # The old serial-only client remains only for legacy ADB.
+                adb = adb.bound_to(approved)
 
-            def target_revoked() -> bool:
-                if cancelled.is_set():
-                    return True
-                # On modern ADB, reject a changed or missing transport even
-                # before the next UI scan. This is observation, not a hardware
-                # identity proof or atomic binding of the later adb command.
-                if guard is not None:
-                    current = next(
-                        (item for item in guard.list_devices() if item.serial == serial), None
-                    )
-                    if (
-                        current is None or not current.is_ready
-                        or current.discovery_identity != approved.discovery_identity
-                    ):
-                        cancelled.set()
-                return cancelled.is_set()
-
-            if target_revoked():
-                raise ValueError("设备连接身份已变化，阻止未发送的手机操作")
+            if cancelled.is_set():
+                raise ValueError("设备选择或脚本占用已变化，阻止未发送的手机操作")
             phone = Phone(adb, serial)
-            if target_revoked() or phone.screen_size() != size:
+            if cancelled.is_set() or phone.screen_size() != size:
                 raise ValueError("设备选择或逻辑屏幕尺寸已变化，阻止未发送的手机操作")
-            # The SDK checks this predicate again before dispatch. A command
-            # already handed off cannot be undone; never replay it automatically.
-            action(phone, size, target_revoked)
+            # SDK cancellation fences and transport-bound commands both apply;
+            # a command already handed off cannot be undone or automatically replayed.
+            action(phone, size, cancelled.is_set)
 
         self._pending_record = (
             (record[0], record[1], serial, width, height, dispatched_at_ns)

@@ -678,3 +678,54 @@ def test_manual_dispatch_rechecks_known_transport_before_phone_construction(monk
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_manual_known_transport_uses_dedicated_bound_adb_client(monkeypatch):
+    from unittest.mock import Mock
+    from PySide6.QtCore import QObject, Signal
+    from mobibot_desktop.widgets import touch_controls
+
+    class PendingThread(QObject):
+        completed = Signal(str, bool)
+        finished = Signal()
+
+        def __init__(self, action, parent):
+            super().__init__(parent)
+            self.action = action
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(touch_controls, "_ActionThread", PendingThread)
+    approved = DeviceInfo(
+        serial="same", state=DeviceState.DEVICE, screen_size=ScreenSize(1080, 2400),
+        transport_id="7",
+    )
+    adb = Mock()
+    adb.executable = "fixture-adb"
+    guard = Mock()
+    guard.list_devices.return_value = [approved]
+    bound = Mock()
+    adb.bound_to.return_value = bound
+    adb_factory = Mock(side_effect=[adb, guard])
+    monkeypatch.setattr(touch_controls, "AdbClient", adb_factory)
+    phone = Mock()
+    phone.screen_size.return_value = approved.screen_size
+    phone_factory = Mock(return_value=phone)
+    monkeypatch.setattr(touch_controls, "Phone", phone_factory)
+    app = QApplication.instance() or QApplication([])
+    panel = TouchControlPanel()
+    try:
+        panel.set_device(approved)
+        panel.tap_at(10, 20)
+        thread = panel._thread
+        thread.action()
+        adb.bound_to.assert_called_once_with(approved)
+        phone_factory.assert_called_once_with(bound, "same")
+        guard.list_devices.assert_called_once()
+        phone.tap_at_screen_size.assert_called_once()
+        assert not phone.tap_at_screen_size.call_args.kwargs["should_cancel"]()
+        thread.finished.emit()
+    finally:
+        panel.close()
+        app.processEvents()
