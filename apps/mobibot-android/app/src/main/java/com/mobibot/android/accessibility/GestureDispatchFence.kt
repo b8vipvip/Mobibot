@@ -4,6 +4,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
+internal class AndroidDisplayChangedException : IllegalStateException(
+    "Android 逻辑屏幕尺寸已变化，拒绝旧坐标手势",
+)
+
 internal enum class GestureDispatchResult { COMPLETED, CANCELLED, REJECTED, UNKNOWN }
 
 /** A queued dispatch is not a completed gesture. A timeout never turns into late success. */
@@ -93,7 +97,7 @@ internal class GestureDispatchFence {
         try {
             check(serviceCurrent() && canDispatch(receipt)) { "无障碍服务已变化，未继续发送旧请求" }
             require(expectedSize.size == 2 && expectedSize.all { it > 0 }) { "预期屏幕尺寸无效" }
-            check(currentSize().contentEquals(expectedSize)) { "Android 逻辑屏幕尺寸已变化，拒绝旧坐标手势" }
+            if (!currentSize().contentEquals(expectedSize)) throw AndroidDisplayChangedException()
             check(serviceCurrent() && canDispatch(receipt)) { "无障碍服务已变化，未继续发送旧请求" }
         } catch (error: RuntimeException) {
             finish(receipt, GestureDispatchResult.REJECTED)

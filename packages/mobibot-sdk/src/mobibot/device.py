@@ -15,6 +15,7 @@ from .backend import DeviceBackend
 from .errors import (
     AppNotFoundError,
     ScreenCaptureError,
+    ScreenSizeChangedError,
     ScriptCancelledError,
 )
 from .models import ScreenFrame, ScreenSize
@@ -100,7 +101,18 @@ class Phone:
             (x, y), expected_size=expected_size, size_change_message=size_change_message,
         )
         self._check_cancel(should_cancel)
-        self.backend.tap(x, y)
+        # An explicitly implemented backend capability can carry the coordinate
+        # identity into its native input layer. Legacy backends retain the SDK fence.
+        bound_tap = getattr(type(self.backend), "tap_at_screen_size", None)
+        if expected_size is not None and callable(bound_tap):
+            try:
+                bound_tap(self.backend, x, y, size, should_cancel=should_cancel)
+            except ScreenSizeChangedError as exc:
+                if size_change_message is not None:
+                    raise ScreenSizeChangedError(size_change_message) from exc
+                raise
+        else:
+            self.backend.tap(x, y)
         return size
 
     def double_tap(
@@ -179,12 +191,19 @@ class Phone:
     ) -> None:
         duration_ms = self._duration_ms(duration, "滑动时长")
         self._check_cancel(should_cancel)
-        self._validate_points(
+        size = self._validate_points(
             (x1, y1), (x2, y2), expected_size=expected_size,
             size_change_message="设备逻辑屏幕尺寸已改变，已阻止旧坐标滑动。",
         )
         self._check_cancel(should_cancel)
-        self.backend.swipe(x1, y1, x2, y2, duration_ms)
+        bound_swipe = getattr(type(self.backend), "swipe_at_screen_size", None)
+        if expected_size is not None and callable(bound_swipe):
+            bound_swipe(
+                self.backend, x1, y1, x2, y2, duration_ms, size,
+                should_cancel=should_cancel,
+            )
+        else:
+            self.backend.swipe(x1, y1, x2, y2, duration_ms)
 
     def long_press(
         self, x: int, y: int, *, duration: float = 1.0,
@@ -463,7 +482,7 @@ class Phone:
         if not isinstance(size, ScreenSize):
             raise TypeError("设备后端必须返回有效的 ScreenSize 屏幕尺寸")
         if expected_size is not None and size != expected_size:
-            raise ScreenCaptureError(
+            raise ScreenSizeChangedError(
                 size_change_message or "设备逻辑屏幕尺寸已改变，已阻止旧坐标点击。"
             )
         for x, y in points:
