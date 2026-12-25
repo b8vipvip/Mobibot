@@ -15,7 +15,9 @@ _ANDROID_ABIS = {"arm64-v8a", "armeabi-v7a", "x86", "x86_64"}
 
 
 def stable_windows_version(value: str) -> tuple[int, ...]:
-    if not isinstance(value, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}", value):
+    if not isinstance(value, str) or not re.fullmatch(
+        r"(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}", value
+    ):
         raise ValueError("Windows 正式升级只接受三段稳定数字版本")
     parts = tuple(int(part) for part in value.split("."))
     if any(part > 65535 for part in parts):
@@ -98,8 +100,12 @@ def verify_update_pair(
         "execution_authorized": False,
         "installation_performed": False,
         "rollback_performed": False,
-        "rollback": {"version": old_version, "version_code": old_version_code, "verification": previous},
-        "candidate": {"version": new_version, "version_code": new_version_code, "verification": candidate},
+        "rollback": {
+            "version": old_version, "version_code": old_version_code, "verification": previous
+        },
+        "candidate": {
+            "version": new_version, "version_code": new_version_code, "verification": candidate
+        },
         "android_previous_abis_preserved": abi_note,
         "remaining_checks": [
             "确认报告来源和SHA已由发布者独立核验；在目标系统重新验证实际包签名与预期证书。",

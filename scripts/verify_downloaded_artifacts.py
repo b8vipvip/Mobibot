@@ -211,7 +211,9 @@ def verify_windows_version(
     ):
         raise ValueError("Windows 构建报告版本与预期不一致")
     with zipfile.ZipFile(portable) as archive:
-        entries = [i for i in archive.infolist() if i.filename.casefold() == "mobibot/build_info.txt"]
+        entries = [
+            i for i in archive.infolist() if i.filename.casefold() == "mobibot/build_info.txt"
+        ]
         if (
             len(entries) != 1 or entries[0].filename != "Mobibot/BUILD_INFO.txt"
             or entries[0].is_dir() or not 0 < entries[0].file_size <= 16 * 1024
@@ -328,7 +330,9 @@ def verify_downloaded(
     if expected_windows_version is not None:
         if kind != "windows" or not require_ci_evidence:
             raise ValueError("预期 Windows 版本仅在 Windows CI 证据校验下使用")
-        verify_windows_version(report, expected_commit, selected[report["portable"]["file"]], expected_windows_version)
+        verify_windows_version(
+            report, expected_commit, selected[report["portable"]["file"]], expected_windows_version
+        )
         windows_version_evidence = "windows_expected_version_and_build_commit_verified"
     signing_evidence = "not_requested"
     if require_release_signing_evidence:
@@ -360,7 +364,8 @@ def verify_downloaded(
         "note": (
             "仅证明选中文件与所提供报告一致；须另行验证报告来源和归档摘要，"
             "许可证材料附加检查仅匹配报告身份，不重新盘点文件或确认法律合规；"
-            "证书证据仅与可信报告比对，未重新运行操作系统签名验证；实际签名、升级兼容性与真机验收仍需独立确认。"
+            "证书证据仅与可信报告比对，未重新运行操作系统签名验证；"
+            "实际签名、升级兼容性与真机验收仍需独立确认。"
         ),
     }
 
