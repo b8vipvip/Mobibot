@@ -234,12 +234,15 @@ class VerifyDownloadedTests(unittest.TestCase):
         ]
         opts = dict(require_ci_evidence=True, expected_windows_version="0.1.1",
                     require_release_signing_evidence=True,
-                    expected_windows_portable_signer="b" * 64, expected_windows_installer_signer="c" * 64)
+                    expected_windows_portable_signer="b" * 64,
+                    expected_windows_installer_signer="c" * 64)
         with self.assertRaisesRegex(ValueError, "签名证据"):
             VERIFY.verify_downloaded(report, "windows", COMMIT, paths, **opts)
         report.update(expected_release_signers_verified=True,
                       authenticode_status={"portable_executable": "Valid", "installer": "Valid"},
-                      signer_certificate_sha256={"portable_executable": "b" * 64, "installer": "c" * 64})
+                      signer_certificate_sha256={
+                          "portable_executable": "b" * 64, "installer": "c" * 64
+                      })
         result = VERIFY.verify_downloaded(report, "windows", COMMIT, paths, **opts)
         self.assertEqual(result["release_signing_evidence_against_supplied_report"],
                          "windows_reported_release_signers_match")
@@ -252,7 +255,10 @@ class VerifyDownloadedTests(unittest.TestCase):
         # A conflicting inner version cannot be hidden by a newly hashed report.
         with zipfile.ZipFile(paths[0], "w") as archive:
             archive.writestr("Mobibot/Mobibot.exe", executable)
-            archive.writestr("Mobibot/BUILD_INFO.txt", f"版本：0.1.1\n版本：0.1.0\n构建提交：{COMMIT}\n")
+            archive.writestr(
+                "Mobibot/BUILD_INFO.txt",
+                f"版本：0.1.1\n版本：0.1.0\n构建提交：{COMMIT}\n",
+            )
         report["portable"].update(size_bytes=paths[0].stat().st_size,
                                   sha256=hashlib.sha256(paths[0].read_bytes()).hexdigest())
         with self.assertRaisesRegex(ValueError, "包内实际版本"):
@@ -266,9 +272,12 @@ class VerifyDownloadedTests(unittest.TestCase):
                   "apks": [{**item, "variant": variant, "application_id": "com.mobibot.android",
                              "version_code": 2, "version_name": "0.1.1",
                              "apk_signature_verified": False, "signer_certificate_sha256": []}
-                            for item, variant in [(d, "developmentDebug"), (p, "productionRelease")]]}
-        opts = dict(require_ci_evidence=True, expected_version_code=2, expected_version_name="0.1.1",
-                    require_release_signing_evidence=True, expected_android_production_signers=["d" * 64])
+                            for item, variant in [
+                                (d, "developmentDebug"), (p, "productionRelease")
+                            ]]}
+        opts = dict(require_ci_evidence=True, expected_version_code=2,
+                    expected_version_name="0.1.1", require_release_signing_evidence=True,
+                    expected_android_production_signers=["d" * 64])
         with self.assertRaisesRegex(ValueError, "生产签名"):
             VERIFY.verify_downloaded(report, "android", COMMIT, [dev, prod], **opts)
         report["expected_production_signer_verified"] = True
