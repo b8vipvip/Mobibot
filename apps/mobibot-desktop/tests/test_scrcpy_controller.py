@@ -124,21 +124,72 @@ def test_repeated_stop_requests_only_terminate_once(monkeypatch) -> None:
     controller = ScrcpyController()
     process = FakeProcess()
     controller._process = process
-    from mobibot_desktop.scrcpy import controller as module
-
-    callbacks = []
-    class TimerStub:
-        @staticmethod
-        def singleShot(delay, callback):
-            callbacks.append(callback)
-
-    monkeypatch.setattr(module, "QTimer", TimerStub)
     controller.stop()
+    timer = controller._stop_timer
+    assert timer is not None and timer.isActive()
     controller.stop()
     assert process.calls == 1
-    assert len(callbacks) == 1
+    assert controller._stop_timer is timer
+    controller._clear_stop_timer()
     controller.deleteLater()
     app.processEvents()
+
+
+@pytest.mark.parametrize("delay", [True, 0.5, -1, 10_001, 2**31, "1"])
+def test_invalid_stop_timeout_is_rejected_before_terminate(delay):
+    class FakeProcess:
+        called = False
+
+        def state(self):
+            return QProcess.ProcessState.Running
+
+        def terminate(self):
+            self.called = True
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    controller = ScrcpyController()
+    process = FakeProcess()
+    controller._process = process
+    try:
+        with pytest.raises(ValueError, match="停止等待时间"):
+            controller.stop(delay)
+        assert not process.called
+        assert not controller._stopping
+        assert controller._stop_timer is None
+    finally:
+        controller.deleteLater()
+        app.processEvents()
+
+
+def test_stop_timer_is_parent_owned_and_removed_on_finish():
+    class FakeProcess:
+        def state(self):
+            return QProcess.ProcessState.Running
+
+        def terminate(self):
+            pass
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    controller = ScrcpyController()
+    process = FakeProcess()
+    controller._process = process
+    try:
+        controller.stop()
+        old_timer = controller._stop_timer
+        assert old_timer is not None and old_timer.parent() is controller
+        controller._on_finished(0, QProcess.ExitStatus.NormalExit, process)
+        assert controller._stop_timer is None
+        assert not old_timer.isActive()
+        controller._generation += 1
+        controller.stop()
+        new_timer = controller._stop_timer
+        assert new_timer is not old_timer
+        controller._stop_timeout(old_timer, controller._generation - 1)
+        assert controller._stop_timer is new_timer and new_timer.isActive()
+        controller._clear_stop_timer()
+    finally:
+        controller.deleteLater()
+        app.processEvents()
 
 
 def test_window_host_resizes_native_child_on_top_level_screen_change(monkeypatch) -> None:
