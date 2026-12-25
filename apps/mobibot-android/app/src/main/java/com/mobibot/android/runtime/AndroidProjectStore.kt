@@ -170,8 +170,10 @@ class AndroidProjectStore(private val directory: File) {
                 throw activeError
             }
             val corrupt = directProjectFile(".$safeName.mobiproj.corrupt")
-            if (corrupt.exists() && !corrupt.delete()) {
-                throw IOException("无法保留损坏项目文件", activeError)
+            // Never erase an older quarantine or replace a non-regular entry.
+            // Listing also detects dangling aliases, for which File.exists is false.
+            if (corrupt.exists() || directory.list()?.contains(corrupt.name) != false) {
+                throw IOException("已有隔离项目证据或无法核实隔离路径，已保留全部记录", activeError)
             }
             if (!file.renameTo(corrupt)) throw IOException("无法隔离损坏项目文件", activeError)
             if (!backup.renameTo(file)) {

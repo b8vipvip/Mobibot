@@ -278,4 +278,31 @@ class AndroidProjectDraftStoreTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun repeatedDraftCorruptionPreservesBothQuarantinesAndBackup() {
+        val directory = Files.createTempDirectory("mobibot-repeat-draft").toFile()
+        try {
+            val store = AndroidProjectDraftStore(directory)
+            store.save(AndroidProjectBundle("demo", """{"steps":[]}""", emptyList()))
+            val active = File(directory, "active.mobiproj")
+            val backup = active.copyTo(File(directory, ".active-draft.backup"))
+            val quarantine = File(directory, ".active-draft.corrupt")
+            val previous = backup.readBytes().toList()
+            active.writeText("new corrupted draft")
+            quarantine.writeText("older corrupted draft")
+            assertThrows(IOException::class.java) { store.load() }
+            assertEquals("new corrupted draft", active.readText())
+            assertEquals("older corrupted draft", quarantine.readText())
+            assertEquals(previous, backup.readBytes().toList())
+            assertTrue(quarantine.delete())
+            assertTrue(quarantine.mkdir())
+            assertThrows(IOException::class.java) { store.load() }
+            assertTrue(quarantine.isDirectory)
+            assertEquals("new corrupted draft", active.readText())
+            assertEquals(previous, backup.readBytes().toList())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }
