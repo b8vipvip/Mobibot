@@ -1031,3 +1031,20 @@ def test_breakpoint_callback_does_not_hold_control_condition():
     finally:
         if worker is not None:
             worker.join(timeout=2)
+
+
+def test_legacy_recorder_capacity_preserves_valid_prior_steps():
+    recorder = ScriptRecorder("capacity")
+    recorder.start()
+    for _ in range(10_000):
+        recorder.record("wait", seconds=0)
+    with pytest.raises(ValueError, match="已保留"):
+        recorder.record("tap", x=1, y=2)
+    assert recorder.is_recording
+    saved = recorder.stop()
+    assert len(saved.steps) == 10_000
+    assert all(step.action == "wait" for step in saved.steps)
+    recorder.start(clear=False)
+    with pytest.raises(ValueError, match="10000"):
+        recorder.record("wait", seconds=0)
+    assert recorder.stop() == saved

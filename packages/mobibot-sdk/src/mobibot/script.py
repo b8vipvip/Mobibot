@@ -16,6 +16,9 @@ from .automation import AutomationSession
 from .device import Phone
 from .errors import ScriptCancelledError, ScriptExecutionError
 
+_MAX_SCRIPT_STEPS = 10_000
+_MAX_SCRIPT_JSON_BYTES = 16 * 1024 * 1024
+
 _VARIABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _CONTROL_ACTIONS = {"repeat", "end_repeat", "if", "else", "end_if"}
 _REPLAY_SAFE_ACTIONS = {
@@ -304,7 +307,7 @@ class AutomationScript:
             raise ValueError("不支持的脚本版本")
         if not isinstance(self.steps, list):
             raise ValueError("steps 必须是数组")
-        if len(self.steps) > 10000:
+        if len(self.steps) > _MAX_SCRIPT_STEPS:
             raise ValueError("单个脚本最多允许 10000 个步骤")
         _compile_control_flow(self.steps)
 
@@ -320,6 +323,15 @@ class AutomationScript:
 
     @classmethod
     def from_json(cls, payload: str) -> AutomationScript:
+        if not isinstance(payload, str):
+            raise TypeError("脚本 JSON 必须是文本")
+        if len(payload) > _MAX_SCRIPT_JSON_BYTES:
+            raise ValueError("脚本 JSON 超过 16 MiB 限制")
+        try:
+            if len(payload.encode("utf-8")) > _MAX_SCRIPT_JSON_BYTES:
+                raise ValueError("脚本 JSON 超过 16 MiB 限制")
+        except UnicodeError as exc:
+            raise ValueError("脚本 JSON 必须是有效 UTF-8 文本") from exc
         try:
             data = json.loads(
                 payload,
@@ -335,8 +347,16 @@ class AutomationScript:
             raise ValueError("脚本根节点必须是对象")
         if set(data) != {"version", "name", "steps"}:
             raise ValueError("脚本必须且只能包含 version、name、steps")
+        # Reject the envelope and oversized step list before constructing even
+        # one ScriptStep; otherwise hostile input can allocate/validate all steps.
+        if type(data["version"]) is not int or data["version"] != 1:
+            raise ValueError("脚本流程结构错误：不支持的脚本版本")
+        if not isinstance(data["name"], str) or not data["name"].strip():
+            raise ValueError("脚本流程结构错误：脚本名称不能为空")
         if not isinstance(data["steps"], list):
             raise ValueError("steps 必须是数组")
+        if len(data["steps"]) > _MAX_SCRIPT_STEPS:
+            raise ValueError("单个脚本最多允许 10000 个步骤")
         steps: list[ScriptStep] = []
         for index, item in enumerate(data["steps"]):
             if not isinstance(item, dict) or set(item) != {"action", "params"}:
@@ -371,6 +391,8 @@ class ScriptRecorder:
     def record(self, action: str, **params: Any) -> None:
         if not self._recording:
             return
+        if len(self._steps) >= _MAX_SCRIPT_STEPS:
+            raise ValueError("录制脚本最多允许 10000 个步骤；已保留此前步骤，请停止并保存")
         self._steps.append(ScriptStep(action=action, params=dict(params)))
 
     def stop(self) -> AutomationScript:
