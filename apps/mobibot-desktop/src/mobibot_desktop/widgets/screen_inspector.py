@@ -1047,12 +1047,12 @@ class ScreenInspectorPanel(QGroupBox):
 
     def set_device(self, device: DeviceInfo | None) -> None:
         previous_context = (
-            (self._device.serial, self._device.screen_size)
+            (self._device.discovery_identity, self._device.screen_size)
             if self._device is not None and self._device.is_ready
             else None
         )
         next_context = (
-            (device.serial, device.screen_size)
+            (device.discovery_identity, device.screen_size)
             if device is not None and device.is_ready
             else None
         )
