@@ -156,13 +156,14 @@ class AutomationSession:
         exact: bool = True,
         language: str = "zh",
         region: tuple[int, int, int, int] | None = None,
+        min_confidence: float = 0.0,
         should_cancel: Callable[[], bool] | None = None,
     ) -> TextMatch | None:
         self._check_cancel(should_cancel)
         if not isinstance(target, str) or not target.strip():
             raise ValueError("目标文字不能为空")
         matches = self.find_text(
-            language=language, region=region, min_confidence=0
+            language=language, region=region, min_confidence=min_confidence
         )
         self._check_cancel(should_cancel)
         needle = target.strip()
@@ -249,9 +250,17 @@ class AutomationSession:
         threshold: float = 0.90,
         region: tuple[int, int, int, int] | None = None,
         scales: tuple[float, ...] = (1.0,),
+        match_bounds: tuple[int, int, int, int] | None = None,
         should_cancel: Callable[[], bool] | None = None,
     ) -> ImageMatch | None:
-        """找到模板后点击匹配框中心；未找到返回 None。"""
+        """找到模板后点击；可限定已选匹配框，不回退到其他目标。"""
+        if match_bounds is not None and (
+            not isinstance(match_bounds, tuple) or len(match_bounds) != 4
+            or any(type(value) is not int or value < 0 for value in match_bounds)
+            or match_bounds[2] <= 0 or match_bounds[3] <= 0
+        ):
+            raise ValueError("匹配框必须为有效的 (x, y, width, height) 整数元组")
+        limit = 20 if match_bounds is not None else 1
         self._check_cancel(should_cancel)
         native_find = cast(
             Callable[..., list[ImageMatch]] | None,
@@ -259,13 +268,15 @@ class AutomationSession:
         )
         if callable(native_find):
             matches = self.find_image(
-                template, threshold=threshold, region=region, max_results=1,
+                template, threshold=threshold, region=region, max_results=limit,
                 scales=scales,
             )
             self._check_cancel(should_cancel)
-            if not matches:
+            match = next((item for item in matches if match_bounds is None or (
+                item.x, item.y, item.width, item.height
+            ) == match_bounds), None)
+            if match is None:
                 return None
-            match = matches[0]
             payload = self.phone.screenshot()
             self._check_cancel(should_cancel)
             if (
@@ -276,13 +287,16 @@ class AutomationSession:
         else:
             payload = self.phone.screenshot()
             matches = find_image(
-                payload, template, threshold=threshold, region=region, max_results=1,
+                payload, template, threshold=threshold, region=region, max_results=limit,
                 scales=scales,
             )
             self._check_cancel(should_cancel)
-            if not matches:
+            match = next((item for item in matches if match_bounds is None or (
+                item.x, item.y, item.width, item.height
+            ) == match_bounds), None)
+            if match is None:
                 return None
-            match = matches[0]
+            payload = self._fresh_matching_frame(payload, "找图", should_cancel)
         self._tap_screenshot_point(
             match.x + match.width // 2,
             match.y + match.height // 2,
@@ -297,9 +311,16 @@ class AutomationSession:
         tolerance: int = 0,
         region: tuple[int, int, int, int] | None = None,
         mode: str = "channel",
+        match_xy: tuple[int, int] | None = None,
         should_cancel: Callable[[], bool] | None = None,
     ) -> ColorMatch | None:
-        """找到第一个匹配像素后点击；未找到返回 None。"""
+        """找到颜色后点击；可限定已选像素，不回退到其他目标。"""
+        if match_xy is not None and (
+            not isinstance(match_xy, tuple) or len(match_xy) != 2
+            or any(type(value) is not int or value < 0 for value in match_xy)
+        ):
+            raise ValueError("匹配坐标必须为非负整数 (x, y) 元组")
+        limit = 500 if match_xy is not None else 1
         self._check_cancel(should_cancel)
         native_find = cast(
             Callable[..., list[ColorMatch]] | None,
@@ -307,13 +328,15 @@ class AutomationSession:
         )
         if callable(native_find):
             matches = self.find_color(
-                target_rgb, tolerance=tolerance, region=region, max_results=1,
+                target_rgb, tolerance=tolerance, region=region, max_results=limit,
                 mode=mode,
             )
             self._check_cancel(should_cancel)
-            if not matches:
+            match = next((item for item in matches if match_xy is None or (
+                item.x, item.y
+            ) == match_xy), None)
+            if match is None:
                 return None
-            match = matches[0]
             payload = self.phone.screenshot()
             self._check_cancel(should_cancel)
             if (
@@ -328,15 +351,30 @@ class AutomationSession:
                 target_rgb,
                 tolerance=tolerance,
                 region=region,
-                max_results=1,
+                max_results=limit,
                 mode=mode,
             )
             self._check_cancel(should_cancel)
-            if not matches:
+            match = next((item for item in matches if match_xy is None or (
+                item.x, item.y
+            ) == match_xy), None)
+            if match is None:
                 return None
-            match = matches[0]
+            payload = self._fresh_matching_frame(payload, "找色", should_cancel)
         self._tap_screenshot_point(match.x, match.y, payload, should_cancel=should_cancel)
         return match
+
+    def _fresh_matching_frame(
+        self, previous: bytes, label: str, should_cancel: Callable[[], bool] | None,
+    ) -> bytes:
+        # PC/Pillow search uses the exact input bytes. Like native vision, it
+        # must not tap coordinates after a same-size screen content change.
+        self._check_cancel(should_cancel)
+        current = self.phone.screenshot()
+        self._check_cancel(should_cancel)
+        if current != previous:
+            raise RuntimeError(f"{label}后屏幕内容已变化，已阻止使用陈旧坐标点击")
+        return current
 
     @staticmethod
     def _check_cancel(should_cancel: Callable[[], bool] | None) -> None:
