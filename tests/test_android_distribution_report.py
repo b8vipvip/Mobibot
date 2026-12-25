@@ -107,6 +107,39 @@ class AndroidDistributionReportTests(unittest.TestCase):
                 REPORT.build_report(dev, prod, self.root, "a" * 40)
 
 
+    def test_expected_version_is_independent_of_matching_variant_metadata(self) -> None:
+        dev = self.write_variant("developmentDebug", {"arm64-v8a", "x86_64"})
+        prod = self.write_variant("productionRelease", {"arm64-v8a"})
+        ok = subprocess.CompletedProcess([], 0, stdout=SIGNER, stderr="")
+        badging = subprocess.CompletedProcess([], 0, stdout=BADGING, stderr="")
+        for expected, success in (((1, "0.1.0"), True), ((2, "0.2.0"), False)):
+            with self.subTest(expected=expected), patch.object(
+                REPORT.subprocess, "run", side_effect=[badging, ok, badging, ok]
+            ):
+                if success:
+                    report = REPORT.build_report(
+                        dev, prod, self.root, "a" * 40,
+                        expected_version_code=expected[0], expected_version_name=expected[1],
+                    )
+                    self.assertTrue(report["expected_version_verified"])
+                else:
+                    with self.assertRaisesRegex(ValueError, "预期版本不一致"):
+                        REPORT.build_report(
+                            dev, prod, self.root, "a" * 40,
+                            expected_version_code=expected[0], expected_version_name=expected[1],
+                        )
+
+    def test_expected_version_requires_valid_pair_before_inspection(self) -> None:
+        with patch.object(REPORT, "inspect_variant") as inspect:
+            for code, name in ((1, None), (None, "0.1.0"), (0, "0.1.0"),
+                               (True, "0.1.0"), (2_100_000_001, "0.1.0"), (1, "bad/name")):
+                with self.subTest(code=code, name=name), self.assertRaisesRegex(ValueError, "预期版本"):
+                    REPORT.build_report(
+                        self.root, self.root, self.root, "a" * 40,
+                        expected_version_code=code, expected_version_name=name,
+                    )
+            inspect.assert_not_called()
+
     def test_records_verified_signers_and_ignores_source_stamp(self) -> None:
         dev = self.write_variant("developmentDebug", {"arm64-v8a", "x86_64"})
         badging = subprocess.CompletedProcess([], 0, stdout=BADGING, stderr="")
