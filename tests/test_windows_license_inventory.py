@@ -1,6 +1,7 @@
 """License inventory uses actual archive entries and reports evidence gaps."""
 
 import hashlib
+import importlib
 import json
 import subprocess
 import sys
@@ -9,7 +10,15 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from scripts.windows_license_inventory import build_inventory
+ROOT = Path(__file__).resolve().parents[1]
+# pytest's executable may not put the repository root on sys.path.
+sys.path.insert(0, str(ROOT))
+try:
+    INVENTORY = importlib.import_module("scripts.windows_license_inventory")
+    ARTIFACT_REPORT = importlib.import_module("scripts.windows_artifact_report")
+finally:
+    sys.path.pop(0)
+build_inventory = INVENTORY.build_inventory
 
 COMMIT = "a" * 40
 
@@ -96,7 +105,7 @@ class WindowsLicenseInventoryTests(unittest.TestCase):
         self.assertIsNone(package["notice_files"][0]["sha256"])
 
     def test_cli_binds_inventory_to_distribution_report(self) -> None:
-        from scripts.windows_artifact_report import digest_file
+        digest_file = ARTIFACT_REPORT.digest_file
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
