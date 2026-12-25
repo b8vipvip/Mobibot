@@ -3,7 +3,6 @@ package com.mobibot.android.runtime
 import android.content.Context
 import java.io.File
 import java.util.concurrent.Executors
-import org.json.JSONObject
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -398,33 +397,20 @@ class PythonTaskCoordinator(context: Context) {
         activeToken = token
         try {
             executor.execute {
-                var lastJournalProgressAt = 0L
                 var failure: Throwable? = null
                 try {
                     val outcome = try {
                         val sink = object : PythonProgressSink {
                             override fun onProgress(payload: String) {
-                                val now = System.currentTimeMillis()
                                 val eventType = try {
-                                    JSONObject(payload).optString("type")
-                                } catch (_: Throwable) {
-                                    ""
-                                }
-                                val isStepBoundary = eventType == "step" || eventType == "step_result"
-                                if (isStepBoundary || now - lastJournalProgressAt >= 1_000L) {
-                                    try {
-                                        journal.updateProgress(taskId, payload, now)
-                                        lastJournalProgressAt = now
-                                    } catch (error: Throwable) {
-                                        if (isStepBoundary) {
-                                            // 步骤开始/结果是恢复诊断的安全边界；落盘失败时必须中止脚本，
-                                            // 不能继续执行一个没有持久化边界的设备副作用。
-                                            throw IllegalStateException(
-                                                "无法持久化脚本步骤状态，已中止后续设备操作：${error.message}",
-                                                error,
-                                            )
-                                        }
-                                    }
+                                    // Only validated start/result boundaries update the
+                                    // recovery record; transient UI events leave it intact.
+                                    journal.recordScriptProgress(taskId, payload)
+                                } catch (error: Throwable) {
+                                    throw IllegalStateException(
+                                        "无法持久化脚本步骤状态，已中止后续设备操作：${error.message}",
+                                        error,
+                                    )
                                 }
                                 if (eventType == "breakpoint") scriptPaused = true
                                 onProgress(payload)

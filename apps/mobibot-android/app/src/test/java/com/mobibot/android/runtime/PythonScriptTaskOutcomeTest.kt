@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONObject
 
 class PythonScriptTaskOutcomeTest {
     @Test
@@ -35,7 +36,7 @@ class PythonScriptTaskOutcomeTest {
             val journal = AndroidTaskJournal(directory)
             val task = journal.start("demo", "{}", 100L)
             val outcome = PythonScriptTaskOutcome.persistRuntimeResult(
-                journal, task.id, """{"status":"completed","executed_steps":1}"""
+                journal, task.id, """{"status":"completed","name":"demo","steps":1,"executed_steps":1,"results":1}"""
             )
             assertTrue(outcome.succeeded)
             assertFalse(outcome.cancelled)
@@ -62,4 +63,65 @@ class PythonScriptTaskOutcomeTest {
         assertEquals(PythonScriptTerminalStatus.FAILED, outcome.status)
         assertTrue(outcome.displayMessage().startsWith("脚本执行失败"))
     }
+
+    @Test
+    fun rejectsMalformedCountersAndContradictorySuccessfulResults() {
+        val cases = listOf(
+            """{"status":"completed","name":"demo","steps":1,"executed_steps":1}""",
+            """{"status":"completed","name":"demo","steps":1,"executed_steps":0,"results":0}""",
+            """{"status":"completed","name":"demo","steps":0,"executed_steps":1,"results":1}""",
+            """{"status":"completed","name":"demo","steps":2,"executed_steps":3,"results":2}""",
+            """{"status":"cancelled","name":"demo","executed_steps":true}""",
+            """{"status":"cancelled","name":"demo","executed_steps":"1"}""",
+            """{"status":"cancelled","name":"demo","executed_steps":1.5}""",
+            """{"status":"cancelled","name":"demo","executed_steps":-1}""",
+            """{"status":"cancelled","name":"demo","executed_steps":100001}""",
+            """{"status":"cancelled","executed_steps":0}""",
+        )
+        cases.forEach { payload ->
+            assertThrows(IllegalStateException::class.java) {
+                PythonScriptTaskOutcome.fromRuntimeResult(payload)
+            }
+        }
+    }
+
+    @Test
+    fun longDisplayNameCannotTruncateDurableTerminalFacts() {
+        val directory = Files.createTempDirectory("mobibot-outcome-bounded").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}", 100L)
+            val result = JSONObject().put("status", "completed")
+                .put("name", "中".repeat(6000)).put("steps", 4)
+                .put("executed_steps", 10).put("results", 10)
+                .put("extra_ui_content", "x".repeat(6000))
+            val outcome = PythonScriptTaskOutcome.persistRuntimeResult(journal, task.id, result.toString())
+            assertTrue(outcome.succeeded)
+            val stored = JSONObject(journal.load()!!.message!!)
+            assertEquals(10, stored.getInt("executed_steps"))
+            assertEquals(80, stored.getString("name").length)
+            assertFalse(stored.has("extra_ui_content"))
+            assertEquals(AndroidTaskJournal.STATUS_SUCCEEDED, journal.load()?.status)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun malformedRuntimeResultDoesNotPersistSuccess() {
+        val directory = Files.createTempDirectory("mobibot-outcome-invalid").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}", 100L)
+            assertThrows(IllegalStateException::class.java) {
+                PythonScriptTaskOutcome.persistRuntimeResult(
+                    journal, task.id, """{"status":"completed","name":"demo","steps":1,"executed_steps":0,"results":1}"""
+                )
+            }
+            assertEquals(AndroidTaskJournal.STATUS_RUNNING, journal.load()?.status)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
