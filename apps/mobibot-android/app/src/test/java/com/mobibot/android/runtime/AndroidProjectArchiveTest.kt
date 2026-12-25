@@ -334,6 +334,7 @@ class AndroidProjectArchiveTest {
         assertEquals(2, input.read(buffer, 2, 6))
         assertEquals(0, input.read(buffer, 0, 0))
         assertThrows(IOException::class.java) { input.read(buffer, 0, 1) }
+        assertThrows(IOException::class.java) { input.read() }
         val exact = ProjectCompressedInput(ByteArrayInputStream(byteArrayOf(1, 2)), 2)
         assertEquals(2, exact.read(buffer, 0, buffer.size))
         assertEquals(-1, exact.read())
@@ -357,5 +358,63 @@ class AndroidProjectArchiveTest {
         }
         org.junit.Assert.assertTrue(source.closed)
         assertEquals("{}", AndroidProjectArchive.read(ByteArrayInputStream(raw)).scriptContent)
+    }
+    @Test
+    fun rejectsTruncatedCentralDirectoryAndTrailingBytesDespiteValidLocalEntries() {
+        val output = ByteArrayOutputStream()
+        AndroidProjectArchive.write(output, AndroidProjectBundle("demo", "{}", emptyList()))
+        val raw = output.toByteArray()
+        val central = (0..raw.size - 4).first { index ->
+            raw[index] == 0x50.toByte() && raw[index + 1] == 0x4b.toByte() &&
+                raw[index + 2] == 0x01.toByte() && raw[index + 3] == 0x02.toByte()
+        }
+        assertTrueLocalEntriesReadable(raw.copyOf(central))
+        assertThrows(IOException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(raw.copyOf(central)))
+        }
+        assertThrows(IOException::class.java) {
+            AndroidProjectArchive.read(ByteArrayInputStream(raw + byteArrayOf(1, 2, 3)))
+        }
+        assertEquals("{}", AndroidProjectArchive.read(ByteArrayInputStream(raw)).scriptContent)
+    }
+
+    private fun assertTrueLocalEntriesReadable(raw: ByteArray) {
+        var count = 0
+        ZipInputStream(ByteArrayInputStream(raw)).use { zip ->
+            while (zip.nextEntry != null) {
+                zip.readBytes()
+                zip.closeEntry()
+                count++
+            }
+        }
+        assertEquals(2, count)
+    }
+    @Test
+    fun validZipCommentWithFalseEocdSignatureIsAccepted() {
+        val output = ByteArrayOutputStream()
+        AndroidProjectArchive.write(output, AndroidProjectBundle("demo", "{}", emptyList()))
+        val raw = output.toByteArray()
+        val comment = ByteArray(26)
+        comment[0] = 0x50
+        comment[1] = 0x4b
+        comment[2] = 0x05
+        comment[3] = 0x06
+        comment[20] = 4
+        // This false signature's apparent comment length matches the tail, but its
+        // directory facts do not. The genuine earlier EOCD remains authoritative.
+        raw[raw.size - 2] = comment.size.toByte()
+        raw[raw.size - 1] = 0
+        assertEquals("{}", AndroidProjectArchive.read(ByteArrayInputStream(raw + comment)).scriptContent)
+    }
+    @Test
+    fun terminalTailRingWrapsForLargerValidProject() {
+        val content = ByteArray(131_072).also { java.util.Random(17L).nextBytes(it) }
+        val output = ByteArrayOutputStream()
+        AndroidProjectArchive.write(output, AndroidProjectBundle(
+            "demo", "{}", listOf(AndroidProjectAsset("icon", ".png", content))
+        ))
+        org.junit.Assert.assertTrue(output.size() > 65_557)
+        val restored = AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
+        assertEquals(content.toList(), restored.assets.single().content.toList())
     }
 }

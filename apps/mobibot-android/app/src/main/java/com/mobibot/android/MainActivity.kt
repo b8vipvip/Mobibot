@@ -22,6 +22,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import java.io.ByteArrayOutputStream
 import java.lang.ref.WeakReference
+import java.util.UUID
 import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.AndroidProjectArchive
@@ -29,6 +30,7 @@ import com.mobibot.android.runtime.AndroidProjectDraftGuard
 import com.mobibot.android.runtime.AndroidProjectDraftStore
 import com.mobibot.android.runtime.AndroidProjectAsset
 import com.mobibot.android.runtime.AndroidProjectAssetPayload
+import com.mobibot.android.runtime.AndroidProjectAssetEditScope
 import com.mobibot.android.runtime.AndroidProjectBundle
 import com.mobibot.android.runtime.AndroidProjectStore
 import com.mobibot.android.runtime.AndroidProjectSnapshot
@@ -82,6 +84,8 @@ class MainActivity : Activity() {
     private var stepScriptButton: Button? = null
     private var pendingExportContent: String? = null
     private var pendingExportProject: AndroidProjectBundle? = null
+    private var assetEditorEpoch = UUID.randomUUID().toString()
+    private var pendingAssetImportScope: String? = null
 
     private fun showRecordingEventPreview(history: RecordingHistory) {
         val currentScript = history.current
@@ -896,6 +900,7 @@ class MainActivity : Activity() {
                                     }
                                     scriptInput.setText(current.content)
                                     scriptNameInput.setText(current.script.name)
+                                    resetAssetEditorScope()
                                     activeProject = null
                                     activeProjectStoredIdentity = null
                                     activeProjectAssetsDirty = false
@@ -1095,11 +1100,18 @@ class MainActivity : Activity() {
         val addProjectAssetButton = Button(this).apply {
             text = "导入项目图片资源"
             setOnClickListener {
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "image/*"
+                try {
+                    val scope = currentAssetEditorScope()
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "image/*"
+                    }
+                    pendingAssetImportScope = scope
+                    startActivityForResult(intent, REQUEST_IMPORT_PROJECT_ASSET)
+                } catch (error: Throwable) {
+                    pendingAssetImportScope = null
+                    status.text = "无法打开项目资源选择器：${error.message}"
                 }
-                startActivityForResult(intent, REQUEST_IMPORT_PROJECT_ASSET)
             }
         }
         val viewProjectAssetsButton = Button(this).apply {
@@ -1436,12 +1448,17 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_IMPORT_PROJECT_ASSET) {
+            val approvedScope = pendingAssetImportScope
+            pendingAssetImportScope = null
             if (resultCode != RESULT_OK || data?.data == null) {
                 status.text = "已取消项目资源导入"
                 return
             }
             try {
-                importProjectAsset(data.data!!)
+                require(approvedScope != null && currentAssetEditorScope() == approvedScope) {
+                    "项目已变化，请重新选择要导入的资源"
+                }
+                importProjectAsset(data.data!!, approvedScope)
             } catch (error: Throwable) {
                 status.text = "导入项目资源失败：${error.message}"
             }
@@ -1480,6 +1497,7 @@ class MainActivity : Activity() {
                 confirmDiscardUnsavedProject {
                     try {
                         saveScriptWithConfirmation(proposedName, source, fromEditor = false) { saved ->
+                            resetAssetEditorScope()
                             activeProject = null
                             activeProjectStoredIdentity = null
                             activeProjectAssetsDirty = false
@@ -1640,6 +1658,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyProject(project: AndroidProjectBundle, storedIdentity: Pair<String, String>? = null) {
+        resetAssetEditorScope()
         standaloneStoredIdentity = null
         activeProject = project
         activeProjectStoredIdentity = storedIdentity
@@ -1712,7 +1731,18 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun importProjectAsset(uri: Uri) {
+    private fun resetAssetEditorScope() {
+        assetEditorEpoch = UUID.randomUUID().toString()
+        pendingAssetImportScope = null
+    }
+
+    private fun currentAssetEditorScope(): String = AndroidProjectAssetEditScope.fingerprint(
+        currentProjectBundle(), assetEditorEpoch, activeProject != null,
+        activeProjectStoredIdentity, standaloneStoredIdentity,
+    )
+
+    private fun importProjectAsset(uri: Uri, approvedScope: String) {
+        require(currentAssetEditorScope() == approvedScope) { "项目已变化，请重新选择资源" }
         val displayName = queryDisplayName(uri)
         val extension = ".${displayName.substringAfterLast('.', "").lowercase()}"
         require(extension in setOf(".png", ".jpg", ".jpeg", ".bmp", ".webp")) {
@@ -1725,7 +1755,8 @@ class MainActivity : Activity() {
             .take(40)
             .ifBlank { "image" }
         val content = readProjectAsset(uri)
-        validateProjectImage(content, extension)
+        validateProjectImage(content, extension, requireDecoded = true)
+        require(currentAssetEditorScope() == approvedScope) { "项目已变化，请重新选择资源" }
         val project = currentProjectBundle()
         val asset = AndroidProjectAsset(name, extension, content)
         val existingAsset = project.assets.firstOrNull { it.name == name }
@@ -1739,15 +1770,15 @@ class MainActivity : Activity() {
             AlertDialog.Builder(this)
                 .setTitle(if (sameFormat) "项目资源已存在" else "项目资源名称冲突")
                 .setMessage(message)
-                .setPositiveButton("覆盖") { _, _ -> applyProjectAsset(project, asset) }
+                .setPositiveButton("覆盖") { _, _ -> applyProjectAsset(approvedScope, asset) }
                 .setNegativeButton("取消", null)
                 .show()
         } else {
-            applyProjectAsset(project, asset)
+            applyProjectAsset(approvedScope, asset)
         }
     }
 
-    private fun validateProjectImage(content: ByteArray, extension: String) {
+    private fun validateProjectImage(content: ByteArray, extension: String, requireDecoded: Boolean = false) {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(content, 0, content.size, options)
         require(
@@ -1766,6 +1797,14 @@ class MainActivity : Activity() {
         require(options.outMimeType?.lowercase() in acceptedMimeTypes) {
             "图片内容与文件扩展名不匹配，或图片格式无法识别"
         }
+        if (requireDecoded) {
+            var sample = 1
+            while (options.outWidth / sample > 1200 || options.outHeight / sample > 1200) sample *= 2
+            val decoded = BitmapFactory.decodeByteArray(content, 0, content.size,
+                BitmapFactory.Options().apply { inSampleSize = sample })
+                ?: throw IllegalArgumentException("图片实际解码失败")
+            decoded.recycle()
+        }
     }
 
     private fun readProjectAsset(uri: Uri): ByteArray {
@@ -1778,7 +1817,14 @@ class MainActivity : Activity() {
             while (true) {
                 val count = stream.read(buffer)
                 if (count < 0) break
-                if (count == 0) continue
+                if (count == 0) {
+                    val single = stream.read()
+                    if (single < 0) break
+                    require(total < AndroidProjectArchive.MAX_ASSET_BYTES) { "单项项目资源不能超过 5 MiB" }
+                    output.write(single)
+                    total++
+                    continue
+                }
                 total += count
                 require(total <= AndroidProjectArchive.MAX_ASSET_BYTES) {
                     "单项项目资源不能超过 5 MiB"
@@ -1790,27 +1836,27 @@ class MainActivity : Activity() {
         return output.toByteArray()
     }
 
-    private fun applyProjectAsset(
-        project: AndroidProjectBundle,
-        asset: AndroidProjectAsset,
-    ) {
-        val updatedAssets = project.assets.filterNot { it.name == asset.name } + asset
-        require(updatedAssets.size <= AndroidProjectArchive.MAX_ASSETS) {
-            "项目资源不能超过 100 项"
+    private fun applyProjectAsset(approvedScope: String, asset: AndroidProjectAsset) {
+        try {
+            require(currentAssetEditorScope() == approvedScope) { "确认期间项目已变化，请重新选择资源" }
+            val project = currentProjectBundle()
+            val updatedAssets = project.assets.filterNot { it.name == asset.name } + asset
+            require(updatedAssets.size <= AndroidProjectArchive.MAX_ASSETS) { "项目资源不能超过 100 项" }
+            val totalBytes = project.scriptContent.toByteArray(Charsets.UTF_8).size.toLong() +
+                updatedAssets.sumOf { it.content.size.toLong() }
+            require(totalBytes <= AndroidProjectArchive.MAX_TOTAL_BYTES) { "项目脚本与资源总大小不能超过 20 MiB" }
+            activeProject = project.copy(assets = updatedAssets)
+            activeProjectAssetsDirty = true
+            status.text = "已添加项目资源：${asset.name}${asset.extension}；请保存完整项目以持久化更改"
+        } catch (error: Throwable) {
+            status.text = "项目资源未更改：${error.message}"
         }
-        val totalBytes = project.scriptContent.toByteArray(Charsets.UTF_8).size.toLong() +
-            updatedAssets.sumOf { it.content.size.toLong() }
-        require(totalBytes <= AndroidProjectArchive.MAX_TOTAL_BYTES) {
-            "项目脚本与资源总大小不能超过 20 MiB"
-        }
-        activeProject = project.copy(assets = updatedAssets)
-        activeProjectAssetsDirty = true
-        status.text = "已添加项目资源：${asset.name}${asset.extension}；请保存完整项目以持久化更改"
     }
 
     private fun showProjectAssets() {
         try {
-            val project = activeProject ?: currentProjectBundle().also { activeProject = it }
+            val project = currentProjectBundle()
+            val approvedScope = currentAssetEditorScope()
             if (project.assets.isEmpty()) {
                 status.text = "当前项目没有图片资源，可先导入 PNG/JPG/WEBP 图片"
                 return
@@ -1821,7 +1867,12 @@ class MainActivity : Activity() {
             AlertDialog.Builder(this)
                 .setTitle("项目资源：${project.scriptName}")
                 .setItems(labels) { _, index ->
-                    showProjectAssetPreview(project.assets[index])
+                    try {
+                        require(currentAssetEditorScope() == approvedScope) { "项目已变化，请重新选择资源" }
+                        showProjectAssetPreview(project.assets[index], approvedScope)
+                    } catch (error: Throwable) {
+                        status.text = "无法预览项目资源：${error.message}"
+                    }
                 }
                 .setNegativeButton("关闭", null)
                 .show()
@@ -1830,7 +1881,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showProjectAssetPreview(asset: AndroidProjectAsset) {
+    private fun showProjectAssetPreview(asset: AndroidProjectAsset, approvedScope: String) {
         try {
             validateProjectImage(asset.content, asset.extension)
         } catch (error: Throwable) {
@@ -1882,13 +1933,18 @@ class MainActivity : Activity() {
                 AlertDialog.Builder(this)
                     .setMessage("确定从当前项目删除“${asset.name}${asset.extension}”吗？")
                     .setPositiveButton("删除") { _, _ ->
-                        activeProject = activeProject?.let { current ->
-                            current.copy(assets = current.assets.filterNot {
-                                it.name == asset.name && it.extension == asset.extension
-                            })
+                        try {
+                            require(currentAssetEditorScope() == approvedScope) { "确认期间项目已变化，请重新选择资源" }
+                            val current = currentProjectBundle()
+                            val exact = current.assets.singleOrNull {
+                                it.name == asset.name && it.extension == asset.extension && it.content.contentEquals(asset.content)
+                            } ?: throw IllegalStateException("所选资源已变化")
+                            activeProject = current.copy(assets = current.assets.filterNot { it === exact })
+                            activeProjectAssetsDirty = true
+                            status.text = "已从当前项目删除资源；请保存完整项目以持久化更改"
+                        } catch (error: Throwable) {
+                            status.text = "项目资源未删除：${error.message}"
                         }
-                        activeProjectAssetsDirty = true
-                        status.text = "已从当前项目删除资源；请保存完整项目以持久化更改"
                     }
                     .setNegativeButton("取消", null)
                     .show()
@@ -1986,6 +2042,8 @@ class MainActivity : Activity() {
             outState.putString(STATE_DRAFT_STORED_PROJECT_SHA, activeProjectStoredIdentity?.second.takeIf { isProject })
             outState.putString(STATE_DRAFT_STORED_SCRIPT_NAME, standaloneStoredIdentity?.first)
             outState.putString(STATE_DRAFT_STORED_SCRIPT_SHA, standaloneStoredIdentity?.second)
+            outState.putString(STATE_ASSET_EDITOR_EPOCH, assetEditorEpoch)
+            outState.putString(STATE_ASSET_IMPORT_SCOPE, pendingAssetImportScope)
         } catch (error: Throwable) {
             // A failed replacement must never delete the previous valid draft.
             outState.remove(STATE_DRAFT_SHA256)
@@ -1993,6 +2051,8 @@ class MainActivity : Activity() {
             outState.remove(STATE_DRAFT_STORED_PROJECT_SHA)
             outState.remove(STATE_DRAFT_STORED_SCRIPT_NAME)
             outState.remove(STATE_DRAFT_STORED_SCRIPT_SHA)
+            outState.remove(STATE_ASSET_EDITOR_EPOCH)
+            outState.remove(STATE_ASSET_IMPORT_SCOPE)
             outState.putBoolean(STATE_HAS_EDITOR_DRAFT, false)
             if (::status.isInitialized) {
                 status.text = "暂存编辑草稿失败，已保留此前草稿：${error.message}"
@@ -2049,6 +2109,15 @@ class MainActivity : Activity() {
             }
             // Keep the exact archive until a successful save or explicit discard.
             retainedEditorDraftSha256 = snapshot.sha256
+            savedInstanceState.getString(STATE_ASSET_EDITOR_EPOCH)?.let { epoch ->
+                val parsed = runCatching { UUID.fromString(epoch) }.getOrNull()
+                if (parsed?.toString() == epoch) {
+                    assetEditorEpoch = epoch
+                    pendingAssetImportScope = savedInstanceState.getString(STATE_ASSET_IMPORT_SCOPE)?.takeIf {
+                        runCatching { currentAssetEditorScope() }.getOrNull() == it
+                    }
+                }
+            }
         } catch (error: Throwable) {
             status.text = "恢复编辑草稿失败，草稿已保留：${error.message}"
             offerUnclaimedEditorDraft()
@@ -2239,5 +2308,7 @@ class MainActivity : Activity() {
         private const val STATE_DRAFT_STORED_PROJECT_SHA = "draft_stored_project_sha"
         private const val STATE_DRAFT_STORED_SCRIPT_NAME = "draft_stored_script_name"
         private const val STATE_DRAFT_STORED_SCRIPT_SHA = "draft_stored_script_sha"
+        private const val STATE_ASSET_EDITOR_EPOCH = "asset_editor_epoch"
+        private const val STATE_ASSET_IMPORT_SCOPE = "asset_import_scope"
     }
 }
