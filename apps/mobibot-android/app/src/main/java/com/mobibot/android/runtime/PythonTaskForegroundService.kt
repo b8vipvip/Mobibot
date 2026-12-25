@@ -27,8 +27,9 @@ class PythonTaskForegroundService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        val status = intent?.getStringExtra(EXTRA_STATUS) ?: DEFAULT_STATUS
-        val notification = buildNotification(this, status)
+        // The notification deliberately never exposes script names, variables
+        // or raw progress/error payloads, including on the lock screen.
+        val notification = buildNotification(this, AndroidScriptNotificationText.DEFAULT_STATUS)
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(
                 NOTIFICATION_ID,
@@ -48,13 +49,9 @@ class PythonTaskForegroundService : Service() {
         private const val NOTIFICATION_ID = 7302
         private const val ACTION_START = "com.mobibot.android.action.START_PYTHON_TASK"
         private const val ACTION_STOP = "com.mobibot.android.action.STOP_PYTHON_TASK"
-        private const val EXTRA_STATUS = "com.mobibot.android.extra.PYTHON_TASK_STATUS"
-        private const val DEFAULT_STATUS = "脚本正在后台执行，返回 Mobibot 查看详细进度。"
-
         fun start(context: Context) {
             val intent = Intent(context, PythonTaskForegroundService::class.java)
                 .setAction(ACTION_START)
-                .putExtra(EXTRA_STATUS, DEFAULT_STATUS)
             if (Build.VERSION.SDK_INT >= 26) {
                 context.startForegroundService(intent)
             } else {
@@ -62,10 +59,10 @@ class PythonTaskForegroundService : Service() {
             }
         }
 
-        fun update(context: Context, status: String) {
+        fun updateProgress(context: Context, event: String) {
             ensureNotificationChannel(context)
             val manager = context.getSystemService(NotificationManager::class.java)
-            manager.notify(NOTIFICATION_ID, buildNotification(context, status))
+            manager.notify(NOTIFICATION_ID, buildNotification(context, AndroidScriptNotificationText.summarize(event)))
         }
 
         fun stop(context: Context) {
@@ -83,6 +80,7 @@ class PythonTaskForegroundService : Service() {
                     ).apply {
                         description = "显示正在运行的手机自动化脚本状态"
                         setShowBadge(false)
+                        lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                     },
                 )
             }
@@ -100,6 +98,7 @@ class PythonTaskForegroundService : Service() {
                 .setContentText(status.take(180))
                 .setStyle(Notification.BigTextStyle().bigText(status.take(500)))
                 .setSmallIcon(android.R.drawable.ic_media_play)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .build()
