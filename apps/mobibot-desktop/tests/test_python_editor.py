@@ -744,7 +744,8 @@ def test_editor_persists_and_restores_conditional_breakpoints(tmp_path: Path) ->
 
     metadata = panel._breakpoint_metadata_path(target)
     payload = __import__("json").loads(metadata.read_text(encoding="utf-8"))
-    assert payload["version"] == 3
+    assert payload["version"] == 4
+    assert payload["source_sha256"] == __import__("hashlib").sha256(target.read_bytes()).hexdigest()
     assert payload["lines"] == [1, 2, 3]
     assert payload["conditions"] == {"2": "second > 1", "3": "third == 3"}
 
@@ -1077,6 +1078,48 @@ def test_python_editor_rechecks_exact_save_as_confirmation(tmp_path: Path, monke
         assert target.read_text(encoding="utf-8") == "new = 3\n"
         assert panel.code() == "draft = 2\n"
         assert panel.file_path is None
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_breakpoints_from_another_source_revision_are_not_applied(tmp_path: Path) -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "source.py"
+    panel.set_code("line = 1\n")
+    panel.editor.set_breakpoints([1])
+    assert panel.save_file(target)
+    target.write_text("different = 2\n", encoding="utf-8")
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    try:
+        assert panel.load_file(target)
+        assert panel.editor.breakpoints == frozenset()
+        assert any("断点配置与当前脚本正文不匹配" in item for item in statuses)
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_external_breakpoint_metadata_is_preserved_and_warning_not_overwritten(tmp_path: Path) -> None:
+    app = _app()
+    panel = PythonEditorPanel()
+    target = tmp_path / "source.py"
+    panel.set_code("line = 1\n")
+    panel.editor.set_breakpoints([1])
+    assert panel.save_file(target)
+    sidecar = panel._breakpoint_metadata_path(target)
+    replacement = b'{"version":3,"lines":[],"conditions":{},"watch_expressions":[]}'
+    sidecar.write_bytes(replacement)
+    panel.set_code("line = 2\n")
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    try:
+        assert panel.save_file()
+        assert target.read_text(encoding="utf-8") == "line = 2\n"
+        assert sidecar.read_bytes() == replacement
+        assert "断点保存失败" in statuses[-1]
     finally:
         panel.close()
         app.processEvents()
