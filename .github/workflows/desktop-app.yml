@@ -5,6 +5,8 @@ on:
     paths:
       - "apps/mobibot-desktop/**"
       - "packaging/windows/**"
+      - "scripts/windows_artifact_report.py"
+      - "tests/test_windows_artifact_report.py"
       - "packages/mobibot-sdk/**"
       - "pyproject.toml"
       - ".github/workflows/desktop-app.yml"
@@ -13,6 +15,8 @@ on:
     paths:
       - "apps/mobibot-desktop/**"
       - "packaging/windows/**"
+      - "scripts/windows_artifact_report.py"
+      - "tests/test_windows_artifact_report.py"
       - "packages/mobibot-sdk/**"
       - "pyproject.toml"
       - ".github/workflows/desktop-app.yml"
@@ -110,6 +114,18 @@ jobs:
           "@ | Set-Content -Encoding UTF8 ".\dist\Mobibot\BUILD_INFO.txt"
           Compress-Archive -Path ".\dist\Mobibot" -DestinationPath ".\dist\Mobibot-Windows-x64.zip" -Force
 
+      - name: 解压实际便携版并启动验证
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $portableDir = Join-Path $env:RUNNER_TEMP "MobibotPortableSmoke"
+          Expand-Archive -LiteralPath ".\dist\Mobibot-Windows-x64.zip" -DestinationPath $portableDir -Force
+          $appDir = Join-Path $portableDir "Mobibot"
+          & (Join-Path $appDir "Mobibot.exe") --smoke-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $appDir "runtime\python.exe") -I -c "import mobibot, cv2, PIL, pytesseract"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: 安装 Inno Setup
         run: choco install innosetup --no-progress -y
 
@@ -146,6 +162,19 @@ jobs:
             throw "卸载后 Mobibot.exe 仍然存在"
           }
 
+      - name: 验证实际分发文件并生成构建清单
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -p test_windows_artifact_report.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = python -c "import tomllib; print(tomllib.load(open('apps/mobibot-desktop/pyproject.toml', 'rb'))['project']['version'])"
+          $app = Join-Path $env:RUNNER_TEMP "MobibotPortableSmoke\Mobibot\Mobibot.exe"
+          $setup = ".\dist\installer\Mobibot-Setup-x64.exe"
+          $appSignature = (Get-AuthenticodeSignature -LiteralPath $app).Status.ToString()
+          $setupSignature = (Get-AuthenticodeSignature -LiteralPath $setup).Status.ToString()
+          python scripts/windows_artifact_report.py --portable ".\dist\Mobibot-Windows-x64.zip" --installer $setup --version $version --commit $env:GITHUB_SHA --portable-signature-status $appSignature --installer-signature-status $setupSignature --output "dist/windows-artifact-report.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: 上传 Windows 便携版与安装程序
         uses: actions/upload-artifact@v4
         with:
@@ -154,3 +183,4 @@ jobs:
           path: |
             dist/Mobibot-Windows-x64.zip
             dist/installer/Mobibot-Setup-x64.exe
+            dist/windows-artifact-report.json
