@@ -709,3 +709,52 @@ def test_normal_recording_report_is_not_replaced_until_confirmed():
         backend.stop_recording_report()
     backend.start_recording()
     assert json.loads(backend.stop_recording_json())["steps"] == []
+
+
+@pytest.mark.parametrize("dimensions", [{1080: 2400, 2400: 1080}, {1080, 2400}, b"ab"])
+def test_native_screen_dimensions_reject_unordered_or_byte_iterables(dimensions):
+    bridge = Mock()
+    bridge.screen_size.return_value = dimensions
+    with pytest.raises(TypeError, match="整数序列"):
+        AndroidRuntimeBackend(bridge).screen_size()
+
+
+def test_native_screen_dimensions_consume_at_most_three_values():
+    bridge = Mock()
+    consumed = []
+
+    def oversized():
+        for value in (1080, 2400, 99):
+            consumed.append(value)
+            yield value
+        raise AssertionError("must not consume a fourth dimension")
+
+    bridge.screen_size.return_value = oversized()
+    with pytest.raises(TypeError, match="整数序列"):
+        AndroidRuntimeBackend(bridge).screen_size()
+    assert consumed == [1080, 2400, 99]
+    bridge.screen_size.return_value = iter([1080, 2400])
+    assert AndroidRuntimeBackend(bridge).screen_size() == ScreenSize(1080, 2400)
+
+
+def test_native_keycodes_supports_ordered_java_like_iterable_but_rejects_overrun():
+    bridge = Mock()
+
+    class ListProxy:
+        def __iter__(self):
+            return iter(["KEYCODE_HOME", "back"])
+
+    bridge.supported_keycodes.return_value = ListProxy()
+    assert AndroidRuntimeBackend(bridge).supported_keycodes() == ("KEYCODE_HOME", "BACK")
+    consumed = []
+
+    def too_many():
+        for index in range(513):
+            consumed.append(index)
+            yield f"KEYCODE_{index}"
+        raise AssertionError("must not consume beyond ability limit")
+
+    bridge.supported_keycodes.return_value = too_many()
+    with pytest.raises(TypeError, match="数量超过"):
+        AndroidRuntimeBackend(bridge).supported_keycodes()
+    assert len(consumed) == 513

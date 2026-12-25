@@ -6,8 +6,9 @@ import json
 import math
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass
+from itertools import islice
 from typing import Protocol
 
 from .models import ScreenSize, validate_png_payload
@@ -102,9 +103,16 @@ class AndroidRuntimeBackend:
         values = provider(self.serial)
         if values is None:
             return None
-        if not isinstance(values, (tuple, list)):
+        # Chaquopy may expose a Java List as an iterable proxy, not a
+        # Python list. Consume a bounded ordered sequence, never mapping keys.
+        if isinstance(values, (str, bytes, bytearray, Mapping, Set)):
             raise TypeError("Android 按键桥接必须返回字符串序列或 None")
-        result = tuple(values)
+        try:
+            result = tuple(islice(iter(values), 513))
+        except TypeError as error:
+            raise TypeError("Android 按键桥接必须返回字符串序列或 None") from error
+        if len(result) > 512:
+            raise TypeError("Android 按键桥接返回的按键数量超过限制")
         if (
             any(
                 not isinstance(value, str)
@@ -518,8 +526,12 @@ class AndroidRuntimeBackend:
 
     def screen_size(self) -> ScreenSize:
         dimensions = self.bridge.screen_size(self.serial)
+        if isinstance(dimensions, (str, bytes, bytearray, Mapping, Set)):
+            raise TypeError("Android 屏幕桥接必须返回包含宽度和高度的整数序列")
         try:
-            values = tuple(dimensions)
+            # Read two values plus one sentinel; a malformed/unbounded bridge
+            # iterable must not consume arbitrary memory or stall on expansion.
+            values = tuple(islice(iter(dimensions), 3))
         except TypeError as error:
             raise TypeError("Android 屏幕桥接必须返回包含宽度和高度的整数序列") from error
         if (
