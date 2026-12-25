@@ -443,6 +443,8 @@ class ScriptExecutionControl:
         """在当前动作完成后暂停后续步骤。"""
         with self._condition:
             self._paused = True
+            # Pause overrides any unconsumed single-step click.
+            self._step_permits = 0
 
     def resume(self) -> None:
         """继续执行，并清除尚未消费的单步许可。"""
@@ -458,7 +460,9 @@ class ScriptExecutionControl:
         """暂停状态下只放行一个脚本步骤。"""
         with self._condition:
             self._paused = True
-            self._step_permits += 1
+            # A double click or delayed UI retry must not build a backlog
+            # of future device operations. Keep at most one unconsumed permit.
+            self._step_permits = 1
             self._condition.notify_all()
 
     def wait_for_permission(
@@ -471,6 +475,8 @@ class ScriptExecutionControl:
     ) -> bool:
         """等待运行许可；命中断点时暂停；返回 False 表示执行已取消。"""
         with self._condition:
+            if should_cancel is not None and should_cancel():
+                return False
             should_break = step_index is not None and step_index in self._breakpoints
             if step_index is not None and step_index in self._conditional_breakpoints:
                 left, operator, right = self._conditional_breakpoints[step_index]
@@ -501,7 +507,11 @@ class ScriptExecutionControl:
             if should_cancel is not None and should_cancel():
                 return False
             if self._paused and self._step_permits > 0:
-                self._step_permits -= 1
+                self._step_permits = 0
+                # Permit consumes this particular breakpoint visit. A loop
+                # returning to the same index must be allowed to break again.
+                if self._paused_at_breakpoint == step_index:
+                    self._paused_at_breakpoint = None
             if self._skip_breakpoint_once == step_index:
                 self._skip_breakpoint_once = None
             return True
