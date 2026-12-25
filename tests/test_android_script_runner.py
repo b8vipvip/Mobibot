@@ -678,3 +678,54 @@ def test_finalized_recording_host_freezes_without_exposing_or_discarding_content
     ]
     ANDROID_ENTRY["acknowledge_recording_report"](bridge, session)
     assert json.loads(ANDROID_ENTRY["recording_status"](bridge)) == {"status": "idle"}
+
+
+def _retired_ids(host_id):
+    return json.loads(ANDROID_ENTRY["list_retired_recording_sessions"](host_id))["sessions"]
+
+
+def test_retired_recordings_require_explicit_exact_claim_and_ack():
+    old, viewer_a, viewer_b = FakeBridge(), FakeBridge(), FakeBridge()
+    session = ANDROID_ENTRY["start_recording"](old)
+    ANDROID_ENTRY["create_phone"](old).tap(1, 2)
+    assert _retired_ids("viewer-A") == []
+    ANDROID_ENTRY["finalize_recording_host"](old)
+    assert _retired_ids("viewer-A") == [session]
+    with pytest.raises(RuntimeError):
+        ANDROID_ENTRY["acknowledge_retired_recording_report"](session, "viewer-A")
+    report = json.loads(ANDROID_ENTRY["inspect_retired_recording_report"](session, "viewer-A"))
+    assert report["session_id"] == session
+    assert _retired_ids("viewer-B") == []
+    with pytest.raises(RuntimeError):
+        ANDROID_ENTRY["inspect_retired_recording_report"](session, "viewer-B")
+    with pytest.raises(RuntimeError):
+        ANDROID_ENTRY["acknowledge_retired_recording_report"](session, "viewer-B")
+    ANDROID_ENTRY["finalize_recording_host"](viewer_a, review_host_id="viewer-A")
+    assert _retired_ids("viewer-B") == [session]
+    reopened = json.loads(ANDROID_ENTRY["inspect_retired_recording_report"](session, "viewer-B"))
+    assert reopened == report
+    result = ANDROID_ENTRY["acknowledge_retired_recording_report"](session, "viewer-B")
+    assert json.loads(result) == {"status": "acknowledged"}
+    assert _retired_ids("viewer-A") == []
+    assert json.loads(ANDROID_ENTRY["recording_status"](old)) == {"status": "idle"}
+    assert json.loads(ANDROID_ENTRY["recording_status"](viewer_b)) == {"status": "idle"}
+
+
+def test_pending_recording_capacity_does_not_evict_existing_evidence(monkeypatch):
+    old, replacement = FakeBridge(), FakeBridge()
+    registry = ANDROID_ENTRY["start_recording"].__globals__
+    monkeypatch.setitem(
+        registry, "_MAX_PINNED_RECORDING_HOSTS", len(registry["_RECORDING_PHONES"]) + 1,
+    )
+    session = ANDROID_ENTRY["start_recording"](old)
+    ANDROID_ENTRY["finalize_recording_host"](old)
+    with pytest.raises(RuntimeError, match="上限"):
+        ANDROID_ENTRY["start_recording"](replacement)
+    assert session in _retired_ids("reviewer")
+    ANDROID_ENTRY["inspect_retired_recording_report"](session, "reviewer")
+    ANDROID_ENTRY["acknowledge_retired_recording_report"](session, "reviewer")
+    ANDROID_ENTRY["start_recording"](replacement)
+    ANDROID_ENTRY["finalize_recording_host"](replacement)
+    new_id = _retired_ids("reviewer")[-1]
+    ANDROID_ENTRY["inspect_retired_recording_report"](new_id, "reviewer")
+    ANDROID_ENTRY["acknowledge_retired_recording_report"](new_id, "reviewer")

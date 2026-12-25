@@ -65,8 +65,19 @@ class PythonRuntimeHost(context: Context) {
 
     fun finalizeRecordingHost() {
         // No Python initialization or device access solely for teardown.
-        if (Python.isStarted()) module().callAttr("finalize_recording_host", deviceBridge)
+        if (Python.isStarted()) module().callAttr(
+            "finalize_recording_host", deviceBridge, "android-local", controlHostId,
+        )
     }
+
+    fun listRetiredRecordingSessions(): String =
+        module().callAttr("list_retired_recording_sessions", controlHostId).toString()
+
+    fun inspectRetiredRecordingReport(sessionId: String): String =
+        module().callAttr("inspect_retired_recording_report", sessionId, controlHostId).toString()
+
+    fun acknowledgeRetiredRecordingReport(sessionId: String): String =
+        module().callAttr("acknowledge_retired_recording_report", sessionId, controlHostId).toString()
 
     fun startRecording(): String =
         module().callAttr("start_recording", deviceBridge).toString()

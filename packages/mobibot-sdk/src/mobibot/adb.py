@@ -103,6 +103,14 @@ class AdbClient:
             require_device_serial(serial)
             command.extend(["-s", serial])
         command.extend(args)
+        # ADB may echo input text in stderr and TimeoutExpired retains the
+        # actual argv. Diagnostics must never persist text merely because sending failed.
+        sensitive_text = tuple(args[:3]) == ("shell", "input", "text")
+        diagnostic_command = (
+            command[:len(command) - len(args) + 3] + ["<文本已隐藏>"]
+            if sensitive_text else command
+        )
+        failure: errors.MobibotError | None = None
         try:
             result = subprocess.run(
                 command,
@@ -111,13 +119,24 @@ class AdbClient:
                 timeout=actual_timeout,
             )
         except subprocess.TimeoutExpired as exc:
-            raise errors.AdbCommandError(command, -1, "ADB 命令执行超时") from exc
+            if not sensitive_text:
+                raise errors.AdbCommandError(command, -1, "ADB 命令执行超时") from exc
+            failure = errors.AdbCommandError(diagnostic_command, -1, "ADB 文本输入超时")
         except OSError as exc:
-            raise errors.AdbNotFoundError(f"无法启动 ADB：{exc}") from exc
+            if not sensitive_text:
+                raise errors.AdbNotFoundError(f"无法启动 ADB：{exc}") from exc
+            failure = errors.AdbNotFoundError("无法启动 ADB 文本输入命令（详细输出已隐藏）")
+        # Raise outside the exception handler so the original subprocess
+        # exception with unredacted command/output is not a chained context.
+        if failure is not None:
+            raise failure
 
         if result.returncode != 0:
-            stderr = result.stderr.decode("utf-8", errors="replace")
-            raise errors.AdbCommandError(command, result.returncode, stderr)
+            stderr = (
+                "设备端文本输入失败（详细输出已隐藏）"
+                if sensitive_text else result.stderr.decode("utf-8", errors="replace")
+            )
+            raise errors.AdbCommandError(diagnostic_command, result.returncode, stderr)
         if binary:
             return result.stdout
         if serial is None:
