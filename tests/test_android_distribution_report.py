@@ -17,6 +17,7 @@ REPORT = importlib.util.module_from_spec(SCRIPT_SPEC)
 SCRIPT_SPEC.loader.exec_module(REPORT)
 
 BADGING = "package: name='com.mobibot.android' versionCode='1' versionName='0.1.0'\n"
+SIGNER = "Signer #1 certificate SHA-256 digest: " + ("a" * 64) + "\n"
 
 
 class AndroidDistributionReportTests(unittest.TestCase):
@@ -89,11 +90,12 @@ class AndroidDistributionReportTests(unittest.TestCase):
         ):
             result = REPORT.inspect_variant(prod, "productionRelease", self.root)
         self.assertFalse(result["apk_signature_verified"])
+        self.assertEqual([], result["signer_certificate_sha256"])
 
     def test_rejects_inconsistent_versions_between_variants(self) -> None:
         dev = self.write_variant("developmentDebug", {"arm64-v8a", "x86_64"})
         prod = self.write_variant("productionRelease", {"arm64-v8a"}, version_name="0.2.0")
-        ok = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        ok = subprocess.CompletedProcess([], 0, stdout=SIGNER, stderr="")
         badging_dev = subprocess.CompletedProcess([], 0, stdout=BADGING, stderr="")
         badging_prod = subprocess.CompletedProcess(
             [], 0, stdout=BADGING.replace("0.1.0", "0.2.0"), stderr=""
@@ -103,6 +105,35 @@ class AndroidDistributionReportTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "版本不一致"):
                 REPORT.build_report(dev, prod, self.root, "a" * 40)
+
+
+    def test_records_verified_signers_and_ignores_source_stamp(self) -> None:
+        dev = self.write_variant("developmentDebug", {"arm64-v8a", "x86_64"})
+        badging = subprocess.CompletedProcess([], 0, stdout=BADGING, stderr="")
+        certs = SIGNER + "Source Stamp Signer certificate SHA-256 digest: " + ("b" * 64)
+        verification = subprocess.CompletedProcess([], 0, stdout=certs, stderr="")
+        with patch.object(REPORT.subprocess, "run", side_effect=[badging, verification]) as run:
+            result = REPORT.inspect_variant(dev, "developmentDebug", self.root)
+        self.assertEqual(["a" * 64], result["signer_certificate_sha256"])
+        self.assertIn("--print-certs", run.call_args_list[1].args[0])
+
+    def test_successful_verification_without_signer_fingerprint_fails(self) -> None:
+        dev = self.write_variant("developmentDebug", {"arm64-v8a", "x86_64"})
+        badging = subprocess.CompletedProcess([], 0, stdout=BADGING, stderr="")
+        verification = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with patch.object(REPORT.subprocess, "run", side_effect=[badging, verification]):
+            with self.assertRaisesRegex(ValueError, "证书指纹"):
+                REPORT.inspect_variant(dev, "developmentDebug", self.root)
+
+    def test_expected_release_identity_requires_exact_signer_set(self) -> None:
+        self.assertFalse(REPORT.verify_expected_signers(["a" * 64], []))
+        self.assertTrue(REPORT.verify_expected_signers(["a" * 64], ["A" * 64]))
+        with self.assertRaisesRegex(ValueError, "不一致"):
+            REPORT.verify_expected_signers([], ["a" * 64])
+        with self.assertRaisesRegex(ValueError, "不一致"):
+            REPORT.verify_expected_signers(["a" * 64, "b" * 64], ["a" * 64])
+        with self.assertRaisesRegex(ValueError, "格式"):
+            REPORT.verify_expected_signers(["a" * 64], ["not-a-fingerprint"])
 
 
 if __name__ == "__main__":
