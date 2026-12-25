@@ -634,8 +634,16 @@ class PythonTaskCoordinator(context: Context) {
             // Serialized with runtime control calls; late queued or in-flight
             // requests cannot recreate this Activity's discarded idle controls.
             runCatching { runtime.closePendingScriptControls() }
-            executor.shutdown()
-            controlExecutor.shutdown()
+            try {
+                executor.shutdown {
+                    runCatching { runtime.finalizeRecordingHost() }.onFailure {
+                        // Never log captured content or disclose it across Activities.
+                        android.util.Log.w("Mobibot", "录制宿主收尾失败，保留原录制证据")
+                    }
+                }
+            } finally {
+                controlExecutor.shutdown()
+            }
         }
     }
     companion object {
