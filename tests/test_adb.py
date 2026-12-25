@@ -352,3 +352,52 @@ def test_device_list_ignores_daemon_diagnostics_around_header(run):
         "* daemon started successfully\nserial-1 device model:one\n"
     )
     assert [device.serial for device in client().list_devices()] == ["serial-1"]
+
+
+def test_conflicting_active_default_viewports_do_not_fall_back_to_physical_size():
+    from mobibot.adb import parse_current_display_size
+
+    viewports = (
+        "DisplayViewport{type=INTERNAL, valid=true, isActive=true, displayId=0, "
+        "logicalFrame=Rect(0, 0 - 1080, 2400)}\n"
+        "DisplayViewport{type=INTERNAL, valid=true, isActive=true, displayId=0, "
+        "logicalFrame=Rect(0, 0 - 2400, 1080)}"
+    )
+    with pytest.raises(DeviceInfoError, match="冲突"):
+        parse_current_display_size(viewports)
+    with patch.object(AdbClient, "shell", return_value=viewports) as shell:
+        with pytest.raises(DeviceInfoError, match="冲突"):
+            client().get_screen_size("serial-1")
+        shell.assert_called_once_with("serial-1", "dumpsys", "display")
+
+
+def test_wm_override_size_wins_independently_of_line_order():
+    from mobibot.models import ScreenSize
+
+    with patch.object(AdbClient, "shell", side_effect=[
+        "", "Override size: 720x1600\nPhysical size: 1080x2400",
+    ]):
+        assert client().get_screen_size("serial-1") == ScreenSize(720, 1600)
+
+
+@pytest.mark.parametrize("output", [
+    "Physical size: 1080x2400\nOverride size: unknown",
+    "Override size: 720x1600\nOverride size: 1600x720",
+    "Physical size: 1080x2400\nPhysical size: 2400x1080",
+])
+def test_wm_ambiguous_or_invalid_size_fails_closed(output):
+    with patch.object(AdbClient, "shell", side_effect=["", output]):
+        with pytest.raises(DeviceInfoError):
+            client().get_screen_size("serial-1")
+
+
+@pytest.mark.parametrize("timeout", [True, float("nan"), float("inf"), -1, 0, "10"])
+def test_invalid_timeout_never_starts_adb(timeout):
+    with patch("mobibot.adb.subprocess.run") as run:
+        with pytest.raises(ValueError):
+            AdbClient(executable="/usr/bin/adb", timeout=timeout)
+        with pytest.raises(ValueError):
+            client().shell("serial-1", "wm", "size", timeout=timeout)
+        with pytest.raises(ValueError):
+            client().wait_for_device("serial-1", timeout=timeout)
+        run.assert_not_called()
