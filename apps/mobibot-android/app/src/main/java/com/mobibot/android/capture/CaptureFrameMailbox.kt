@@ -47,6 +47,13 @@ internal class CaptureFrameMailbox {
         }
     }
 
+    /** Invalidate only the reader that actually failed; a late callback is harmless. */
+    fun revokeSource(candidate: Any): Boolean {
+        if (!isCurrentSource(candidate)) return false
+        clear()
+        return true
+    }
+
     fun clear() {
         source = null
         active = null

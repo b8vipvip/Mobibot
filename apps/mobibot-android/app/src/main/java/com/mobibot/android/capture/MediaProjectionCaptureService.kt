@@ -31,6 +31,8 @@ import java.util.concurrent.atomic.AtomicReference
  * Bound screen capture dimensions before allocating an ImageReader or Bitmap.
  * The limit matches Android vision decoding (16 Mi pixels).
  */
+internal fun isSupportedCaptureTimeout(timeoutMs: Long): Boolean = timeoutMs in 1L..10_000L
+
 internal fun isSupportedCaptureDimensions(width: Int, height: Int): Boolean =
     width > 0 && height > 0 && width.toLong() * height.toLong() <= 16_777_216L
 
@@ -296,43 +298,36 @@ class MediaProjectionCaptureService : Service() {
         )
         try {
             reader.setOnImageAvailableListener({ source ->
-                val request = synchronized(frameLock) {
-                    if (stopped.get() || !mailbox.isCurrentSource(source)) return@setOnImageAvailableListener
-                    mailbox.claim(source)
-                }
-                // Drain current-source frames even with no request. A queued event
-                // from a closed/rotated reader must never be used for a replacement.
-                val frame = try {
-                    source.acquireLatestImage()
-                } catch (error: IllegalStateException) {
-                    val obsolete = synchronized(frameLock) { stopped.get() || !mailbox.isCurrentSource(source) }
-                    if (obsolete) return@setOnImageAvailableListener
-                    throw error
-                } ?: return@setOnImageAvailableListener
-                frame.use { image ->
-                    if (request == null) return@use
-                    if (!isCurrentCaptureFrame(
-                        image.width,
-                        image.height,
-                        captureWidth,
-                        captureHeight,
-                    )) return@use
-                    val frameBytes = try {
+                try {
+                    val request = synchronized(frameLock) {
+                        if (stopped.get() || !mailbox.isCurrentSource(source)) return@setOnImageAvailableListener
+                        mailbox.claim(source)
+                    }
+                    // Drain current-source frames even with no request. A queued event
+                    // from a closed/rotated reader must never be used for a replacement.
+                    val frame = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+                    val frameBytes = frame.use { image ->
+                        if (request == null || !isCurrentCaptureFrame(
+                            image.width,
+                            image.height,
+                            captureWidth,
+                            captureHeight,
+                        )) return@use null
                         if (request.format == FORMAT_JPEG) {
                             imageToJpeg(image, request.quality)
                         } else {
                             imageToPng(image)
                         }
-                    } catch (error: IllegalStateException) {
-                        val obsolete = synchronized(frameLock) { stopped.get() || !mailbox.isCurrentSource(source) }
-                        if (obsolete) return@use
-                        throw error
-                    } ?: return@use
+                    } ?: return@setOnImageAvailableListener
+                    // Do not publish a frame until its reader image was closed.
+                    if (request == null) return@setOnImageAvailableListener
                     synchronized(frameLock) {
                         if (!stopped.get() && mailbox.complete(source, request, frameBytes)) {
                             frameLock.notifyAll()
                         }
                     }
+                } catch (error: Exception) {
+                    failCurrentReader(source, error)
                 }
             }, workerHandler)
         } catch (error: Exception) {
@@ -340,6 +335,32 @@ class MediaProjectionCaptureService : Service() {
             throw error
         }
         return reader
+    }
+
+    /**
+     * A live reader failure closes the current authorized capture instead of
+     * escaping the HandlerThread and potentially terminating the application.
+     * An obsolete reader callback cannot stop the replacement.
+     */
+    private fun failCurrentReader(source: ImageReader, error: Exception) {
+        val failed = synchronized(frameLock) {
+            !stopped.get() && mailbox.revokeSource(source)
+        }
+        if (!failed) return
+        // Return from the image callback before taking the lifecycle lock.
+        // Concurrent stop may be closing the reader and awaiting its callback.
+        val posted = workerHandler?.post {
+            synchronized(lifecycleLock) {
+                if (stopped.get() || imageReader !== source) return@synchronized
+                android.util.Log.w(
+                    "MobibotCapture",
+                    "屏幕采集器失败，已停止采集：${error.javaClass.simpleName}",
+                )
+                stopCapture()
+                stopSelf()
+            }
+        } ?: false
+        if (!posted) stopSelf()
     }
 
     /**
@@ -442,6 +463,7 @@ class MediaProjectionCaptureService : Service() {
         timeoutMs: Long,
         jpegQuality: Int = 72,
     ): ByteArray = synchronized(captureMutex) {
+        require(isSupportedCaptureTimeout(timeoutMs)) { "屏幕帧等待超时必须在 1 到 10000 毫秒之间" }
         check(isCaptureReady()) { "屏幕采集未启动或授权已撤销" }
         synchronized(frameLock) {
             val request = mailbox.begin(format, jpegQuality)
