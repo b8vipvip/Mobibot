@@ -35,6 +35,7 @@ import com.mobibot.android.runtime.AndroidScriptStore
 import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
 import com.mobibot.android.runtime.AndroidScriptForegroundGuard
+import com.mobibot.android.runtime.AndroidTaskRecord
 import com.mobibot.android.runtime.PythonTaskForegroundService
 import com.mobibot.android.runtime.RecordingHistory
 import com.mobibot.android.runtime.RecordingScriptEditor
@@ -1079,6 +1080,10 @@ class MainActivity : Activity() {
         runButton = Button(this).apply {
             text = "运行当前 Python 脚本"
             setOnClickListener {
+                coordinator.peekRecoveredTask()?.let { recovered ->
+                    showInterruptedTaskReview(recovered)
+                    return@setOnClickListener
+                }
                 val source = scriptInput.text.toString()
                 if (source.isBlank()) {
                     status.text = "脚本内容不能为空"
@@ -1883,26 +1888,36 @@ class MainActivity : Activity() {
     override fun onRetainNonConfigurationInstance(): Any? =
         if (::coordinator.isInitialized) coordinator else null
 
+    private fun showInterruptedTaskReview(recovered: AndroidTaskRecord) {
+        val details = buildString {
+            append("上一次脚本任务已中断：${recovered.scriptName ?: "任务身份未知"}")
+            recovered.message?.let { append("\n").append(it) }
+            recovered.progress?.let { append("\n最后进度：").append(it.take(300)) }
+            append("\n\n请核对实际设备状态，再确认。确认不会自动重放，也不会自动启动新脚本。")
+        }
+        status.text = details
+        AlertDialog.Builder(this)
+            .setTitle("需确认上次中断任务")
+            .setMessage(details)
+            .setNegativeButton("稍后确认", null)
+            .setPositiveButton("我已核对") { _, _ ->
+                try {
+                    coordinator.confirmRecoveredTask(recovered.id)
+                    status.text = "已确认上次中断任务。没有自动重放；如需新任务，请手动点击运行。"
+                } catch (error: Throwable) {
+                    status.text = "中断记录确认失败：${error.message}；新任务仍被阻止。"
+                }
+            }
+            .show()
+    }
+
     private fun syncRetainedTaskState() {
         if (!coordinator.hasActiveScriptTask()) {
             val outcome = coordinator.takeLastScriptTaskOutcome()
             if (outcome != null) {
                 status.text = outcome.displayMessage(previous = true)
             } else {
-                val recovered = coordinator.takeRecoveredTask()
-                if (recovered != null) {
-                    val previousStatus = status.text.toString().takeIf { it.isNotBlank() }
-                    val details = buildString {
-                        append("上一次脚本任务已中断：${recovered.scriptName ?: "未命名脚本"}")
-                        recovered.message?.let { append("\\n").append(it) }
-                        recovered.progress?.let { append("\\n最后进度：").append(it.take(300)) }
-                    }
-                    status.text = if (previousStatus.isNullOrBlank()) {
-                        details
-                    } else {
-                        "$previousStatus\\n\\n$details"
-                    }
-                }
+                coordinator.peekRecoveredTask()?.let { showInterruptedTaskReview(it) }
             }
             return
         }
