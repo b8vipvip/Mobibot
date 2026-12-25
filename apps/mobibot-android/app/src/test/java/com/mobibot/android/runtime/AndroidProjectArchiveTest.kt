@@ -2,6 +2,7 @@ package com.mobibot.android.runtime
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -324,5 +325,37 @@ class AndroidProjectArchiveTest {
         assertEquals(listOf<Byte>(9, 9, 9), source.toList())
         val restored = AndroidProjectArchive.read(ByteArrayInputStream(output.toByteArray()))
         assertEquals(listOf<Byte>(1, 2, 3), restored.assets.single().content.toList())
+    }
+    @Test
+    fun compressedInputBudgetCannotBeBypassedByBulkOrSingleReads() {
+        val input = ProjectCompressedInput(ByteArrayInputStream(byteArrayOf(1, 2, 3, 4)), 3)
+        val buffer = ByteArray(8)
+        assertEquals(1, input.read())
+        assertEquals(2, input.read(buffer, 2, 6))
+        assertEquals(0, input.read(buffer, 0, 0))
+        assertThrows(IOException::class.java) { input.read(buffer, 0, 1) }
+        val exact = ProjectCompressedInput(ByteArrayInputStream(byteArrayOf(1, 2)), 2)
+        assertEquals(2, exact.read(buffer, 0, buffer.size))
+        assertEquals(-1, exact.read())
+    }
+
+    @Test
+    fun realZipParserStopsAtCompressedByteBoundaryAndClosesInput() {
+        val output = ByteArrayOutputStream()
+        val project = AndroidProjectBundle("demo", "{}", emptyList())
+        AndroidProjectArchive.write(output, project)
+        val raw = output.toByteArray()
+        val source = object : ByteArrayInputStream(raw) {
+            var closed = false
+            override fun close() {
+                closed = true
+                super.close()
+            }
+        }
+        assertThrows(IOException::class.java) {
+            AndroidProjectArchive.readWithCompressedLimit(source, 32)
+        }
+        org.junit.Assert.assertTrue(source.closed)
+        assertEquals("{}", AndroidProjectArchive.read(ByteArrayInputStream(raw)).scriptContent)
     }
 }

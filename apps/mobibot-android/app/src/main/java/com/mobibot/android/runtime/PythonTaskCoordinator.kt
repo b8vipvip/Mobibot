@@ -2,7 +2,6 @@ package com.mobibot.android.runtime
 
 import android.content.Context
 import java.io.File
-import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -47,9 +46,9 @@ class PythonTaskCoordinator(context: Context) {
             acknowledgeCurrentJournalReview(journal, id)
         },
     )
-    private val executor = Executors.newSingleThreadExecutor()
-    private val controlExecutor = Executors.newSingleThreadExecutor()
     private val closed = AtomicBoolean(false)
+    private val executor = AndroidPendingTaskQueue(closed::get)
+    private val controlExecutor = AndroidPendingTaskQueue(closed::get)
 
     @Volatile
     private var activeToken: PythonCancellationToken? = null
@@ -114,7 +113,7 @@ class PythonTaskCoordinator(context: Context) {
             return
         }
         try {
-            executor.execute {
+            executor.executeIfOpen {
                 try {
                     onResult(runtime.runtimeInfo())
                 } catch (error: Throwable) {
@@ -136,7 +135,7 @@ class PythonTaskCoordinator(context: Context) {
             return
         }
         try {
-            executor.execute {
+            executor.executeIfOpen {
                 try {
                     onResult(runtime.inspectAndroidDevice())
                 } catch (error: Throwable) {
@@ -158,7 +157,7 @@ class PythonTaskCoordinator(context: Context) {
             return
         }
         try {
-            executor.execute {
+            executor.executeIfOpen {
                 try {
                     onResult(runtime.captureScreen())
                 } catch (error: Throwable) {
@@ -197,6 +196,7 @@ class PythonTaskCoordinator(context: Context) {
                             onFrame(base64Jpeg)
                         }
                     }
+                    check(!token.isCancelled()) { "实时预览已在启动前取消" }
                     val result = runtime.streamScreen(token, sink, fps)
                     onCompleted(result)
                 } catch (error: Throwable) {
@@ -277,7 +277,7 @@ class PythonTaskCoordinator(context: Context) {
             return
         }
         try {
-            executor.execute {
+            executor.executeIfOpen {
                 try {
                     onResult(runtime.recognizeScreenText(language, maxResults))
                 } catch (error: Throwable) {
@@ -355,7 +355,7 @@ class PythonTaskCoordinator(context: Context) {
             return
         }
         try {
-            executor.execute {
+            executor.executeIfOpen {
                 try {
                     onResult(command())
                 } catch (error: Throwable) {
@@ -421,26 +421,30 @@ class PythonTaskCoordinator(context: Context) {
                 var failure: Throwable? = null
                 try {
                     val outcome = try {
-                        val sink = object : PythonProgressSink {
-                            override fun onProgress(payload: String) {
-                                val eventType = try {
-                                    // Only validated start/result boundaries update the
-                                    // recovery record; transient UI events leave it intact.
-                                    journal.recordScriptProgress(taskId, payload)
-                                } catch (error: Throwable) {
-                                    throw IllegalStateException(
-                                        "无法持久化脚本步骤状态，已中止后续设备操作：${error.message}",
-                                        error,
-                                    )
+                        if (token.isCancelled()) {
+                            PythonScriptTaskOutcome.persistCancelledBeforeRuntime(journal, taskId)
+                        } else {
+                            val sink = object : PythonProgressSink {
+                                override fun onProgress(payload: String) {
+                                    val eventType = try {
+                                        // Only validated start/result boundaries update the
+                                        // recovery record; transient UI events leave it intact.
+                                        journal.recordScriptProgress(taskId, payload)
+                                    } catch (error: Throwable) {
+                                        throw IllegalStateException(
+                                            "无法持久化脚本步骤状态，已中止后续设备操作：${error.message}",
+                                            error,
+                                        )
+                                    }
+                                    if (eventType == "breakpoint") scriptPaused = true
+                                    onProgress(payload)
                                 }
-                                if (eventType == "breakpoint") scriptPaused = true
-                                onProgress(payload)
                             }
+                            val result = runtime.runScript(
+                                scriptJson, token, sink, projectAssetsJson, taskId
+                            )
+                            PythonScriptTaskOutcome.persistRuntimeResult(journal, taskId, result)
                         }
-                        val result = runtime.runScript(
-                            scriptJson, token, sink, projectAssetsJson, taskId
-                        )
-                        PythonScriptTaskOutcome.persistRuntimeResult(journal, taskId, result)
                     } catch (error: Throwable) {
                         // A cancellation request is not proof of a cooperative stop. The
                         // Python bridge reports that explicitly; an exception is a failure.
@@ -509,6 +513,7 @@ class PythonTaskCoordinator(context: Context) {
                             onProgress(payload)
                         }
                     }
+                    check(!token.isCancelled()) { "诊断任务已在启动前取消" }
                     val result = runtime.module()
                         .callAttr("run_probe", steps, token, sink)
                         .toString()

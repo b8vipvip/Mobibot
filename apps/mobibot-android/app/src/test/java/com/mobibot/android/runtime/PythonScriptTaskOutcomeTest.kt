@@ -154,4 +154,19 @@ class PythonScriptTaskOutcomeTest {
         }
     }
 
+    @Test
+    fun cancelledBeforeRuntimePersistsCancellationWithoutPhysicalEffectMarker() {
+        val directory = Files.createTempDirectory("mobibot-cancelled-before-runtime").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}", 100L)
+            val outcome = PythonScriptTaskOutcome.persistCancelledBeforeRuntime(journal, task.id)
+            assertTrue(outcome.cancelled)
+            assertFalse(outcome.partialEffectPossible)
+            assertEquals(AndroidTaskJournal.STATUS_CANCELLED, journal.load()?.status)
+            assertNull(journal.recoverInterrupted())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }
