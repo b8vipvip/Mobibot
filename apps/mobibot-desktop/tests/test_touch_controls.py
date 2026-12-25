@@ -578,3 +578,103 @@ def test_pending_text_record_consent_revocation_is_irreversible_for_that_action(
             panel._thread.finished.emit()
         panel.close()
         app.processEvents()
+
+
+def test_same_serial_replacement_revokes_queued_action_and_text_consent(monkeypatch):
+    from unittest.mock import Mock
+    from PySide6.QtCore import QObject, Signal
+    import pytest
+    from mobibot_desktop.widgets import touch_controls
+
+    class PendingThread(QObject):
+        completed = Signal(str, bool)
+        finished = Signal()
+
+        def __init__(self, action, parent):
+            super().__init__(parent)
+            self.action = action
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(touch_controls, "_ActionThread", PendingThread)
+    phone_factory = Mock()
+    monkeypatch.setattr(touch_controls, "Phone", phone_factory)
+    monkeypatch.setattr(touch_controls, "AdbClient", Mock())
+    app = QApplication.instance() or QApplication([])
+    panel = TouchControlPanel()
+    first = DeviceInfo(
+        serial="same", state=DeviceState.DEVICE, screen_size=ScreenSize(1080, 2400),
+        transport_id="1",
+    )
+    second = DeviceInfo(
+        serial="same", state=DeviceState.DEVICE, screen_size=ScreenSize(1080, 2400),
+        transport_id="2",
+    )
+    records = []
+    panel.action_recorded.connect(lambda *args: records.append(args))
+    try:
+        panel.set_device(first)
+        panel.record_text_content_checkbox.setChecked(True)
+        panel.text_input.setText("synthetic")
+        panel.send_text()
+        thread = panel._thread
+        panel.set_device(second)
+        assert not panel.record_text_content_checkbox.isChecked()
+        with pytest.raises(ValueError, match="阻止未发送"):
+            thread.action()
+        phone_factory.assert_not_called()
+        # An already-issued action might still report success, but must not
+        # join the replacement recorder or reinstate the old text consent.
+        thread.completed.emit("old completion", True)
+        thread.finished.emit()
+        assert records == []
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_manual_dispatch_rechecks_known_transport_before_phone_construction(monkeypatch):
+    from unittest.mock import Mock
+    from PySide6.QtCore import QObject, Signal
+    import pytest
+    from mobibot_desktop.widgets import touch_controls
+
+    class PendingThread(QObject):
+        completed = Signal(str, bool)
+        finished = Signal()
+
+        def __init__(self, action, parent):
+            super().__init__(parent)
+            self.action = action
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(touch_controls, "_ActionThread", PendingThread)
+    phone_factory = Mock()
+    monkeypatch.setattr(touch_controls, "Phone", phone_factory)
+    first = DeviceInfo(
+        serial="same", state=DeviceState.DEVICE, screen_size=ScreenSize(1080, 2400),
+        transport_id="1",
+    )
+    replacement = DeviceInfo(
+        serial="same", state=DeviceState.DEVICE, screen_size=ScreenSize(1080, 2400),
+        transport_id="2",
+    )
+    adb = Mock()
+    adb.list_devices.return_value = [replacement]
+    monkeypatch.setattr(touch_controls, "AdbClient", Mock(return_value=adb))
+    app = QApplication.instance() or QApplication([])
+    panel = TouchControlPanel()
+    try:
+        panel.set_device(first)
+        panel.tap_at(10, 20)
+        thread = panel._thread
+        with pytest.raises(ValueError, match="连接身份已变化"):
+            thread.action()
+        phone_factory.assert_not_called()
+        thread.finished.emit()
+    finally:
+        panel.close()
+        app.processEvents()
