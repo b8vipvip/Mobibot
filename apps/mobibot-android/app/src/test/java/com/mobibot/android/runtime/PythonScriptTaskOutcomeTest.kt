@@ -65,6 +65,7 @@ class PythonScriptTaskOutcomeTest {
         try {
             val journal = AndroidTaskJournal(directory)
             val task = journal.start("demo", "{}", 100L)
+            recordCompleted(journal, task.id, total = 1, count = 1)
             val outcome = PythonScriptTaskOutcome.persistRuntimeResult(
                 journal, task.id, """{"status":"completed","name":"demo","steps":1,"executed_steps":1,"results":1}"""
             )
@@ -125,6 +126,7 @@ class PythonScriptTaskOutcomeTest {
                 .put("name", "中".repeat(6000)).put("steps", 4)
                 .put("executed_steps", 10).put("results", 10)
                 .put("extra_ui_content", "x".repeat(6000))
+            recordCompleted(journal, task.id, total = 4, count = 10)
             val outcome = PythonScriptTaskOutcome.persistRuntimeResult(journal, task.id, result.toString())
             assertTrue(outcome.succeeded)
             val stored = JSONObject(journal.load()!!.message!!)
@@ -192,4 +194,36 @@ class PythonScriptTaskOutcomeTest {
         assertEquals(1, normalized.getInt("results"))
         assertEquals(PythonScriptTerminalStatus.COMPLETED, outcome.status)
     }
+
+    private fun recordCompleted(journal: AndroidTaskJournal, id: String, total: Int, count: Int) {
+        repeat(count) { n ->
+            val index = (n % total) + 1
+            journal.recordScriptProgress(id, """{"type":"step","index":$index,"total":$total,"action":"wait"}""")
+            journal.recordScriptProgress(id, """{"type":"step_result","index":$index,"total":$total,"action":"wait","status":"completed","replay_policy":"safe"}""")
+        }
+    }
+
+    @Test
+    fun successfulTerminalRequiresMatchingDurableCompletionAndRejectsOpenStep() {
+        val directory = Files.createTempDirectory("mobibot-outcome-count").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}", 100L)
+            fun complete(count: Int) = PythonScriptTaskOutcome.persistRuntimeResult(
+                journal, task.id, """{"status":"completed","name":"demo","steps":2,"executed_steps":$count,"results":$count}"""
+            )
+            assertThrows(IllegalStateException::class.java) { complete(1) }
+            recordCompleted(journal, task.id, total = 2, count = 1)
+            assertThrows(IllegalStateException::class.java) { complete(2) }
+            journal.recordScriptProgress(task.id, """{"type":"step","index":2,"total":2,"action":"wait"}""")
+            assertThrows(IllegalStateException::class.java) { complete(1) }
+            assertEquals(AndroidTaskJournal.STATUS_RUNNING, journal.load()?.status)
+            journal.recordScriptProgress(task.id, """{"type":"step_result","index":2,"total":2,"action":"wait","status":"completed","replay_policy":"safe"}""")
+            assertTrue(complete(2).succeeded)
+            assertEquals(AndroidTaskJournal.STATUS_SUCCEEDED, journal.load()?.status)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }

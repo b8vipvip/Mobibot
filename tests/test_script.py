@@ -1143,3 +1143,39 @@ def test_visual_runner_rejects_invalid_asset_before_device_access(action, invali
     with pytest.raises(ScriptExecutionError, match="模板资源必须"):
         runner.run(script, asset_loader=lambda name: invalid)
     assert called == []
+
+
+@pytest.mark.parametrize(("action", "params", "method"), [
+    ("wait_image", {"template": "button.png"}, "find_image"),
+    ("wait_color", {"rgb": [1, 2, 3]}, "find_color"),
+    ("wait_text", {"target": "继续"}, "find_text"),
+])
+@pytest.mark.parametrize("elapsed", [0.5, 1.0, 1.5])
+def test_visual_script_wait_does_not_accept_late_match_or_run_next_action(
+    monkeypatch, action, params, method, elapsed,
+):
+    from types import SimpleNamespace
+
+    import mobibot.script as script_module
+
+    clock = [0.0]
+    monkeypatch.setattr(script_module, "time", SimpleNamespace(
+        monotonic=lambda: clock[0], perf_counter=lambda: clock[0],
+    ))
+    phone = FakePhone()
+    runner = ScriptRunner(phone)
+    def recognize(*args, **kwargs):
+        clock[0] += elapsed
+        return [SimpleNamespace(text="继续")]
+    monkeypatch.setattr(runner.automation, method, recognize)
+    script = AutomationScript("视觉等待", [
+        ScriptStep(action, {**params, "timeout": 1}),
+        ScriptStep("tap", {"x": 1, "y": 2}),
+    ])
+    if elapsed < 1:
+        runner.run(script, asset_loader=lambda name: b"template")
+        assert phone.calls == [("tap", 1, 2)]
+    else:
+        with pytest.raises(ScriptExecutionError, match="超时"):
+            runner.run(script, asset_loader=lambda name: b"template")
+        assert phone.calls == []
