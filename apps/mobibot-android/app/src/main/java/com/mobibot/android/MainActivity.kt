@@ -52,6 +52,8 @@ class MainActivity : Activity() {
     private var activeProject: AndroidProjectBundle? = null
     private var activeProjectAssetsDirty = false
     private var retainedEditorDraftSha256: String? = null
+    private var standaloneBaselineName = ""
+    private var standaloneBaselineScript = ""
     private lateinit var status: TextView
     private lateinit var accessibilityStatus: TextView
     private lateinit var runtimeButton: Button
@@ -841,6 +843,7 @@ class MainActivity : Activity() {
             setSingleLine(true)
             textSize = 16f
         }
+        markStandaloneEditorBaseline()
         val saveScriptButton = Button(this).apply {
             text = "保存脚本到手机"
             setOnClickListener {
@@ -850,7 +853,11 @@ class MainActivity : Activity() {
                     activeProject = activeProject
                         ?.copy(scriptName = saved.name, scriptContent = source)
                     activeProjectAssetsDirty = activeProject != null
-                    val draftNote = if (activeProject == null) resolveRetainedEditorDraft() else ""
+                    val draftNote = if (activeProject == null) {
+                        scriptNameInput.setText(saved.name)
+                        markStandaloneEditorBaseline()
+                        resolveRetainedEditorDraft()
+                    } else ""
                     status.text = "脚本已保存：${saved.name}$draftNote"
                 } catch (error: Throwable) {
                     status.text = "保存脚本失败：${error.message}"
@@ -868,14 +875,24 @@ class MainActivity : Activity() {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("选择要打开的脚本")
                         .setItems(names) { _, index ->
+                            val selected = try {
+                                scriptStore.loadSnapshot(scripts[index].name)
+                            } catch (error: Throwable) {
+                                status.text = "读取所选脚本失败：${error.message}"
+                                return@setItems
+                            }
                             confirmDiscardUnsavedProject {
                                 try {
-                                    val selected = scripts[index]
-                                    scriptInput.setText(scriptStore.load(selected.name))
-                                    scriptNameInput.setText(selected.name)
+                                    val current = scriptStore.loadSnapshot(selected.script.name)
+                                    if (current.sha256 != selected.sha256) {
+                                        throw IllegalStateException("脚本已被替换，请重新选择")
+                                    }
+                                    scriptInput.setText(current.content)
+                                    scriptNameInput.setText(current.script.name)
                                     activeProject = null
                                     activeProjectAssetsDirty = false
-                                    status.text = "已打开脚本：${selected.name}${resolveRetainedEditorDraft()}"
+                                    markStandaloneEditorBaseline()
+                                    status.text = "已打开脚本：${current.script.name}${resolveRetainedEditorDraft()}"
                                 } catch (error: Throwable) {
                                     status.text = "打开脚本失败：${error.message}"
                                 }
@@ -897,18 +914,25 @@ class MainActivity : Activity() {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("选择要删除的脚本")
                         .setItems(names) { _, index ->
-                            val selected = scripts[index]
+                            val selected = try {
+                                scriptStore.loadSnapshot(scripts[index].name)
+                            } catch (error: Throwable) {
+                                status.text = "读取待删除脚本失败：${error.message}"
+                                return@setItems
+                            }
                             AlertDialog.Builder(this@MainActivity)
-                                .setMessage("确定删除脚本“${selected.name}”吗？此操作不可撤销。")
+                                .setMessage("确定删除脚本“${selected.script.name}”吗？此操作不可撤销，当前编辑器内容不受影响。")
                                 .setPositiveButton("删除") { _, _ ->
                                     try {
-                                        if (scriptStore.delete(selected.name)) {
-                                            status.text = "已删除脚本：${selected.name}"
-                                            if (scriptNameInput.text.toString() == selected.name) {
-                                                scriptNameInput.text.clear()
+                                        if (scriptStore.deleteExpected(selected.script.name, selected.sha256)) {
+                                            if (activeProject == null && standaloneBaselineName == selected.script.name) {
+                                                // Editor content still exists, but its previously saved copy is gone.
+                                                standaloneBaselineName = ""
+                                                standaloneBaselineScript = ""
                                             }
+                                            status.text = "已删除磁盘脚本：${selected.script.name}，编辑器内容保持不变"
                                         } else {
-                                            status.text = "删除失败：无法移除脚本文件"
+                                            status.text = "脚本已变化或无法删除，请重新选择"
                                         }
                                     } catch (error: Throwable) {
                                         status.text = "删除脚本失败：${error.message}"
@@ -1440,6 +1464,7 @@ class MainActivity : Activity() {
                         activeProjectAssetsDirty = false
                         scriptNameInput.setText(saved.name)
                         scriptInput.setText(source)
+                        markStandaloneEditorBaseline()
                         status.text = "脚本导入成功并已保存到手机：${saved.name}${resolveRetainedEditorDraft()}"
                     } catch (error: Throwable) {
                         status.text = "脚本导入失败：${error.message}"
@@ -1497,11 +1522,21 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun markStandaloneEditorBaseline() {
+        standaloneBaselineName = scriptNameInput.text.toString().trim()
+        standaloneBaselineScript = scriptInput.text.toString()
+    }
+
     private fun hasUnsavedProjectChanges(): Boolean {
-        // A recovered standalone script is not durable merely because no project is active.
-        if (retainedEditorDraftSha256 != null && activeProject == null &&
-            (scriptInput.text.isNotBlank() || scriptNameInput.text.isNotBlank())
-        ) return true
+        if (activeProject == null) {
+            return AndroidProjectDraftGuard.hasUnsavedStandaloneChanges(
+                standaloneBaselineName,
+                standaloneBaselineScript,
+                scriptNameInput.text.toString().trim(),
+                scriptInput.text.toString(),
+                retainedEditorDraftSha256 != null,
+            )
+        }
         return AndroidProjectDraftGuard.hasUnsavedChanges(
             activeProject,
             scriptNameInput.text.toString().trim(),
@@ -1784,16 +1819,22 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("编辑器有未保存的修改")
             .setMessage("退出前是否保存当前脚本和图片资源？")
-            .setPositiveButton("保存完整项目并退出") { _, _ ->
+            .setPositiveButton("保存并退出") { _, _ ->
                 try {
-                    val project = currentProjectBundle()
-                    projectStore.save(project)
-                    activeProject = project
-                    activeProjectAssetsDirty = false
+                    if (activeProject == null) {
+                        val saved = scriptStore.save(scriptNameInput.text.toString(), scriptInput.text.toString())
+                        scriptNameInput.setText(saved.name)
+                        markStandaloneEditorBaseline()
+                    } else {
+                        val project = currentProjectBundle()
+                        projectStore.save(project)
+                        activeProject = project
+                        activeProjectAssetsDirty = false
+                    }
                     resolveRetainedEditorDraft()
                     finishBackNavigation()
                 } catch (error: Throwable) {
-                    status.text = "保存项目失败，仍停留在编辑器：${error.message}"
+                    status.text = "保存失败，仍停留在编辑器：${error.message}"
                 }
             }
             .setNeutralButton("放弃修改并退出") { _, _ ->
