@@ -119,6 +119,8 @@ jobs:
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
           $portableDir = Join-Path $env:RUNNER_TEMP "MobibotPortableSmoke"
+          python -c "from pathlib import Path; from scripts.windows_artifact_report import check_portable_before_extraction; check_portable_before_extraction(Path('dist/Mobibot-Windows-x64.zip'))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath ".\dist\Mobibot-Windows-x64.zip" -DestinationPath $portableDir -Force
           $appDir = Join-Path $portableDir "Mobibot"
           & (Join-Path $appDir "Mobibot.exe") --smoke-test

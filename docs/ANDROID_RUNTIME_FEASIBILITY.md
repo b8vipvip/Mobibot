@@ -247,3 +247,15 @@ Android Runtime CI 现在会：
 - Android AccessibilityService：https://developer.android.com/reference/android/accessibilityservice/AccessibilityService
 - Android MediaProjection：https://developer.android.com/media/grow/media-projection
 - Google Play Accessibility API policy：https://support.google.com/googleplay/android-developer/answer/10964491
+
+
+## 实机升级测试构建的版本配置
+
+普通构建默认保留 Android versionCode 1 与 versionName 0.1.0。需要在授权测试机验证升级或恢复时，可以显式成对指定测试版本：
+
+```bash
+gradle -p apps/mobibot-android :app:printMobibotDistributionVersion -PmobibotVersionCode=2 -PmobibotVersionName=0.1.1-test
+gradle -p apps/mobibot-android assembleDevelopmentDebug -PmobibotVersionCode=2 -PmobibotVersionName=0.1.1-test
+```
+
+版本参数只控制 Android 包版本，不改变 SDK 或桌面端版本、不配置签名、不自动安装、不发布正式版。使用同一签名身份验证安装升级，并先备份测试项目。若签名不同或需要恢复，必须使用经过验证的导出/导入或兼容的递增版本恢复包；不得把降低 versionCode 当作普通覆盖安装。CI 版本配置检查不等于真机安装升级验收。

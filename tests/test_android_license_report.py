@@ -160,6 +160,34 @@ class AndroidLicenseReportTests(unittest.TestCase):
             LICENSE_REPORT.parse_gradle_build_environment(output),
         )
 
+    def test_resolved_substitutions_and_unresolved_rows(self) -> None:
+        output = """
+        +--- old.group:old-artifact:1.0 -> new.group:new-artifact:2.1
+        +--- com.example:no-version -> 4.0
+        +--- com.example:range:[1.0,3.0] -> 2.0
+        +--- com.example:strict:{strictly 1.0} -> 1.0
+        +--- com.example:constraint:7.0 (c)
+        +--- com.example:failed:9.0 FAILED
+        +--- com.example:dynamic:1.+
+        +--- project :other
+        \\--- com.example:resolved:1.0 (*)
+        warning: misleading.group:module:9.0
+        """
+        self.assertEqual(
+            [
+                "com.example:no-version:4.0", "com.example:range:2.0",
+                "com.example:resolved:1.0", "com.example:strict:1.0",
+                "new.group:new-artifact:2.1",
+            ],
+            LICENSE_REPORT.parse_gradle_build_environment(output),
+        )
+
+    def test_rejects_non_coordinate_path_components(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            for coordinate in ("../x:a:1.0", "example:..:1.0", "example:a:/tmp"):
+                with self.subTest(coordinate=coordinate), self.assertRaises(ValueError):
+                    LICENSE_REPORT.inspect_coordinate(Path(directory), coordinate)
+
     def test_includes_build_plugin_dependencies_in_report_and_markdown(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory)

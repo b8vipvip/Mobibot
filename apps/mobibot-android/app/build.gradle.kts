@@ -6,6 +6,26 @@ plugins {
     id("com.chaquo.python")
 }
 
+// Keep normal prototype builds unchanged. A distinct, explicitly supplied pair
+// enables same-signing-identity upgrade fixtures without editing source or tags.
+val requestedVersionCode = providers.gradleProperty("mobibotVersionCode").orNull
+val requestedVersionName = providers.gradleProperty("mobibotVersionName").orNull
+require((requestedVersionCode == null) == (requestedVersionName == null)) {
+    "mobibotVersionCode 与 mobibotVersionName 必须成对提供"
+}
+val distributionVersionCode = requestedVersionCode?.let { raw ->
+    val value = raw.toLongOrNull()
+    require(raw.matches(Regex("[1-9][0-9]{0,9}")) && value != null && value in 1L..2_100_000_000L) {
+        "mobibotVersionCode 必须是 1 到 2100000000 的正整数"
+    }
+    value.toInt()
+} ?: 1
+val distributionVersionName = requestedVersionName?.also { raw ->
+    require(raw.matches(Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,63}"))) {
+        "mobibotVersionName 必须是 1 到 64 个安全版本字符"
+    }
+} ?: "0.1.0"
+
 android {
     namespace = "com.mobibot.android"
     compileSdk = 35
@@ -14,8 +34,8 @@ android {
         applicationId = "com.mobibot.android"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = distributionVersionCode
+        versionName = distributionVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -72,6 +92,12 @@ chaquopy {
     }
 }
 
+
+tasks.register("printMobibotDistributionVersion") {
+    doLast {
+        println("MOBIBOT_ANDROID_DISTRIBUTION=${distributionVersionCode}:${distributionVersionName}")
+    }
+}
 
 tasks.register("writeProductionRuntimeCoordinates") {
     val reportFile = layout.buildDirectory.file("reports/production-runtime-coordinates.txt")
