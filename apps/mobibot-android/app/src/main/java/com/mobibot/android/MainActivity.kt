@@ -7,6 +7,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -44,6 +46,7 @@ import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
 import com.mobibot.android.runtime.AndroidScriptForegroundGuard
 import com.mobibot.android.runtime.AndroidTaskRecord
+import com.mobibot.android.runtime.AndroidInterruptedTaskReport
 import com.mobibot.android.runtime.PythonTaskForegroundService
 import com.mobibot.android.runtime.RecordingHistory
 import com.mobibot.android.runtime.RecordingScriptEditor
@@ -2293,10 +2296,10 @@ class MainActivity : Activity() {
         if (::coordinator.isInitialized) coordinator else null
 
     private fun showInterruptedTaskReview(recovered: AndroidTaskRecord) {
+        val report = AndroidInterruptedTaskReport.build(recovered, scriptInput.text.toString())
         val details = buildString {
-            append("上一次脚本任务已中断：${recovered.scriptName ?: "任务身份未知"}")
+            append(report.summary)
             recovered.message?.let { append("\n").append(it) }
-            recovered.progress?.let { append("\n最后进度：").append(it.take(300)) }
             append("\n\n请核对实际设备状态，再确认。确认不会自动重放，也不会自动启动新脚本。")
         }
         status.text = details
@@ -2304,8 +2307,20 @@ class MainActivity : Activity() {
             .setTitle("需确认上次中断任务")
             .setMessage(details)
             .setNegativeButton("稍后确认", null)
+            .setNeutralButton("复制诊断摘要") { _, _ ->
+                try {
+                    require(coordinator.peekRecoveredTask() == recovered) { "中断记录已变化，请重新查看" }
+                    val current = AndroidInterruptedTaskReport.build(recovered, scriptInput.text.toString())
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Mobibot 中断诊断", current.copyText))
+                    status.text = "已复制中断诊断摘要（不含脚本正文或完整日志）；仍需核对设备并确认。"
+                } catch (error: Throwable) {
+                    status.text = "复制中断诊断失败：${error.message}"
+                }
+            }
             .setPositiveButton("我已核对") { _, _ ->
                 try {
+                    require(coordinator.peekRecoveredTask() == recovered) { "中断记录已变化，请重新查看" }
                     coordinator.confirmRecoveredTask(recovered.id)
                     status.text = "已确认上次中断任务。没有自动重放；如需新任务，请手动点击运行。"
                 } catch (error: Throwable) {
