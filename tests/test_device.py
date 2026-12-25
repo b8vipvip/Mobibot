@@ -655,3 +655,39 @@ def test_double_tap_cancel_during_second_screen_measurement_has_partial_effect(m
         phone.double_tap(120, 340, should_cancel=cancelled.is_set)
     assert error.value.partial_effect_possible is True
     adb.shell.assert_called_once_with("phone-1", "input", "tap", "120", "340")
+
+
+def test_swipe_at_screen_size_rejects_rotation_even_when_points_still_fit():
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
+    expected = ScreenSize(1080, 2400)
+    adb.get_screen_size.return_value = ScreenSize(2400, 1080)
+    with pytest.raises(ScreenCaptureError, match="旧坐标滑动"):
+        phone.swipe_at_screen_size(1, 2, 30, 40, expected)
+    adb.shell.assert_not_called()
+    adb.get_screen_size.return_value = expected
+    phone.swipe_at_screen_size(1, 2, 30, 40, expected, duration=0.5)
+    adb.shell.assert_called_once_with(
+        "phone-1", "input", "swipe", "1", "2", "30", "40", "500",
+    )
+
+
+def test_bound_swipe_cancellation_during_screen_query_prevents_dispatch():
+    from mobibot.errors import ScriptCancelledError
+
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
+    cancelled = False
+
+    def measure(_serial):
+        nonlocal cancelled
+        cancelled = True
+        return ScreenSize(1080, 2400)
+
+    adb.get_screen_size.side_effect = measure
+    with pytest.raises(ScriptCancelledError):
+        phone.swipe_at_screen_size(
+            1, 2, 30, 40, ScreenSize(1080, 2400),
+            should_cancel=lambda: cancelled,
+        )
+    adb.shell.assert_not_called()
