@@ -177,4 +177,19 @@ class PythonScriptTaskOutcomeTest {
             )
         }
     }
+
+    @Test
+    fun terminalNameTruncationKeepsUnicodeAndExactCounters() {
+        val name = "a".repeat(79) + "😀"
+        val result = org.json.JSONObject()
+            .put("status", "completed").put("name", name)
+            .put("executed_steps", 1).put("steps", 1).put("results", 1).toString()
+        val outcome = PythonScriptTaskOutcome.fromRuntimeResult(result)
+        StrictAndroidJsonObject.requireValid(outcome.message)
+        val normalized = org.json.JSONObject(outcome.message)
+        assertEquals("a".repeat(79), normalized.getString("name"))
+        assertEquals(1, normalized.getInt("executed_steps"))
+        assertEquals(1, normalized.getInt("results"))
+        assertEquals(PythonScriptTerminalStatus.COMPLETED, outcome.status)
+    }
 }
