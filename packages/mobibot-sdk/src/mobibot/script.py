@@ -497,6 +497,7 @@ class ScriptExecutionControl:
         on_breakpoint: Callable[[int], None] | None = None,
     ) -> bool:
         """等待运行许可；命中断点时暂停；返回 False 表示执行已取消。"""
+        breakpoint_notification: int | None = None
         with self._condition:
             if should_cancel is not None and should_cancel():
                 return False
@@ -520,9 +521,14 @@ class ScriptExecutionControl:
             ):
                 self._paused = True
                 self._paused_at_breakpoint = step_index
-                if on_breakpoint is not None:
-                    on_breakpoint(step_index)
+                breakpoint_notification = step_index
 
+        # User callbacks may synchronously wait for another UI thread to resume
+        # or step. Never hold the control condition while invoking that callback.
+        if breakpoint_notification is not None and on_breakpoint is not None:
+            on_breakpoint(breakpoint_notification)
+
+        with self._condition:
             while self._paused and self._step_permits == 0:
                 if should_cancel is not None and should_cancel():
                     return False
@@ -562,6 +568,8 @@ class ScriptRunner:
         on_variables: Callable[[Mapping[str, Any]], None] | None = None,
         max_executed_steps: int = 100000,
     ) -> list[Any]:
+        if type(max_executed_steps) is not int or not 1 <= max_executed_steps <= 1_000_000:
+            raise ValueError("最大执行步骤数必须是 1 到 1000000 的整数")
         # A frozen dataclass still exposes mutable lists/dictionaries. Capture
         # and revalidate the complete JSON program before delivering callbacks,
         # so editing the source model or a callback's copy cannot change the
@@ -578,6 +586,10 @@ class ScriptRunner:
 
         while pc < len(steps):
             step = steps[pc]
+            # Do not wait at a breakpoint or publish a step that the budget cannot execute.
+            if executed >= max_executed_steps:
+                self._check_cancel(should_cancel)
+                raise ScriptExecutionError(pc, step.action, "超过最大执行步骤数限制")
             breakpoint_callback: Callable[[int], None] | None = None
             if on_breakpoint is not None:
                 def notify_breakpoint(
@@ -596,8 +608,6 @@ class ScriptRunner:
             if should_cancel is not None and should_cancel():
                 raise ScriptCancelledError("脚本已取消")
             executed += 1
-            if executed > max_executed_steps:
-                raise ScriptExecutionError(pc, step.action, "超过最大执行步骤数限制")
             if on_step is not None:
                 on_step(pc, deepcopy(step))
             self._check_cancel(should_cancel)
