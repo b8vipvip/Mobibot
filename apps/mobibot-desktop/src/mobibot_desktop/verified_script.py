@@ -31,12 +31,25 @@ def _mobibot_run():
     # project directories are still removed; invoke its normal setup below.
     import site
     from importlib.machinery import SourceFileLoader
-    from pathlib import Path
+    import stat
     size = int(expected_size)
-    with Path(filename).open("rb") as stream:
-        source = stream.read(size + 1)
+    rejection = "已确认的脚本内容发生变化，拒绝执行。请重新检查并确认。"
+    try:
+        # A replaced FIFO/device must neither block the interpreter nor be
+        # read as script data. Check before opening and the actual descriptor.
+        info = os.stat(filename)
+        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+            raise SystemExit(rejection)
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(filename, flags), "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or before.st_size != size:
+                raise SystemExit(rejection)
+            source = stream.read(size + 1)
+    except OSError:
+        raise SystemExit(rejection) from None
     if len(source) != size or hashlib.sha256(source).hexdigest() != expected:
-        raise SystemExit("已确认的脚本内容发生变化，拒绝执行。请重新检查并确认。")
+        raise SystemExit(rejection)
     code = compile(source.decode("utf-8"), filename, "exec")
     sys.argv = [filename]
     # Normal CPython runs site before adding the command/script path at

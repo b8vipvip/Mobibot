@@ -1,14 +1,17 @@
 """Upgrade/rollback preflight verifies actual local fixture artifacts, not OS signatures."""
 import hashlib
+import os
 import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 try:
+    import verify_update_pair as PAIR
     from verify_update_pair import verify_update_pair
 finally:
     sys.path.pop(0)
@@ -89,6 +92,42 @@ class UpdatePairTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_update_pair(
                 "windows", old, new, self.old_commit, self.new_commit, op, np, **opts
+            )
+
+    def test_rollback_file_must_remain_present_after_candidate_verification(self):
+        old, op = self.windows("old", "0.1.0", self.old_commit)
+        new, np = self.windows("new", "0.1.1", self.new_commit)
+        verify = PAIR.verify_downloaded
+
+        def verify_and_remove(report, kind, commit, paths, **options):
+            result = verify(report, kind, commit, paths, **options)
+            if commit == self.new_commit:
+                op[1].unlink()
+            return result
+
+        with patch.object(PAIR, "verify_downloaded", side_effect=verify_and_remove):
+            with self.assertRaisesRegex(ValueError, "产物缺失"):
+                verify_update_pair(
+                    "windows", old, new, self.old_commit, self.new_commit, op, np,
+                    old_version="0.1.0", new_version="0.1.1",
+                    windows_portable_signer="c" * 64, windows_installer_signer="d" * 64,
+                )
+
+    def test_upgrade_and_rollback_cannot_share_hardlinked_installer(self):
+        old, op = self.windows("old", "0.1.0", self.old_commit)
+        new, np = self.windows("new", "0.1.1", self.new_commit)
+        np[1].unlink()
+        try:
+            os.link(op[1], np[1])
+        except OSError:
+            self.skipTest("hard links unavailable")
+        new["installer"] = record(np[1])
+        self.assertNotEqual(op[1].resolve(), np[1].resolve())
+        with self.assertRaisesRegex(ValueError, "硬链接别名"):
+            verify_update_pair(
+                "windows", old, new, self.old_commit, self.new_commit, op, np,
+                old_version="0.1.0", new_version="0.1.1",
+                windows_portable_signer="c" * 64, windows_installer_signer="d" * 64,
             )
 
     def test_android_code_abi_and_signer_are_required(self):

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,34 @@ def production_abis(report: dict[str, Any]) -> set[str]:
     return set(abis)
 
 
+def _pair_identity(
+    old_paths: list[Path], new_paths: list[Path],
+) -> dict[Path, tuple[int, int, int, int, int, int]]:
+    if {p.resolve() for p in old_paths} & {p.resolve() for p in new_paths}:
+        raise ValueError("升级与回滚必须保留不同的实际产物文件")
+    for previous in old_paths:
+        for candidate in new_paths:
+            try:
+                same = previous.samefile(candidate)
+            except OSError as error:
+                raise ValueError("升级或回滚实际产物缺失或无法核验") from error
+            if same:
+                raise ValueError("升级与回滚必须保留不同的实际产物文件（禁止硬链接别名）")
+    result = {}
+    for path in old_paths + new_paths:
+        try:
+            info = path.lstat()
+        except OSError as error:
+            raise ValueError("升级或回滚实际产物缺失或无法核验") from error
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("升级或回滚实际产物不是普通文件")
+        result[path] = (
+            info.st_dev, info.st_ino, info.st_mode, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns,
+        )
+    return result
+
+
 def verify_update_pair(
     kind: str, old_report: dict[str, Any], new_report: dict[str, Any],
     old_commit: str, new_commit: str, old_paths: list[Path], new_paths: list[Path],
@@ -48,8 +77,7 @@ def verify_update_pair(
     """Require trusted CI reports and actual selected bytes for both upgrade and rollback."""
     if old_commit == new_commit:
         raise ValueError("升级及回滚提交必须不同")
-    if {p.resolve() for p in old_paths} & {p.resolve() for p in new_paths}:
-        raise ValueError("升级与回滚必须保留不同的实际产物文件")
+    pair_before = _pair_identity(old_paths, new_paths)
     if kind == "windows":
         if old_version_code is not None or new_version_code is not None:
             raise ValueError("Windows 升级不使用 Android 版本号")
@@ -85,6 +113,8 @@ def verify_update_pair(
         expected_version_name=new_version if kind == "android" else None,
         **signer_options,
     )
+    if _pair_identity(old_paths, new_paths) != pair_before:
+        raise ValueError("升级或回滚实际产物在配对核验期间发生变化")
     abi_note: list[str] | None = None
     if kind == "android":
         old_abis = production_abis(old_report)

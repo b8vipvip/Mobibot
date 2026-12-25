@@ -1,32 +1,81 @@
 """通过本机已运行的 ADB 服务连接手机主动授权的语义录制。"""
 
 import json
+import math
 import re
 import socket
 from collections.abc import Callable
 from threading import Event
+from time import monotonic
 from typing import Any
 from uuid import UUID
 
 from mobibot.recording import OperationRecorder, RecordingEvent
 from mobibot.semantic import SemanticReceiver
 
+_TRANSPORT_TIMEOUT_SECONDS = 3.0
 
-def _read(sock: socket.socket, size: int) -> bytes:
+
+def _remaining(deadline: float) -> float:
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise TimeoutError("语义录制传输超过单次操作时间限制")
+    return remaining
+
+
+def _send(sock: socket.socket, data: bytes, deadline: float) -> None:
+    sock.settimeout(_remaining(deadline))
+    sock.sendall(data)
+    _remaining(deadline)
+
+
+def _read(sock: socket.socket, size: int, deadline: float) -> bytes:
     data = bytearray()
     while len(data) < size:
+        sock.settimeout(_remaining(deadline))
         chunk = sock.recv(size - len(data))
         if not chunk:
             raise ConnectionError("手机已停止共享或连接中断")
         data.extend(chunk)
+    _remaining(deadline)
     return bytes(data)
 
 
-def _service(sock: socket.socket, name: str) -> None:
+def _service(sock: socket.socket, name: str, deadline: float) -> None:
     command = name.encode("ascii")
-    sock.sendall(f"{len(command):04x}".encode("ascii") + command)
-    if _read(sock, 4) != b"OKAY":
+    _send(sock, f"{len(command):04x}".encode("ascii") + command, deadline)
+    if _read(sock, 4, deadline) != b"OKAY":
         raise ConnectionError("ADB 设备未授权、离线或配对已失效")
+
+
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError("语义事件批次包含重复字段")
+        result[name] = value
+    return result
+
+
+def _reject_nonfinite(value: str) -> None:
+    raise ValueError("语义事件批次包含非有限数值")
+
+
+def _finite_float(value: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError("语义事件批次包含非有限数值")
+    return parsed
+
+
+def _decode_page(payload: bytes) -> Any:
+    try:
+        return json.loads(
+            payload.decode("utf-8"), object_pairs_hook=_unique_fields,
+            parse_constant=_reject_nonfinite, parse_float=_finite_float,
+        )
+    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        raise ValueError("语义事件批次格式错误") from None
 
 
 class AdbSemanticSession:
@@ -56,15 +105,16 @@ class AdbSemanticSession:
         self._recorder = recorder
         self._sock = socket.create_connection(("127.0.0.1", 5037), timeout=3)
         try:
+            deadline = monotonic() + _TRANSPORT_TIMEOUT_SECONDS
             if on_connected is not None:
                 on_connected(self)
             self._ensure_active()
-            _service(self._sock, "host:transport:" + self._serial)
+            _service(self._sock, "host:transport:" + self._serial, deadline)
             self._ensure_active()
-            _service(self._sock, "localabstract:mobibot.semantic." + code[:8])
+            _service(self._sock, "localabstract:mobibot.semantic." + code[:8], deadline)
             self._ensure_active()
-            self._sock.sendall(int(code[8:]).to_bytes(4, "big"))
-            android = str(UUID(_read(self._sock, 36).decode("ascii")))
+            _send(self._sock, int(code[8:]).to_bytes(4, "big"), deadline)
+            android = str(UUID(_read(self._sock, 36, deadline).decode("ascii")))
             self._ensure_active()
             self.android_session = android
             self.receiver = SemanticReceiver(recorder, android)
@@ -101,11 +151,12 @@ class AdbSemanticSession:
             if type(cursor) is not int or not 0 <= cursor < 2**63:
                 raise ValueError("语义事件游标无效")
             sock = self._sock
-            sock.sendall(cursor.to_bytes(8, "big"))
-            size = int.from_bytes(_read(sock, 4), "big")
+            deadline = monotonic() + _TRANSPORT_TIMEOUT_SECONDS
+            _send(sock, cursor.to_bytes(8, "big"), deadline)
+            size = int.from_bytes(_read(sock, 4, deadline), "big")
             if not 0 < size <= 262144:
                 raise ValueError("语义事件帧长度无效")
-            page = json.loads(_read(sock, size).decode("utf-8"))
+            page = _decode_page(_read(sock, size, deadline))
             self._ensure_active()
             if not isinstance(page, dict) or not isinstance(page.get("events"), list):
                 raise ValueError("语义事件批次格式错误")

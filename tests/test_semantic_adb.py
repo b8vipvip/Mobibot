@@ -115,3 +115,48 @@ class TransportTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "来源或批次"):
                 bridge.read_page(0)
             sock.close.assert_called_once()
+
+    def test_fragmented_page_cannot_extend_the_total_deadline(self):
+        recorder = OperationRecorder()
+        recorder.start("phone", 100, 200)
+        session = "00000000-0000-4000-8000-000000000001"
+        payload = b'{"events":[]}'
+        clock = [0.0]
+        with (patch("socket.create_connection") as connect,
+              patch("mobibot.semantic_adb.monotonic", lambda: clock[0], create=True)):
+            sock = connect.return_value
+            sock.recv.side_effect = [b"OKAY", b"OKAY", session.encode()]
+            bridge = AdbSemanticSession(recorder, "0" * 16)
+            data = iter(len(payload).to_bytes(4, "big") + payload)
+
+            def drip(size):
+                clock[0] += 1.1
+                return bytes([next(data)])
+
+            sock.recv.side_effect = drip
+            with self.assertRaisesRegex(TimeoutError, "时间限制"):
+                bridge.read_page(0)
+            self.assertLess(clock[0], 4.0)
+            sock.close.assert_called_once()
+
+    def test_page_duplicate_fields_and_nonfinite_values_are_rejected(self):
+        for payload in (
+            b'{"events":[{"device_serial":"other","device_serial":"android-local"}]}',
+            b'{"events":[],"events":[]}',
+            b'{"events":[],"unused":NaN}',
+            b'{"events":[],"unused":1e999}',
+        ):
+            with self.subTest(payload=payload):
+                recorder = OperationRecorder()
+                recorder.start("phone", 100, 200)
+                session = "00000000-0000-4000-8000-000000000001"
+                with patch("socket.create_connection") as connect:
+                    sock = connect.return_value
+                    sock.recv.side_effect = [
+                        b"OKAY", b"OKAY", session.encode(),
+                        len(payload).to_bytes(4, "big"), payload,
+                    ]
+                    bridge = AdbSemanticSession(recorder, "0" * 16)
+                    with self.assertRaises(ValueError):
+                        bridge.read_page(0)
+                    sock.close.assert_called_once()
