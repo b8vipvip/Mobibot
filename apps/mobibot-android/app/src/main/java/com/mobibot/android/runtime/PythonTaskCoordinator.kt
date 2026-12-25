@@ -72,6 +72,8 @@ class PythonTaskCoordinator(context: Context) {
     @Volatile
     private var scriptControlEpoch = 0L
 
+    private var semanticRecordingEpoch = 0L
+
     @Volatile
     private var scriptPaused = false
 
@@ -272,12 +274,30 @@ class PythonTaskCoordinator(context: Context) {
 
     @Synchronized
     fun startSemanticEventRecording(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
-        enqueueRecordingCommand(onResult, onError) { runtime.startSemanticEventRecording() }
+        val epoch = semanticRecordingEpoch
+        enqueueRecordingCommand(onResult, onError) {
+            synchronized(this) {
+                check(!closed.get() && semanticRecordingEpoch == epoch) { "语义录制启动请求已过期" }
+                runtime.startSemanticEventRecording()
+            }
+        }
     }
 
     @Synchronized
     fun stopSemanticEventRecording(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
-        enqueueRecordingCommand(onResult, onError) { runtime.stopSemanticEventRecording() }
+        semanticRecordingEpoch++
+        // Stop must not wait behind a running script or queued start operation.
+        try {
+            onResult(runtime.stopSemanticEventRecording())
+        } catch (error: Throwable) {
+            onError(error)
+        }
+    }
+
+    @Synchronized
+    fun closeOwnedSemanticRecording() {
+        semanticRecordingEpoch++
+        runCatching { runtime.closeOwnedSemanticRecording() }
     }
 
     @Synchronized
@@ -549,6 +569,7 @@ class PythonTaskCoordinator(context: Context) {
     @Synchronized
     fun shutdown() {
         if (closed.compareAndSet(false, true)) {
+            closeOwnedSemanticRecording()
             cancelActive()
             executor.shutdown()
             controlExecutor.shutdown()

@@ -54,6 +54,8 @@ class PythonRuntimeHost(context: Context) {
     fun stopSemanticEventRecording(): String =
         deviceBridge.stop_semantic_event_recording("android-local")
 
+    fun closeOwnedSemanticRecording() = deviceBridge.closeOwnedSemanticRecording()
+
     fun startRecording(): String =
         module().callAttr("start_recording", deviceBridge).toString()
 

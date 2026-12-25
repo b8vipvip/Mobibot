@@ -168,29 +168,58 @@ class AndroidTaskJournal(private val directory: File) {
                     activeError.addSuppressed(backupError)
                     throw activeError
                 }
-                // Keep the damaged active record for diagnosis instead of silently
-                // discarding it; restore only after the backup has fully validated.
-                val quarantine = directRecordFile(".active-task.corrupt")
+                return restoreBackup(target, backup, backupRecord, activeError)
+            }
+            return activeRecord
+        }
+        if (!backup.isFile) return null
+        return restoreBackup(target, backup, readRecord(backup), null)
+    }
+
+    private fun restoreBackup(
+        target: File,
+        backup: File,
+        backupRecord: AndroidTaskRecord,
+        activeError: IOException?,
+    ): AndroidTaskRecord {
+        val terminalBackup = backupRecord.status != STATUS_RUNNING && backupRecord.status != STATUS_INTERRUPTED
+        // A terminal historical backup cannot prove that the missing/corrupt newer
+        // active task was never started or had no side effects. Require review.
+        val restored = if (terminalBackup) backupRecord.copy(
+            scriptName = null,
+            status = STATUS_INTERRUPTED,
+            updatedAtMillis = maxOf(System.currentTimeMillis(), backupRecord.updatedAtMillis),
+            progress = null,
+            message = "当前任务记录缺失或损坏；历史备份仅能证明更早任务的终态，最新任务身份与结果未知。请人工确认，未自动重放。",
+        ) else backupRecord
+        val quarantine = if (activeError != null) directRecordFile(".active-task.corrupt") else null
+        // Persist the uncertain state before moving evidence. Never expose the
+        // historical success as the current outcome, even if recovery is interrupted.
+        val temporary = if (terminalBackup) File.createTempFile(".mobibot-task-restore-", ".tmp", directory) else null
+        try {
+            if (temporary != null) {
+                FileOutputStream(temporary).use { output ->
+                    output.write(encodeRecord(restored))
+                    output.fd.sync()
+                }
+            }
+            if (quarantine != null) {
                 if (quarantine.exists() && !quarantine.delete()) {
                     throw IOException("无法保留损坏的任务记录", activeError)
                 }
                 if (!target.renameTo(quarantine)) {
                     throw IOException("无法隔离损坏的任务记录", activeError)
                 }
-                if (!backup.renameTo(target)) {
-                    quarantine.renameTo(target)
-                    throw IOException("无法恢复有效的任务记录备份", activeError)
-                }
-                return backupRecord
             }
-            return activeRecord
+            val recoverySource = temporary ?: backup
+            if (!recoverySource.renameTo(target)) {
+                quarantine?.renameTo(target)
+                throw IOException("无法恢复有效的任务记录备份", activeError)
+            }
+            return restored
+        } finally {
+            temporary?.delete()
         }
-        if (!backup.isFile) return null
-        val backupRecord = readRecord(backup)
-        if (!backup.renameTo(target)) {
-            throw IOException("无法恢复上一次任务记录")
-        }
-        return backupRecord
     }
 
     private fun readRecord(source: File): AndroidTaskRecord {
@@ -256,7 +285,7 @@ class AndroidTaskJournal(private val directory: File) {
         return record
     }
 
-    private fun write(record: AndroidTaskRecord) {
+    private fun encodeRecord(record: AndroidTaskRecord): ByteArray {
         validate(record)
         val json = JSONObject()
             .put("id", record.id)
@@ -270,7 +299,11 @@ class AndroidTaskJournal(private val directory: File) {
             .toString()
             .toByteArray(Charsets.UTF_8)
         require(json.size <= MAX_RECORD_BYTES) { "任务记录超过大小限制" }
+        return json
+    }
 
+    private fun write(record: AndroidTaskRecord) {
+        val json = encodeRecord(record)
         val target = recordFile()
         val backup = directRecordFile(".active-task.backup")
         val temporary = File.createTempFile(".mobibot-task-", ".tmp", directory)
