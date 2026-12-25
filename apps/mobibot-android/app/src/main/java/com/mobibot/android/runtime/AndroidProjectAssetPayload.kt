@@ -22,13 +22,13 @@ object AndroidProjectAssetPayload {
         var totalBytes = 0L
         val payload = JSONArray()
         assets.forEach { asset ->
-            require(validName.matches(asset.name)) { "项目资源名称无效：\${asset.name}" }
+            require(validName.matches(asset.name)) { "项目资源名称无效：${asset.name}" }
             val extension = asset.extension.lowercase()
             require(extension in validExtensions) { "项目资源扩展名无效：$extension" }
-            require(seenNames.add(asset.name)) { "项目资源名称重复：\${asset.name}" }
-            require(asset.content.isNotEmpty()) { "项目资源不能为空：\${asset.name}" }
+            require(seenNames.add(asset.name)) { "项目资源名称重复：${asset.name}" }
+            require(asset.content.isNotEmpty()) { "项目资源不能为空：${asset.name}" }
             require(asset.content.size <= AndroidProjectArchive.MAX_ASSET_BYTES) {
-                "项目资源超过 5 MiB：\${asset.name}"
+                "项目资源超过 5 MiB：${asset.name}"
             }
             totalBytes += asset.content.size
             require(totalBytes <= AndroidProjectArchive.MAX_TOTAL_BYTES) {
@@ -40,7 +40,7 @@ object AndroidProjectAssetPayload {
                     .put("extension", extension)
                     .put(
                         "contentBase64",
-                        base64Encoder(asset.content),
+                        base64Encoder(asset.content.copyOf()),
                     ),
             )
         }
