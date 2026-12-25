@@ -71,12 +71,13 @@ class PythonRuntimeHost(context: Context) {
         cancellation: PythonCancellationToken,
         progress: PythonProgressSink,
         projectAssetsJson: String = "[]",
+        taskId: String,
     ): String = module()
         .callAttr(
-            "run_script", deviceBridge, scriptJson, cancellation, progress, projectAssetsJson
+            "run_script", deviceBridge, scriptJson, cancellation, progress, projectAssetsJson, "android-local", taskId
         )
         .toString()
 
-    fun controlScript(action: String, stepIndex: Int? = null): String =
-        module().callAttr("control_script", action, stepIndex).toString()
+    fun controlScript(action: String, stepIndex: Int?, expectedTaskId: String?): String =
+        module().callAttr("control_script", action, stepIndex, expectedTaskId).toString()
 }
