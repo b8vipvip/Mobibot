@@ -160,7 +160,7 @@ class TouchControlPanel(QGroupBox):
 
     def _run_action(
         self,
-        action: Callable[[Phone, Callable[[], bool]], None],
+        action: Callable[[Phone, ScreenSize, Callable[[], bool]], None],
         *,
         record: tuple[str, dict[str, object]] | None = None,
         text_redacted: bool = False,
@@ -197,7 +197,7 @@ class TouchControlPanel(QGroupBox):
             # SDK rechecks this cancellation predicate immediately before
             # dispatch after any size/preflight query. Already-issued input
             # cannot be undone and is still reported with the original target.
-            action(phone, cancelled.is_set)
+            action(phone, size, cancelled.is_set)
 
         self._pending_record = (
             (record[0], record[1], serial, width, height, dispatched_at_ns)
@@ -258,19 +258,23 @@ class TouchControlPanel(QGroupBox):
 
     def tap_at(self, x: int, y: int) -> None:
         self._run_action(
-            lambda phone, cancel: phone.tap(x, y, should_cancel=cancel),
+            lambda phone, size, cancel: phone.tap_at_screen_size(x, y, size, should_cancel=cancel),
             record=("tap", {"x": x, "y": y}),
         )
 
     def long_press_at(self, x: int, y: int) -> None:
         self._run_action(
-            lambda phone, cancel: phone.long_press(x, y, duration=1.0, should_cancel=cancel),
+            lambda phone, size, cancel: phone.swipe_at_screen_size(
+                x, y, x, y, size, duration=1.0, should_cancel=cancel,
+            ),
             record=("long_press", {"x": x, "y": y, "duration": 1.0}),
         )
 
     def swipe_between(self, x1: int, y1: int, x2: int, y2: int) -> None:
         self._run_action(
-            lambda phone, cancel: phone.swipe(x1, y1, x2, y2, should_cancel=cancel),
+            lambda phone, size, cancel: phone.swipe_at_screen_size(
+                x1, y1, x2, y2, size, should_cancel=cancel,
+            ),
             record=("swipe", {"x1": x1, "y1": y1, "x2": x2, "y2": y2, "duration": 0.3}),
         )
 
@@ -291,13 +295,15 @@ class TouchControlPanel(QGroupBox):
         x1, y1 = self.x.value(), self.y.value()
         x2, y2 = self.end_x.value(), self.end_y.value()
         self._run_action(
-            lambda phone, cancel: phone.drag(x1, y1, x2, y2, should_cancel=cancel),
+            lambda phone, size, cancel: phone.swipe_at_screen_size(
+                x1, y1, x2, y2, size, duration=0.5, should_cancel=cancel,
+            ),
             record=("swipe", {"x1": x1, "y1": y1, "x2": x2, "y2": y2, "duration": 0.5}),
         )
 
     def key(self, keycode: str) -> None:
         self._run_action(
-            lambda phone, cancel: phone.press(keycode, should_cancel=cancel),
+            lambda phone, _size, cancel: phone.press(keycode, should_cancel=cancel),
             record=("press", {"keycode": keycode}),
         )
 
@@ -308,7 +314,7 @@ class TouchControlPanel(QGroupBox):
             return
         include_text = self.record_text_content_checkbox.isChecked()
         self._run_action(
-            lambda phone, cancel: phone.text(value, should_cancel=cancel),
+            lambda phone, _size, cancel: phone.text(value, should_cancel=cancel),
             record=("text", {"value": value}) if include_text else None,
             text_redacted=not include_text,
         )

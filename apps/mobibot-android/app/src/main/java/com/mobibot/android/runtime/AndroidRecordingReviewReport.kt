@@ -26,11 +26,21 @@ internal data class AndroidRecordingReviewReport(
             val name = root.opt("name") as? String ?: throw IllegalArgumentException("缺少录制名称")
             require(name.isNotBlank() && name.length <= 256) { "录制名称无效" }
             val script = root.opt("script_json") as? String ?: throw IllegalArgumentException("缺少录制脚本")
-            StrictAndroidJsonObject.requireValid(script, maximumChars = 2 * AndroidScriptStore.MAX_SCRIPT_BYTES, maximumDepth = 64)
+            // The reviewed body must fit the actual draft/store byte budget before
+            // exposing a load action; a character count is not a UTF-8 byte limit.
+            AndroidScriptTransfer.encodeUtf8(script, AndroidScriptStore.MAX_SCRIPT_BYTES)
+            StrictAndroidJsonObject.requireValid(
+                script, maximumChars = AndroidScriptStore.MAX_SCRIPT_BYTES, maximumDepth = 64,
+            )
             val document = JSONObject(script)
+            val steps = document.opt("steps") as? JSONArray
+                ?: throw IllegalArgumentException("录制结果缺少有效步骤列表")
             require(document.keys().asSequence().toSet() == setOf("version", "name", "steps") &&
-                document.opt("version") == 1 && document.opt("name") == name &&
-                document.opt("steps") is JSONArray) { "录制结果与脚本身份不一致" }
+                document.opt("version") == 1 && document.opt("name") == name) { "录制结果与脚本身份不一致" }
+            require(steps.length() <= 10_000) { "录制脚本超过 10000 个步骤限制" }
+            require((0 until steps.length()).all { steps.opt(it) is JSONObject }) {
+                "录制脚本步骤必须为对象"
+            }
             val reason = if (root.isNull("stop_reason")) {
                 null
             } else {
