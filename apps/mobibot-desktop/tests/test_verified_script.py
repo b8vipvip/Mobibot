@@ -141,5 +141,52 @@ class VerifiedScriptTests(unittest.TestCase):
             self.assertEqual("中文", result.stdout.decode("utf-8").strip())
 
 
+    def test_configured_startup_hook_only_runs_after_exact_entry_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "script.py"
+            source = b"print('confirmed')"
+            marker = root / "startup-ran.txt"
+            (root / "sitecustomize.py").write_text(
+                "from pathlib import Path\nPath('startup-ran.txt').write_text('yes')\n",
+                encoding="utf-8",
+            )
+            args = verified_script_arguments(script, source)
+            env = dict(os.environ, PYTHONPATH=str(root))
+            script.write_bytes(b"print('modified')")
+            rejected = subprocess.run(
+                [sys.executable, *args], cwd=root, env=env, capture_output=True, timeout=10,
+            )
+            self.assertNotEqual(0, rejected.returncode)
+            self.assertFalse(marker.exists())
+
+            script.write_bytes(source)
+            executed = subprocess.run(
+                [sys.executable, *args], cwd=root, env=env, capture_output=True, timeout=10,
+            )
+            self.assertEqual(0, executed.returncode, executed.stderr.decode("utf-8"))
+            self.assertEqual(b"confirmed", executed.stdout.strip())
+            self.assertEqual("yes", marker.read_text())
+
+    def test_cwd_only_startup_hook_is_not_added_to_python_site_search(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "script.py"
+            source = b"print('confirmed')"
+            script.write_bytes(source)
+            (root / "sitecustomize.py").write_text(
+                "from pathlib import Path\nPath('unexpected-hook').write_text('yes')\n",
+                encoding="utf-8",
+            )
+            env = dict(os.environ)
+            env.pop("PYTHONPATH", None)
+            result = subprocess.run(
+                [sys.executable, *verified_script_arguments(script, source)],
+                cwd=root, env=env, capture_output=True, timeout=10,
+            )
+            self.assertEqual(0, result.returncode, result.stderr.decode("utf-8"))
+            self.assertFalse((root / "unexpected-hook").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
