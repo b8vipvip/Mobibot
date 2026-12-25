@@ -1,15 +1,25 @@
 """Evidence for the real embedded Python archives, without extracting or running them."""
 
 import hashlib
+import importlib
 import io
 import json
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.android_embedded_license_inventory import build_inventory, inspect_apk
+ROOT = Path(__file__).resolve().parents[1]
+# pytest's executable may not put the repository root on sys.path.
+sys.path.insert(0, str(ROOT))
+try:
+    INVENTORY = importlib.import_module("scripts.android_embedded_license_inventory")
+finally:
+    sys.path.pop(0)
+build_inventory = INVENTORY.build_inventory
+inspect_apk = INVENTORY.inspect_apk
 
 COMMIT = "a" * 40
 
