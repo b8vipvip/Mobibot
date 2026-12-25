@@ -102,7 +102,11 @@ data class PythonScriptTaskOutcome(
             taskId: String,
             result: String,
         ): PythonScriptTaskOutcome {
-            val outcome = fromRuntimeResult(result)
+            val outcome = try {
+                fromRuntimeResult(result)
+            } catch (error: IllegalStateException) {
+                throw RuntimeCompletionMismatchException("Python 脚本终态无效，必须人工复核", error)
+            }
             return try {
                 if (outcome.succeeded) {
                     val facts = JSONObject(outcome.message)
@@ -114,7 +118,11 @@ data class PythonScriptTaskOutcome(
                 }
                 outcome
             } catch (error: java.io.IOException) {
-                outcome.copy(message = outcome.message + "（任务已结束，但任务记录更新失败：${error.message}）")
+                if (outcome.succeeded) {
+                    failed(IllegalStateException("运行时报告完成，但无法核实或持久化成功终态；请人工复核", error))
+                } else {
+                    outcome.copy(message = outcome.message + "（任务已结束，但任务记录更新失败：${error.message}）")
+                }
             }
         }
     }
