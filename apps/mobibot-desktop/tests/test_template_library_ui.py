@@ -97,3 +97,70 @@ def test_screen_inspector_renames_library_template(tmp_path, monkeypatch) -> Non
     assert panel.template_library_combo.currentData() == asset.sha256
     panel.close()
     app.processEvents()
+
+
+def test_failed_replacement_template_load_clears_previous_template(tmp_path) -> None:
+    app = _app()
+    panel = ScreenInspectorPanel()
+    panel._template_library = TemplateLibrary(tmp_path / "templates")
+    old = panel._template_library.add("原模板", b"original")
+    bad = panel._template_library.add("损坏模板", b"expected")
+    panel._refresh_template_library(old.sha256)
+    panel._load_template_from_library()
+    assert panel._template_payload == b"original"
+    panel._template_library.file_path(bad.sha256).write_bytes(b"modified")
+    panel._refresh_template_library(bad.sha256)
+    panel._load_template_from_library()
+    assert panel._template_payload is None
+    assert panel._template_path == ""
+    assert not panel.find_image_button.isEnabled()
+    panel.close()
+    app.processEvents()
+
+
+def test_explicit_delete_of_corrupted_active_template_does_not_require_content_validation(
+    tmp_path, monkeypatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    app = _app()
+    panel = ScreenInspectorPanel()
+    panel._template_library = TemplateLibrary(tmp_path / "templates")
+    asset = panel._template_library.add("损坏模板", b"original")
+    panel._refresh_template_library(asset.sha256)
+    panel._load_template_from_library()
+    panel._template_library.file_path(asset.sha256).write_bytes(b"modified")
+    monkeypatch.setattr(
+        panel._template_library, "file_path",
+        lambda *args: (_ for _ in ()).throw(ValueError("文件校验失败")),
+    )
+    monkeypatch.setattr(
+        screen_inspector.QMessageBox, "question",
+        staticmethod(lambda *args, **kwargs: QMessageBox.StandardButton.Yes),
+    )
+    panel._delete_template_from_library()
+    assert panel._template_library.list() == []
+    assert panel._template_payload is None
+    assert not panel.find_image_button.isEnabled()
+    panel.close()
+    app.processEvents()
+
+
+def test_rename_of_corrupted_active_template_invalidates_current_selection(tmp_path, monkeypatch):
+    app = _app()
+    panel = ScreenInspectorPanel()
+    panel._template_library = TemplateLibrary(tmp_path / "templates")
+    asset = panel._template_library.add("原名", b"original")
+    panel._refresh_template_library(asset.sha256)
+    panel._load_template_from_library()
+    panel._template_library.file_path(asset.sha256).write_bytes(b"modified")
+    monkeypatch.setattr(
+        screen_inspector.QInputDialog, "getText",
+        staticmethod(lambda *args, **kwargs: ("新名", True)),
+    )
+    panel._rename_template_in_library()
+    assert panel._template_library.list()[0].name == "新名"
+    assert panel._template_payload is None
+    assert not panel.find_image_button.isEnabled()
+    panel.close()
+    app.processEvents()

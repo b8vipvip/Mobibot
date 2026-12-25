@@ -1547,6 +1547,14 @@ class ScreenInspectorPanel(QGroupBox):
             self._png_payload is not None and self._image_thread is None
         )
 
+    def _clear_current_template(self) -> None:
+        self._template_payload = None
+        self._template_path = ""
+        self.template_path_label.setText("未选择模板图片")
+        self.find_image_button.setEnabled(False)
+        self.import_template_button.setEnabled(False)
+        self._invalidate_image_search()
+
     def _refresh_template_library(self, selected_sha256: str | None = None) -> None:
         self.template_library_combo.blockSignals(True)
         self.template_library_combo.clear()
@@ -1600,6 +1608,8 @@ class ScreenInspectorPanel(QGroupBox):
             )
             path = str(self._template_library.file_path(sha256))
         except (OSError, ValueError, StopIteration) as exc:
+            # Never leave a prior template executable after a replacement failed to load.
+            self._clear_current_template()
             self.status_changed.emit(f"读取模板资源失败：{exc}")
             self._refresh_template_library()
             return
@@ -1632,11 +1642,17 @@ class ScreenInspectorPanel(QGroupBox):
         if self._template_path:
             try:
                 active_path = Path(self._template_path).resolve()
-                library_path = self._template_library.file_path(sha256).resolve()
-            except OSError:
+                library_path = (self._template_library.directory / updated.file_name).resolve()
+            except (OSError, RuntimeError):
                 active_path = None
                 library_path = None
-            if active_path == library_path:
+            if active_path is not None and active_path == library_path:
+                try:
+                    self._template_library.read(sha256)
+                except (OSError, ValueError) as exc:
+                    self._clear_current_template()
+                    self.status_changed.emit(f"已重命名，但当前模板文件校验失败：{exc}")
+                    return
                 self.template_path_label.setText(f"资源库：{updated.name}")
         self.status_changed.emit(f"模板资源已重命名为“{updated.name}”。")
 
@@ -1660,7 +1676,9 @@ class ScreenInspectorPanel(QGroupBox):
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
-            deleted_path = self._template_library.file_path(sha256)
+            # Explicit deletion must remain possible for a corrupted template.
+            # The library validates exact managed identity before removing anything.
+            deleted_path = self._template_library.directory / asset.file_name
             self._template_library.delete(sha256)
         except (OSError, ValueError) as exc:
             self.status_changed.emit(f"删除模板资源失败：{exc}")
@@ -1671,12 +1689,7 @@ class ScreenInspectorPanel(QGroupBox):
             except OSError:
                 active_path = None
             if active_path == deleted_path.resolve():
-                self._template_payload = None
-                self._template_path = ""
-                self.template_path_label.setText("未选择模板图片")
-                self.find_image_button.setEnabled(False)
-                self.import_template_button.setEnabled(False)
-                self._invalidate_image_search()
+                self._clear_current_template()
         self._refresh_template_library()
         self.status_changed.emit(f"已从资源库删除模板“{asset.name}”。")
 
