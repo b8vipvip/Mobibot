@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import tempfile
 import unittest
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -22,11 +23,14 @@ class AndroidApkReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             apk = Path(directory) / "sample.apk"
             with zipfile.ZipFile(apk, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("AndroidManifest.xml", b"manifest-data")
                 archive.writestr("classes.dex", b"dex-data")
                 archive.writestr("assets/script.json", b"{}")
                 archive.writestr("lib/arm64-v8a/libpython.so", b"arm64")
                 archive.writestr("lib/x86_64/libpython.so", b"x64-data")
                 archive.writestr("lib/mips/libunknown.so", b"bad")
+                archive.writestr("lib/invalid/", b"")
+                archive.writestr("lib/not-an-abi/README.txt", b"not a library")
 
             report = inspect_apk(apk)
 
@@ -67,6 +71,41 @@ class AndroidApkReportTests(unittest.TestCase):
         self.assertIn("arm64-v8a", markdown)
         self.assertIn("1.0 KiB", markdown)
         self.assertIn("a" * 64, markdown)
+
+    def test_rejects_zip_without_required_apk_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "wrong.apk"
+            with zipfile.ZipFile(apk, "w") as archive:
+                archive.writestr("classes.dex", b"dex-data")
+            with self.assertRaisesRegex(ValueError, "AndroidManifest.xml"):
+                inspect_apk(apk)
+            with zipfile.ZipFile(apk, "w") as archive:
+                archive.writestr("AndroidManifest.xml", b"manifest-data")
+                archive.writestr("classes.dex", b"")
+            with self.assertRaisesRegex(ValueError, "classes.dex"):
+                inspect_apk(apk)
+
+    def test_rejects_corrupt_entry_despite_valid_central_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "corrupt.apk"
+            with zipfile.ZipFile(apk, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr("AndroidManifest.xml", b"manifest-data")
+                archive.writestr("classes.dex", b"unique-dex-bytes")
+            apk.write_bytes(apk.read_bytes().replace(b"unique-dex-bytes", b"broken-dex-bytes"))
+            with self.assertRaisesRegex(ValueError, "CRC"):
+                inspect_apk(apk)
+
+    def test_rejects_duplicate_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "duplicate.apk"
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                with zipfile.ZipFile(apk, "w") as archive:
+                    archive.writestr("AndroidManifest.xml", b"manifest-data")
+                    archive.writestr("classes.dex", b"first")
+                    archive.writestr("classes.dex", b"second")
+            with self.assertRaisesRegex(ValueError, "重复"):
+                inspect_apk(apk)
 
     def test_rejects_missing_and_non_zip_apk_files(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

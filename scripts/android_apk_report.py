@@ -30,6 +30,15 @@ def inspect_apk(path: Path) -> dict[str, Any]:
     try:
         with zipfile.ZipFile(path) as archive:
             infos = archive.infolist()
+            names = {entry.filename for entry in infos}
+            if len(names) != len(infos):
+                raise ValueError(f"APK 包含重复 ZIP 条目：{path}")
+            for required in ("AndroidManifest.xml", "classes.dex"):
+                if required not in names or archive.getinfo(required).file_size == 0:
+                    raise ValueError(f"APK 缺少有效必需条目 {required}：{path}")
+            corrupt = archive.testzip()
+            if corrupt is not None:
+                raise ValueError(f"APK ZIP 条目 CRC 校验失败：{corrupt}")
             abi_bytes: dict[str, int] = {}
             abi_files: dict[str, int] = {}
             dex_bytes = 0
@@ -37,7 +46,12 @@ def inspect_apk(path: Path) -> dict[str, Any]:
             native_bytes = 0
             for entry in infos:
                 parts = entry.filename.split("/")
-                if len(parts) >= 3 and parts[0] == "lib":
+                if (
+                    len(parts) == 3
+                    and parts[0] == "lib"
+                    and parts[2].endswith(".so")
+                    and not entry.is_dir()
+                ):
                     abi_bytes[parts[1]] = abi_bytes.get(parts[1], 0) + entry.file_size
                     abi_files[parts[1]] = abi_files.get(parts[1], 0) + 1
                     native_bytes += entry.file_size
