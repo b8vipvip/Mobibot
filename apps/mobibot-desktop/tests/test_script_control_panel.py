@@ -3,7 +3,7 @@
 import json
 import threading
 
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox
 
 from mobibot import DeviceInfo, DeviceState, OperationRecorder, ScreenSize
 from mobibot.script import AutomationScript, ScriptExecutionControl, ScriptStep
@@ -389,9 +389,13 @@ def test_recording_stops_safely_when_selected_device_changes() -> None:
     panel.set_device(_ready_phone("phone-b"))
 
     assert not panel.has_recording_session
-    assert panel._recorder is None
-    assert panel.step_list.count() == 0
+    assert panel.current_script is not None
+    assert [step.action for step in panel.current_script.steps if step.action != "wait"] == ["tap"]
+    assert panel._operation_recorder.snapshot().device_serial == "phone-a"
     assert "设备已切换" in panel.record_status_label.text()
+    panel.record_action("tap", {"x": 30, "y": 40}, "phone-b")
+    assert [step.action for step in panel.current_script.steps if step.action != "wait"] == ["tap"]
+    assert panel._delay_target() is None
     panel.close()
     app.quit()
 
@@ -1989,3 +1993,35 @@ def test_step_edit_and_condition_reject_duplicate_json_without_losing_prior_step
     assert "重复字段" in statuses[-1]
     panel.close()
     app.quit()
+
+
+def test_interrupted_recording_requires_manual_review_before_run(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone("phone-a"))
+    panel.start_recording()
+    panel.record_action("tap", {"x": 10, "y": 20})
+    panel.set_device(_ready_phone("phone-b"))
+
+    calls = []
+    def decline(*args):
+        calls.append(args)
+        return QMessageBox.StandardButton.No
+    monkeypatch.setattr(QMessageBox, "question", decline)
+    try:
+        panel.run_script()
+        assert calls and panel._run_thread is None
+        assert panel._interrupted_recording is not None
+        assert panel.current_script is not None
+        assert panel._delay_target() is None
+
+        def change_device_during_review(*args):
+            panel.set_device(_ready_phone("phone-c"))
+            return QMessageBox.StandardButton.Yes
+        monkeypatch.setattr(QMessageBox, "question", change_device_during_review)
+        panel.run_script()
+        assert panel._run_thread is None
+        assert panel._interrupted_recording is not None
+    finally:
+        panel.close()
+        app.processEvents()
