@@ -55,6 +55,7 @@ class AccessibilitySemanticEventSource(
     private var lastSession: String? = null
     private var activeDeviceSerial: String? = null
     private var initialScreenSize: Pair<Int, Int>? = null
+    private val terminationObservers = linkedMapOf<Any, () -> Unit>()
 
     override fun start(deviceSerial: String) {
         startOwned(deviceSerial)
@@ -105,6 +106,20 @@ class AccessibilitySemanticEventSource(
     @Synchronized
     internal fun activeSessionId(): String? = session
 
+    /**
+     * Register shutdown for the exact explicitly authorized recording session.
+     * Registration fails if it is already stopped; unsubscribe does not stop recording.
+     */
+    @Synchronized
+    internal fun observeTermination(id: String, onTerminate: () -> Unit): AutoCloseable? {
+        if (session != id || !buffer.isRecording()) return null
+        val token = Any()
+        terminationObservers[token] = onTerminate
+        return AutoCloseable {
+            synchronized(this) { terminationObservers.remove(token) }
+        }
+    }
+
     @Synchronized
     internal fun readBatch(serial: String, id: String, after: Long, limit: Int): String {
         check(serial == activeDeviceSerial && id == session) { "设备或录制会话不匹配" }
@@ -153,10 +168,20 @@ class AccessibilitySemanticEventSource(
         // Invalidate the owner before detaching listeners. Even a failed detach
         // or late callback cannot append additional events after a stop.
         buffer.stop(reason)
+        invalidateSession()
+        detachListeners()
+    }
+
+    private fun invalidateSession() {
         session = null
         activeDeviceSerial = null
         initialScreenSize = null
-        detachListeners()
+        // Close read channels immediately on stop/revocation, before listener
+        // detach. Removing the set first prevents observer reentrancy or a late
+        // close from touching a newly authorized session.
+        val observers = terminationObservers.values.toList()
+        terminationObservers.clear()
+        observers.forEach { observer -> runCatching { observer() } }
     }
 
     @Synchronized
@@ -186,21 +211,17 @@ class AccessibilitySemanticEventSource(
 
     @Synchronized
     override fun stop(): String {
-        val result = AccessibilitySemanticEventBuffer.toJson(buffer.stop())
-        session = null
-        activeDeviceSerial = null
-        initialScreenSize = null
+        val snapshot = buffer.stop()
+        invalidateSession()
         detachListeners()
-        return result
+        return AccessibilitySemanticEventBuffer.toJson(snapshot)
     }
 
     @Synchronized
     override fun clear() {
         buffer.clear()
-        session = null
         lastSession = null
-        activeDeviceSerial = null
-        initialScreenSize = null
+        invalidateSession()
         detachListeners()
     }
 

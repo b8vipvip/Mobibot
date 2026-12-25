@@ -21,12 +21,35 @@ internal class SemanticSocket : AutoCloseable {
     private val timer = Timer(true)
     private var peer: LocalSocket? = null
     private var closed = false
+    private var termination: AutoCloseable? = null
+    private var started = false
 
     fun start(done: () -> Unit) {
-        timer.schedule(1000L, 1000L) {
-            if (source.activeSessionId() != id) close()
+        synchronized(this) {
+            check(!started && !closed) { "共享连接已启动或关闭" }
+            started = true
         }
-        val expiry = timer.schedule(60000L) { close() }
+        val registration = source.observeTermination(id) { close() }
+            ?: run {
+                close()
+                throw IllegalStateException("录制会话已停止，不能开启共享")
+            }
+        val registered = synchronized(this) {
+            if (closed) false else {
+                termination = registration
+                true
+            }
+        }
+        if (!registered) {
+            registration.close()
+            throw IllegalStateException("录制会话已停止，不能开启共享")
+        }
+        val expiry = try {
+            timer.schedule(60000L) { close() }
+        } catch (error: IllegalStateException) {
+            close()
+            throw error
+        }
         thread(isDaemon = true) {
             try {
                 val poll = StructPollfd().apply {
@@ -42,18 +65,22 @@ internal class SemanticSocket : AutoCloseable {
                         check(!closed)
                         peer = socket
                     }
+                    checkActive()
                     check(socket.peerCredentials.uid == 2000)
                     socket.soTimeout = 10000
                     val input = DataInputStream(socket.inputStream)
                     val output = DataOutputStream(socket.outputStream)
                     check(input.readInt() == code.takeLast(8).toInt())
                     expiry.cancel()
+                    checkActive()
                     output.write(id.toByteArray(Charsets.US_ASCII))
                     while (true) {
                         val cursor = input.readLong()
                         if (cursor == -1L) break
+                        checkActive()
                         val page = source.readBatch("android-local", id, cursor, 64)
                         val bytes = page.toByteArray(Charsets.UTF_8)
+                        checkActive()
                         output.writeInt(bytes.size)
                         output.write(bytes)
                     }
@@ -67,14 +94,27 @@ internal class SemanticSocket : AutoCloseable {
         }
     }
 
-    @Synchronized
+    private fun checkActive() {
+        synchronized(this) { check(!closed) { "共享已关闭" } }
+        check(source.activeSessionId() == id) { "录制授权已失效" }
+    }
+
     override fun close() {
-        if (closed) return
-        closed = true
+        val resources = synchronized(this) {
+            if (closed) return
+            closed = true
+            val retained = peer to termination
+            peer = null
+            termination = null
+            retained
+        }
+        // Never hold the socket lock while entering the source monitor.
+        // Source termination may concurrently call close with its own monitor held.
         timer.cancel()
-        runCatching { peer?.shutdownInput() }
-        runCatching { peer?.shutdownOutput() }
-        runCatching { peer?.close() }
+        runCatching { resources.first?.shutdownInput() }
+        runCatching { resources.first?.shutdownOutput() }
+        runCatching { resources.first?.close() }
         runCatching { server.close() }
+        runCatching { resources.second?.close() }
     }
 }
