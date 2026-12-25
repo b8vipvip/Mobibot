@@ -3,6 +3,8 @@
 import json
 import threading
 
+import pytest
+
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox
 
 from mobibot import DeviceInfo, DeviceState, OperationRecorder, ScreenSize
@@ -2108,3 +2110,30 @@ def test_pairing_dialog_rejects_replaced_transport_before_creating_link(monkeypa
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_script_run_thread_template_resource_uses_bounded_regular_file_read(tmp_path):
+    from mobibot.project_assets import MAX_TEMPLATE_ASSET_BYTES
+    from mobibot_desktop.widgets import script_control_panel
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    root = tmp_path / "project"
+    root.mkdir()
+    script = AutomationScript(name="模板读取", steps=[ScriptStep("wait", {"seconds": 0.1})])
+    thread = script_control_panel._ScriptRunThread(
+        "test-device", script, root, threading.Event(), ScriptExecutionControl(), panel,
+    )
+    try:
+        (root / "valid.png").write_bytes(b"template")
+        (root / "oversize.png").write_bytes(b"x" * (MAX_TEMPLATE_ASSET_BYTES + 1))
+        (root / "empty.png").touch()
+        (root / "directory.png").mkdir()
+        (tmp_path / "outside.png").write_bytes(b"outside")
+        assert thread._load_asset("valid.png") == b"template"
+        for name in ("oversize.png", "empty.png", "directory.png", "../outside.png"):
+            with pytest.raises(ValueError):
+                thread._load_asset(name)
+    finally:
+        panel.close()
+        app.quit()
