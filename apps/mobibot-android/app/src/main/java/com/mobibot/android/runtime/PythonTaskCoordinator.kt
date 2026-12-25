@@ -36,28 +36,15 @@ class PythonTaskCoordinator(context: Context) {
     private val recoveryReview = AndroidInterruptedTaskReview(
         initial = processScriptLease.recoverIfIdle {
             try {
-                taskJournal?.recoverInterrupted()
-                    ?: taskJournal?.load()?.takeIf {
-                        it.status == AndroidTaskJournal.STATUS_INTERRUPTED
-                    }
-            } catch (_: Throwable) {
-                try {
-                    taskJournal?.load()?.takeIf {
-                        it.status == AndroidTaskJournal.STATUS_RUNNING ||
-                            it.status == AndroidTaskJournal.STATUS_INTERRUPTED
-                    }?.copy(
-                        status = AndroidTaskJournal.STATUS_INTERRUPTED,
-                        message = "上次任务仍有未完成记录，但无法写入中断标记；未自动重放。",
-                    )
-                } catch (_: Throwable) {
-                    null
-                }
+                taskJournal?.let(::recoverJournalForReview)
+            } catch (_: Exception) {
+                null
             }
         },
         acknowledge = { id ->
             val journal = taskJournal
                 ?: throw java.io.IOException("任务记录存储不可用，无法确认中断记录")
-            journal.acknowledgeInterrupted(id)
+            acknowledgeCurrentJournalReview(journal, id)
         },
     )
     private val executor = Executors.newSingleThreadExecutor()
@@ -92,9 +79,23 @@ class PythonTaskCoordinator(context: Context) {
 
     fun hasActiveScriptTask(): Boolean = scriptTaskActive
 
-    fun peekRecoveredTask(): AndroidTaskRecord? = recoveryReview.peek()
+    fun peekRecoveredTask(): AndroidTaskRecord? {
+        // A prior terminal persistence failure can leave a running record
+        // after the in-process task ended. Refresh without requiring a new
+        // Activity, but never recover while another owner is executing.
+        processScriptLease.recoverIfIdle {
+            try {
+                recoveryReview.refresh { taskJournal?.let(::recoverJournalForReview) }
+            } catch (_: Exception) {
+                // Keep existing review evidence on a failed read.
+            }
+        }
+        return recoveryReview.peek()
+    }
 
-    fun confirmRecoveredTask(id: String): AndroidTaskRecord = recoveryReview.confirm(id)
+    fun confirmRecoveredTask(id: String): AndroidTaskRecord =
+        processScriptLease.recoverIfIdle { recoveryReview.confirm(id) }
+            ?: throw IllegalStateException("设备任务仍在执行，不能确认中断记录")
 
     @Synchronized
     fun takeLastScriptTaskOutcome(): PythonScriptTaskOutcome? {
@@ -387,7 +388,7 @@ class PythonTaskCoordinator(context: Context) {
             onError(IllegalStateException("已有 Python 任务正在运行，请先停止当前任务"))
             return
         }
-        if (recoveryReview.peek() != null) {
+        if (peekRecoveredTask() != null) {
             onError(IllegalStateException("请先人工确认上次中断任务，禁止自动重放"))
             return
         }
