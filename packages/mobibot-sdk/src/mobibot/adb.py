@@ -161,6 +161,7 @@ class AdbClient:
             raise errors.DeviceInfoError("ADB 设备列表缺少有效表头")
         devices: list[models.DeviceInfo] = []
         seen_serials: set[str] = set()
+        seen_transport_ids: set[str] = set()
         for line in lines[header + 1:]:
             fields = line.split()
             if len(fields) < 2:
@@ -193,6 +194,15 @@ class AdbClient:
                 ):
                     raise errors.DeviceInfoError("ADB 设备列表包含歧义身份字段")
                 metadata[key] = value
+            transport = metadata.get("transport_id")
+            if transport is not None:
+                if (
+                    not re.fullmatch(r"[1-9][0-9]{0,19}", transport)
+                    or int(transport) > 2**64 - 1
+                    or transport in seen_transport_ids
+                ):
+                    raise errors.DeviceInfoError("ADB 设备列表包含无效或重复传输标识")
+                seen_transport_ids.add(transport)
             devices.append(
                 models.DeviceInfo(
                     serial=serial,
@@ -200,6 +210,7 @@ class AdbClient:
                     model=metadata.get("model"),
                     product=metadata.get("product"),
                     device=metadata.get("device"),
+                    transport_id=transport,
                 )
             )
         return devices
@@ -235,15 +246,30 @@ class AdbClient:
             # 屏幕尺寸属于可选详情；尺寸解析失败不能丢失其他设备信息。
             screen_size = None
 
+        # Detail queries can span disconnect, revocation or reconnection.
+        # The final discovery result is authoritative; never attach previous
+        # transport details to a replacement sharing the same serial.
+        latest = next(
+            (item for item in self.list_devices() if item.serial == serial),
+            None,
+        )
+        if latest is None:
+            raise errors.DeviceNotFoundError(f"读取详情期间设备已断开：{serial}")
+        if not latest.is_ready:
+            return latest
+        if latest.discovery_identity != device.discovery_identity:
+            raise errors.DeviceInfoError("读取详情期间设备连接身份已变化，请重新读取")
+
         return models.DeviceInfo(
-            serial=device.serial,
-            state=device.state,
-            model=device.model,
-            product=device.product,
-            device=device.device,
+            serial=latest.serial,
+            state=latest.state,
+            model=latest.model,
+            product=latest.product,
+            device=latest.device,
             android_version=android_version,
             android_api_level=android_api_level,
             screen_size=screen_size,
+            transport_id=latest.transport_id,
         )
 
     def wait_for_device(self, serial: str, *, timeout: float = 60.0) -> models.DeviceInfo:
