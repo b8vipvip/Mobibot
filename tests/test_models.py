@@ -148,3 +148,42 @@ def test_validate_png_payload_rejects_header_only_png():
     with pytest.raises(ValueError, match="完整"):
         validate_png_payload(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
 
+
+def _png_with_idat(parts, *, width=2, height=2, interlace=0):
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, interlace)
+    return (
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+        + b"".join(chunk(b"IDAT", part) for part in parts) + chunk(b"IEND", b"")
+    )
+
+
+@pytest.mark.parametrize("compressed", [
+    b"not-zlib", zlib.compress(b"\x00" * 14)[:-2],
+    zlib.compress(b"\x00" * 7), zlib.compress(b"\x00" * 15),
+    zlib.compress(b"\x05" + b"\x00" * 13),
+    zlib.compress(b"\x00" * 14) + b"extra",
+    zlib.compress(b"\x00" * 14) + zlib.compress(b""),
+])
+def test_rejects_crc_valid_but_invalid_png_compressed_scanlines(compressed):
+    with pytest.raises(ValueError, match="PNG"):
+        validate_png_payload(_png_with_idat([compressed]))
+
+
+def test_accepts_split_idat_and_zero_length_idat_chunks():
+    compressed = zlib.compress(b"\x00" * 14)
+    png = _png_with_idat([compressed[:1], b"", compressed[1:5], compressed[5:], b""])
+    assert validate_png_payload(png) == (2, 2)
+
+
+def test_accepts_adam7_passes_with_exact_scanline_lengths():
+    # 2x2, passes 1, 6 and 7: one pixel, one pixel, then two pixels.
+    raw = b"\x00" * (4 + 4 + 7)
+    assert validate_png_payload(_png_with_idat([zlib.compress(raw)], interlace=1)) == (2, 2)
+    with pytest.raises(ValueError, match="扫描行"):
+        validate_png_payload(_png_with_idat([zlib.compress(b"\x00" * 14)], interlace=1))
+
+
+def test_rejects_scanline_budget_before_expanding_compressed_data():
+    huge = _png_with_idat([zlib.compress(b"")], width=32768, height=32768)
+    with pytest.raises(ValueError, match="256 MiB"):
+        validate_png_payload(huge)

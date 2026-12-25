@@ -809,4 +809,35 @@ class AndroidTaskJournalTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun boundedJournalDisplayDoesNotSplitSupplementaryUnicodeOrLoseEvidence() {
+        val directory = Files.createTempDirectory("mobibot-unicode-journal").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val name = "a".repeat(79) + "😀"
+            val task = journal.start(name, "{}", 100L)
+            assertEquals("a".repeat(79), journal.load()?.scriptName)
+            val confirmed = """{"type":"step","index":1,"total":1,"action":"tap"}"""
+            journal.updateProgress(task.id, confirmed, 110L)
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.updateProgress(task.id, "x".repeat(1001), 120L)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.updateProgress(task.id, "bad" + '\uD800', 120L)
+            }
+            assertEquals(confirmed, journal.load()?.progress)
+            val diagnostic = "x".repeat(4999) + "😀"
+            journal.finish(task.id, AndroidTaskJournal.STATUS_FAILED, diagnostic, 130L)
+            val recovered = journal.load()
+            assertEquals(AndroidTaskJournal.STATUS_FAILED, recovered?.status)
+            assertEquals("x".repeat(4999), recovered?.message)
+            assertEquals(confirmed, recovered?.progress)
+            assertEquals("a😀", boundedDisplayText("a😀b", 3))
+            assertEquals("a", boundedDisplayText("a😀b", 2))
+            assertEquals("a�b", boundedDisplayText("a" + '\uD800' + "b", 3))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }

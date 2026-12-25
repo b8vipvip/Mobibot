@@ -61,7 +61,7 @@ data class PythonScriptTaskOutcome(
             // cannot truncate the terminal JSON and erase the confirmed count.
             val normalized = JSONObject()
                 .put("status", payload.opt("status"))
-                .put("name", name.take(80))
+                .put("name", boundedDisplayText(name, 80))
                 .put("executed_steps", executed)
             val partial = if (payload.has("partial_effect_possible")) {
                 if (status != PythonScriptTerminalStatus.CANCELLED || payload.opt("partial_effect_possible") != true) {
