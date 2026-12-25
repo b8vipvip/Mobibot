@@ -1187,3 +1187,34 @@ def test_debug_watch_ui_respects_persisted_budget():
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_run_and_debug_reject_same_normalized_text_replaced_during_confirmation(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    app = _app()
+    for mode in ("run", "debug"):
+        root = tmp_path / mode
+        root.mkdir()
+        panel = _run_panel(root, monkeypatch, "x = 1\n")
+        panel.editor.toggle_breakpoint(1)
+        def confirm(*args):
+            panel.file_path.write_bytes(b"x = 1\r\n")
+            return QMessageBox.StandardButton.Yes
+        monkeypatch.setattr(QMessageBox, "question", confirm)
+        try:
+            if mode == "run":
+                panel.run_python()
+            else:
+                panel.start_debugging()
+            assert panel.process is None
+            assert panel._debug_session is None
+            assert panel.code() == "x = 1\n"
+        finally:
+            if panel.process is not None:
+                panel.stop_python()
+                _wait_python(panel)
+            if panel._debug_session is not None:
+                panel._debug_session.command("stop")
+            panel.close()
+            app.processEvents()

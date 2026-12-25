@@ -35,6 +35,7 @@ class PythonScriptTaskOutcomeTest {
         try {
             val journal = AndroidTaskJournal(directory)
             val task = journal.start("demo", "{}", 100L)
+            journal.recordScriptProgress(task.id, """{"type":"step","index":1,"total":1,"action":"double_tap"}""")
             val result = """{"status":"cancelled","name":"demo","executed_steps":0,"partial_effect_possible":true}"""
             val outcome = PythonScriptTaskOutcome.persistRuntimeResult(journal, task.id, result)
             assertTrue(outcome.cancelled)
@@ -43,6 +44,9 @@ class PythonScriptTaskOutcomeTest {
             val stored = JSONObject(journal.load()!!.message!!)
             assertEquals(0, stored.getInt("executed_steps"))
             assertTrue(stored.getBoolean("partial_effect_possible"))
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+            assertTrue(outcome.displayMessage().contains("人工确认中断记录"))
+            assertThrows(java.io.IOException::class.java) { journal.start("next", "{}") }
             assertNull(journal.recoverInterrupted())
             assertTrue(PythonScriptTaskOutcome.fromRuntimeResult(stored.toString()).partialEffectPossible)
         } finally {
@@ -239,6 +243,52 @@ class PythonScriptTaskOutcomeTest {
             assertFalse(outcome.succeeded)
             assertTrue(outcome.message.contains("无法核实"))
             assertNull(journal.load())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+
+    @Test
+    fun cancelledOpenPhysicalStepRequiresReviewEvenWithoutPositivePartialMarker() {
+        val directory = Files.createTempDirectory("mobibot-cancel-open-effect").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}")
+            journal.recordScriptProgress(task.id, """{"type":"step","index":1,"total":1,"action":"tap"}""")
+            val outcome = PythonScriptTaskOutcome.persistRuntimeResult(
+                journal, task.id, """{"status":"cancelled","name":"demo","executed_steps":0}"""
+            )
+            assertTrue(outcome.cancelled)
+            assertFalse(outcome.partialEffectPossible)
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+            assertThrows(java.io.IOException::class.java) { journal.start("next", "{}") }
+            journal.acknowledgeInterrupted(task.id)
+            val safe = journal.start("safe", "{}")
+            journal.recordScriptProgress(safe.id, """{"type":"step","index":1,"total":1,"action":"wait"}""")
+            PythonScriptTaskOutcome.persistRuntimeResult(
+                journal, safe.id, """{"status":"cancelled","name":"demo","executed_steps":0}"""
+            )
+            assertEquals(AndroidTaskJournal.STATUS_CANCELLED, journal.load()?.status)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelledCountCannotContradictDurableCompletedSteps() {
+        val directory = Files.createTempDirectory("mobibot-cancel-count").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}")
+            recordCompleted(journal, task.id, total = 2, count = 1)
+            val error = assertThrows(RuntimeCompletionMismatchException::class.java) {
+                PythonScriptTaskOutcome.persistRuntimeResult(
+                    journal, task.id, """{"status":"cancelled","name":"demo","executed_steps":0}"""
+                )
+            }
+            journal.finishRuntimeFailure(task.id, error)
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
         } finally {
             directory.deleteRecursively()
         }

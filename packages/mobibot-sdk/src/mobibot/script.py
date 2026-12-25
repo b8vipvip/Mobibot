@@ -19,6 +19,7 @@ from .project_assets import MAX_TEMPLATE_ASSET_BYTES
 
 _MAX_SCRIPT_STEPS = 10_000
 _MAX_SCRIPT_JSON_BYTES = 16 * 1024 * 1024
+_MAX_SCRIPT_JSON_DEPTH = 64
 
 _VARIABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _CONTROL_ACTIONS = {"repeat", "end_repeat", "if", "else", "end_if"}
@@ -64,6 +65,26 @@ def _finite_json_number(value: str) -> float:
     if not math.isfinite(number):
         raise ValueError("脚本 JSON 数字必须有限")
     return number
+
+
+def _validate_script_json_value(value: Any, depth: int = 0) -> None:
+    """Validate decoded UTF-8 text, unambiguous object keys and bounded nesting."""
+    if depth > _MAX_SCRIPT_JSON_DEPTH:
+        raise ValueError("脚本 JSON 嵌套过深")
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeError as exc:
+            raise ValueError("脚本 JSON 必须是有效 UTF-8 文本") from exc
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if type(key) is not str:
+                raise ValueError("脚本 JSON 对象键必须为字符串")
+            _validate_script_json_value(key, depth + 1)
+            _validate_script_json_value(item, depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _validate_script_json_value(item, depth + 1)
 
 
 def _positive_number(value: Any, label: str, *, allow_zero: bool = False) -> None:
@@ -284,6 +305,9 @@ class ScriptStep:
         for key in ("rgb", "region"):
             if isinstance(normalized.get(key), tuple):
                 normalized[key] = list(normalized[key])
+        # A params object is three levels below the complete script envelope.
+        _validate_script_json_value(self.action, 3)
+        _validate_script_json_value(normalized, 3)
         object.__setattr__(self, "params", normalized)
         _validate_step(self.action, normalized)
 
@@ -304,6 +328,7 @@ class AutomationScript:
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("脚本名称不能为空")
+        _validate_script_json_value(self.name, 1)
         if isinstance(self.version, bool) or not isinstance(self.version, int) or self.version != 1:
             raise ValueError("不支持的脚本版本")
         if not isinstance(self.steps, list):
@@ -320,7 +345,13 @@ class AutomationScript:
                 {"action": step.action, "params": step.params} for step in self.steps
             ],
         }
-        return json.dumps(payload, ensure_ascii=False, indent=indent, allow_nan=False)
+        # Frozen dataclasses contain mutable parameter collections; recheck
+        # the exact data being serialized rather than relying on construction.
+        _validate_script_json_value(payload)
+        encoded = json.dumps(payload, ensure_ascii=False, indent=indent, allow_nan=False)
+        if len(encoded.encode("utf-8")) > _MAX_SCRIPT_JSON_BYTES:
+            raise ValueError("脚本 JSON 超过 16 MiB 限制")
+        return encoded
 
     @classmethod
     def from_json(cls, payload: str) -> AutomationScript:

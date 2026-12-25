@@ -90,11 +90,16 @@ def file_identity(target: Path) -> FileIdentity | None:
     return None if snapshot is None else snapshot[1]
 
 
-def read_utf8_snapshot(target: Path) -> tuple[str, FileIdentity]:
+def read_bytes_snapshot(target: Path) -> tuple[bytes, FileIdentity]:
+    """Read a bounded ordinary file and bind its exact bytes to path identity."""
     snapshot = _read_snapshot(target)
     if snapshot is None:
         raise FileNotFoundError(str(target))
-    data, identity = snapshot
+    return snapshot
+
+
+def read_utf8_snapshot(target: Path) -> tuple[str, FileIdentity]:
+    data, identity = read_bytes_snapshot(target)
     return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"), identity
 
 

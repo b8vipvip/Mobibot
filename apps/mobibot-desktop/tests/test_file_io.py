@@ -96,3 +96,19 @@ def test_snapshot_windows_descriptor_and_path_stat_are_not_compared_directly(
     monkeypatch.setattr(file_io.os, "fstat", fstat)
     monkeypatch.setattr(file_io, "_snapshot_stat", snapshot_stat)
     assert file_io.read_utf8_snapshot(target)[0] == "confirmed"
+
+
+def test_read_bytes_snapshot_preserves_exact_crlf_bytes_and_hash(tmp_path):
+    from hashlib import sha256
+
+    target = tmp_path / "real.py"
+    raw = b"print(1)\r\n"
+    target.write_bytes(raw)
+    data, identity = file_io.read_bytes_snapshot(target)
+    assert data == raw
+    assert identity.sha256 == sha256(raw).hexdigest()
+    assert file_io.read_utf8_snapshot(target)[0] == "print(1)\n"
+    target.unlink()
+    target.mkdir()
+    with pytest.raises(OSError, match="普通文件"):
+        file_io.read_bytes_snapshot(target)

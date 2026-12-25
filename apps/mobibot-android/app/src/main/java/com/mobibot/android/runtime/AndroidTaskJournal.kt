@@ -281,6 +281,56 @@ class AndroidTaskJournal(private val directory: File) {
         }
     }
 
+    /**
+     * A cooperative stop is distinct from proof that no device effect occurred.
+     * The terminal completed count must match the durable, possibly open boundary.
+     */
+    internal fun finishRuntimeCancelled(
+        id: String, executed: Int, partial: Boolean, message: String,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Boolean = synchronized(processJournalLock) {
+        val current = load() ?: throw IOException("任务记录不存在，无法核对取消终态")
+        if (current.id != id || current.status != STATUS_RUNNING) {
+            throw RuntimeCompletionMismatchException("任务身份或运行状态已变化")
+        }
+        val count = if (current.progress == null) 0 else {
+            val boundary = try {
+                StrictAndroidJsonObject.requireValid(current.progress, maximumChars = MAX_PROGRESS_CHARS)
+                JSONObject(current.progress)
+            } catch (error: Exception) {
+                throw RuntimeCompletionMismatchException("取消终态缺少有效步骤边界", error)
+            }
+            val value = boundary.opt("completed_count")
+            val exact = when (value) {
+                is Int -> value
+                is Long -> value.takeIf { it in 0L..100_000L }?.toInt()
+                else -> null
+            } ?: throw RuntimeCompletionMismatchException("取消终态缺少持久化完成计数")
+            val index = boundary.exactPositiveInt("index")
+            val total = boundary.exactPositiveInt("total")
+            val type = boundary.opt("type")
+            if (exact !in 0..100_000 || index == null || total == null || index > total ||
+                (type != "step" && !(type == "step_result" && boundary.opt("status") == "completed")) ||
+                (type == "step_result" && exact == 0)
+            ) throw RuntimeCompletionMismatchException("取消终态与持久化步骤边界矛盾")
+            exact
+        }
+        if (count != executed) {
+            throw RuntimeCompletionMismatchException("取消终态与持久化完成计数不一致")
+        }
+        val needsReview = partial || hasUnknownEffectBoundary(current.progress)
+        if (needsReview) {
+            write(current.copy(
+                status = STATUS_INTERRUPTED,
+                updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
+                message = boundedDisplayText(message, MAX_MESSAGE_CHARS),
+            ))
+        } else {
+            finish(id, STATUS_CANCELLED, message, nowMillis)
+        }
+        needsReview
+    }
+
     private fun hasUnknownEffectBoundary(progress: String?): Boolean {
         if (progress == null) return false
         val event = try {
