@@ -37,6 +37,10 @@ class ScreenCaptureError(MobibotError):
     """设备屏幕截图不是有效的 PNG 图像或无法解析图像尺寸。"""
 
 
+class ScreenSizeChangedError(ScreenCaptureError):
+    """已确认设备尺寸变化，尚未派发对应的旧坐标操作。"""
+
+
 class ScriptExecutionError(MobibotError):
     """自动化脚本在指定步骤执行失败。"""
 

@@ -61,6 +61,32 @@ class AndroidNativeDeviceBridge {
         readyService(serial).swipe(x1, y1, x2, y2, duration_ms)
     }
 
+    fun supports_screen_bound_gestures(serial: String): Boolean {
+        requireLocalSerial(serial)
+        return true
+    }
+
+    fun tap_at_screen_size(serial: String, x: Int, y: Int, width: Int, height: Int): Boolean =
+        try {
+            readyService(serial).tapAtScreenSize(x, y, intArrayOf(width, height))
+            true
+        } catch (_: AndroidDisplayChangedException) {
+            // False means a proven pre-submission dimension rejection, never an unknown result.
+            false
+        }
+
+    fun swipe_at_screen_size(
+        serial: String, x1: Int, y1: Int, x2: Int, y2: Int,
+        duration_ms: Int, width: Int, height: Int,
+    ): Boolean = try {
+        readyService(serial).swipeAtScreenSize(
+            x1, y1, x2, y2, duration_ms, intArrayOf(width, height),
+        )
+        true
+    } catch (_: AndroidDisplayChangedException) {
+        false
+    }
+
     fun supported_keycodes(serial: String): List<String> {
         requireLocalSerial(serial)
         return listOf(

@@ -758,3 +758,96 @@ def test_native_keycodes_supports_ordered_java_like_iterable_but_rejects_overrun
     with pytest.raises(TypeError, match="数量超过"):
         AndroidRuntimeBackend(bridge).supported_keycodes()
     assert len(consumed) == 513
+
+
+def test_bound_android_bridge_requires_exact_native_receipt_and_does_not_fallback():
+    from mobibot.errors import ScreenCaptureError
+
+    bridge = ready_bridge()
+    bridge.supports_screen_bound_gestures.return_value = True
+    bridge.tap_at_screen_size.return_value = True
+    bridge.swipe_at_screen_size.return_value = True
+    phone = Phone.from_backend(AndroidRuntimeBackend(bridge))
+    size = ScreenSize(1080, 2400)
+    phone.tap_at_screen_size(10, 20, size)
+    bridge.tap_at_screen_size.assert_called_once_with("android-local", 10, 20, 1080, 2400)
+    phone.swipe_at_screen_size(10, 20, 30, 40, size, duration=0.5)
+    bridge.swipe_at_screen_size.assert_called_once_with(
+        "android-local", 10, 20, 30, 40, 500, 1080, 2400,
+    )
+    bridge.tap.assert_not_called()
+    bridge.swipe.assert_not_called()
+    bridge.tap_at_screen_size.return_value = False
+    with pytest.raises(ScreenCaptureError, match="尺寸已改变"):
+        phone.tap_at_screen_size(10, 20, size)
+    bridge.tap.assert_not_called()
+    bridge.tap_at_screen_size.return_value = "true"
+    with pytest.raises(RuntimeError, match="结果未知"):
+        phone.tap_at_screen_size(10, 20, size)
+    bridge.tap.assert_not_called()
+
+
+def test_native_bound_gesture_cancellation_after_discovery_prevents_dispatch():
+    from mobibot.errors import ScriptCancelledError
+
+    bridge = ready_bridge()
+    cancelled = False
+
+    def discover(_serial):
+        nonlocal cancelled
+        cancelled = True
+        return True
+
+    bridge.supports_screen_bound_gestures.side_effect = discover
+    phone = Phone.from_backend(AndroidRuntimeBackend(bridge))
+    with pytest.raises(ScriptCancelledError):
+        phone.tap_at_screen_size(10, 20, ScreenSize(1080, 2400),
+                                 should_cancel=lambda: cancelled)
+    bridge.tap_at_screen_size.assert_not_called()
+    bridge.tap.assert_not_called()
+
+
+def test_legacy_bridge_size_fallback_does_not_coerce_capability():
+    bridge = ready_bridge()
+    bridge.supports_screen_bound_gestures.return_value = "true"
+    phone = Phone.from_backend(AndroidRuntimeBackend(bridge))
+    phone.tap_at_screen_size(10, 20, ScreenSize(1080, 2400))
+    bridge.tap.assert_called_once_with("android-local", 10, 20)
+    bridge.tap_at_screen_size.assert_not_called()
+
+
+def test_native_bound_double_tap_reports_partial_if_second_preflight_rejects(monkeypatch):
+    import time
+
+    from mobibot.errors import ScreenCaptureError
+
+    bridge = ready_bridge()
+    bridge.supports_screen_bound_gestures.return_value = True
+    bridge.tap_at_screen_size.return_value = False
+    phone = Phone.from_backend(AndroidRuntimeBackend(bridge))
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    with pytest.raises(ScreenCaptureError, match="第一次点击可能已产生"):
+        phone.double_tap(10, 20)
+    bridge.tap.assert_called_once_with("android-local", 10, 20)
+    bridge.tap_at_screen_size.assert_called_once()
+
+
+
+def test_native_bound_recording_retains_dispatch_display_not_later_rotation():
+    bridge = ready_bridge()
+    bridge.supports_screen_bound_gestures.return_value = True
+    backend = AndroidRuntimeBackend(bridge)
+    phone = Phone.from_backend(backend)
+    backend.start_recording()
+
+    def dispatch(*args):
+        bridge.screen_size.return_value = (2400, 1080)
+        return True
+
+    bridge.tap_at_screen_size.side_effect = dispatch
+    phone.tap_at_screen_size(10, 20, ScreenSize(1080, 2400))
+    snapshot = backend.stop_recording()
+    assert len(snapshot.events) == 1
+    event = snapshot.events[0]
+    assert (event.screen_width, event.screen_height) == (1080, 2400)
+    assert dict(event.params) == {"x": 10, "y": 20}
