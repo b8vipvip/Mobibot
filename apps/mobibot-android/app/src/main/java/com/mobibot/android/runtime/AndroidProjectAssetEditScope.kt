@@ -13,11 +13,27 @@ internal object AndroidProjectAssetEditScope {
         scriptIdentity: Pair<String, String>?,
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
+        digest.update("mobibot-editor-scope-v2".toByteArray(Charsets.US_ASCII))
         fun bytes(value: ByteArray) {
             digest.update(ByteBuffer.allocate(4).putInt(value.size).array())
             digest.update(value)
         }
-        fun text(value: String) = bytes(value.toByteArray(Charsets.UTF_8))
+        // This is the exact editable text, not a persisted UTF-8 document.
+        // CharsetEncoder replacement would conflate an isolated surrogate with
+        // a literal question mark, allowing a stale file-picker confirmation.
+        // Hash UTF-16 code units without normalization, in bounded blocks.
+        fun text(value: String) {
+            digest.update(ByteBuffer.allocate(4).putInt(value.length).array())
+            val buffer = ByteBuffer.allocate(8192)
+            value.forEach { unit ->
+                if (buffer.remaining() < 2) {
+                    digest.update(buffer.array(), 0, buffer.position())
+                    buffer.clear()
+                }
+                buffer.putChar(unit)
+            }
+            digest.update(buffer.array(), 0, buffer.position())
+        }
         fun identity(value: Pair<String, String>?) {
             text(if (value == null) "absent" else "present")
             if (value != null) {
