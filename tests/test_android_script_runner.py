@@ -460,3 +460,38 @@ def test_task_scoped_idle_breakpoint_toggle_remains_available():
     assert enabled["pending"] is True
     disabled = json.loads(ANDROID_ENTRY["control_script"]("toggle_breakpoint", 0, None))
     assert disabled["enabled"] is False
+
+
+def test_interrupted_recording_review_entrypoint_survives_retry_and_requires_matching_ack():
+    class RotatingBridge(FakeBridge):
+        sizes = None
+
+        def screen_size(self, serial):
+            if self.sizes is not None:
+                return next(self.sizes)
+            return super().screen_size(serial)
+
+    bridge = RotatingBridge()
+    session = ANDROID_ENTRY["start_recording"](bridge)
+    phone = ANDROID_ENTRY["create_phone"](bridge)
+    phone.tap(12, 34)
+    bridge.sizes = iter([(1080, 2400), (2400, 1080)])
+    phone.tap(40, 50)
+    bridge.sizes = None
+    report = json.loads(ANDROID_ENTRY["stop_recording_report"](bridge, "录制复核"))
+    assert report["session_id"] == session
+    assert report["stop_reason"]
+    assert json.loads(ANDROID_ENTRY["stop_recording_report"](bridge, "其他")) == report
+    with pytest.raises(RuntimeError, match="尚待确认"):
+        ANDROID_ENTRY["start_recording"](bridge)
+    with pytest.raises(RuntimeError, match="身份已变化"):
+        ANDROID_ENTRY["acknowledge_recording_report"](bridge, "wrong-session")
+    assert json.loads(ANDROID_ENTRY["acknowledge_recording_report"](bridge, session)) == {
+        "status": "acknowledged",
+    }
+    assert len(bridge.actions) == 2
+    steps = json.loads(report["script_json"])["steps"]
+    assert [step for step in steps if step["action"] != "wait"] == [
+        {"action": "tap", "params": {"x": 12, "y": 34}},
+    ]
+    assert ANDROID_ENTRY["start_recording"](bridge) != session
