@@ -54,6 +54,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p 'test_android_apk_report.py'
           python -m unittest discover -s tests -p 'test_android_license_report.py'
+          python -m unittest discover -s tests -p 'test_android_distribution_report.py'
 
       - name: 运行 Kotlin 单元测试
         run: gradle -p apps/mobibot-android testDevelopmentDebugUnitTest
@@ -63,6 +64,14 @@ jobs:
 
       - name: 构建生产版 APK
         run: gradle -p apps/mobibot-android assembleProductionRelease
+
+      - name: 校验实际 APK 包身份、版本、ABI 与签名状态
+        run: |
+          python scripts/android_distribution_report.py \
+            --development-dir apps/mobibot-android/app/build/outputs/apk/development/debug \
+            --production-dir apps/mobibot-android/app/build/outputs/apk/production/release \
+            --sdk-tools "$ANDROID_HOME/build-tools/35.0.0" \
+            --commit "$GITHUB_SHA" --output artifacts/android-distribution-report.json
 
       - name: 导出生产运行时依赖坐标
         run: gradle -p apps/mobibot-android writeProductionRuntimeCoordinates
@@ -102,6 +111,7 @@ jobs:
             apps/mobibot-android/app/build/outputs/apk/production/release/*.apk
             artifacts/android-apk-report.md
             artifacts/android-apk-report.json
+            artifacts/android-distribution-report.json
             apps/mobibot-android/app/build/reports/production-runtime-coordinates.txt
             artifacts/android-license-report.md
             artifacts/android-license-report.json

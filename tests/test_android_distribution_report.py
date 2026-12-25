@@ -1,0 +1,109 @@
+"""Android distribution contract regression fixtures (no real Android device)."""
+
+import importlib.util
+import json
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "android_distribution_report.py"
+SCRIPT_SPEC = importlib.util.spec_from_file_location("android_distribution_report", SCRIPT_PATH)
+if SCRIPT_SPEC is None or SCRIPT_SPEC.loader is None:
+    raise RuntimeError("无法加载 Android 分发报告脚本")
+REPORT = importlib.util.module_from_spec(SCRIPT_SPEC)
+SCRIPT_SPEC.loader.exec_module(REPORT)
+
+BADGING = "package: name='com.mobibot.android' versionCode='1' versionName='0.1.0'\n"
+
+
+class AndroidDistributionReportTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def write_variant(self, variant: str, abis: set[str], version_name: str = "0.1.0") -> Path:
+        directory = self.root / variant
+        directory.mkdir()
+        apk = directory / "app.apk"
+        with zipfile.ZipFile(apk, "w") as archive:
+            for abi in abis:
+                archive.writestr(f"lib/{abi}/libpython.so", b"native")
+        metadata = {
+            "applicationId": "com.mobibot.android",
+            "variantName": variant,
+            "elements": [{
+                "outputFile": apk.name,
+                "versionCode": 1,
+                "versionName": version_name,
+            }],
+        }
+        (directory / "output-metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+        return directory
+
+    def test_passes_expected_development_and_production_abis(self) -> None:
+        for variant in REPORT.EXPECTED_ABIS:
+            with self.subTest(variant=variant):
+                abis = REPORT.EXPECTED_ABIS[variant]
+                directory = self.write_variant(variant, abis)
+                _, actual = REPORT.verify_metadata(
+                    directory, variant, REPORT.parse_badging(BADGING)
+                )
+                self.assertEqual(abis, actual)
+
+    def test_rejects_manifest_mismatch(self) -> None:
+        directory = self.write_variant("productionRelease", {"arm64-v8a"})
+        for changed in (BADGING.replace("0.1.0", "0.0.9"), BADGING.replace("mobibot", "other")):
+            with self.subTest(badging=changed), self.assertRaisesRegex(ValueError, "版本"):
+                REPORT.verify_metadata(
+                    directory, "productionRelease", REPORT.parse_badging(changed)
+                )
+
+    def test_rejects_unexpected_abi_and_missing_apk(self) -> None:
+        directory = self.write_variant("productionRelease", {"arm64-v8a", "x86_64"})
+        with self.assertRaisesRegex(ValueError, "ABI"):
+            REPORT.verify_metadata(directory, "productionRelease", REPORT.parse_badging(BADGING))
+        (directory / "app.apk").unlink()
+        with self.assertRaisesRegex(ValueError, "一个 APK"):
+            REPORT.verify_metadata(directory, "productionRelease", REPORT.parse_badging(BADGING))
+
+    def test_rejects_badging_without_version(self) -> None:
+        with self.assertRaisesRegex(ValueError, "版本"):
+            REPORT.parse_badging("package: name='com.mobibot.android'")
+
+    def test_debug_signature_failure_and_unsigned_production(self) -> None:
+        dev = self.write_variant("developmentDebug", {"arm64-v8a", "x86_64"})
+        prod = self.write_variant("productionRelease", {"arm64-v8a"})
+        fake_badging = subprocess.CompletedProcess([], 0, stdout=BADGING, stderr="")
+        failed_verification = subprocess.CompletedProcess([], 1, stdout="", stderr="")
+        with patch.object(
+            REPORT.subprocess, "run", side_effect=[fake_badging, failed_verification]
+        ):
+            with self.assertRaisesRegex(ValueError, "签名验证未通过"):
+                REPORT.inspect_variant(dev, "developmentDebug", self.root)
+        with patch.object(
+            REPORT.subprocess, "run", side_effect=[fake_badging, failed_verification]
+        ):
+            result = REPORT.inspect_variant(prod, "productionRelease", self.root)
+        self.assertFalse(result["apk_signature_verified"])
+
+    def test_rejects_inconsistent_versions_between_variants(self) -> None:
+        dev = self.write_variant("developmentDebug", {"arm64-v8a", "x86_64"})
+        prod = self.write_variant("productionRelease", {"arm64-v8a"}, version_name="0.2.0")
+        ok = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        badging_dev = subprocess.CompletedProcess([], 0, stdout=BADGING, stderr="")
+        badging_prod = subprocess.CompletedProcess(
+            [], 0, stdout=BADGING.replace("0.1.0", "0.2.0"), stderr=""
+        )
+        with patch.object(
+            REPORT.subprocess, "run", side_effect=[badging_dev, ok, badging_prod, ok]
+        ):
+            with self.assertRaisesRegex(ValueError, "版本不一致"):
+                REPORT.build_report(dev, prod, self.root, "a" * 40)
+
+
+if __name__ == "__main__":
+    unittest.main()
