@@ -630,7 +630,9 @@ def test_detail_query_rejects_transport_replacement_before_any_later_shell_dispa
         nonlocal transport
         commands.append(args)
         if args[-2:] == ["devices", "-l"]:
-            payload = f"List of devices attached\nserial-1 device model:one transport_id:{transport}\n"
+            payload = (
+                f"List of devices attached\nserial-1 device model:one transport_id:{transport}\n"
+            )
             return subprocess.CompletedProcess(args, 0, payload.encode(), b"")
         transport = 8
         return subprocess.CompletedProcess(args, 0, b"15", b"")
