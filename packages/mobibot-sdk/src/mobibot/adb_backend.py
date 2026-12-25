@@ -6,7 +6,7 @@ import re
 import shlex
 
 from .adb import AdbClient, require_device_serial
-from .errors import DeviceNotFoundError
+from .errors import AdbCommandError, DeviceNotFoundError
 from .models import DeviceState, ScreenSize
 
 
@@ -102,15 +102,25 @@ class AdbBackend:
 
     def launch_app(self, package_name: str) -> str:
         self._check_package_name(package_name)
-        return self.adb.shell(
-            self.serial,
-            "monkey",
-            "-p",
-            package_name,
-            "-c",
-            "android.intent.category.LAUNCHER",
-            "1",
+        args = (
+            "monkey", "-p", package_name, "-c", "android.intent.category.LAUNCHER", "1",
         )
+        output = self.adb.shell(self.serial, *args)
+        # A zero process exit alone is not a receipt for the requested event.
+        # Missing/contradictory receipts must never be treated as successful or replayed.
+        receipts = [
+            match.group(1) for line in output.splitlines()
+            if (match := re.fullmatch(r"Events injected:[ \t]*([0-9]+)", line.strip()))
+        ]
+        if receipts != ["1"] or re.search(
+            r"monkey aborted|no activities found|^\s*\*\*\s*(?:error|crash)",
+            output, re.IGNORECASE | re.MULTILINE,
+        ):
+            raise AdbCommandError(
+                ["adb", "-s", self.serial, "shell", *args], 0,
+                "应用启动事件未获得可信回执；实际效果未知，请核对设备，不要自动重试",
+            )
+        return output
 
     def stop_app(self, package_name: str) -> None:
         self._check_package_name(package_name)
