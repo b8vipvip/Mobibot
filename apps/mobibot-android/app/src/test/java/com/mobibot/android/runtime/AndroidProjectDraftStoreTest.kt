@@ -305,4 +305,35 @@ class AndroidProjectDraftStoreTest {
             directory.deleteRecursively()
         }
     }
+
+
+    @Test
+    fun danglingDraftAndBackupAliasesAreNotTreatedAsEmptySlots() {
+        val directory = Files.createTempDirectory("mobibot-draft-dangling").toFile()
+        try {
+            val store = AndroidProjectDraftStore(directory)
+            val missing = File(directory, "missing-target")
+            val active = File(directory, "active.mobiproj")
+            val project = AndroidProjectBundle("draft", "{}", emptyList())
+            Files.createSymbolicLink(active.toPath(), missing.toPath())
+            assertThrows(IOException::class.java) { store.saveExpected(project, null) }
+            assertThrows(IOException::class.java) { store.save(project) }
+            assertThrows(IOException::class.java) { store.clear() }
+            assertTrue(Files.isSymbolicLink(active.toPath()))
+            Files.delete(active.toPath())
+
+            store.save(project)
+            val preserved = active.readBytes().toList()
+            val backup = File(directory, ".active-draft.backup")
+            Files.createSymbolicLink(backup.toPath(), missing.toPath())
+            assertThrows(IOException::class.java) { store.load() }
+            assertThrows(IOException::class.java) { store.save(project) }
+            assertThrows(IOException::class.java) { store.clear() }
+            assertEquals(preserved, active.readBytes().toList())
+            assertTrue(Files.isSymbolicLink(backup.toPath()))
+            assertFalse(missing.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }

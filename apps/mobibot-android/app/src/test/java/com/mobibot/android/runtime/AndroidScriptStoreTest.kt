@@ -185,4 +185,21 @@ class AndroidScriptStoreTest {
         assertFalse(store.delete("demo"))
         assertTrue(target.isDirectory)
     }
+
+
+    @Test
+    fun danglingScriptAliasCannotBeTreatedAsNewScriptSlot() {
+        val missing = File(root, "scripts/missing-target")
+        val alias = File(root, "scripts/dangling.json")
+        Files.createSymbolicLink(alias.toPath(), missing.toPath())
+        assertThrows(IllegalArgumentException::class.java) { store.save("dangling", "{}") }
+        assertThrows(IllegalArgumentException::class.java) {
+            store.saveSnapshotExpected("dangling", "{}", null)
+        }
+        assertThrows(IllegalArgumentException::class.java) { store.delete("dangling") }
+        assertThrows(IllegalArgumentException::class.java) { store.loadSnapshotIfPresent("dangling") }
+        assertTrue(Files.isSymbolicLink(alias.toPath()))
+        assertFalse(missing.exists())
+        assertTrue(store.list().isEmpty())
+    }
 }

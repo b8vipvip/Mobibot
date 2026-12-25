@@ -157,7 +157,9 @@ class AndroidScriptStore(private val directory: File) {
 
     private fun scriptFile(name: String): File {
         val expected = File(directory.canonicalFile, "$name.json")
-        require(expected.canonicalFile == expected) { "无效的脚本路径或别名" }
+        require(expected.canonicalFile == expected && !hasUnreadableManagedEntry(expected)) {
+            "无效的脚本路径或别名"
+        }
         return expected
     }
 }

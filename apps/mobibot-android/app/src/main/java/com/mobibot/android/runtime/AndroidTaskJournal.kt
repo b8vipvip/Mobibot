@@ -561,7 +561,7 @@ class AndroidTaskJournal(private val directory: File) {
 
     private fun directRecordFile(fileName: String): File {
         val expected = File(directory.canonicalFile, fileName)
-        if (expected.canonicalFile != expected) {
+        if (expected.canonicalFile != expected || hasUnreadableManagedEntry(expected)) {
             throw IOException("无效的任务记录路径或别名：$fileName")
         }
         return expected

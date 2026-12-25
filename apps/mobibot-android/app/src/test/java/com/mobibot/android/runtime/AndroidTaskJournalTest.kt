@@ -850,4 +850,34 @@ class AndroidTaskJournalTest {
             directory.deleteRecursively()
         }
     }
+
+
+    @Test
+    fun danglingJournalPathsCannotEraseEvidenceOrStartReplacementTask() {
+        val directory = Files.createTempDirectory("mobibot-journal-dangling").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val missing = File(directory, "missing-target")
+            val active = File(directory, "active-task.json")
+            Files.createSymbolicLink(active.toPath(), missing.toPath())
+            assertThrows(IOException::class.java) { journal.start("one", "{}", 100L) }
+            assertThrows(IOException::class.java) { journal.load() }
+            assertTrue(Files.isSymbolicLink(active.toPath()))
+            Files.delete(active.toPath())
+
+            val task = journal.start("one", "{}", 100L)
+            val preserved = active.readBytes().toList()
+            val backup = File(directory, ".active-task.backup")
+            Files.createSymbolicLink(backup.toPath(), missing.toPath())
+            assertThrows(IOException::class.java) { journal.load() }
+            assertThrows(IOException::class.java) {
+                journal.finish(task.id, AndroidTaskJournal.STATUS_SUCCEEDED, "done", 200L)
+            }
+            assertEquals(preserved, active.readBytes().toList())
+            assertTrue(Files.isSymbolicLink(backup.toPath()))
+            assertFalse(missing.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }
