@@ -49,6 +49,10 @@ class AndroidProjectStore(private val directory: File) {
 
     /** Null means a new project only; a replacement requires the exact existing archive. */
     fun saveExpected(project: AndroidProjectBundle, expectedSha256: String?): StoredAndroidProject =
+        saveSnapshotExpected(project, expectedSha256).stored
+
+    /** Return the actual committed archive identity before releasing the shared transaction. */
+    fun saveSnapshotExpected(project: AndroidProjectBundle, expectedSha256: String?): AndroidProjectSnapshot =
         AndroidProjectStoreTransactions.run {
             val name = validateName(project.scriptName)
             val target = projectFile(name)
@@ -56,6 +60,7 @@ class AndroidProjectStore(private val directory: File) {
             val current = if (target.exists() || backup.exists()) snapshotLocked(name).sha256 else null
             if (current != expectedSha256) throw IOException("项目已变化，请重新确认保存")
             saveLocked(project)
+            snapshotLocked(name)
         }
 
     private fun saveLocked(project: AndroidProjectBundle): StoredAndroidProject {
@@ -107,6 +112,13 @@ class AndroidProjectStore(private val directory: File) {
 
     fun loadSnapshot(name: String): AndroidProjectSnapshot =
         AndroidProjectStoreTransactions.run { snapshotLocked(name) }
+
+    fun loadSnapshotIfPresent(name: String): AndroidProjectSnapshot? =
+        AndroidProjectStoreTransactions.run {
+            val safeName = validateName(name)
+            if (!projectFile(safeName).exists() && !projectBackupFile(safeName).exists()) null
+            else snapshotLocked(safeName)
+        }
 
     private fun snapshotLocked(name: String): AndroidProjectSnapshot {
         val safeName = validateName(name)

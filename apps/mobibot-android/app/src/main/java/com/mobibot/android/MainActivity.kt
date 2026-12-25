@@ -31,6 +31,7 @@ import com.mobibot.android.runtime.AndroidProjectAsset
 import com.mobibot.android.runtime.AndroidProjectAssetPayload
 import com.mobibot.android.runtime.AndroidProjectBundle
 import com.mobibot.android.runtime.AndroidProjectStore
+import com.mobibot.android.runtime.AndroidProjectSnapshot
 import com.mobibot.android.runtime.AndroidScriptStore
 import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
@@ -51,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var projectDraftStore: AndroidProjectDraftStore
     private var activeProject: AndroidProjectBundle? = null
     private var activeProjectAssetsDirty = false
+    private var activeProjectStoredIdentity: Pair<String, String>? = null
     private var retainedEditorDraftSha256: String? = null
     private var standaloneBaselineName = ""
     private var standaloneBaselineScript = ""
@@ -890,6 +892,7 @@ class MainActivity : Activity() {
                                     scriptInput.setText(current.content)
                                     scriptNameInput.setText(current.script.name)
                                     activeProject = null
+                                    activeProjectStoredIdentity = null
                                     activeProjectAssetsDirty = false
                                     markStandaloneEditorBaseline()
                                     status.text = "已打开脚本：${current.script.name}${resolveRetainedEditorDraft()}"
@@ -983,10 +986,10 @@ class MainActivity : Activity() {
             setOnClickListener {
                 try {
                     val project = currentProjectBundle()
-                    val saved = projectStore.save(project)
-                    activeProject = project
-                    activeProjectAssetsDirty = false
-                    status.text = "完整项目已保存：${saved.name}（资源 ${project.assets.size} 项）${resolveRetainedEditorDraft()}"
+                    saveProjectWithConfirmation(project, fromEditor = true) { saved ->
+                        markSavedProject(saved)
+                        status.text = "完整项目已保存：${saved.stored.name}（资源 ${saved.project.assets.size} 项）${resolveRetainedEditorDraft()}"
+                    }
                 } catch (error: Throwable) {
                     status.text = "保存完整项目失败：${error.message}"
                 }
@@ -1003,11 +1006,20 @@ class MainActivity : Activity() {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("选择要打开的完整项目")
                         .setItems(names) { _, index ->
+                            val selected = try {
+                                projectStore.loadSnapshot(projects[index].name)
+                            } catch (error: Throwable) {
+                                status.text = "读取所选项目失败：${error.message}"
+                                return@setItems
+                            }
                             confirmDiscardUnsavedProject {
                                 try {
-                                    val project = projectStore.load(projects[index].name)
-                                    applyProject(project)
-                                    status.text = "已打开项目：${project.scriptName}（资源 ${project.assets.size} 项）${resolveRetainedEditorDraft()}"
+                                    val current = projectStore.loadSnapshot(selected.stored.name)
+                                    if (current.sha256 != selected.sha256) {
+                                        throw IllegalStateException("项目已被替换，请重新选择")
+                                    }
+                                    applyProject(current.project, current.stored.name to current.sha256)
+                                    status.text = "已打开项目：${current.stored.name}（资源 ${current.project.assets.size} 项）${resolveRetainedEditorDraft()}"
                                 } catch (error: Throwable) {
                                     status.text = "打开项目失败：${error.message}"
                                 }
@@ -1029,29 +1041,28 @@ class MainActivity : Activity() {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("选择要删除的完整项目")
                         .setItems(names) { _, index ->
-                            val selected = projects[index]
+                            val selected = try {
+                                projectStore.loadSnapshot(projects[index].name)
+                            } catch (error: Throwable) {
+                                status.text = "读取待删除项目失败：${error.message}"
+                                return@setItems
+                            }
                             AlertDialog.Builder(this@MainActivity)
-                                .setMessage("确定删除项目“${selected.name}”吗？")
+                                .setMessage("确定删除项目“${selected.stored.name}”吗？此操作不会清空当前编辑内容。")
                                 .setPositiveButton("删除") { _, _ ->
-                                    val deleteProject = {
-                                        try {
-                                            if (!projectStore.delete(selected.name)) {
-                                                throw IllegalStateException("无法删除项目文件")
-                                            }
-                                            val draftNote = if (activeProject?.scriptName == selected.name) {
-                                                activeProject = null
-                                                activeProjectAssetsDirty = false
-                                                resolveRetainedEditorDraft()
-                                            } else ""
-                                            status.text = "已删除项目：${selected.name}$draftNote"
-                                        } catch (error: Throwable) {
-                                            status.text = "删除项目失败：${error.message}"
+                                    try {
+                                        if (!projectStore.deleteExpected(selected.stored.name, selected.sha256)) {
+                                            throw IllegalStateException("项目已变化或无法删除，请重新选择")
                                         }
-                                    }
-                                    if (activeProject?.scriptName == selected.name) {
-                                        confirmDiscardUnsavedProject(deleteProject)
-                                    } else {
-                                        deleteProject()
+                                        if (activeProject?.scriptName == selected.stored.name ||
+                                            activeProjectStoredIdentity?.first == selected.stored.name
+                                        ) {
+                                            activeProjectStoredIdentity = null
+                                            activeProjectAssetsDirty = true
+                                        }
+                                        status.text = "已删除磁盘项目：${selected.stored.name}，编辑器内容保持不变"
+                                    } catch (error: Throwable) {
+                                        status.text = "删除项目失败：${error.message}"
                                     }
                                 }
                                 .setNegativeButton("取消", null)
@@ -1461,6 +1472,7 @@ class MainActivity : Activity() {
                     try {
                         val saved = scriptStore.save(proposedName, source)
                         activeProject = null
+                        activeProjectStoredIdentity = null
                         activeProjectAssetsDirty = false
                         scriptNameInput.setText(saved.name)
                         scriptInput.setText(source)
@@ -1575,40 +1587,75 @@ class MainActivity : Activity() {
         return AndroidProjectAssetPayload.encode(assets)
     }
 
-    private fun applyProject(project: AndroidProjectBundle) {
+    private fun applyProject(project: AndroidProjectBundle, storedIdentity: Pair<String, String>? = null) {
         activeProject = project
+        activeProjectStoredIdentity = storedIdentity
         activeProjectAssetsDirty = false
         scriptNameInput.setText(project.scriptName)
         scriptInput.setText(project.scriptContent)
     }
 
-    private fun importProjectBundle(project: AndroidProjectBundle) {
-        confirmDiscardUnsavedProject {
-            val alreadyExists = projectStore.list().any { it.name == project.scriptName }
-            if (alreadyExists) {
-                AlertDialog.Builder(this)
-                    .setTitle("项目已存在")
-                    .setMessage("项目“${project.scriptName}”已存在。是否覆盖手机中的旧项目？")
-                    .setPositiveButton("覆盖并导入") { _, _ ->
-                        persistImportedProject(project)
-                    }
-                    .setNegativeButton("取消") { _, _ ->
-                        status.text = "已取消导入，原项目未更改"
-                    }
-                    .show()
-            } else {
-                persistImportedProject(project)
-            }
+    private fun editorStillMatchesProject(project: AndroidProjectBundle): Boolean {
+        if (scriptNameInput.text.toString().trim() != project.scriptName ||
+            scriptInput.text.toString() != project.scriptContent
+        ) return false
+        val current = activeProject?.assets.orEmpty()
+        return current.size == project.assets.size && current.zip(project.assets).all { (a, b) ->
+            a.name == b.name && a.extension == b.extension && a.content.contentEquals(b.content)
         }
     }
 
-    private fun persistImportedProject(project: AndroidProjectBundle) {
+    private fun markSavedProject(saved: AndroidProjectSnapshot) {
+        activeProject = saved.project
+        activeProjectStoredIdentity = saved.stored.name to saved.sha256
+        activeProjectAssetsDirty = false
+    }
+
+    // Opened projects keep the exact identity of the archive they were based on.
+    // A new name or import needs explicit consent before replacing an existing archive.
+    private fun saveProjectWithConfirmation(
+        project: AndroidProjectBundle,
+        fromEditor: Boolean,
+        onSaved: (AndroidProjectSnapshot) -> Unit,
+    ) {
+        fun persist(expected: String?) {
+            try {
+                if (fromEditor && !editorStillMatchesProject(project)) {
+                    throw IllegalStateException("确认期间编辑内容已变化，请重新保存")
+                }
+                onSaved(projectStore.saveSnapshotExpected(project, expected))
+            } catch (error: Throwable) {
+                status.text = "项目保存未确认，编辑内容已保留：${error.message}"
+            }
+        }
         try {
-            val saved = projectStore.save(project)
-            applyProject(project)
-            status.text = "完整项目导入成功：${saved.name}（资源 ${project.assets.size} 项）${resolveRetainedEditorDraft()}"
+            val known = activeProjectStoredIdentity?.takeIf { fromEditor && it.first == project.scriptName }
+            if (known != null) {
+                persist(known.second)
+                return
+            }
+            val existing = projectStore.loadSnapshotIfPresent(project.scriptName)
+            if (existing == null) {
+                persist(null)
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("项目已存在")
+                    .setMessage("项目“${project.scriptName}”已存在。是否覆盖此次确认所选的磁盘归档？")
+                    .setPositiveButton("确认覆盖") { _, _ -> persist(existing.sha256) }
+                    .setNegativeButton("取消") { _, _ -> status.text = "已取消保存，原项目未更改" }
+                    .show()
+            }
         } catch (error: Throwable) {
-            status.text = "完整项目导入失败：${error.message}"
+            status.text = "项目读取或保存失败，编辑内容未改变：${error.message}"
+        }
+    }
+
+    private fun importProjectBundle(project: AndroidProjectBundle) {
+        confirmDiscardUnsavedProject {
+            saveProjectWithConfirmation(project, fromEditor = false) { saved ->
+                applyProject(saved.project, saved.stored.name to saved.sha256)
+                status.text = "完整项目导入成功：${saved.stored.name}（资源 ${saved.project.assets.size} 项）${resolveRetainedEditorDraft()}"
+            }
         }
     }
 
@@ -1827,9 +1874,12 @@ class MainActivity : Activity() {
                         markStandaloneEditorBaseline()
                     } else {
                         val project = currentProjectBundle()
-                        projectStore.save(project)
-                        activeProject = project
-                        activeProjectAssetsDirty = false
+                        saveProjectWithConfirmation(project, fromEditor = true) { saved ->
+                            markSavedProject(saved)
+                            resolveRetainedEditorDraft()
+                            finishBackNavigation()
+                        }
+                        return@setPositiveButton
                     }
                     resolveRetainedEditorDraft()
                     finishBackNavigation()
@@ -1914,6 +1964,7 @@ class MainActivity : Activity() {
                 }
             } else {
                 activeProject = null
+                activeProjectStoredIdentity = null
                 activeProjectAssetsDirty = false
                 scriptNameInput.setText(restoredDraft.scriptName)
                 scriptInput.setText(restoredDraft.scriptContent)

@@ -363,11 +363,12 @@ class AndroidProjectStoreTest {
             val second = AndroidProjectStore(directory)
             val original = AndroidProjectBundle("demo", """{"id":1}""", emptyList())
             val newer = AndroidProjectBundle("demo", """{"id":2}""", emptyList())
-            first.saveExpected(original, null)
-            val chosen = first.loadSnapshot("demo")
+            assertEquals(null, first.loadSnapshotIfPresent("demo"))
+            val chosen = first.saveSnapshotExpected(original, null)
+            assertEquals(chosen.sha256, second.loadSnapshot("demo").sha256)
             assertThrows(IOException::class.java) { second.saveExpected(newer, null) }
-            second.saveExpected(newer, chosen.sha256)
-            val current = second.loadSnapshot("demo")
+            val current = second.saveSnapshotExpected(newer, chosen.sha256)
+            assertEquals(current.sha256, first.loadSnapshotIfPresent("demo")?.sha256)
             assertThrows(IOException::class.java) { first.saveExpected(original, chosen.sha256) }
             assertFalse(first.deleteExpected("demo", chosen.sha256))
             assertEquals(newer.scriptContent, current.project.scriptContent)
