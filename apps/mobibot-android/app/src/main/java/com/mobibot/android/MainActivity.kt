@@ -1328,7 +1328,7 @@ class MainActivity : Activity() {
                         sharing = channel
                         text = "一次性配对码 ${channel.code}（60 秒内连接）· 点击停止共享"
                         channel.start {
-                            runOnUiThread {
+                            postUi {
                                 if (sharing === channel) {
                                     sharing = null
                                     text = prompt
@@ -1336,6 +1336,9 @@ class MainActivity : Activity() {
                             }
                         }
                     } catch (_: Exception) {
+                        sharing?.close()
+                        sharing = null
+                        text = prompt
                         semanticRecordingStatus.text = "无法共享，请先启动语义录制并检查连接"
                     }
                 }

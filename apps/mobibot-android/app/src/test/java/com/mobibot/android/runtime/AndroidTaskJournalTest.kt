@@ -570,4 +570,63 @@ class AndroidTaskJournalTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun durableBoundaryIsCompactAndTransientEventsCannotReplaceIt() {
+        val directory = Files.createTempDirectory("mobibot-task-boundary").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("fixture", "{}", 100L)
+            val started = JSONObject().put("type", "step").put("index", 2)
+                .put("total", 4).put("action", "tap").put("name", "中".repeat(5000))
+            journal.recordScriptProgress(task.id, started.toString(), 110L)
+            val persisted = journal.load()!!.progress!!
+            val normalized = JSONObject(persisted)
+            assertFalse(normalized.has("name"))
+            assertEquals(2, normalized.getInt("index"))
+            journal.recordScriptProgress(task.id, """{"type":"breakpoint","index":2}""", 120L)
+            assertEquals(persisted, journal.load()?.progress)
+            val finished = """{"type":"step_result","index":2,"total":4,"action":"tap","status":"completed","replay_policy":"confirm"}"""
+            journal.recordScriptProgress(task.id, finished, 130L)
+            journal.recordScriptProgress(task.id, """{"type":"variables"}""", 140L)
+            val recovered = journal.recoverInterrupted(150L)
+            assertTrue(recovered?.message?.contains("第2步（tap）已完成") == true)
+            assertTrue(recovered?.message?.contains("未自动重放") == true)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsMismatchedOrDuplicateBoundariesWithoutErasingPreviousEvidence() {
+        val directory = Files.createTempDirectory("mobibot-task-boundary-order").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("fixture", "{}", 100L)
+            val start = """{"type":"step","index":1,"total":2,"action":"tap"}"""
+            val result = """{"type":"step_result","index":1,"total":2,"action":"tap","status":"completed","replay_policy":"confirm"}"""
+            assertThrows(IOException::class.java) { journal.recordScriptProgress(task.id, result) }
+            journal.recordScriptProgress(task.id, start, 110L)
+            val before = journal.load()?.progress
+            for (bad in listOf(
+                """{"type":"step","index":2,"total":2,"action":"tap"}""",
+                """{"type":"step_result","index":2,"total":2,"action":"tap","status":"completed","replay_policy":"confirm"}""",
+                """{"type":"step_result","index":1,"total":2,"action":"swipe","status":"completed","replay_policy":"confirm"}""",
+                """{"type":"step_result","index":1,"total":2,"action":"tap","status":"running","replay_policy":"confirm"}""",
+                """{"type":"step_result","index":"1","total":2,"action":"tap","status":"completed","replay_policy":"confirm"}""",
+                "not-json",
+            )) {
+                assertThrows(IOException::class.java) { journal.recordScriptProgress(task.id, bad) }
+                assertEquals(before, journal.load()?.progress)
+            }
+            journal.recordScriptProgress(task.id, result, 120L)
+            assertThrows(IOException::class.java) { journal.recordScriptProgress(task.id, result) }
+            // A loop may legitimately return to the same step after a result.
+            journal.recordScriptProgress(task.id, start, 130L)
+            assertTrue(journal.recoverInterrupted()?.message?.contains("动作结果未知") == true)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }

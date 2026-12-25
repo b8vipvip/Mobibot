@@ -338,4 +338,67 @@ class AccessibilitySemanticEventSourceTest {
         assertFalse(source.isRecording())
         assertNull(listener)
     }
+
+    @Test
+    fun revocationImmediatelyNotifiesExactRegisteredSessionOnce() {
+        var lifecycle: ((Boolean) -> Unit)? = null
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = {},
+            setServiceLifecycleListener = { lifecycle = it },
+            setServiceInterruptionListener = {},
+        )
+        val first = source.startOwned("android-local")
+        var closed = 0
+        val old = source.observeTermination(first) {
+            assertNull(source.activeSessionId())
+            closed++
+        }!!
+        val oldLifecycle = lifecycle!!
+        oldLifecycle(false)
+        assertEquals(1, closed)
+        assertNull(source.observeTermination(first) { error("stopped session") })
+        source.stopOwned(first)
+        assertEquals(1, closed)
+
+        val second = source.startOwned("android-local")
+        var nextClosed = 0
+        val next = source.observeTermination(second) { nextClosed++ }!!
+        old.close()
+        oldLifecycle(false)
+        assertEquals(0, nextClosed)
+        assertTrue(source.isRecording())
+        next.close()
+        assertTrue(source.isRecording())
+        source.clear()
+        assertEquals(0, nextClosed)
+    }
+
+    @Test
+    fun explicitClearAndListenerDetachFailureStillCloseSharingObservers() {
+        var failDetach = false
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = { if (it == null && failDetach) error("detach failed") },
+            setServiceLifecycleListener = {},
+            setServiceInterruptionListener = {},
+        )
+        val id = source.startOwned("android-local")
+        var notified = false
+        source.observeTermination(id) { error("one observer failed") }
+        source.observeTermination(id) { notified = true }
+        failDetach = true
+        assertTrue(runCatching { source.stopIfOwned(id, "activity_destroyed") }.isFailure)
+        assertTrue(notified)
+        assertFalse(source.isRecording())
+        failDetach = false
+        val next = source.startOwned("android-local")
+        var cleared = false
+        source.observeTermination(next) { cleared = true }
+        source.clear()
+        assertTrue(cleared)
+    }
+
 }

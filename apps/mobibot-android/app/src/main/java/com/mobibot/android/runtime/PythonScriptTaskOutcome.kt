@@ -20,24 +20,55 @@ data class PythonScriptTaskOutcome(
         val prefix = if (previous) "上一次脚本" else "脚本"
         return when (status) {
             PythonScriptTerminalStatus.COMPLETED -> "${prefix}执行结束：\n$message"
-            PythonScriptTerminalStatus.CANCELLED -> "${prefix}已取消：\n$message"
+            PythonScriptTerminalStatus.CANCELLED ->
+                "${prefix}已取消：\n$message\n已发送的设备动作可能已生效；请核对设备状态，不会自动重放。"
             PythonScriptTerminalStatus.FAILED -> "${prefix}执行失败：$message"
         }
     }
 
     companion object {
         fun fromRuntimeResult(result: String): PythonScriptTaskOutcome {
-            val terminal = try {
-                JSONObject(result).opt("status") as? String
+            val payload = try {
+                require(result.length <= 1024 * 1024) { "Python 终态过大" }
+                JSONObject(result)
             } catch (error: Exception) {
                 throw IllegalStateException("Python 脚本返回无效终态", error)
             }
-            val status = when (terminal) {
+            val status = when (payload.opt("status")) {
                 "completed" -> PythonScriptTerminalStatus.COMPLETED
                 "cancelled" -> PythonScriptTerminalStatus.CANCELLED
                 else -> throw IllegalStateException("Python 脚本返回不支持的终态")
             }
-            return PythonScriptTaskOutcome(status, result)
+            val name = (payload.opt("name") as? String)?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Python 脚本返回终态缺少脚本名称")
+            fun count(key: String, maximum: Int): Int {
+                val number = payload.opt(key)
+                val value = when (number) {
+                    is Int -> number.toLong()
+                    is Long -> number
+                    else -> throw IllegalStateException("Python 脚本返回无效步骤计数：$key")
+                }
+                if (value !in 0L..maximum.toLong()) {
+                    throw IllegalStateException("Python 脚本步骤计数超出范围：$key")
+                }
+                return value.toInt()
+            }
+            val executed = count("executed_steps", 100_000)
+            // Persist bounded, validated facts only; a long name or extra value
+            // cannot truncate the terminal JSON and erase the confirmed count.
+            val normalized = JSONObject()
+                .put("status", payload.opt("status"))
+                .put("name", name.take(80))
+                .put("executed_steps", executed)
+            if (status == PythonScriptTerminalStatus.COMPLETED) {
+                val steps = count("steps", Int.MAX_VALUE)
+                val results = count("results", 100_000)
+                if (results != executed || (steps == 0) != (executed == 0)) {
+                    throw IllegalStateException("Python 脚本完成结果与步骤计数不一致")
+                }
+                normalized.put("steps", steps).put("results", results)
+            }
+            return PythonScriptTaskOutcome(status, normalized.toString())
         }
 
         fun failed(error: Throwable): PythonScriptTaskOutcome =
@@ -50,10 +81,10 @@ data class PythonScriptTaskOutcome(
         ): PythonScriptTaskOutcome {
             val outcome = fromRuntimeResult(result)
             return try {
-                journal.finish(taskId, outcome.status.journalStatus, result)
+                journal.finish(taskId, outcome.status.journalStatus, outcome.message)
                 outcome
             } catch (error: Exception) {
-                outcome.copy(message = result + "（任务已结束，但任务记录更新失败：${error.message}）")
+                outcome.copy(message = outcome.message + "（任务已结束，但任务记录更新失败：${error.message}）")
             }
         }
     }
