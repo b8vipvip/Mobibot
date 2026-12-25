@@ -258,4 +258,84 @@ class AccessibilitySemanticEventSourceTest {
         assertEquals(1, payload.getJSONArray("events").length())
     }
 
+    @Test
+    fun lifecycleStopOnlyStopsItsOwnedSessionAndRejectsLateCallbacks() {
+        var listener: ((AccessibilitySemanticEvent) -> Unit)? = null
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = { listener = it },
+            setServiceLifecycleListener = {},
+            setServiceInterruptionListener = {},
+        )
+        val first = source.startOwned("a")
+        val late = listener!!
+        late(event())
+        assertTrue(source.stopIfOwned(first, "activity_destroyed"))
+        late(event())
+        assertFalse(source.isRecording())
+        val stopped = JSONObject(source.stopOwned(first))
+        assertEquals("activity_destroyed", stopped.getString("stop_reason"))
+        assertEquals(1, stopped.getJSONArray("events").length())
+
+        val replacement = source.startOwned("a")
+        assertFalse(source.stopIfOwned(first, "activity_destroyed"))
+        assertTrue(runCatching { source.stopOwned(first) }.isFailure)
+        assertTrue(source.isRecording())
+        assertTrue(source.stopIfOwned(replacement, "activity_destroyed"))
+    }
+
+    @Test
+    fun listenerInstallFailureDoesNotLeaveAnInvisibleRecording() {
+        var listener: ((AccessibilitySemanticEvent) -> Unit)? = null
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = { listener = it },
+            setServiceLifecycleListener = { if (it != null) error("install failed") },
+            setServiceInterruptionListener = {},
+        )
+        assertTrue(runCatching { source.startOwned("a") }.isFailure)
+        assertFalse(source.isRecording())
+        assertNull(listener)
+    }
+
+    @Test
+    fun failedListenerDetachStillInvalidatesSessionAndDropsLateEvents() {
+        var listener: ((AccessibilitySemanticEvent) -> Unit)? = null
+        var failDetach = false
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = {
+                if (it == null && failDetach) error("detach failed")
+                listener = it
+            },
+            setServiceLifecycleListener = {},
+            setServiceInterruptionListener = {},
+        )
+        val owner = source.startOwned("a")
+        val late = listener!!
+        late(event())
+        failDetach = true
+        assertTrue(runCatching { source.stopIfOwned(owner, "activity_destroyed") }.isFailure)
+        assertFalse(source.isRecording())
+        late(event())
+        failDetach = false
+        assertEquals(1, JSONObject(source.stopOwned(owner)).getJSONArray("events").length())
+    }
+    @Test
+    fun synchronousRevocationDuringRegistrationCannotReportRecordingStarted() {
+        var listener: ((AccessibilitySemanticEvent) -> Unit)? = null
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = { listener = it },
+            setServiceLifecycleListener = { it?.invoke(false) },
+            setServiceInterruptionListener = {},
+        )
+        assertTrue(runCatching { source.startOwned("a") }.isFailure)
+        assertFalse(source.isRecording())
+        assertNull(listener)
+    }
 }
