@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 
 import pytest
 from mobibot import AutomationScript, ProjectAssetLoader, ScriptRunner, ScriptStep
@@ -215,3 +216,74 @@ def test_asset_json_rejects_nonfinite_and_parser_depth_errors() -> None:
     valid = json.dumps([{"name": "icon", "extension": ".png",
                          "contentBase64": "eA==", "extra": '"[' * 100}])
     assert ProjectAssetLoader.from_json(valid)("icon.png") == b"x"
+
+
+def test_relative_template_reads_nested_selected_bytes(tmp_path):
+    from mobibot.project_assets import load_relative_template
+
+    root = tmp_path / "project"
+    root.mkdir()
+    folder = root / "素材"
+    folder.mkdir()
+    (folder / "按钮.png").write_bytes(b"template")
+    assert load_relative_template(root, "素材/按钮.png") == b"template"
+    for name in ("../escape.png", "/outside.png", "C:drive.png", "C:/drive.png"):
+        with pytest.raises(ValueError, match="相对路径"):
+            load_relative_template(root, name)
+
+
+def test_relative_template_rejects_oversize_before_read_and_empty(tmp_path):
+    from mobibot.project_assets import MAX_TEMPLATE_ASSET_BYTES, load_relative_template
+
+    target = tmp_path / "large.png"
+    with target.open("wb") as stream:
+        stream.truncate(MAX_TEMPLATE_ASSET_BYTES + 1)
+    with pytest.raises(ValueError, match="5 MiB"):
+        load_relative_template(tmp_path, target.name)
+    target.write_bytes(b"")
+    with pytest.raises(ValueError, match="5 MiB"):
+        load_relative_template(tmp_path, target.name)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFO not supported")
+def test_relative_template_rejects_fifo_without_opening(tmp_path):
+    from mobibot.project_assets import load_relative_template
+
+    os.mkfifo(tmp_path / "fifo.png")
+    with pytest.raises(ValueError, match="不是普通文件"):
+        load_relative_template(tmp_path, "fifo.png")
+
+
+def test_relative_template_rejects_symlink_outside_project(tmp_path):
+    from mobibot.project_assets import load_relative_template
+
+    root = tmp_path / "project"
+    root.mkdir()
+    outside = tmp_path / "private.png"
+    outside.write_bytes(b"fixture")
+    try:
+        (root / "alias.png").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(ValueError, match="项目目录以外"):
+        load_relative_template(root, "alias.png")
+
+
+def test_relative_template_rejects_path_replacement_at_open(tmp_path, monkeypatch):
+    import builtins
+
+    from mobibot import project_assets
+
+    target = tmp_path / "asset.png"
+    target.write_bytes(b"old")
+    replacement = tmp_path / "replacement.png"
+    replacement.write_bytes(b"new")
+    actual_open = builtins.open
+
+    def replaced(path, *args, **kwargs):
+        replacement.replace(target)
+        return actual_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(project_assets, "open", replaced, raising=False)
+    with pytest.raises(ValueError, match="已变化"):
+        project_assets.load_relative_template(tmp_path, target.name)

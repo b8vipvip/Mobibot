@@ -1128,3 +1128,18 @@ def test_cancelled_wait_does_not_consume_pending_single_step_permission():
     assert control.wait_for_permission(lambda: False, step_index=0)
     assert control.is_paused
     assert not control.wait_for_permission(lambda: True, step_index=1)
+
+
+@pytest.mark.parametrize("action", ["tap_image", "wait_image"])
+@pytest.mark.parametrize(
+    "invalid", [b"", bytearray(b"x"), "not-bytes", b"x" * (5 * 1024 * 1024 + 1)],
+)
+def test_visual_runner_rejects_invalid_asset_before_device_access(action, invalid):
+    runner = ScriptRunner(FakePhone())
+    called = []
+    runner.automation.tap_image = lambda *args, **kwargs: called.append("tap")
+    runner.automation.find_image = lambda *args, **kwargs: called.append("find")
+    script = AutomationScript("bad asset", [ScriptStep(action, {"template": "button.png"})])
+    with pytest.raises(ScriptExecutionError, match="模板资源必须"):
+        runner.run(script, asset_loader=lambda name: invalid)
+    assert called == []
