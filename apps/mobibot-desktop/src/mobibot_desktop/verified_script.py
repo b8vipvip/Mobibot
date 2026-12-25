@@ -26,6 +26,10 @@ def _mobibot_run():
     ]
     import builtins
     import hashlib
+    # -S skips automatic .pth/sitecustomize execution until the exact entry
+    # bytes have passed verification. Import the standard site module while
+    # project directories are still removed; invoke its normal setup below.
+    import site
     from importlib.machinery import SourceFileLoader
     from pathlib import Path
     size = int(expected_size)
@@ -35,12 +39,14 @@ def _mobibot_run():
         raise SystemExit("已确认的脚本内容发生变化，拒绝执行。请重新检查并确认。")
     code = compile(source.decode("utf-8"), filename, "exec")
     sys.argv = [filename]
-    sys.path[:] = original_path
-    # With normal -c startup the first entry is ""; replace it with the
-    # entry script directory. With safe-path startup, preserve that policy
-    # and the first configured dependency path instead of overwriting it.
-    if sys.path and sys.path[0] == "":
-        sys.path[0] = os.path.dirname(os.path.realpath(filename))
+    # Normal CPython runs site before adding the command/script path at
+    # sys.path[0]. Reproduce that order so ordinary cwd-only sitecustomize
+    # is not imported, and keep explicitly configured dependencies.
+    normal_entry = bool(original_path and original_path[0] == "")
+    sys.path[:] = original_path[1:] if normal_entry else original_path
+    site.main()
+    if normal_entry:
+        sys.path.insert(0, os.path.dirname(os.path.realpath(filename)))
     loader = SourceFileLoader("__main__", filename)
     namespace = sys.modules["__main__"].__dict__
     namespace.clear()
@@ -64,4 +70,4 @@ def verified_script_arguments(path: Path, source: bytes) -> list[str]:
     if not path.is_absolute():
         raise ValueError("脚本路径必须为绝对路径")
     expected = hashlib.sha256(source).hexdigest()
-    return ["-X", "utf8", "-u", "-c", _BOOTSTRAP, str(path), expected, str(len(source))]
+    return ["-X", "utf8", "-u", "-S", "-c", _BOOTSTRAP, str(path), expected, str(len(source))]

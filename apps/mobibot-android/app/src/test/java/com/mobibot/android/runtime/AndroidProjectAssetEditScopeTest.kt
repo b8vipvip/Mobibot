@@ -27,4 +27,21 @@ class AndroidProjectAssetEditScopeTest {
         assertNotEquals(original, AndroidProjectAssetEditScope.fingerprint(project, "editor", true, "demo" to "old", "demo" to "new"))
         assertNotEquals(original, AndroidProjectAssetEditScope.fingerprint(project, "editor", false, null, null))
     }
+
+    @Test
+    fun malformedUtf16EditorTextCannotShareApprovalWithLiteralReplacement() {
+        val project = AndroidProjectBundle("demo", "?", emptyList())
+        fun scope(text: String) = AndroidProjectAssetEditScope.fingerprint(
+            project.copy(scriptContent = text), "editor", false, null, null,
+        )
+        val isolatedHigh = "\uD800"
+        assertNotEquals(scope("?"), scope(isolatedHigh))
+        assertNotEquals(scope("\uD801"), scope(isolatedHigh))
+        assertNotEquals(scope("\uDC00"), scope(isolatedHigh))
+        assertNotEquals(scope("😀"), scope("😁"))
+        assertEquals(scope("a".repeat(4095) + "😀"), scope("a".repeat(4095) + "😀"))
+        assertNotEquals(
+            scope("a".repeat(4095) + "😀"), scope("a".repeat(4095) + "😁"),
+        )
+    }
 }

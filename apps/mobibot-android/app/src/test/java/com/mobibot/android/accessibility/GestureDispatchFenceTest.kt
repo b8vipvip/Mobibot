@@ -1,5 +1,6 @@
 package com.mobibot.android.accessibility
 
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -126,5 +127,63 @@ class GestureDispatchFenceTest {
         assertTrue(fence.isCurrent(replacement))
         assertTrue(fence.canDispatch(replacement))
         fence.finish(replacement, GestureDispatchResult.REJECTED)
+    }
+
+    @Test
+    fun synchronousInputReservesBoundaryAgainstGestureAndOtherInputUntilReturn() {
+        val fence = GestureDispatchFence()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val task = executor.submit<String> {
+                fence.withSynchronousInput({ true }) { recheck ->
+                    recheck()
+                    entered.countDown()
+                    check(release.await(2, TimeUnit.SECONDS))
+                    "done"
+                }
+            }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertTrue(fence.hasOutstanding())
+            assertThrows(IllegalStateException::class.java) { fence.begin() }
+            assertThrows(IllegalStateException::class.java) {
+                fence.withSynchronousInput({ true }) { error("must not enter") }
+            }
+            fence.invalidate()
+            // Revocation cannot release a synchronous call that already entered Binder.
+            assertThrows(IllegalStateException::class.java) { fence.begin() }
+            release.countDown()
+            assertEquals("done", task.get(2, TimeUnit.SECONDS))
+            val next = fence.begin()
+            fence.finish(next, GestureDispatchResult.REJECTED)
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun revokedSynchronousPreflightAndExceptionReleaseExactLeaseWithoutSending() {
+        val fence = GestureDispatchFence()
+        var sent = false
+        assertThrows(IllegalStateException::class.java) {
+            fence.withSynchronousInput({ true }) { recheck ->
+                fence.interruptWaiter()
+                recheck()
+                sent = true
+            }
+        }
+        assertFalse(sent)
+        assertFalse(fence.hasOutstanding())
+        val unknown = fence.begin()
+        unknown.markUnknown()
+        assertThrows(IllegalStateException::class.java) {
+            fence.withSynchronousInput({ true }) { sent = true }
+        }
+        assertFalse(sent)
+        fence.finish(unknown, GestureDispatchResult.CANCELLED)
+        fence.withSynchronousInput({ true }) { sent = true }
+        assertTrue(sent)
     }
 }
