@@ -106,7 +106,7 @@ class AndroidTaskJournal(private val directory: File) {
         id: String, payload: String, nowMillis: Long = System.currentTimeMillis(),
     ): String {
         val event = try {
-            if (payload.length > MAX_RECORD_BYTES) throw IOException("脚本进度事件过大")
+            StrictAndroidJsonObject.requireValid(payload, maximumChars = MAX_RECORD_BYTES, maximumDepth = 64)
             JSONObject(payload)
         } catch (error: Exception) {
             throw IOException("脚本进度事件格式无效", error)
@@ -141,6 +141,7 @@ class AndroidTaskJournal(private val directory: File) {
         }
         val previous = current.progress?.let {
             try {
+                StrictAndroidJsonObject.requireValid(it, maximumChars = MAX_PROGRESS_CHARS)
                 JSONObject(it)
             } catch (error: Exception) {
                 throw IOException("上一持久化步骤边界损坏，拒绝覆盖未知动作", error)
@@ -335,6 +336,7 @@ class AndroidTaskJournal(private val directory: File) {
             throw IOException("任务记录不是有效的 UTF-8 文本", error)
         }
         val json = try {
+            StrictAndroidJsonObject.requireValid(text, maximumChars = MAX_RECORD_BYTES)
             JSONObject(text)
         } catch (error: Exception) {
             throw IOException("任务记录格式无效", error)
@@ -432,9 +434,13 @@ class AndroidTaskJournal(private val directory: File) {
 
     private fun interruptionMessage(record: AndroidTaskRecord): String {
         val event = record.progress?.let { payload ->
-            runCatching { JSONObject(payload) }.getOrNull()
+            runCatching {
+                StrictAndroidJsonObject.requireValid(payload, maximumChars = MAX_PROGRESS_CHARS)
+                JSONObject(payload)
+            }.getOrNull()
         }
         if (event == null) {
+            if (record.progress != null) return "应用进程已中断，步骤记录无法核实，动作结果未知；未自动重放。"
             return "应用进程已中断。为避免重复点击、提交或支付等设备操作，脚本未自动重放。"
         }
         val index = event.exactPositiveInt("index")

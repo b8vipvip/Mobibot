@@ -106,6 +106,7 @@ class AndroidTaskJournalTest {
         try {
             val journal = AndroidTaskJournal(directory)
             for (payload in listOf(
+                """{"type":"step_result","index":2,"action":"tap","status":"completed","status":"failed","replay_policy":"confirm"}""",
                 """{"type":"step_result","index":"2","action":"tap","status":"completed","replay_policy":"confirm"}""",
                 """{"type":"step_result","index":2,"total":1,"action":"tap","status":"completed","replay_policy":"confirm"}""",
                 """{"type":"step_result","index":2,"action":123,"status":"completed","replay_policy":"confirm"}""",
@@ -680,4 +681,28 @@ class AndroidTaskJournalTest {
         }
     }
 
+    @Test
+    fun duplicateProgressAndDiskStatusNeverReplaceDurableEvidence() {
+        val directory = Files.createTempDirectory("mobibot-duplicate-evidence").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}", 100L)
+            val start = """{"type":"step","index":1,"total":1,"action":"tap"}"""
+            journal.recordScriptProgress(task.id, start, 110L)
+            val before = journal.load()?.progress
+            assertThrows(IOException::class.java) {
+                journal.recordScriptProgress(task.id,
+                    """{"type":"step_result","index":1,"total":1,"action":"tap","status":"completed","sta\u0074us":"failed","replay_policy":"confirm"}""")
+            }
+            assertEquals(before, journal.load()?.progress)
+            val active = File(directory, "active-task.json")
+            val raw = active.readText()
+            val changed = raw.replaceFirst("\"status\":\"running\"", "\"status\":\"succeeded\",\"status\":\"running\"")
+            assertTrue(changed != raw)
+            active.writeText(changed)
+            assertThrows(IOException::class.java) { journal.load() }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }

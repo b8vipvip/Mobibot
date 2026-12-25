@@ -169,4 +169,12 @@ class PythonScriptTaskOutcomeTest {
             directory.deleteRecursively()
         }
     }
+    @Test
+    fun duplicateDecodedTerminalFieldsAreRejectedRatherThanCoerced() {
+        assertThrows(IllegalStateException::class.java) {
+            PythonScriptTaskOutcome.fromRuntimeResult(
+                """{"status":"completed","sta\u0074us":"cancelled","name":"demo","executed_steps":0}"""
+            )
+        }
+    }
 }

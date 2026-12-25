@@ -32,7 +32,7 @@ data class PythonScriptTaskOutcome(
     companion object {
         fun fromRuntimeResult(result: String): PythonScriptTaskOutcome {
             val payload = try {
-                require(result.length <= 1024 * 1024) { "Python 终态过大" }
+                StrictAndroidJsonObject.requireValid(result, maximumChars = 1024 * 1024)
                 JSONObject(result)
             } catch (error: Exception) {
                 throw IllegalStateException("Python 脚本返回无效终态", error)
