@@ -56,21 +56,43 @@ def bounded_hash(stream: BinaryIO, expected_size: int) -> tuple[int, str]:
     return size, digest.hexdigest()
 
 
-def expected_zip_tree(portable: Path) -> tuple[dict[str, tuple[int, str]], set[str]]:
+def expected_zip_tree(
+    portable: Path, expected_record: dict[str, Any],
+) -> tuple[dict[str, tuple[int, str]], set[str]]:
     files: dict[str, tuple[int, str]] = {}
     directories: set[str] = set()
-    with zipfile.ZipFile(portable) as archive:
-        check_portable_layout(archive)
-        for item in archive.infolist():
-            name = item.filename.rstrip("/")
-            parts = name.split("/")
-            for count in range(1, len(parts)):
-                directories.add("/".join(parts[:count]))
-            if item.is_dir():
-                directories.add(name)
-                continue
-            with archive.open(item, "r") as stream:
-                files[name] = bounded_hash(stream, item.file_size)
+    ordinary_path(portable, directory=False)
+    expected = (expected_record["size_bytes"], expected_record["sha256"])
+
+    def path_identity() -> tuple[int, int, int, int, int]:
+        info = portable.stat()
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    before = path_identity()
+    with portable.open("rb") as source:
+        # Decode the actual archive descriptor whose compressed bytes are trusted,
+        # not a fresh pathname after verify_update_pair has returned.
+        if bounded_hash(source, expected[0]) != expected:
+            raise ValueError("暂存便携 ZIP 与可信报告摘要不一致")
+        source.seek(0)
+        with zipfile.ZipFile(source) as archive:
+            check_portable_layout(archive)
+            for item in archive.infolist():
+                name = item.filename.rstrip("/")
+                parts = name.split("/")
+                for count in range(1, len(parts)):
+                    directories.add("/".join(parts[:count]))
+                if item.is_dir():
+                    directories.add(name)
+                    continue
+                with archive.open(item, "r") as stream:
+                    files[name] = bounded_hash(stream, item.file_size)
+        source.seek(0)
+        if bounded_hash(source, expected[0]) != expected:
+            raise ValueError("暂存便携 ZIP 在读取时变化")
+    ordinary_path(portable, directory=False)
+    if path_identity() != before:
+        raise ValueError("暂存便携 ZIP 路径在读取时变化")
     return files, directories
 
 
@@ -192,7 +214,8 @@ def verify_staged_pair(
     staged = {}
     for role in ("rollback", "candidate"):
         group = root / role
-        files, directories = expected_zip_tree(artifacts[role][0])
+        report = old_report if role == "rollback" else new_report
+        files, directories = expected_zip_tree(artifacts[role][0], report["portable"])
         verify_extracted_tree(group / "tree", files, directories)
         listing = verify_file_manifest(group / "files.jsonl", files)
         staged[role] = {"file_count": len(files),
