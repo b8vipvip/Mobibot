@@ -235,3 +235,41 @@ def test_find_text_rejects_oversized_png_before_loading_pixel_data() -> None:
 
     with pytest.raises(ValueError, match="像素上限"):
         find_text(oversized.getvalue())
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement"),
+    [
+        ("text", [None]),
+        ("text", [42]),
+        ("left", [1.9]),
+        ("top", [True]),
+        ("width", [4.5]),
+        ("conf", [True]),
+        ("height", [float("inf")]),
+        ("left", [0, 1]),
+        ("top", "0"),
+    ],
+)
+def test_ocr_rejects_malformed_columns_without_false_coordinates(
+    monkeypatch, field, replacement
+):
+    data = {
+        "text": ["继续"], "conf": [90], "left": [1], "top": [2],
+        "width": [4], "height": [5],
+    }
+    data[field] = replacement
+    _fake_engine(monkeypatch, data)
+    with pytest.raises(RuntimeError, match="无效的结果数据"):
+        find_text(_png(), min_confidence=0)
+
+
+def test_ocr_accepts_exact_decimal_tsv_pixels(monkeypatch):
+    _fake_engine(monkeypatch, {
+        "text": ["继续"], "conf": ["90.5"], "left": ["1"], "top": ["2"],
+        "width": ["4"], "height": ["5"],
+    })
+    png = _png()
+    assert find_text(png) == [
+        TextMatch("继续", 1, 2, 4, 5, 90.5, hashlib.sha256(png).hexdigest())
+    ]
