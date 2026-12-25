@@ -21,7 +21,7 @@ class AndroidNativeDeviceBridge {
 
     @Synchronized
     fun stop_semantic_event_recording(serial: String): String {
-        require(serial.isNotBlank()) { "设备标识不能为空" }
+        requireLocalSerial(serial)
         val id = ownedSemanticSession ?: throw IllegalStateException("当前没有本机拥有的语义录制会话")
         return semanticEventSource.stopOwned(id).also { ownedSemanticSession = null }
     }
@@ -33,14 +33,21 @@ class AndroidNativeDeviceBridge {
         semanticEventSource.stopIfOwned(id, "activity_destroyed")
     }
 
+    private fun requireLocalSerial(serial: String) {
+        require(serial == LOCAL_SERIAL) { "设备标识必须为本机 Android：$LOCAL_SERIAL，拒绝转发至其他设备" }
+    }
+
+    private fun readyService(serial: String): MobibotAccessibilityService {
+        requireLocalSerial(serial)
+        return MobibotAccessibilityService.current()
+    }
+
     fun ensure_ready(serial: String) {
-        require(serial.isNotBlank()) { "设备标识不能为空" }
-        MobibotAccessibilityService.current()
+        readyService(serial)
     }
 
     fun tap(serial: String, x: Int, y: Int) {
-        ensure_ready(serial)
-        MobibotAccessibilityService.current().tap(x, y)
+        readyService(serial).tap(x, y)
     }
 
     fun swipe(
@@ -51,47 +58,44 @@ class AndroidNativeDeviceBridge {
         y2: Int,
         duration_ms: Int,
     ) {
-        ensure_ready(serial)
-        MobibotAccessibilityService.current().swipe(x1, y1, x2, y2, duration_ms)
+        readyService(serial).swipe(x1, y1, x2, y2, duration_ms)
     }
 
-    fun supported_keycodes(serial: String): List<String> = listOf(
-        "KEYCODE_HOME", "KEYCODE_BACK", "KEYCODE_RECENTS",
-        "KEYCODE_NOTIFICATIONS", "KEYCODE_QUICK_SETTINGS",
-    )
+    fun supported_keycodes(serial: String): List<String> {
+        requireLocalSerial(serial)
+        return listOf(
+            "KEYCODE_HOME", "KEYCODE_BACK", "KEYCODE_RECENTS",
+            "KEYCODE_NOTIFICATIONS", "KEYCODE_QUICK_SETTINGS",
+        )
+    }
 
     fun press(serial: String, keycode: String) {
-        ensure_ready(serial)
-        MobibotAccessibilityService.current().press(keycode)
+        readyService(serial).press(keycode)
     }
 
     fun text(serial: String, value: String) {
-        ensure_ready(serial)
-        MobibotAccessibilityService.current().inputText(value)
+        readyService(serial).inputText(value)
     }
 
     fun screen_size(serial: String): IntArray {
-        ensure_ready(serial)
-        return MobibotAccessibilityService.current().screenSize()
+        return readyService(serial).screenSize()
     }
 
     fun is_app_installed(serial: String, package_name: String): Boolean {
-        ensure_ready(serial)
-        return MobibotAccessibilityService.current().isAppInstalled(package_name)
+        return readyService(serial).isAppInstalled(package_name)
     }
 
     fun launch_app(serial: String, package_name: String): String {
-        ensure_ready(serial)
-        return MobibotAccessibilityService.current().launchApp(package_name)
+        return readyService(serial).launchApp(package_name)
     }
 
     fun screenshot(serial: String): ByteArray {
-        require(serial.isNotBlank()) { "设备标识不能为空" }
+        requireLocalSerial(serial)
         return MediaProjectionCaptureService.current().capturePng()
     }
 
     fun screenshot_jpeg(serial: String, quality: Int): ByteArray {
-        require(serial.isNotBlank()) { "设备标识不能为空" }
+        requireLocalSerial(serial)
         // Keep cancellation responsive even when the display stops producing frames.
         return MediaProjectionCaptureService.current().captureJpeg(
             timeoutMs = PREVIEW_FRAME_TIMEOUT_MS,
@@ -108,7 +112,7 @@ class AndroidNativeDeviceBridge {
         region_width: Int,
         region_height: Int,
     ): String {
-        require(serial.isNotBlank()) { "设备标识不能为空" }
+        requireLocalSerial(serial)
         val png = MediaProjectionCaptureService.current().capturePng()
         return AndroidTextRecognition.recognize(
             png, language, max_results,
@@ -129,7 +133,7 @@ class AndroidNativeDeviceBridge {
         region_height: Int,
         mode: String,
     ): String {
-        require(serial.isNotBlank()) { "设备标识不能为空" }
+        requireLocalSerial(serial)
         val png = MediaProjectionCaptureService.current().capturePng()
         return AndroidScreenVision.findColor(
             png, red, green, blue, tolerance, max_results,
@@ -148,7 +152,7 @@ class AndroidNativeDeviceBridge {
         region_height: Int,
         scales: List<Double>,
     ): String {
-        require(serial.isNotBlank()) { "设备标识不能为空" }
+        requireLocalSerial(serial)
         val screenshot = MediaProjectionCaptureService.current().capturePng()
         return AndroidScreenVision.findImage(
             screenshot, template_png, threshold, max_results,
@@ -157,6 +161,7 @@ class AndroidNativeDeviceBridge {
     }
 
     companion object {
+        private const val LOCAL_SERIAL = "android-local"
         private const val PREVIEW_FRAME_TIMEOUT_MS = 150L
         internal val semanticEventSource =
             AccessibilitySemanticEventSource()
