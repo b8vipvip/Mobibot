@@ -9,13 +9,48 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Set
 from dataclasses import dataclass
 from itertools import islice
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 from .errors import ScreenSizeChangedError, ScriptCancelledError
 from .models import ScreenSize, validate_png_payload
 from .ocr import TextMatch
 from .recording import OperationRecorder, RecordedAction, RecordingSnapshot
 from .vision import ColorMatch, ImageMatch, _validate_image_dimensions
+
+_MAX_NATIVE_VISION_JSON_BYTES = 4 * 1024 * 1024
+
+
+def _decode_native_vision(result: str, label: str) -> dict[str, Any]:
+    """Require one unambiguous bounded JSON reply before using native pixels."""
+    def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        fields: dict[str, object] = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError("重复 JSON 字段")
+            fields[key] = value
+        return fields
+
+    def finite_number(value: str) -> float:
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("非有限 JSON 数值")
+        return number
+
+    try:
+        if (
+            type(result) is not str or len(result) > _MAX_NATIVE_VISION_JSON_BYTES
+            or len(result.encode("utf-8")) > _MAX_NATIVE_VISION_JSON_BYTES
+        ):
+            raise ValueError("JSON 大小或类型无效")
+        payload = json.loads(
+            result, object_pairs_hook=unique_fields,
+            parse_float=finite_number, parse_constant=finite_number,
+        )
+        if not isinstance(payload, dict):
+            raise ValueError("JSON 根节点必须是对象")
+        return payload
+    except (ValueError, TypeError, RecursionError) as error:
+        raise ValueError(f"Android {label}返回了无效 JSON") from error
 
 
 class AndroidDeviceBridge(Protocol):
@@ -367,10 +402,7 @@ class AndroidRuntimeBackend:
         result = self.bridge.recognize_text(
             self.serial, language, max_results, *bounds
         )
-        try:
-            payload = json.loads(result)
-        except (TypeError, json.JSONDecodeError) as error:
-            raise ValueError("Android OCR 返回了无效 JSON") from error
+        payload = _decode_native_vision(result, "OCR ")
         if (
             not isinstance(payload, dict)
             or payload.get("status") != "recognized"
@@ -411,6 +443,10 @@ class AndroidRuntimeBackend:
                 )
             ):
                 raise ValueError("Android OCR 文字记录无效")
+            try:
+                item["text"].encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError("Android OCR 文字记录无效") from error
             x, y, box_width, box_height = (
                 item["x"], item["y"], item["width"], item["height"]
             )
@@ -490,7 +526,7 @@ class AndroidRuntimeBackend:
         result = self.bridge.find_color(
             self.serial, *target_rgb, tolerance, max_results, *bounds, mode
         )
-        payload = json.loads(result)
+        payload = _decode_native_vision(result, "找色")
         self._validate_vision_payload(payload, "找色", max_results)
         width, height = payload["width"], payload["height"]
         fingerprint = payload.get("image_sha256")
@@ -559,11 +595,12 @@ class AndroidRuntimeBackend:
         ):
             raise ValueError("多尺度参数必须是 1～15 个 0.25～4.0 之间的有限数值元组")
         bounds = self._region_args(region)
-        payload = json.loads(
+        payload = _decode_native_vision(
             self.bridge.find_image(
                 self.serial, template, float(threshold), max_results, *bounds,
                 list(dict.fromkeys(float(scale) for scale in scales)),
-            )
+            ),
+            "找图",
         )
         self._validate_vision_payload(payload, "找图", max_results)
         width, height = payload["width"], payload["height"]

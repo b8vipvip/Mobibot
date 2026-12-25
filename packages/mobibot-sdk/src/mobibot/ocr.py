@@ -155,21 +155,44 @@ def find_text(
             ) from exc
         raise RuntimeError(f"OCR 识别失败：{message}") from exc
 
+    # TSV 的行列必须对应；非整数像素不得被 int() 向零截断，
+    # 否则错误的识别结果可能被当成合法点击坐标。
+    fields = ("text", "conf", "left", "top", "width", "height")
+    if not isinstance(data, dict) or any(
+        not isinstance(data.get(field), list) for field in fields
+    ):
+        raise RuntimeError("OCR 引擎返回了不完整或无效的结果数据")
+    count = len(data["text"])
+    if any(len(data[field]) != count for field in fields):
+        raise RuntimeError("OCR 引擎返回了不完整或无效的结果数据")
+
+    def exact_pixel(value: Any) -> int:
+        if type(value) is int:
+            return value
+        if type(value) is str and re.fullmatch(r"-?[0-9]+", value):
+            return int(value)
+        raise ValueError("OCR 像素坐标不是整数")
+
     results: list[TextMatch] = []
-    count = len(data.get("text", []))
     for index in range(count):
-        text = str(data["text"][index]).strip()
+        raw_text = data["text"][index]
+        if not isinstance(raw_text, str):
+            raise RuntimeError("OCR 引擎返回了不完整或无效的结果数据")
+        text = raw_text.strip()
         if not text:
             continue
         try:
-            confidence = float(data["conf"][index])
+            raw_confidence = data["conf"][index]
+            if type(raw_confidence) not in (int, float, str):
+                raise ValueError("OCR 置信度格式无效")
+            confidence = float(raw_confidence)
             x, y, width, height = (
-                int(data["left"][index]),
-                int(data["top"][index]),
-                int(data["width"][index]),
-                int(data["height"][index]),
+                exact_pixel(data["left"][index]),
+                exact_pixel(data["top"][index]),
+                exact_pixel(data["width"][index]),
+                exact_pixel(data["height"][index]),
             )
-        except (KeyError, IndexError, TypeError, ValueError) as exc:
+        except (OverflowError, TypeError, ValueError) as exc:
             raise RuntimeError("OCR 引擎返回了不完整或无效的结果数据") from exc
         if not math.isfinite(confidence) or not min_confidence <= confidence <= 100:
             continue
