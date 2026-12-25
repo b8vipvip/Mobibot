@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from .adb import AdbClient
+from .adb import AdbClient, require_device_serial
 from .errors import DeviceNotFoundError
 from .models import DeviceState, ScreenSize
 
@@ -13,8 +13,7 @@ class AdbBackend:
     """将已有 AdbClient 适配为跨平台 DeviceBackend。"""
 
     def __init__(self, adb: AdbClient, serial: str) -> None:
-        if not isinstance(serial, str) or not serial.strip():
-            raise ValueError("设备序列号不能为空")
+        require_device_serial(serial)
         self.adb = adb
         self.serial = serial
 

@@ -118,7 +118,7 @@ jobs:
             --export-resolved-coordinates artifacts/android-license-coordinates.txt
 
       - name: 下载许可证审计所需 Maven POM
-        run: gradle -p apps/mobibot-android :app:resolveLicenseAuditPoms
+        run: gradle -p apps/mobibot-android :app:verifyLicenseAuditResolutionPlanning :app:resolveLicenseAuditPoms
 
       - name: 生成 APK 体积与 ABI 报告
         run: |

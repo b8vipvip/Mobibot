@@ -27,8 +27,10 @@ class ScrcpyConfig:
     window_title: str = "Mobibot 手机投屏"
 
     def __post_init__(self) -> None:
-        if not isinstance(self.serial, str) or not self.serial.strip():
-            raise ValueError("设备序列号必须是非空字符串")
+        if not isinstance(self.serial, str) or not self.serial or any(
+            char.isspace() or ord(char) < 32 or ord(char) == 127 for char in self.serial
+        ):
+            raise ValueError("设备序列号必须是明确的非空标识，不能包含空白或控制字符")
         if (
             isinstance(self.max_size, bool)
             or not isinstance(self.max_size, int)
@@ -116,13 +118,19 @@ class ScrcpyController(QObject):
         self._configured_executable = executable
         self._generation = 0
         self._stopping = False
-        self._process = QProcess(self)
-        self._process.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
-        self._process.started.connect(self.started)
-        self._process.readyReadStandardOutput.connect(self._read_stdout)
-        self._process.readyReadStandardError.connect(self._read_stderr)
-        self._process.errorOccurred.connect(self._on_error)
-        self._process.finished.connect(self._on_finished)
+        self._process = self._new_process()
+
+    def _new_process(self) -> QProcess:
+        process = QProcess(self)
+        process.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
+        # Bind every signal to its own process; a queued callback from a
+        # stopped/replaced projection must not change the new session.
+        process.started.connect(lambda: self._on_started(process))
+        process.readyReadStandardOutput.connect(lambda: self._read_stdout(process))
+        process.readyReadStandardError.connect(lambda: self._read_stderr(process))
+        process.errorOccurred.connect(lambda error: self._on_error(error, process))
+        process.finished.connect(lambda code, status: self._on_finished(code, status, process))
+        return process
 
     @property
     def is_running(self) -> bool:
@@ -132,6 +140,9 @@ class ScrcpyController(QObject):
         if self.is_running:
             raise ScrcpyError("当前 scrcpy 投屏进程仍在运行")
         program = find_scrcpy(self._configured_executable)
+        previous = self._process
+        self._process = self._new_process()
+        previous.deleteLater()
         self._process.setProgram(program)
         self._process.setArguments(build_scrcpy_arguments(config))
         environment = QProcessEnvironment.systemEnvironment()
@@ -163,22 +174,39 @@ class ScrcpyController(QObject):
         ):
             self._process.kill()
 
-    def _read_stdout(self) -> None:
-        data = bytes(self._process.readAllStandardOutput()).decode(
+    def _on_started(self, owner: QProcess) -> None:
+        if owner is self._process and not self._stopping:
+            self.started.emit()
+
+    def _read_stdout(self, owner: QProcess) -> None:
+        if owner is not self._process:
+            return
+        data = bytes(owner.readAllStandardOutput()).decode(
             "utf-8", errors="replace"
         )
         if data:
             self.output_received.emit(data)
 
-    def _read_stderr(self) -> None:
-        data = bytes(self._process.readAllStandardError()).decode(
+    def _read_stderr(self, owner: QProcess) -> None:
+        if owner is not self._process:
+            return
+        data = bytes(owner.readAllStandardError()).decode(
             "utf-8", errors="replace"
         )
         if data:
             self.output_received.emit(data)
 
-    def _on_error(self, error: QProcess.ProcessError) -> None:
+    def _on_error(self, error: QProcess.ProcessError, owner: QProcess) -> None:
+        if owner is not self._process:
+            return
+        # On Windows an intentional terminate/kill can be reported as Crashed.
+        # Preserve the requested rotation/reconnect lifecycle until finished.
+        if self._stopping and error == QProcess.ProcessError.Crashed:
+            return
         self.failed.emit(f"scrcpy 进程错误：{error.name}")
 
-    def _on_finished(self, exit_code: int, status: QProcess.ExitStatus) -> None:
+    def _on_finished(self, exit_code: int, status: QProcess.ExitStatus, owner: QProcess) -> None:
+        if owner is not self._process:
+            return
+        self._stopping = False
         self.finished.emit(exit_code, status)

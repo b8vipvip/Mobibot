@@ -170,3 +170,62 @@ def test_window_host_resizes_native_child_on_top_level_screen_change(monkeypatch
         parent.close()
         host.deleteLater()
         app.processEvents()
+
+
+def test_intentional_stop_crash_preserves_finish_without_failure() -> None:
+    app = QCoreApplication.instance() or QCoreApplication([])
+    controller = ScrcpyController()
+    process = controller._process
+    errors = []
+    finishes = []
+    starts = []
+    controller.failed.connect(errors.append)
+    controller.finished.connect(lambda code, status: finishes.append((code, status)))
+    controller.started.connect(lambda: starts.append(True))
+
+    controller._stopping = True
+    controller._on_started(process)
+    controller._on_error(QProcess.ProcessError.Crashed, process)
+    assert starts == []
+    assert errors == []
+    controller._on_finished(1, QProcess.ExitStatus.CrashExit, process)
+    assert finishes == [(1, QProcess.ExitStatus.CrashExit)]
+    assert not controller._stopping
+    controller._on_error(QProcess.ProcessError.Crashed, process)
+    assert len(errors) == 1
+    controller.deleteLater()
+    app.processEvents()
+
+
+def test_stale_process_signals_cannot_affect_current_projection() -> None:
+    app = QCoreApplication.instance() or QCoreApplication([])
+    controller = ScrcpyController()
+    previous = controller._process
+    current = controller._new_process()
+    controller._process = current
+    controller._stopping = True
+    events = []
+    controller.started.connect(lambda: events.append("start"))
+    controller.output_received.connect(events.append)
+    controller.failed.connect(events.append)
+    controller.finished.connect(lambda *_: events.append("finish"))
+
+    controller._on_started(previous)
+    controller._read_stdout(previous)
+    controller._read_stderr(previous)
+    controller._on_error(QProcess.ProcessError.FailedToStart, previous)
+    controller._on_finished(1, QProcess.ExitStatus.CrashExit, previous)
+    assert events == []
+    assert controller._stopping
+
+    controller._on_finished(0, QProcess.ExitStatus.NormalExit, current)
+    assert events == ["finish"]
+    assert not controller._stopping
+    controller.deleteLater()
+    app.processEvents()
+
+
+@pytest.mark.parametrize("serial", ["phone 1", "phone\n", "phone\x00"])
+def test_scrcpy_requires_an_unambiguous_device_serial(serial) -> None:
+    with pytest.raises(ValueError, match="设备序列号"):
+        ScrcpyConfig(serial=serial)

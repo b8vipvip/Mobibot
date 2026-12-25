@@ -41,6 +41,14 @@ def parse_current_display_size(output: str) -> models.ScreenSize | None:
     return None
 
 
+def require_device_serial(serial: str) -> None:
+    """拒绝空或歧义目标，不允许 ADB 隐式选择当前设备。"""
+    if not isinstance(serial, str) or not serial or any(
+        char.isspace() or ord(char) < 32 or ord(char) == 127 for char in serial
+    ):
+        raise ValueError("设备序列号必须是明确的非空标识，不能包含空白或控制字符")
+
+
 class AdbClient:
     def __init__(self, executable: str = "adb", timeout: float = 15.0) -> None:
         resolved = shutil.which(executable) or (
@@ -62,7 +70,13 @@ class AdbClient:
         binary: bool = False,
     ) -> bytes | str:
         command = [self.executable]
-        if serial:
+        if serial is None:
+            # Only the discovery command is deliberately unscoped. A device
+            # operation must never fall back to whichever handset ADB selects.
+            if tuple(args) != ("devices", "-l"):
+                raise ValueError("ADB 设备命令必须指定明确的设备序列号")
+        else:
+            require_device_serial(serial)
             command.extend(["-s", serial])
         command.extend(args)
         try:
@@ -85,12 +99,30 @@ class AdbClient:
     def list_devices(self) -> list[models.DeviceInfo]:
         output = self._run(["devices", "-l"])
         assert isinstance(output, str)
+        lines = output.splitlines()
+        header = next(
+            (
+                index for index, line in enumerate(lines)
+                if line.strip() == "List of devices attached"
+            ),
+            None,
+        )
+        if header is None:
+            raise errors.DeviceInfoError("ADB 设备列表缺少有效表头")
         devices: list[models.DeviceInfo] = []
-        for line in output.splitlines()[1:]:
+        seen_serials: set[str] = set()
+        for line in lines[header + 1:]:
             fields = line.split()
             if len(fields) < 2:
                 continue
             serial, raw_state = fields[0], fields[1]
+            # Daemon diagnostics are not device records.
+            if serial == "*":
+                continue
+            require_device_serial(serial)
+            if serial in seen_serials:
+                raise errors.DeviceInfoError("ADB 设备列表包含重复序列号，无法唯一确认设备")
+            seen_serials.add(serial)
             state = {
                 "device": models.DeviceState.DEVICE,
                 "offline": models.DeviceState.OFFLINE,
@@ -117,8 +149,7 @@ class AdbClient:
 
         未授权或离线设备只返回 ADB 可见的基础信息，不对其执行 shell 命令。
         """
-        if not isinstance(serial, str) or not serial.strip():
-            raise ValueError("设备序列号不能为空")
+        require_device_serial(serial)
         device = next(
             (item for item in self.list_devices() if item.serial == serial),
             None,
@@ -157,8 +188,7 @@ class AdbClient:
         timeout 由 ADB wait-for-device 命令强制执行；超时会抛出 errors.AdbCommandError。
         命令返回后再次检查设备授权状态，避免把 unauthorized 当作已连接。
         """
-        if not isinstance(serial, str) or not serial.strip():
-            raise ValueError("设备序列号不能为空")
+        require_device_serial(serial)
         if timeout <= 0:
             raise ValueError("设备重连等待时间必须大于 0 秒")
 
@@ -181,6 +211,7 @@ class AdbClient:
         已按当前旋转调整。优先使用 dumpsys display 的 logicalFrame；
         不支持该格式的旧系统再回退到 wm size。
         """
+        require_device_serial(serial)
         display_output = ""
         try:
             display_output = self.shell(serial, "dumpsys", "display")
@@ -209,11 +240,13 @@ class AdbClient:
     def shell(
         self, serial: str, *args: str, timeout: float | None = None
     ) -> str:
+        require_device_serial(serial)
         output = self._run(["shell", *args], serial=serial, timeout=timeout)
         assert isinstance(output, str)
         return output
 
     def screenshot(self, serial: str) -> bytes:
+        require_device_serial(serial)
         output = self._run(["exec-out", "screencap", "-p"], serial=serial, binary=True)
         assert isinstance(output, bytes)
         try:
