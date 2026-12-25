@@ -33,9 +33,8 @@ class PythonTaskCoordinator(context: Context) {
         } catch (_: Throwable) {
             null
         }
-    @Volatile
-    private var recoveredTask: AndroidTaskRecord? =
-        try {
+    private val recoveryReview = AndroidInterruptedTaskReview(
+        initial = try {
             taskJournal?.recoverInterrupted()
                 ?: taskJournal?.load()?.takeIf {
                     it.status == AndroidTaskJournal.STATUS_INTERRUPTED
@@ -52,7 +51,13 @@ class PythonTaskCoordinator(context: Context) {
             } catch (_: Throwable) {
                 null
             }
-        }
+        },
+        acknowledge = { id ->
+            val journal = taskJournal
+                ?: throw java.io.IOException("任务记录存储不可用，无法确认中断记录")
+            journal.acknowledgeInterrupted(id)
+        },
+    )
     private val executor = Executors.newSingleThreadExecutor()
     private val controlExecutor = Executors.newSingleThreadExecutor()
     private val closed = AtomicBoolean(false)
@@ -83,22 +88,9 @@ class PythonTaskCoordinator(context: Context) {
 
     fun hasActiveScriptTask(): Boolean = scriptTaskActive
 
-    @Synchronized
-    fun takeRecoveredTask(): AndroidTaskRecord? {
-        val recovered = recoveredTask ?: return null
-        return try {
-            val journal = taskJournal
-                ?: throw java.io.IOException("任务记录存储不可用，无法确认中断记录")
-            journal.acknowledgeInterrupted(recovered.id)
-            recoveredTask = null
-            recovered
-        } catch (error: Exception) {
-            recovered.copy(
-                message = (recovered.message.orEmpty() +
-                    "\n中断记录确认失败，已阻止新任务覆盖：" + error.message).trim(),
-            )
-        }
-    }
+    fun peekRecoveredTask(): AndroidTaskRecord? = recoveryReview.peek()
+
+    fun confirmRecoveredTask(id: String): AndroidTaskRecord = recoveryReview.confirm(id)
 
     @Synchronized
     fun takeLastScriptTaskOutcome(): PythonScriptTaskOutcome? {
@@ -369,6 +361,10 @@ class PythonTaskCoordinator(context: Context) {
         }
         if (activeToken != null) {
             onError(IllegalStateException("已有 Python 任务正在运行，请先停止当前任务"))
+            return
+        }
+        if (recoveryReview.peek() != null) {
+            onError(IllegalStateException("请先人工确认上次中断任务，禁止自动重放"))
             return
         }
         val journal = taskJournal
