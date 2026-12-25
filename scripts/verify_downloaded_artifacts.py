@@ -15,12 +15,31 @@ MAX_REPORT_BYTES = 1024 * 1024
 MAX_LICENSE_INVENTORY_BYTES = 16 * 1024 * 1024
 
 
+def _unique_report_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("构建报告包含重复字段")
+        result[key] = value
+    return result
+
+
+def _reject_nonfinite(value: str) -> None:
+    raise ValueError(f"构建报告包含非有限值：{value}")
+
+
 def load_report(path: Path, *, max_bytes: int = MAX_REPORT_BYTES) -> dict[str, Any]:
     with path.open("rb") as stream:
         content = stream.read(max_bytes + 1)
     if len(content) > max_bytes:
         raise ValueError("构建报告超过大小限制")
-    report = json.loads(content.decode("utf-8"))
+    try:
+        report = json.loads(
+            content.decode("utf-8"), object_pairs_hook=_unique_report_object,
+            parse_constant=_reject_nonfinite,
+        )
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError("构建报告 JSON 格式无效") from error
     if not isinstance(report, dict):
         raise ValueError("构建报告格式无效")
     return report
@@ -182,6 +201,79 @@ def verify_license_inventory_identity(
     return "identity_matched_to_verified_distribution"
 
 
+def verify_windows_version(
+    report: dict[str, Any], commit: str, portable: Path, expected_version: str,
+) -> None:
+    if (
+        not isinstance(expected_version, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}", expected_version)
+        or report.get("version") != expected_version
+    ):
+        raise ValueError("Windows 构建报告版本与预期不一致")
+    with zipfile.ZipFile(portable) as archive:
+        entries = [i for i in archive.infolist() if i.filename.casefold() == "mobibot/build_info.txt"]
+        if (
+            len(entries) != 1 or entries[0].filename != "Mobibot/BUILD_INFO.txt"
+            or entries[0].is_dir() or not 0 < entries[0].file_size <= 16 * 1024
+        ):
+            raise ValueError("Windows 便携构建信息缺失、重复或过大")
+        lines = archive.read(entries[0]).decode("utf-8-sig").splitlines()
+        if (
+            [line for line in lines if line.startswith("版本：")] != [f"版本：{expected_version}"]
+            or [line for line in lines if line.startswith("构建提交：")] != [f"构建提交：{commit}"]
+        ):
+            raise ValueError("Windows 便携包内实际版本或构建提交不一致")
+
+
+def _expected_fingerprint(value: str | None) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+        raise ValueError("必须明确提供有效的预期发布证书 SHA-256")
+    return value.lower()
+
+
+def verify_reported_release_signers(
+    report: dict[str, Any], kind: str, *,
+    windows_portable_signer: str | None,
+    windows_installer_signer: str | None,
+    android_production_signers: list[str] | None,
+) -> str:
+    """Match caller-pinned certificate identities against trusted CI evidence, not OS signatures."""
+    if kind == "windows":
+        if android_production_signers is not None:
+            raise ValueError("Windows 发布证据不能使用 Android 证书参数")
+        portable = _expected_fingerprint(windows_portable_signer)
+        installer = _expected_fingerprint(windows_installer_signer)
+        if (
+            report.get("expected_release_signers_verified") is not True
+            or report.get("authenticode_status") != {
+                "portable_executable": "Valid", "installer": "Valid"
+            }
+            or report.get("signer_certificate_sha256") != {
+                "portable_executable": portable, "installer": installer
+            }
+        ):
+            raise ValueError("Windows CI 发布证书身份或签名证据与预期不一致")
+        return "windows_reported_release_signers_match"
+    if windows_portable_signer is not None or windows_installer_signer is not None:
+        raise ValueError("Android 发布证据不能使用 Windows 证书参数")
+    if not android_production_signers:
+        raise ValueError("必须明确提供 Android 生产签名证书 SHA-256")
+    expected = [_expected_fingerprint(value) for value in android_production_signers]
+    if len(set(expected)) != len(expected):
+        raise ValueError("预期 Android 生产签名证书重复")
+    production = next(row for row in report["apks"] if row["variant"] == "productionRelease")
+    actual = production.get("signer_certificate_sha256")
+    if (
+        report.get("expected_production_signer_verified") is not True
+        or production.get("apk_signature_verified") is not True
+        or not isinstance(actual, list)
+        or not all(isinstance(value, str) for value in actual)
+        or sorted(actual) != sorted(expected)
+    ):
+        raise ValueError("Android CI 生产签名证书身份或签名证据与预期不一致")
+    return "android_reported_release_signers_match"
+
+
 def verify_downloaded(
     report: dict[str, Any], kind: str, expected_commit: str, paths: list[Path],
     *,
@@ -189,6 +281,11 @@ def verify_downloaded(
     expected_version_code: int | None = None,
     expected_version_name: str | None = None,
     license_inventory: dict[str, Any] | None = None,
+    expected_windows_version: str | None = None,
+    require_release_signing_evidence: bool = False,
+    expected_windows_portable_signer: str | None = None,
+    expected_windows_installer_signer: str | None = None,
+    expected_android_production_signers: list[str] | None = None,
 ) -> dict[str, Any]:
     if not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
         raise ValueError("必须提供完整的预期主线提交 SHA")
@@ -227,6 +324,26 @@ def verify_downloaded(
         )
     elif expected_version_code is not None or expected_version_name is not None:
         raise ValueError("必须启用 CI 证据校验才可指定预期版本")
+    windows_version_evidence = "not_requested"
+    if expected_windows_version is not None:
+        if kind != "windows" or not require_ci_evidence:
+            raise ValueError("预期 Windows 版本仅在 Windows CI 证据校验下使用")
+        verify_windows_version(report, expected_commit, selected[report["portable"]["file"]], expected_windows_version)
+        windows_version_evidence = "windows_expected_version_and_build_commit_verified"
+    signing_evidence = "not_requested"
+    if require_release_signing_evidence:
+        if not require_ci_evidence or (kind == "windows" and expected_windows_version is None):
+            raise ValueError("发布签名证据必须同时启用 CI 证据和明确的预期版本")
+        signing_evidence = verify_reported_release_signers(
+            report, kind, windows_portable_signer=expected_windows_portable_signer,
+            windows_installer_signer=expected_windows_installer_signer,
+            android_production_signers=expected_android_production_signers,
+        )
+    elif any(value is not None for value in (
+        expected_windows_portable_signer, expected_windows_installer_signer,
+        expected_android_production_signers,
+    )):
+        raise ValueError("必须启用发布签名证据校验才可指定证书")
     inventory_evidence = (
         verify_license_inventory_identity(report, kind, expected_commit, license_inventory)
         if license_inventory is not None else "not_requested"
@@ -238,10 +355,12 @@ def verify_downloaded(
         "files": verified,
         "ci_evidence_against_supplied_report": evidence,
         "license_inventory_identity": inventory_evidence,
+        "windows_version_evidence": windows_version_evidence,
+        "release_signing_evidence_against_supplied_report": signing_evidence,
         "note": (
             "仅证明选中文件与所提供报告一致；须另行验证报告来源和归档摘要，"
             "许可证材料附加检查仅匹配报告身份，不重新盘点文件或确认法律合规；"
-            "实际签名证书身份、升级兼容性与真机验收仍需独立确认。"
+            "证书证据仅与可信报告比对，未重新运行操作系统签名验证；实际签名、升级兼容性与真机验收仍需独立确认。"
         ),
     }
 
@@ -255,6 +374,11 @@ def main() -> int:
     parser.add_argument("--require-ci-evidence", action="store_true")
     parser.add_argument("--expected-version-code", type=int)
     parser.add_argument("--expected-version-name")
+    parser.add_argument("--expected-windows-version")
+    parser.add_argument("--require-release-signing-evidence", action="store_true")
+    parser.add_argument("--expected-windows-portable-signer")
+    parser.add_argument("--expected-windows-installer-signer")
+    parser.add_argument("--expected-android-production-signer", action="append")
     parser.add_argument("--license-inventory", type=Path,
                         help="可选：对应构建的独立 Windows/Android 许可证材料盘点报告")
     args = parser.parse_args()
@@ -263,6 +387,11 @@ def main() -> int:
         require_ci_evidence=args.require_ci_evidence,
         expected_version_code=args.expected_version_code,
         expected_version_name=args.expected_version_name,
+        expected_windows_version=args.expected_windows_version,
+        require_release_signing_evidence=args.require_release_signing_evidence,
+        expected_windows_portable_signer=args.expected_windows_portable_signer,
+        expected_windows_installer_signer=args.expected_windows_installer_signer,
+        expected_android_production_signers=args.expected_android_production_signer,
         license_inventory=(
             load_report(args.license_inventory, max_bytes=MAX_LICENSE_INVENTORY_BYTES)
             if args.license_inventory is not None else None
