@@ -743,3 +743,32 @@ def test_iter_screenshots_timestamp_reflects_capture_not_later_screen_query(monk
     frame = next(Phone(adb, "phone-1").iter_screenshots(max_frames=1))
     assert frame.captured_at == 123.0
     assert timeline == ["capture", "query"]
+
+
+def test_phone_keycode_capability_rejects_mapping_and_bounds_iterables():
+    class Backend:
+        serial = "fixture"
+
+        def ensure_ready(self): pass
+
+        def supported_keycodes(self): return self.values
+
+    backend = Backend()
+    phone = Phone.from_backend(backend)
+    backend.values = {"KEYCODE_BACK": True}
+    with pytest.raises(TypeError, match="字符串集合"):
+        phone.supported_keycodes()
+    consumed = []
+
+    def too_many():
+        for index in range(513):
+            consumed.append(index)
+            yield f"KEYCODE_{index}"
+        raise AssertionError("unexpected unbounded consumption")
+
+    backend.values = too_many()
+    with pytest.raises(TypeError, match="数量超过"):
+        phone.supported_keycodes()
+    assert len(consumed) == 513
+    backend.values = frozenset({"KEYCODE_HOME", "BACK"})
+    assert phone.supported_keycodes() == backend.values

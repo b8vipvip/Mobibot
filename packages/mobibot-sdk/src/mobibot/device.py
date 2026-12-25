@@ -6,7 +6,8 @@ import math
 import re
 import struct
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
+from itertools import islice
 
 from .adb import AdbClient
 from .adb_backend import AdbBackend
@@ -224,12 +225,14 @@ class Phone:
         values = provider()
         if values is None:
             return None
-        if isinstance(values, (str, bytes)):
+        if isinstance(values, (str, bytes, bytearray, Mapping)):
             raise TypeError("设备后端按键能力必须是字符串集合或 None")
         try:
-            items = tuple(values)
+            items = tuple(islice(iter(values), 513))
         except TypeError as error:
             raise TypeError("设备后端按键能力必须是可迭代字符串集合或 None") from error
+        if len(items) > 512:
+            raise TypeError("设备后端按键能力数量超过限制")
         if any(
             not isinstance(value, str)
             or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", value)
