@@ -448,7 +448,9 @@ def test_native_color_boolean_coordinate_is_not_a_pixel_identity():
 @pytest.mark.parametrize(("language", "expected"), [
     ("zh", "chi_sim+eng"), ("zh-CN", "chi_sim+eng"), ("eng", "eng"), ("chi_sim", "chi_sim"),
 ])
-def test_pc_automation_translates_only_portable_chinese_ocr_aliases(monkeypatch, language, expected):
+def test_pc_automation_translates_only_portable_chinese_ocr_aliases(
+    monkeypatch, language, expected,
+):
     import mobibot.automation as automation_module
 
     phone = FakePhone(_sample()[0])
