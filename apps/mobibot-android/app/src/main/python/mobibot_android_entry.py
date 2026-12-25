@@ -307,6 +307,69 @@ def capture_screen(bridge: Any, serial: str = "android-local") -> str:
     )
 
 
+_MAX_PREVIEW_JPEG_BYTES = 4 * 1024 * 1024
+_MAX_PREVIEW_JPEG_DIMENSION = 720  # same bound as native previewFrameDimensions
+
+
+def _validate_preview_jpeg(frame: bytes) -> None:
+    """Check the bounded JPEG marker header before sending bytes to the UI.
+
+    The native decoder still owns full entropy/pixel decoding; this only
+    validates the encoded byte budget, segment bounds, and frame dimensions.
+    """
+    def invalid() -> None:
+        raise ValueError("Android 实时预览返回了不完整或无效 JPEG 帧")
+
+    if (
+        type(frame) is not bytes or not 4 < len(frame) <= _MAX_PREVIEW_JPEG_BYTES
+        or not frame.startswith(b"\xff\xd8") or not frame.endswith(b"\xff\xd9")
+    ):
+        invalid()
+    end = len(frame) - 2
+    cursor = 2
+    dimensions: tuple[int, int] | None = None
+    # Baseline/extended/progressive SOF; Android Bitmap JPEG is baseline.
+    while cursor < end:
+        if frame[cursor] != 0xFF:
+            invalid()
+        while cursor < end and frame[cursor] == 0xFF:
+            cursor += 1
+        if cursor >= end:
+            invalid()
+        marker = frame[cursor]
+        cursor += 1
+        if marker in (0x00, 0x01, 0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+            invalid()
+        if cursor + 2 > end:
+            invalid()
+        length = int.from_bytes(frame[cursor:cursor + 2], "big")
+        segment_end = cursor + length
+        if length < 2 or segment_end > end:
+            invalid()
+        if marker in (0xC0, 0xC1, 0xC2):
+            if dimensions is not None or length < 11 or frame[cursor + 2] != 8:
+                invalid()
+            height = int.from_bytes(frame[cursor + 3:cursor + 5], "big")
+            width = int.from_bytes(frame[cursor + 5:cursor + 7], "big")
+            components = frame[cursor + 7]
+            if (
+                components not in (1, 3, 4) or length != 8 + 3 * components
+                or not 1 <= width <= _MAX_PREVIEW_JPEG_DIMENSION
+                or not 1 <= height <= _MAX_PREVIEW_JPEG_DIMENSION
+            ):
+                invalid()
+            dimensions = (width, height)
+        if marker == 0xDA:
+            if dimensions is None or length < 6 or segment_end >= end:
+                invalid()
+            scan_components = frame[cursor + 2]
+            if not 1 <= scan_components <= 4 or length != 6 + 2 * scan_components:
+                invalid()
+            return
+        cursor = segment_end
+    invalid()
+
+
 def stream_screen(
     bridge: Any,
     cancellation: Any,
@@ -353,13 +416,7 @@ def stream_screen(
         # the next ImageReader frame. Do not publish a late frame after stop.
         if cancellation.isCancelled():
             break
-        if (
-            not isinstance(frame, bytes)
-            or len(frame) < 4
-            or not frame.startswith(b"\xff\xd8")
-            or not frame.endswith(b"\xff\xd9")
-        ):
-            raise ValueError("Android 实时预览返回了不完整或无效 JPEG 帧")
+        _validate_preview_jpeg(frame)
         progress.onFrame(base64.b64encode(frame).decode("ascii"))
         frames += 1
         next_frame_at += interval
