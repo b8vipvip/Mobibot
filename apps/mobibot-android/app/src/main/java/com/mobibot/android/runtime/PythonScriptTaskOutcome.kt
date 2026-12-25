@@ -108,15 +108,19 @@ data class PythonScriptTaskOutcome(
                 throw RuntimeCompletionMismatchException("Python 脚本终态无效，必须人工复核", error)
             }
             return try {
+                val facts = JSONObject(outcome.message)
                 if (outcome.succeeded) {
-                    val facts = JSONObject(outcome.message)
                     journal.finishRuntimeCompleted(
                         taskId, facts.getInt("steps"), facts.getInt("executed_steps"), outcome.message,
                     )
+                    outcome
                 } else {
-                    journal.finish(taskId, outcome.status.journalStatus, outcome.message)
+                    val needsReview = journal.finishRuntimeCancelled(
+                        taskId, facts.getInt("executed_steps"), outcome.partialEffectPossible, outcome.message,
+                    )
+                    if (needsReview) outcome.copy(message = outcome.message + "\n请先人工确认中断记录，再启动新的任务。")
+                    else outcome
                 }
-                outcome
             } catch (error: java.io.IOException) {
                 if (outcome.succeeded) {
                     failed(IllegalStateException("运行时报告完成，但无法核实或持久化成功终态；请人工复核", error))
