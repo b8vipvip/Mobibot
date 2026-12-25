@@ -22,8 +22,25 @@ ENTRYPOINT = (
 ANDROID_ENTRY = runpy.run_path(str(ENTRYPOINT))
 
 
+_VALID_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAsICAoIBwsKCQoNDAsNERwSEQ8PESIZGhQcKSQrKigkJyct"
+    "MkA3LTA9MCcnOEw5PUNFSElIKzZPVU5GVEBHSEX/2wBDAQwNDREPESESEiFFLicuRUVFRUVFRUVFRUVF"
+    "RUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUX/wAARCAAIABADASIAAhEBAxEB/8QA"
+    "FQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAA"
+    "AAAAA//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJeAUb//2Q=="
+)
+_OVERSIZED_DIMENSION_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAsICAoIBwsKCQoNDAsNERwSEQ8PESIZGhQcKSQrKigkJyct"
+    "MkA3LTA9MCcnOEw5PUNFSElIKzZPVU5GVEBHSEX/2wBDAQwNDREPESESEiFFLicuRUVFRUVFRUVFRUVF"
+    "RUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUX/wAARCAAIAtEDASIAAhEBAxEB/8QA"
+    "FQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAA"
+    "AAAAAAP/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCXgKpgAAAAAAAAAAAAAAAAAAAA"
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/Z"
+)
+
+
 class FakeBridge:
-    def __init__(self, frame=b"\xff\xd8jpeg-frame\xff\xd9"):
+    def __init__(self, frame=_VALID_JPEG):
         self.frame = frame
         self.serials = []
 
@@ -101,6 +118,11 @@ def test_stream_screen_rejects_invalid_jpeg_frames():
         b"\xff\xd8",
         b"\xff\xd8jpeg-frame",
         b"\xff\xd9jpeg-frame\xff\xd9",
+        b"\xff\xd8jpeg-frame\xff\xd9",
+        b"\xff\xd8\xff\xd9",
+        b"\xff\xd8\xff\xe0\xff\xff\xff\xd9",
+        _OVERSIZED_DIMENSION_JPEG,
+        b"\xff\xd8" + b"x" * (4 * 1024 * 1024) + b"\xff\xd9",
     ],
 )
 def test_stream_screen_rejects_truncated_or_malformed_jpeg_frames(frame):
@@ -130,7 +152,7 @@ def test_stream_screen_discards_frame_when_cancelled_during_capture():
     progress = FakeProgress()
     with patch.object(time, "sleep", lambda _delay: None):
         result = ANDROID_ENTRY["stream_screen"](
-            CancellingBridge(frame=b"\xff\xd8jpeg-frame\xff\xd9"),
+            CancellingBridge(frame=_VALID_JPEG),
             cancellation,
             progress,
             fps=5,

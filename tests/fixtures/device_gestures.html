@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Mobibot 本地手势验收</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; color: #172033; background: #f8fafc; }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    p { line-height: 1.45; }
+    #surface { position: relative; height: min(48vh, 380px); min-height: 180px;
+      touch-action: none; user-select: none; background: #e0f2fe; border: 2px dashed #2563eb;
+      border-radius: 12px; display: grid; grid-template-columns: 1fr 1fr; align-items: center; }
+    .point { display: grid; place-items: center; pointer-events: none; margin: 16px;
+      min-height: 90px; border-radius: 12px; border: 2px solid #334155; background: white; font-weight: 700; }
+    output { display: block; white-space: pre-wrap; overflow-wrap: anywhere; background: white;
+      border: 1px solid #94a3b8; padding: 10px; margin: 10px 0; min-height: 2em; }
+    button { padding: 10px 16px; }
+    .muted { color: #475569; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <h1>Mobibot 本地手势验收</h1>
+  <p>仅合成触摸测试，不联网、不保存数据。短点 A、长按 A、从 A 拖到 B。</p>
+  <div id="surface" role="group" aria-label="合成手势测试区域">
+    <span class="point">起点 A</span><span class="point">终点 B</span>
+  </div>
+  <output id="result" aria-live="polite">完成 0 次 · 取消 0 次</output>
+  <button id="reset" type="button">重置计数</button>
+  <p class="muted">时间来自浏览器 performance.now，位置为 CSS 视口坐标。不能当成系统原始事件或物理像素精度证明；不测试真实业务应用。</p>
+  <script>
+    "use strict";
+    const surface = document.getElementById("surface");
+    const result = document.getElementById("result");
+    let active = null, completed = 0, cancelled = 0;
+    const render = detail => {
+      result.textContent = "完成 " + completed + " 次 · 取消 " + cancelled + " 次"
+        + (detail ? "\n" + detail : "");
+    };
+    const point = event => ({x: event.clientX, y: event.clientY});
+    const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const position = p => Math.round(p.x) + "," + Math.round(p.y);
+    function abandon(label) {
+      if (!active) return;
+      const id = active.id;
+      active = null;
+      cancelled++;
+      if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id);
+      render(label + " · 未计为完成");
+    }
+    surface.addEventListener("pointerdown", event => {
+      if (active) {
+        abandon("多指/并发手势");
+        return;
+      }
+      if (!event.isPrimary || event.button !== 0) return;
+      active = {id: event.pointerId, start: point(event), started: performance.now(), max: 0};
+      try { surface.setPointerCapture(event.pointerId); }
+      catch (_) { abandon("指针捕获失败"); return; }
+      render("进行中 · 起点 CSS " + position(active.start));
+    });
+    surface.addEventListener("pointermove", event => {
+      if (!active || active.id !== event.pointerId) return;
+      active.max = Math.max(active.max, distance(active.start, point(event)));
+    });
+    surface.addEventListener("pointerup", event => {
+      if (!active || active.id !== event.pointerId) return;
+      const current = active;
+      active = null;
+      const end = point(event);
+      const elapsed = Math.max(0, performance.now() - current.started);
+      const moved = Math.max(current.max, distance(current.start, end));
+      const kind = moved >= 10 ? "拖动" : elapsed >= 500 ? "长按" : "短点";
+      completed++;
+      render(kind + " · " + Math.round(elapsed) + " ms · 起点 CSS " + position(current.start)
+        + " · 终点 CSS " + position(end) + " · 最大位移 " + Math.round(moved) + " CSS px");
+      if (surface.hasPointerCapture(current.id)) surface.releasePointerCapture(current.id);
+    });
+    for (const eventType of ["pointercancel", "lostpointercapture"]) {
+      surface.addEventListener(eventType, event => {
+        if (active && active.id === event.pointerId) abandon("手势取消");
+      });
+    }
+    window.addEventListener("pagehide", () => abandon("页面离开"));
+    document.getElementById("reset").addEventListener("click", () => {
+      const id = active?.id;
+      active = null; completed = 0; cancelled = 0;
+      if (id !== undefined && surface.hasPointerCapture(id)) surface.releasePointerCapture(id);
+      render("");
+    });
+  </script>
+</body>
+</html>
