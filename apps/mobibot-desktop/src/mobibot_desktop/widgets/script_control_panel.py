@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 )
 
 from mobibot import AdbClient, DeviceInfo, OperationRecorder, Phone
+from mobibot.recording import RecordingCapacityError
 from mobibot.errors import ScriptCancelledError
 from mobibot.script import (
     AutomationScript,
@@ -780,6 +781,10 @@ class ScriptControlPanel(QGroupBox):
             if wait_step is not None:
                 self._recorder.record("wait", seconds=replay_elapsed_ms / 1000)
             self._recorder.record(step.action, **step.params)
+        except RecordingCapacityError as exc:
+            self.stop_recording()
+            self.status_changed.emit(f"录制提前停止：{exc}；仅保留此前已记录步骤，当前操作可能已发生。")
+            return
         except (TypeError, ValueError, RuntimeError) as exc:
             self.status_changed.emit(f"录制动作失败：{exc}")
             return
@@ -867,6 +872,9 @@ class ScriptControlPanel(QGroupBox):
                 f"断开手机共享（收到 {receiver.cursor - receiver.lost}，丢失 {receiver.lost}）"
             )
             link.acks.put_nowait(receiver.cursor)
+        except RecordingCapacityError as exc:
+            self.stop_recording()
+            self.status_changed.emit(f"录制提前停止：{exc}；未写入超限批次，请人工检查。")
         except (RuntimeError, ValueError, TypeError, KeyError):
             self._disconnect_phone()
             self.status_changed.emit("手机共享已断开，请检查设备并用新的手机录制会话配对。")
@@ -906,6 +914,10 @@ class ScriptControlPanel(QGroupBox):
                 orientation=orientation,
                 timestamp_ns=timestamp_ns,
             )
+        except RecordingCapacityError as exc:
+            self.stop_recording()
+            self.status_changed.emit(f"录制提前停止：{exc}；仅保留此前已记录事件。")
+            return
         except (RuntimeError, ValueError, TypeError) as exc:
             self.status_changed.emit(f"语义事件未记录：{exc}")
             return

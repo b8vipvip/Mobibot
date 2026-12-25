@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import time
@@ -63,8 +64,18 @@ class RecordingSnapshot:
     state: str
 
 
+class RecordingCapacityError(ValueError):
+    """Recording cannot accept another event without exceeding its export budget."""
+
+
 class OperationRecorder:
     """只记录 Mobibot 自身成功下发的操作，不捕获 Android 全局触摸。"""
+
+    MAX_EVENTS = 5_000  # at most two editable script steps per replayable event
+    MAX_SCRIPT_BYTES = 1_048_576  # Android persisted script limit
+    MAX_TEXT_BYTES = 64 * 1024
+    _SCRIPT_HEADER_RESERVE = 4096
+    _WAIT_STEP_RESERVE = 160
 
     def __init__(self, clock_ns: Callable[[], int] = time.monotonic_ns) -> None:
         self._clock_ns = clock_ns
@@ -74,6 +85,7 @@ class OperationRecorder:
         self._screen_height = 0
         self._orientation = "unknown"
         self._events: list[RecordingEvent] = []
+        self._export_bytes = self._SCRIPT_HEADER_RESERVE
         self._state = "idle"
         self._last_timestamp_ns: int | None = None
         self._paused_at_ns: int | None = None
@@ -83,6 +95,10 @@ class OperationRecorder:
     @property
     def state(self) -> str:
         return self._state
+
+    @property
+    def remaining_event_capacity(self) -> int:
+        return max(0, self.MAX_EVENTS - len(self._events))
 
     def start(
         self,
@@ -110,6 +126,7 @@ class OperationRecorder:
         self._screen_height = screen_height
         self._orientation = orientation
         self._events = []
+        self._export_bytes = self._SCRIPT_HEADER_RESERVE
         self._last_timestamp_ns = self._clock()
         self._paused_at_ns = None
         self._paused_total_ns = 0
@@ -139,6 +156,7 @@ class OperationRecorder:
 
     def clear(self) -> None:
         self._events = []
+        self._export_bytes = self._SCRIPT_HEADER_RESERVE
         self._session_id = None
         self._last_timestamp_ns = None
         self._paused_at_ns = None
@@ -222,7 +240,7 @@ class OperationRecorder:
             ),
             replayable=True,
         )
-        self._events.append(event)
+        self._append_event(event)
         self._last_timestamp_ns = event_time
         self._paused_total_ns = 0
         return event
@@ -327,7 +345,7 @@ class OperationRecorder:
             coordinate_precision=precision,
             replayable=False,
         )
-        self._events.append(event)
+        self._append_event(event)
         self._last_timestamp_ns = event_time
         self._paused_total_ns = 0
         return event
@@ -399,7 +417,13 @@ class OperationRecorder:
                 steps.append(ScriptStep("press", params))
             elif event.action is RecordedAction.TEXT:
                 steps.append(ScriptStep("text", params))
-        return AutomationScript(name=name, steps=steps).to_json()
+        if not isinstance(name, str) or not name.strip() or len(name) > 256:
+            raise ValueError("录制脚本名称必须为 1 到 256 字符的非空字符串")
+        exported = AutomationScript(name=name, steps=steps).to_json()
+        if len(exported.encode("utf-8")) > self.MAX_SCRIPT_BYTES:
+            raise RecordingCapacityError("录制脚本超过 1 MiB，请先精简录制内容")
+        return exported
+
     def to_python(self) -> str:
         self._require_state("stopped")
         snapshot = self.snapshot()
@@ -442,6 +466,29 @@ class OperationRecorder:
             elif event.action is RecordedAction.TEXT:
                 lines.append(f"phone.text({p['value']!r})")
         return "\n".join(lines) + "\n"
+
+    def _append_event(self, event: RecordingEvent) -> None:
+        if self.remaining_event_capacity <= 0:
+            raise RecordingCapacityError("录制事件达到上限，已保留此前事件")
+        if event.replayable:
+            params = dict(event.params)
+            if event.action is RecordedAction.LONG_PRESS:
+                params.setdefault("duration", 1.0)
+            elif event.action is RecordedAction.SWIPE:
+                params.setdefault("duration", 0.3)
+            # Each action can add a wait step. Reserve its worst-case ordinary
+            # serialized size and exact indentation/newline overhead for the action.
+            step = json.dumps({"action": event.action.value, "params": params},
+                              ensure_ascii=False, indent=2, allow_nan=False)
+            try:
+                step_size = len(step.encode("utf-8")) + 4 * len(step.splitlines()) + 2
+            except UnicodeEncodeError as error:
+                raise ValueError("录制参数必须是有效 UTF-8 文本") from error
+            total = self._export_bytes + step_size + self._WAIT_STEP_RESERVE
+            if total > self.MAX_SCRIPT_BYTES:
+                raise RecordingCapacityError("录制脚本达到大小上限，已保留此前事件")
+            self._export_bytes = total
+        self._events.append(event)
 
     def _clock(self) -> int:
         return self._clock_ns()
@@ -488,8 +535,17 @@ class OperationRecorder:
             not isinstance(params["keycode"], str) or not params["keycode"].strip()
         ):
             raise ValueError("按键名称必须是非空字符串")
-        if action is RecordedAction.TEXT and not isinstance(params["value"], str):
-            raise ValueError("输入文本必须是字符串")
+        if action is RecordedAction.TEXT:
+            value = params["value"]
+            if not isinstance(value, str):
+                raise ValueError("输入文本必须是字符串")
+            if len(value) > OperationRecorder.MAX_TEXT_BYTES:
+                raise RecordingCapacityError("单个录制文本超过大小上限")
+            try:
+                if len(value.encode("utf-8")) > OperationRecorder.MAX_TEXT_BYTES:
+                    raise RecordingCapacityError("单个录制文本超过大小上限")
+            except UnicodeEncodeError as error:
+                raise ValueError("输入文本必须是有效 UTF-8 文本") from error
         if action in {RecordedAction.LONG_PRESS, RecordedAction.SWIPE}:
             duration = params.get("duration", 1.0 if action is RecordedAction.LONG_PRESS else 0.3)
             if (
