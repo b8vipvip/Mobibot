@@ -30,6 +30,36 @@ class PythonScriptTaskOutcomeTest {
     }
 
     @Test
+    fun cancelledPartialActionIsPreservedAndNeverReportedAsCompleted() {
+        val directory = Files.createTempDirectory("mobibot-partial-outcome").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}", 100L)
+            val result = """{"status":"cancelled","name":"demo","executed_steps":0,"partial_effect_possible":true}"""
+            val outcome = PythonScriptTaskOutcome.persistRuntimeResult(journal, task.id, result)
+            assertTrue(outcome.cancelled)
+            assertTrue(outcome.partialEffectPossible)
+            assertTrue(outcome.displayMessage().contains("当前步骤已发送部分动作"))
+            val stored = JSONObject(journal.load()!!.message!!)
+            assertEquals(0, stored.getInt("executed_steps"))
+            assertTrue(stored.getBoolean("partial_effect_possible"))
+            assertNull(journal.recoverInterrupted())
+            assertTrue(PythonScriptTaskOutcome.fromRuntimeResult(stored.toString()).partialEffectPossible)
+        } finally {
+            directory.deleteRecursively()
+        }
+        listOf(
+            """{"status":"cancelled","name":"demo","executed_steps":0,"partial_effect_possible":"true"}""",
+            """{"status":"cancelled","name":"demo","executed_steps":0,"partial_effect_possible":false}""",
+            """{"status":"completed","name":"demo","executed_steps":1,"steps":1,"results":1,"partial_effect_possible":true}""",
+        ).forEach { payload ->
+            assertThrows(IllegalStateException::class.java) {
+                PythonScriptTaskOutcome.fromRuntimeResult(payload)
+            }
+        }
+    }
+
+    @Test
     fun completedResultPersistsSucceeded() {
         val directory = Files.createTempDirectory("mobibot-completed-outcome").toFile()
         try {
