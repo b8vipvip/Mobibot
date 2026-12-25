@@ -27,11 +27,54 @@ def digest_file(path: Path) -> dict[str, Any]:
     return {"file": path.name, "size_bytes": path.stat().st_size, "sha256": digest.hexdigest()}
 
 
+def check_portable_layout(archive: zipfile.ZipFile) -> None:
+    """Reject paths which cannot be extracted unambiguously under Mobibot on Windows."""
+    seen: dict[str, tuple[str, bool]] = {}
+    entries: set[str] = set()
+    for entry in archive.infolist():
+        # ZipInfo.filename may truncate a NUL; check the original name as well.
+        name = entry.orig_filename
+        directory = entry.is_dir()
+        parts = name.removesuffix("/").split("/") if directory else name.split("/")
+        if (
+            not parts
+            or parts[0] != "Mobibot"
+            or (len(parts) == 1 and not directory)
+            or any(
+                not part
+                or part in {".", ".."}
+                or part[-1] in {" ", "."}
+                or any(char in '<>:"\\|?*' or ord(char) < 32 for char in part)
+                or re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])",
+                                part.split(".")[0].upper())
+                for part in parts
+            )
+        ):
+            raise ValueError(f"便携版 ZIP 包含不安全的 Windows 路径：{name!r}")
+        if entry.create_system == 3:
+            mode = (entry.external_attr >> 16) & 0o170000
+            if mode not in {0, 0o040000 if directory else 0o100000}:
+                raise ValueError(f"便携版 ZIP 包含特殊文件：{name!r}")
+        for index in range(1, len(parts) + 1):
+            path = "/".join(parts[:index])
+            is_dir = index < len(parts) or directory
+            key = path.casefold()
+            if key in seen and seen[key] != (path, is_dir):
+                raise ValueError(f"便携版 ZIP 路径存在大小写或文件目录冲突：{name!r}")
+            seen[key] = (path, is_dir)
+        if key in entries:
+            raise ValueError("便携版 ZIP 包含重复或大小写冲突的条目")
+        entries.add(key)
+
+
+def check_portable_before_extraction(path: Path) -> None:
+    with zipfile.ZipFile(path) as archive:
+        check_portable_layout(archive)
+
+
 def check_portable(path: Path, version: str, commit: str) -> None:
     with zipfile.ZipFile(path) as archive:
-        names = [entry.filename.casefold() for entry in archive.infolist()]
-        if len(set(names)) != len(names):
-            raise ValueError("便携版 ZIP 包含重复或大小写冲突的条目")
+        check_portable_layout(archive)
         for name in REQUIRED_PORTABLE_FILES:
             try:
                 entry = archive.getinfo(name)

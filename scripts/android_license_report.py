@@ -27,6 +27,8 @@ def child_text(element: ET.Element, name: str) -> str | None:
 
 
 def find_pom(cache: Path, group: str, artifact: str, version: str) -> Path | None:
+    if not valid_coordinate([group, artifact, version]):
+        return None
     directory = cache / group / artifact / version
     if not directory.is_dir():
         return None
@@ -83,30 +85,48 @@ def read_declared_licenses(
 
 
 
-_GRADLE_COORDINATE = re.compile(
-    r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):"
-    r"([A-Za-z0-9_.+-]+)(?:\s+->\s+([A-Za-z0-9_.+-]+))?"
-)
+_MAVEN_PART = re.compile(r"[A-Za-z0-9_.+-]+")
+_GRADLE_TREE_ROW = re.compile(r"^\s*(?:\|\s*)*(?:\+---|\\---)\s+(.+)$")
+
+
+def valid_coordinate(parts: list[str]) -> bool:
+    return len(parts) == 3 and all(
+        part not in {".", ".."} and _MAVEN_PART.fullmatch(part) for part in parts
+    )
 
 
 def parse_gradle_build_environment(content: str) -> list[str]:
-    """Extract resolved Maven module coordinates from Gradle buildEnvironment output."""
+    """Record resolved modules, not requested versions, constraints or failed rows."""
     coordinates: set[str] = set()
     for line in content.splitlines():
-        match = _GRADLE_COORDINATE.search(line)
-        if match is None:
+        row = _GRADLE_TREE_ROW.match(line)
+        if row is None:
             continue
-        group, artifact, declared_version, resolved_version = match.groups()
-        version = resolved_version or declared_version
-        if version.lower() in {"unspecified", "latest.integration"}:
+        entry = row.group(1).strip()
+        if entry.endswith((" FAILED", " (c)", " (n)")):
             continue
-        coordinates.add(f"{group}:{artifact}:{version}")
+        entry = entry.removesuffix(" (*)").strip()
+        requested, separator, resolved = entry.partition(" -> ")
+        requested_parts = requested.split(":")
+        if separator:
+            if ":" in resolved:
+                parts = resolved.split(":")
+            else:
+                parts = requested_parts[:2] + [resolved]
+        else:
+            parts = requested_parts
+        if not valid_coordinate(parts):
+            continue
+        version = parts[2]
+        if version.lower() in {"unspecified", "latest.integration", "latest.release"} or version.endswith("+"):
+            continue
+        coordinates.add(":".join(parts))
     return sorted(coordinates)
 
 
 def inspect_coordinate(cache: Path, coordinate: str) -> dict[str, Any]:
     parts = coordinate.strip().split(":")
-    if len(parts) != 3 or not all(parts):
+    if not valid_coordinate(parts):
         raise ValueError(f"无效 Maven 坐标：{coordinate}")
     group, artifact, version = parts
     pom = find_pom(cache, group, artifact, version)
