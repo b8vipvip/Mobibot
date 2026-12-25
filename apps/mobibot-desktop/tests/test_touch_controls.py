@@ -353,3 +353,114 @@ def test_text_content_can_be_recorded_only_after_explicit_opt_in(monkeypatch) ->
             panel._thread.finished.emit()
         panel.close()
         app.processEvents()
+
+
+def test_queued_manual_action_is_cancelled_on_target_or_script_ownership_change(monkeypatch):
+    from unittest.mock import Mock
+    from PySide6.QtCore import QObject, Signal
+    from mobibot_desktop.widgets import touch_controls
+
+    class PendingThread(QObject):
+        completed = Signal(str, bool)
+        finished = Signal()
+
+        def __init__(self, action, parent):
+            super().__init__(parent)
+            self.action = action
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(touch_controls, "_ActionThread", PendingThread)
+    phone_factory = Mock()
+    monkeypatch.setattr(touch_controls, "Phone", phone_factory)
+    monkeypatch.setattr(touch_controls, "AdbClient", Mock())
+    app = QApplication.instance() or QApplication([])
+    panel = TouchControlPanel()
+    first = DeviceInfo(serial="one", state=DeviceState.DEVICE, screen_size=ScreenSize(1080, 2400))
+    second = DeviceInfo(serial="two", state=DeviceState.DEVICE, screen_size=ScreenSize(1080, 2400))
+    records = []
+    panel.action_recorded.connect(lambda *args: records.append(args))
+    try:
+        panel.set_device(first)
+        panel.tap_at(10, 20)
+        thread = panel._thread
+        panel.set_device(second)
+        try:
+            thread.action()
+        except ValueError as exc:
+            assert "阻止未发送" in str(exc)
+        else:
+            raise AssertionError("已切换设备不能派发旧请求")
+        phone_factory.assert_not_called()
+        thread.completed.emit("取消", False)
+        thread.finished.emit()
+        assert records == []
+
+        panel.tap_at(10, 20)
+        thread = panel._thread
+        panel.set_script_run_pending(True)
+        try:
+            thread.action()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("脚本占用后不能派发旧请求")
+        phone_factory.assert_not_called()
+        thread.completed.emit("取消", False)
+        thread.finished.emit()
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_manual_gesture_rechecks_actual_screen_size_before_dispatch(monkeypatch):
+    from unittest.mock import Mock
+    from PySide6.QtCore import QObject, Signal
+    from mobibot_desktop.widgets import touch_controls
+
+    class PendingThread(QObject):
+        completed = Signal(str, bool)
+        finished = Signal()
+
+        def __init__(self, action, parent):
+            super().__init__(parent)
+            self.action = action
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(touch_controls, "_ActionThread", PendingThread)
+    phone = Mock()
+    phone.screen_size.return_value = ScreenSize(2400, 1080)
+    monkeypatch.setattr(touch_controls, "Phone", Mock(return_value=phone))
+    monkeypatch.setattr(touch_controls, "AdbClient", Mock())
+    app = QApplication.instance() or QApplication([])
+    panel = TouchControlPanel()
+    try:
+        panel.set_device(DeviceInfo(
+            serial="one", state=DeviceState.DEVICE, screen_size=ScreenSize(1080, 2400),
+        ))
+        panel.tap_at(10, 20)
+        thread = panel._thread
+        try:
+            thread.action()
+        except ValueError as exc:
+            assert "屏幕尺寸已变化" in str(exc)
+        else:
+            raise AssertionError("逻辑屏幕改变不能沿用旧坐标")
+        phone.tap.assert_not_called()
+        thread.completed.emit("取消", False)
+        thread.finished.emit()
+        phone.screen_size.return_value = ScreenSize(1080, 2400)
+        panel.tap_at(10, 20)
+        thread = panel._thread
+        thread.action()
+        phone.tap.assert_called_once()
+        assert phone.tap.call_args.args == (10, 20)
+        assert phone.tap.call_args.kwargs["should_cancel"]() is False
+        thread.completed.emit("完成", True)
+        thread.finished.emit()
+    finally:
+        panel.close()
+        app.processEvents()

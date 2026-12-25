@@ -66,7 +66,10 @@ class PythonRuntimeHost(context: Context) {
         module().callAttr("resume_recording", deviceBridge).toString()
 
     fun stopRecording(name: String): String =
-        module().callAttr("stop_recording", deviceBridge, name).toString()
+        module().callAttr("stop_recording_report", deviceBridge, name).toString()
+
+    fun acknowledgeRecordingReport(sessionId: String): String =
+        module().callAttr("acknowledge_recording_report", deviceBridge, sessionId).toString()
 
     fun runScript(
         scriptJson: String,

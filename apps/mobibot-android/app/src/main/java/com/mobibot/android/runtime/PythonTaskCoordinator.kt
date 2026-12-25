@@ -348,6 +348,13 @@ class PythonTaskCoordinator(context: Context) {
         enqueueRecordingCommand(onResult, onError) { runtime.stopRecording(name) }
     }
 
+    @Synchronized
+    fun acknowledgeRecordingReport(
+        sessionId: String, onResult: (String) -> Unit, onError: (Throwable) -> Unit,
+    ) {
+        enqueueRecordingCommand(onResult, onError) { runtime.acknowledgeRecordingReport(sessionId) }
+    }
+
     private fun enqueueRecordingCommand(
         onResult: (String) -> Unit,
         onError: (Throwable) -> Unit,
