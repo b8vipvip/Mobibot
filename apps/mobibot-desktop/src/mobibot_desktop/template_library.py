@@ -33,20 +33,36 @@ def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return fields
 
 
+def _path_identity(info: os.stat_result) -> tuple[int, int, int, int, int, int]:
+    return (
+        info.st_dev, info.st_ino, info.st_mode, info.st_size,
+        info.st_mtime_ns, info.st_ctime_ns,
+    )
+
+
 def _read_regular(path: Path, maximum: int) -> bytes:
+    initial_path = path.lstat()
+    if not stat.S_ISREG(initial_path.st_mode):
+        raise ValueError("模板资源路径不是普通文件")
     with open(path, "rb", opener=_regular_opener) as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise ValueError("模板资源路径不是普通文件")
         if info.st_size > maximum:
             raise ValueError("模板资源超过大小限制")
+        if (
+            info.st_size != initial_path.st_size
+            or os.name != "nt" and _path_identity(info) != _path_identity(initial_path)
+        ):
+            raise ValueError("模板资源在打开时发生变化")
         payload = stream.read(maximum + 1)
         after = os.fstat(stream.fileno())
     if len(payload) > maximum:
         raise ValueError("模板资源超过大小限制")
-    if info.st_size != len(payload) or (
-        info.st_size, info.st_mtime_ns, info.st_ctime_ns
-    ) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+    if (
+        info.st_size != len(payload) or _path_identity(info) != _path_identity(after)
+        or _path_identity(path.lstat()) != _path_identity(initial_path)
+    ):
         raise ValueError("模板资源读取期间发生变化")
     return payload
 
@@ -316,16 +332,40 @@ class TemplateLibrary:
             raise ValueError("模板资源文件校验失败，内容可能已损坏")
         return payload
 
+    def _mutation_snapshot(
+        self, sha256: str,
+    ) -> tuple[TemplateAsset, dict[Path, tuple[int, int, int, int, int, int]]]:
+        metadata = self._metadata_path(sha256)
+        try:
+            metadata_before = _path_identity(metadata.lstat())
+            asset = self._read_metadata(metadata)
+            image = self._asset_path(asset.sha256, Path(asset.file_name).suffix)
+            snapshot = {metadata: metadata_before, image: _path_identity(image.lstat())}
+            self._verified_payload(asset)
+            self._require_current_files(snapshot)
+        except OSError as error:
+            raise ValueError("模板资源文件不存在或无法安全核验") from error
+        return asset, snapshot
+
+    @staticmethod
+    def _require_current_files(
+        snapshot: dict[Path, tuple[int, int, int, int, int, int]],
+    ) -> None:
+        for path, before in snapshot.items():
+            if _path_identity(path.lstat()) != before:
+                raise ValueError("模板资源在确认期间发生变化，拒绝修改")
+
     def rename(self, sha256: str, name: str) -> TemplateAsset:
         with self._mutation_lock():
             return self._rename_locked(sha256, name)
 
     def _rename_locked(self, sha256: str, name: str) -> TemplateAsset:
-        asset = self._read_metadata(self._metadata_path(sha256))
+        asset, snapshot = self._mutation_snapshot(sha256)
         safe_name = self._validate_name(name)
         updated = TemplateAsset(
             safe_name, asset.sha256, asset.file_name, asset.size_bytes, asset.created_at
         )
+        self._require_current_files(snapshot)
         self._atomic_write(
             self._metadata_path(sha256),
             json.dumps(
@@ -348,9 +388,13 @@ class TemplateLibrary:
             return self._delete_locked(sha256)
 
     def _delete_locked(self, sha256: str) -> bool:
-        asset = self._read_metadata(self._metadata_path(sha256))
+        asset, snapshot = self._mutation_snapshot(sha256)
         metadata = self._metadata_path(sha256)
         image = self._asset_path(asset.sha256, Path(asset.file_name).suffix)
-        metadata.unlink(missing_ok=True)
-        image.unlink(missing_ok=True)
+        self._require_current_files(snapshot)
+        metadata.unlink()
+        # If an outside writer replaced the image after metadata deletion,
+        # never delete that replacement. The process lock covers our writers.
+        self._require_current_files({image: snapshot[image]})
+        image.unlink()
         return True
