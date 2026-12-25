@@ -31,6 +31,9 @@ import com.mobibot.android.runtime.AndroidProjectDraftStore
 import com.mobibot.android.runtime.AndroidProjectAsset
 import com.mobibot.android.runtime.AndroidProjectAssetPayload
 import com.mobibot.android.runtime.AndroidProjectAssetEditScope
+import com.mobibot.android.runtime.AndroidDocumentImportGuard
+import com.mobibot.android.runtime.AndroidPendingTaskQueue
+import com.mobibot.android.runtime.AndroidLatestPreviewFrame
 import com.mobibot.android.runtime.AndroidProjectBundle
 import com.mobibot.android.runtime.AndroidProjectStore
 import com.mobibot.android.runtime.AndroidProjectSnapshot
@@ -50,6 +53,8 @@ class MainActivity : Activity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
     private var activityDestroyed = false
+    private val documentImportQueue = AndroidPendingTaskQueue({ activityDestroyed }, maximumPending = 1)
+    private var projectValidationEpoch = 0L
     private lateinit var coordinator: PythonTaskCoordinator
     private lateinit var scriptStore: AndroidScriptStore
     private lateinit var projectStore: AndroidProjectStore
@@ -75,6 +80,8 @@ class MainActivity : Activity() {
     private lateinit var previewImage: ImageView
     @Volatile
     private var screenStreaming = false
+    private val previewFrames = AndroidLatestPreviewFrame<Bitmap> { if (!it.isRecycled) it.recycle() }
+    private var previewSession: Long? = null
     private lateinit var scriptInput: EditText
     private lateinit var scriptNameInput: EditText
     private lateinit var runButton: Button
@@ -86,6 +93,8 @@ class MainActivity : Activity() {
     private var pendingExportProject: AndroidProjectBundle? = null
     private var assetEditorEpoch = UUID.randomUUID().toString()
     private var pendingAssetImportScope: String? = null
+    private var pendingScriptImportScope: String? = null
+    private var pendingProjectImportScope: String? = null
 
     private fun showRecordingEventPreview(history: RecordingHistory) {
         val currentScript = history.current
@@ -356,13 +365,37 @@ class MainActivity : Activity() {
     private fun decodePreviewFrame(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth !in 1..8192 || bounds.outHeight !in 1..8192 ||
+            bounds.outWidth.toLong() * bounds.outHeight > 40_000_000L
+        ) return null
         var sampleSize = 1
         while (bounds.outWidth / sampleSize > 720 || bounds.outHeight / sampleSize > 720) {
             sampleSize *= 2
         }
         val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
+    private fun stopPreviewSession(clearImage: Boolean) {
+        previewSession?.let { previewFrames.finish(it) }
+        if (clearImage && ::previewImage.isInitialized) previewImage.setImageDrawable(null)
+        if (screenStreaming) {
+            coordinator.cancelScreenStream()
+            if (::streamButton.isInitialized) {
+                streamButton.isEnabled = false
+                streamButton.text = "正在停止实时预览……"
+            }
+        }
+    }
+
+    private fun finishPreviewSession(session: Long, message: String) {
+        if (previewSession != session) return
+        previewSession = null
+        screenStreaming = false
+        previewImage.setImageDrawable(null)
+        streamButton.isEnabled = true
+        streamButton.text = "开始实时屏幕预览"
+        status.text = message
     }
 
     private fun postUi(action: () -> Unit) {
@@ -550,6 +583,7 @@ class MainActivity : Activity() {
         captureStopButton = Button(this).apply {
             text = "停止屏幕采集"
             setOnClickListener {
+                stopPreviewSession(clearImage = true)
                 MediaProjectionCaptureService.stop(applicationContext)
                 status.text = "已请求停止屏幕采集，系统投屏授权将随服务释放"
             }
@@ -565,24 +599,32 @@ class MainActivity : Activity() {
             text = "开始实时屏幕预览"
             setOnClickListener {
                 if (screenStreaming) {
-                    coordinator.cancelActive()
-                    text = "正在停止实时预览……"
+                    stopPreviewSession(clearImage = true)
                     status.text = "已发送实时预览停止请求"
                 } else if (!MediaProjectionCaptureService.isRunning()) {
                     status.text = "请先申请并确认 Android 系统屏幕采集授权"
                 } else {
+                    val session = previewFrames.begin()
+                    previewSession = session
                     screenStreaming = true
                     isEnabled = true
                     text = "正在启动实时预览……"
                     status.text = "正在启动实时预览（最高 3 FPS）"
                     coordinator.runScreenStream(
                         fps = 3,
-                        onFrame = { encoded ->
+                        onFrame = frameCallback@{ encoded ->
+                            if (!previewFrames.isActive(session)) return@frameCallback
+                            require(encoded.length <= 16 * 1024 * 1024) { "实时预览帧超过大小限制" }
                             val bytes = Base64.decode(encoded, Base64.DEFAULT)
-                            val bitmap = decodePreviewFrame(bytes)
-                            if (bitmap != null) {
+                            val bitmap = decodePreviewFrame(bytes) ?: return@frameCallback
+                            if (previewFrames.offer(session, bitmap)) {
                                 postUi {
-                                    previewImage.setImageBitmap(bitmap)
+                                    val latest = previewFrames.take(session) ?: return@postUi
+                                    if (previewSession != session || !screenStreaming || !previewFrames.isActive(session)) {
+                                        if (!latest.isRecycled) latest.recycle()
+                                        return@postUi
+                                    }
+                                    previewImage.setImageBitmap(latest)
                                     streamButton.isEnabled = true
                                     streamButton.text = "停止实时屏幕预览"
                                     status.text = "实时预览运行中（3 FPS 上限）"
@@ -590,20 +632,12 @@ class MainActivity : Activity() {
                             }
                         },
                         onCompleted = { result ->
-                            postUi {
-                                screenStreaming = false
-                                streamButton.isEnabled = true
-                                streamButton.text = "开始实时屏幕预览"
-                                status.text = "实时预览已停止：\n$result"
-                            }
+                            previewFrames.finish(session)
+                            postUi { finishPreviewSession(session, "实时预览已停止：\n$result") }
                         },
                         onError = { error ->
-                            postUi {
-                                screenStreaming = false
-                                streamButton.isEnabled = true
-                                streamButton.text = "开始实时屏幕预览"
-                                status.text = "实时预览失败：${error.message}"
-                            }
+                            previewFrames.finish(session)
+                            postUi { finishPreviewSession(session, "实时预览失败：${error.message}") }
                         },
                     )
                 }
@@ -967,11 +1001,17 @@ class MainActivity : Activity() {
         val importScriptButton = Button(this).apply {
             text = "从文件导入脚本"
             setOnClickListener {
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/json"
+                try {
+                    pendingScriptImportScope = currentDocumentImportScope()
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/json"
+                    }
+                    startActivityForResult(intent, REQUEST_IMPORT_SCRIPT)
+                } catch (error: Throwable) {
+                    pendingScriptImportScope = null
+                    status.text = "无法打开脚本选择器：${error.message}"
                 }
-                startActivityForResult(intent, REQUEST_IMPORT_SCRIPT)
             }
         }
         val exportScriptButton = Button(this).apply {
@@ -1090,11 +1130,17 @@ class MainActivity : Activity() {
         val importProjectButton = Button(this).apply {
             text = "从 ZIP 导入完整项目"
             setOnClickListener {
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/zip"
+                try {
+                    pendingProjectImportScope = currentDocumentImportScope()
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/zip"
+                    }
+                    startActivityForResult(intent, REQUEST_IMPORT_PROJECT)
+                } catch (error: Throwable) {
+                    pendingProjectImportScope = null
+                    status.text = "无法打开项目选择器：${error.message}"
                 }
-                startActivityForResult(intent, REQUEST_IMPORT_PROJECT)
             }
         }
         val addProjectAssetButton = Button(this).apply {
@@ -1465,26 +1511,52 @@ class MainActivity : Activity() {
             return
         }
         if (requestCode == REQUEST_IMPORT_PROJECT) {
+            val requestedScope = pendingProjectImportScope
+            pendingProjectImportScope = null
             if (resultCode != RESULT_OK || data?.data == null) {
                 status.text = "已取消完整项目导入"
                 return
             }
             try {
-                val project = contentResolver.openInputStream(data.data!!)?.use { input ->
-                    AndroidProjectArchive.read(input)
-                } ?: throw IllegalStateException("无法读取所选项目包")
-                importProjectBundle(project)
+                val approvedScope = AndroidDocumentImportGuard.requireCurrent(requestedScope, currentDocumentImportScope())
+                val selectedUri = data.data!!
+                val validationEpoch = ++projectValidationEpoch
+                status.text = "正在核对项目归档与图片资源……"
+                documentImportQueue.executeIfOpen {
+                    val result = runCatching {
+                        val project = applicationContext.contentResolver.openInputStream(selectedUri)?.use { input ->
+                            AndroidProjectArchive.read(input)
+                        } ?: throw IllegalStateException("无法读取所选项目包")
+                        AndroidDocumentImportGuard.validateImages(project.assets) { asset ->
+                            validateProjectImage(asset.content, asset.extension, requireDecoded = true)
+                        }
+                        project
+                    }
+                    postUi {
+                        if (projectValidationEpoch != validationEpoch) return@postUi
+                        try {
+                            val project = result.getOrThrow()
+                            AndroidDocumentImportGuard.requireCurrent(approvedScope, currentDocumentImportScope())
+                            importProjectBundle(project, approvedScope)
+                        } catch (error: Throwable) {
+                            status.text = "完整项目导入失败：${error.message}"
+                        }
+                    }
+                }
             } catch (error: Throwable) {
                 status.text = "完整项目导入失败：${error.message}"
             }
             return
         }
         if (requestCode == REQUEST_IMPORT_SCRIPT) {
+            val requestedScope = pendingScriptImportScope
+            pendingScriptImportScope = null
             if (resultCode != RESULT_OK || data?.data == null) {
                 status.text = "已取消脚本导入"
                 return
             }
             try {
+                val approvedScope = AndroidDocumentImportGuard.requireCurrent(requestedScope, currentDocumentImportScope())
                 val uri = data.data!!
                 val source = contentResolver.openInputStream(uri)?.use { input ->
                     AndroidScriptTransfer.readUtf8(input)
@@ -1494,9 +1566,10 @@ class MainActivity : Activity() {
                     .replace(Regex("[^\\u4e00-\\u9fffA-Za-z0-9_-]"), "_")
                     .take(40)
                     .ifBlank { "imported_script" }
+                AndroidDocumentImportGuard.requireCurrent(approvedScope, currentDocumentImportScope())
                 confirmDiscardUnsavedProject {
                     try {
-                        saveScriptWithConfirmation(proposedName, source, fromEditor = false) { saved ->
+                        saveScriptWithConfirmation(proposedName, source, fromEditor = false, approvedScope = approvedScope) { saved ->
                             resetAssetEditorScope()
                             activeProject = null
                             activeProjectStoredIdentity = null
@@ -1567,11 +1640,14 @@ class MainActivity : Activity() {
         name: String,
         source: String,
         fromEditor: Boolean,
+        approvedScope: String? = null,
         onSaved: (AndroidScriptSnapshot) -> Unit,
     ) {
         val safeName = name.trim()
+        val operationScope = approvedScope ?: currentDocumentImportScope()
         fun persist(expected: String?) {
             try {
+                AndroidDocumentImportGuard.requireCurrent(operationScope, currentDocumentImportScope())
                 if (fromEditor && (scriptNameInput.text.toString().trim() != safeName ||
                         scriptInput.text.toString() != source)
                 ) {
@@ -1583,6 +1659,7 @@ class MainActivity : Activity() {
             }
         }
         try {
+            AndroidDocumentImportGuard.requireCurrent(operationScope, currentDocumentImportScope())
             val known = standaloneStoredIdentity?.takeIf { fromEditor && it.first == safeName }
             if (known != null) {
                 persist(known.second)
@@ -1688,10 +1765,13 @@ class MainActivity : Activity() {
     private fun saveProjectWithConfirmation(
         project: AndroidProjectBundle,
         fromEditor: Boolean,
+        approvedScope: String? = null,
         onSaved: (AndroidProjectSnapshot) -> Unit,
     ) {
+        val operationScope = approvedScope ?: currentDocumentImportScope()
         fun persist(expected: String?) {
             try {
+                AndroidDocumentImportGuard.requireCurrent(operationScope, currentDocumentImportScope())
                 if (fromEditor && !editorStillMatchesProject(project)) {
                     throw IllegalStateException("确认期间编辑内容已变化，请重新保存")
                 }
@@ -1701,6 +1781,7 @@ class MainActivity : Activity() {
             }
         }
         try {
+            AndroidDocumentImportGuard.requireCurrent(operationScope, currentDocumentImportScope())
             val known = activeProjectStoredIdentity?.takeIf { fromEditor && it.first == project.scriptName }
             if (known != null) {
                 persist(known.second)
@@ -1722,9 +1803,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun importProjectBundle(project: AndroidProjectBundle) {
+    private fun importProjectBundle(project: AndroidProjectBundle, approvedScope: String) {
         confirmDiscardUnsavedProject {
-            saveProjectWithConfirmation(project, fromEditor = false) { saved ->
+            saveProjectWithConfirmation(project, fromEditor = false, approvedScope = approvedScope) { saved ->
                 applyProject(saved.project, saved.stored.name to saved.sha256)
                 status.text = "完整项目导入成功：${saved.stored.name}（资源 ${saved.project.assets.size} 项）${resolveRetainedEditorDraft()}"
             }
@@ -1732,9 +1813,18 @@ class MainActivity : Activity() {
     }
 
     private fun resetAssetEditorScope() {
+        projectValidationEpoch++
         assetEditorEpoch = UUID.randomUUID().toString()
         pendingAssetImportScope = null
+        pendingScriptImportScope = null
+        pendingProjectImportScope = null
     }
+
+    // Unlike an asset edit, importing a document may begin from a blank or invalid draft.
+    private fun currentDocumentImportScope(): String = AndroidProjectAssetEditScope.fingerprint(
+        AndroidProjectBundle(scriptNameInput.text.toString().trim(), scriptInput.text.toString(), activeProject?.assets.orEmpty()),
+        assetEditorEpoch, activeProject != null, activeProjectStoredIdentity, standaloneStoredIdentity,
+    )
 
     private fun currentAssetEditorScope(): String = AndroidProjectAssetEditScope.fingerprint(
         currentProjectBundle(), assetEditorEpoch, activeProject != null,
@@ -2044,6 +2134,8 @@ class MainActivity : Activity() {
             outState.putString(STATE_DRAFT_STORED_SCRIPT_SHA, standaloneStoredIdentity?.second)
             outState.putString(STATE_ASSET_EDITOR_EPOCH, assetEditorEpoch)
             outState.putString(STATE_ASSET_IMPORT_SCOPE, pendingAssetImportScope)
+            outState.putString(STATE_DOCUMENT_SCRIPT_IMPORT_SCOPE, pendingScriptImportScope)
+            outState.putString(STATE_DOCUMENT_PROJECT_IMPORT_SCOPE, pendingProjectImportScope)
         } catch (error: Throwable) {
             // A failed replacement must never delete the previous valid draft.
             outState.remove(STATE_DRAFT_SHA256)
@@ -2053,6 +2145,8 @@ class MainActivity : Activity() {
             outState.remove(STATE_DRAFT_STORED_SCRIPT_SHA)
             outState.remove(STATE_ASSET_EDITOR_EPOCH)
             outState.remove(STATE_ASSET_IMPORT_SCOPE)
+            outState.remove(STATE_DOCUMENT_SCRIPT_IMPORT_SCOPE)
+            outState.remove(STATE_DOCUMENT_PROJECT_IMPORT_SCOPE)
             outState.putBoolean(STATE_HAS_EDITOR_DRAFT, false)
             if (::status.isInitialized) {
                 status.text = "暂存编辑草稿失败，已保留此前草稿：${error.message}"
@@ -2116,6 +2210,9 @@ class MainActivity : Activity() {
                     pendingAssetImportScope = savedInstanceState.getString(STATE_ASSET_IMPORT_SCOPE)?.takeIf {
                         runCatching { currentAssetEditorScope() }.getOrNull() == it
                     }
+                    val documentScope = currentDocumentImportScope()
+                    pendingScriptImportScope = savedInstanceState.getString(STATE_DOCUMENT_SCRIPT_IMPORT_SCOPE)?.takeIf { it == documentScope }
+                    pendingProjectImportScope = savedInstanceState.getString(STATE_DOCUMENT_PROJECT_IMPORT_SCOPE)?.takeIf { it == documentScope }
                 }
             }
         } catch (error: Throwable) {
@@ -2273,6 +2370,11 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         activityDestroyed = true
+        previewFrames.close()
+        previewSession = null
+        if (::previewImage.isInitialized) previewImage.setImageDrawable(null)
+        projectValidationEpoch++
+        documentImportQueue.shutdown()
         sharing?.close()
         coordinator.closeOwnedSemanticRecording()
         retainedTaskPoll?.let { mainHandler.removeCallbacks(it) }
@@ -2310,5 +2412,7 @@ class MainActivity : Activity() {
         private const val STATE_DRAFT_STORED_SCRIPT_SHA = "draft_stored_script_sha"
         private const val STATE_ASSET_EDITOR_EPOCH = "asset_editor_epoch"
         private const val STATE_ASSET_IMPORT_SCOPE = "asset_import_scope"
+        private const val STATE_DOCUMENT_SCRIPT_IMPORT_SCOPE = "document_script_import_scope"
+        private const val STATE_DOCUMENT_PROJECT_IMPORT_SCOPE = "document_project_import_scope"
     }
 }
