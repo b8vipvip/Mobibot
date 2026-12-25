@@ -71,7 +71,6 @@ class AndroidProjectStore(private val directory: File) {
         // never discard a mismatched archive or the only valid backup.
         if (target.exists() || backup.exists()) load(name)
         val temporary = File.createTempFile(".mobibot-project-", ".tmp", directory)
-        var preserveBackup = false
         try {
             FileOutputStream(temporary).use { output ->
                 AndroidProjectArchive.write(output, project)
@@ -90,17 +89,16 @@ class AndroidProjectStore(private val directory: File) {
             }
             if (!temporary.renameTo(target)) {
                 val restored = !backup.exists() || backup.renameTo(target)
-                if (!restored) preserveBackup = true
                 throw IOException(
                     if (restored) "保存项目失败，已恢复旧项目"
                     else "保存项目失败，旧项目备份保留在：${backup.name}",
                 )
             }
-            if (backup.exists() && !backup.delete()) preserveBackup = true
+            // A failed cleanup leaves a recovery record; never erase it in finally.
+            if (backup.exists()) backup.delete()
             return storedProject(name, target)
         } finally {
             temporary.delete()
-            if (!preserveBackup && backup.exists()) backup.delete()
         }
     }
 
@@ -108,7 +106,7 @@ class AndroidProjectStore(private val directory: File) {
         save(AndroidProjectArchive.read(input))
 
     fun load(name: String): AndroidProjectBundle =
-        AndroidProjectStoreTransactions.run { loadLocked(name) }
+        AndroidProjectStoreTransactions.run { loadLocked(name).project }
 
     fun loadSnapshot(name: String): AndroidProjectSnapshot =
         AndroidProjectStoreTransactions.run { snapshotLocked(name) }
@@ -122,9 +120,13 @@ class AndroidProjectStore(private val directory: File) {
 
     private fun snapshotLocked(name: String): AndroidProjectSnapshot {
         val safeName = validateName(name)
-        val project = loadLocked(safeName)
+        val snapshot = loadLocked(safeName)
         val file = projectFile(safeName)
-        return AndroidProjectSnapshot(project, storedProject(safeName, file), archiveDigest(file))
+        // Identity must describe the exact bytes decoded, never a second unrelated read.
+        if (archiveDigest(file) != snapshot.sha256) {
+            throw IOException("项目在读取期间已变化，请重新选择")
+        }
+        return AndroidProjectSnapshot(snapshot.project, storedProject(safeName, file), snapshot.sha256)
     }
 
     private fun archiveDigest(file: File): String {
@@ -146,7 +148,7 @@ class AndroidProjectStore(private val directory: File) {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun loadLocked(name: String): AndroidProjectBundle {
+    private fun loadLocked(name: String): AndroidProjectArchiveSnapshot {
         val safeName = validateName(name)
         val file = projectFile(safeName)
         val backup = projectBackupFile(safeName)
@@ -186,16 +188,16 @@ class AndroidProjectStore(private val directory: File) {
         return active
     }
 
-    private fun readProject(file: File, expectedName: String): AndroidProjectBundle {
+    private fun readProject(file: File, expectedName: String): AndroidProjectArchiveSnapshot {
         if (file.length() <= 0L || file.length() > MAX_ARCHIVE_BYTES) {
             throw IOException("项目包为空或超过大小限制")
         }
         return try {
-            val project = FileInputStream(file).use { AndroidProjectArchive.read(it) }
-            if (project.scriptName != expectedName) {
+            val snapshot = FileInputStream(file).use { AndroidProjectArchive.readSnapshot(it) }
+            if (snapshot.project.scriptName != expectedName) {
                 throw IOException("项目包名称与存储身份不一致：$expectedName")
             }
-            project
+            snapshot
         } catch (error: IllegalArgumentException) {
             throw IOException("项目包校验失败", error)
         }

@@ -41,24 +41,57 @@ def test_android_backend_bridge_calls_are_declared_or_explicitly_optional() -> N
     )
     module = ast.parse(source.read_text(encoding="utf-8"))
     direct_calls: set[str] = set()
-    for node in ast.walk(module):
-        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
-            continue
-        receiver = node.func.value
-        if (
-            isinstance(receiver, ast.Attribute)
-            and isinstance(receiver.value, ast.Name)
-            and receiver.value.id == "self"
-            and receiver.attr == "bridge"
-        ):
-            direct_calls.add(node.func.attr)
+    literal_lookups: set[str] = set()
+    bound_names: set[str] = set()
+    dynamic_lookups: list[tuple[str, str]] = []
+
+    def is_bridge(node: ast.AST) -> bool:
+        return (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "self"
+            and node.attr == "bridge"
+        )
+
+    for method in (node for node in ast.walk(module) if isinstance(node, ast.FunctionDef)):
+        for node in ast.walk(method):
+            if not isinstance(node, ast.Call):
+                continue
+            if isinstance(node.func, ast.Attribute) and is_bridge(node.func.value):
+                direct_calls.add(node.func.attr)
+            if (
+                isinstance(node.func, ast.Name) and node.func.id == "getattr"
+                and len(node.args) >= 2 and is_bridge(node.args[0])
+            ):
+                field = node.args[1]
+                if isinstance(field, ast.Constant) and isinstance(field.value, str):
+                    literal_lookups.add(field.value)
+                elif isinstance(field, ast.Name):
+                    dynamic_lookups.append((method.name, field.id))
+                else:
+                    raise AssertionError("未登记动态桥接查找")
+            if (
+                isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "self"
+                and node.func.attr == "_bound_native_method"
+            ):
+                assert len(node.args) == 1
+                name = node.args[0]
+                assert isinstance(name, ast.Constant) and isinstance(name.value, str)
+                bound_names.add(name.value)
 
     declared = _protocol_methods(AndroidDeviceBridge)
-    optional = {"supported_keycodes"}
+    optional = {
+        "supported_keycodes", "supports_screen_bound_gestures",
+        "tap_at_screen_size", "swipe_at_screen_size",
+    }
     assert direct_calls <= declared
     assert optional.isdisjoint(declared)
-    source_text = source.read_text(encoding="utf-8")
-    assert 'getattr(self.bridge, "supported_keycodes", None)' in source_text
+    assert literal_lookups == {"supported_keycodes", "supports_screen_bound_gestures"}
+    assert dynamic_lookups == [("_bound_native_method", "name")]
+    assert bound_names == {"tap_at_screen_size", "swipe_at_screen_size"}
+    assert literal_lookups | bound_names == optional
 
 
 def test_backend_capability_matrix_and_text_semantics_match_the_documented_contract() -> None:

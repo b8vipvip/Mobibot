@@ -113,7 +113,12 @@ class ScreenTouchOverlay(QWidget):
     def event(self, event: QEvent) -> bool:
         # A native mouse grab can be lost without a release or hide event.
         # Cancel the timer so it cannot emit a late long press.
-        if event.type() == QEvent.Type.UngrabMouse and hasattr(self, "_long_press_timer"):
+        if hasattr(self, "_long_press_timer") and (
+            event.type() == QEvent.Type.UngrabMouse
+            or (event.type() == QEvent.Type.EnabledChange and not self.isEnabled())
+        ):
+            # Disabling a parent/container also disables this native overlay.
+            # A timer armed before that transition must not dispatch while disabled.
             self._cancel_gesture()
         return super().event(event)
 
@@ -143,6 +148,7 @@ class ScreenTouchOverlay(QWidget):
         if (
             self._press_position is None or self._long_press_triggered
             or self._script_run_pending or self._gesture_moved
+            or not self.isEnabled() or not self.isVisible()
         ):
             return
         try:

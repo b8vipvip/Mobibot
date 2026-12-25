@@ -406,3 +406,29 @@ def test_focus_transfer_cannot_rearm_gesture_after_owner_change() -> None:
     finally:
         parent.close()
         app.processEvents()
+
+
+def test_parent_disable_cancels_long_press_and_old_release():
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.resize(400, 800)
+    overlay, taps, long_presses, swipes, _ = _create_overlay(parent)
+    parent.show()
+    overlay.show()
+    center = QPoint(200, 400)
+    try:
+        QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=center)
+        assert overlay._long_press_timer.isActive()
+        parent.setEnabled(False)
+        app.processEvents()
+        assert not overlay.isEnabled()
+        assert not overlay._long_press_timer.isActive()
+        overlay._trigger_long_press()
+        parent.setEnabled(True)
+        QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=center)
+        assert not (taps or long_presses or swipes)
+        QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=center)
+        assert taps == [(540, 1200)]
+    finally:
+        parent.close()
+        app.processEvents()

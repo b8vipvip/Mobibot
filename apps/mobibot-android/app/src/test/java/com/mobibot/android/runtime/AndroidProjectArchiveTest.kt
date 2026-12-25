@@ -465,4 +465,27 @@ class AndroidProjectArchiveTest {
         }
         assertEquals("{}", AndroidProjectArchive.read(ByteArrayInputStream(raw)).scriptContent)
     }
+
+    @Test
+    fun validatedArchiveSnapshotHashesExactlyTheDecodedCompressedBytes() {
+        val original = AndroidProjectBundle("demo", """{"id":1}""", emptyList())
+        val replacement = AndroidProjectBundle("demo", """{"id":2}""", emptyList())
+        fun encoded(project: AndroidProjectBundle): ByteArray =
+            ByteArrayOutputStream().also { AndroidProjectArchive.write(it, project) }.toByteArray()
+        fun sha(bytes: ByteArray): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+
+        val oldBytes = encoded(original)
+        val replacementBytes = encoded(replacement)
+        val source = object : ByteArrayInputStream(oldBytes) {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                super.read(buffer, offset, minOf(length, 7))
+        }
+        val snapshot = AndroidProjectArchive.readSnapshot(source)
+        assertEquals(original.scriptContent, snapshot.project.scriptContent)
+        assertEquals(sha(oldBytes), snapshot.sha256)
+        org.junit.Assert.assertNotEquals(sha(replacementBytes), snapshot.sha256)
+    }
+
 }

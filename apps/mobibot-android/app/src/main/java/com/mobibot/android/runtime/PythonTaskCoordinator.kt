@@ -610,6 +610,9 @@ class PythonTaskCoordinator(context: Context) {
         if (closed.compareAndSet(false, true)) {
             closeOwnedSemanticRecording()
             cancelActive()
+            // Serialized with runtime control calls; late queued or in-flight
+            // requests cannot recreate this Activity's discarded idle controls.
+            runCatching { runtime.closePendingScriptControls() }
             executor.shutdown()
             controlExecutor.shutdown()
         }

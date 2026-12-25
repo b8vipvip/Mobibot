@@ -5,6 +5,7 @@ import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -22,6 +23,11 @@ data class AndroidProjectBundle(
     val scriptName: String,
     val scriptContent: String,
     val assets: List<AndroidProjectAsset>,
+)
+
+internal data class AndroidProjectArchiveSnapshot(
+    val project: AndroidProjectBundle,
+    val sha256: String,
 )
 
 /**
@@ -97,6 +103,15 @@ object AndroidProjectArchive {
     }
 
     fun read(input: InputStream): AndroidProjectBundle = readWithCompressedLimit(input, MAX_COMPRESSED_BYTES)
+
+    /** Hash the exact complete compressed stream decoded by the validated archive reader. */
+    internal fun readSnapshot(input: InputStream): AndroidProjectArchiveSnapshot {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val project = read(DigestInputStream(input, digest))
+        return AndroidProjectArchiveSnapshot(
+            project, digest.digest().joinToString("") { "%02x".format(it) },
+        )
+    }
 
     // A low output size alone does not bound input consumed by DEFLATE or ZIP extra fields.
     internal fun readWithCompressedLimit(input: InputStream, compressedByteLimit: Int): AndroidProjectBundle {
