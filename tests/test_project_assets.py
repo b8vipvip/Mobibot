@@ -111,6 +111,43 @@ def test_project_asset_loader_rejects_same_name_with_different_extensions() -> N
         ProjectAssetLoader.from_json(duplicate)
 
 
+@pytest.mark.parametrize("duplicate", [
+    '"name":"other"',
+    '"extension":".jpg"',
+    '"contentBase64":"eQ=="',
+])
+def test_project_asset_loader_rejects_duplicate_object_fields(duplicate: str) -> None:
+    payload = '[{"name":"icon","extension":".png","contentBase64":"eA==",' + duplicate + "}]"
+    with pytest.raises(ValueError, match="重复字段"):
+        ProjectAssetLoader.from_json(payload)
+
+
+def test_project_asset_loader_checks_encoded_size_before_allocating(monkeypatch) -> None:
+    from mobibot import project_assets
+
+    monkeypatch.setattr(project_assets, "_MAX_ASSET_BYTES", 3)
+    monkeypatch.setattr(project_assets, "_MAX_TOTAL_BYTES", 3)
+    original_decode = project_assets.base64.b64decode
+    calls = []
+
+    def decode(value, **kwargs):
+        calls.append(value)
+        return original_decode(value, **kwargs)
+
+    monkeypatch.setattr(project_assets.base64, "b64decode", decode)
+    with pytest.raises(ValueError, match="超过 5 MiB"):
+        ProjectAssetLoader.from_json(_payload(content=b"1234"))
+    assert calls == []
+    assert ProjectAssetLoader.from_json(_payload(content=b"123"))("login_button.png") == b"123"
+    calls.clear()
+    with pytest.raises(ValueError, match="超过 20 MiB"):
+        ProjectAssetLoader.from_json(json.dumps([
+            {"name": "one", "extension": ".png", "contentBase64": "MTIz"},
+            {"name": "two", "extension": ".png", "contentBase64": "MQ=="},
+        ]))
+    assert calls == ["MTIz"]
+
+
 def test_project_asset_loader_reports_non_utf8_payload() -> None:
     with pytest.raises(ValueError, match="不是有效 UTF-8"):
         ProjectAssetLoader.from_json("[\uD800]")

@@ -240,6 +240,48 @@ class AndroidProjectArchiveTest {
     }
 
     @Test
+    fun rejectsCoercedManifestFieldsEvenWhenPathsAndDigestsMatch() {
+        val script = "{}".toByteArray(Charsets.UTF_8)
+        val asset = byteArrayOf(1, 2, 3)
+        fun sha(bytes: ByteArray): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+        fun archive(version: String, scriptName: String, rawScriptName: String,
+                    scriptSize: String, assetName: String, rawAssetName: String, assetSize: String): ByteArray {
+            val scriptPath = "scripts/$scriptName.json"
+            val assetPath = "assets/$assetName.png"
+            val manifest = """{"format":"mobibot-project","version":$version,"scriptName":$rawScriptName,"scriptPath":"$scriptPath","scriptSizeBytes":$scriptSize,"scriptSha256":"${sha(script)}","assets":[{"name":$rawAssetName,"extension":".png","path":"$assetPath","sizeBytes":$assetSize,"sha256":"${sha(asset)}"}]}"""
+            val output = ByteArrayOutputStream()
+            ZipOutputStream(output).use { zip ->
+                mapOf("manifest.json" to manifest.toByteArray(), scriptPath to script, assetPath to asset)
+                    .forEach { (name, bytes) ->
+                        zip.putNextEntry(ZipEntry(name))
+                        zip.write(bytes)
+                        zip.closeEntry()
+                    }
+            }
+            return output.toByteArray()
+        }
+        fun project(version: String = "1", scriptSize: String = "2", assetSize: String = "3") =
+            archive(version, "demo", "\"demo\"", scriptSize, "button", "\"button\"", assetSize)
+        assertEquals("demo", AndroidProjectArchive.read(ByteArrayInputStream(project())).scriptName)
+        listOf(
+            project(version = "\"1\""),
+            project(version = "1.5"),
+            project(scriptSize = "\"2\""),
+            project(scriptSize = "2.5"),
+            project(assetSize = "\"3\""),
+            project(assetSize = "3.5"),
+            archive("1", "123", "123", "2", "button", "\"button\"", "3"),
+            archive("1", "demo", "\"demo\"", "2", "456", "456", "3"),
+        ).forEach { malformed ->
+            assertThrows(IllegalArgumentException::class.java) {
+                AndroidProjectArchive.read(ByteArrayInputStream(malformed))
+            }
+        }
+    }
+
+    @Test
     fun rejectsIncompleteNewScriptIntegrityMetadata() {
         val output = ByteArrayOutputStream()
         val manifest = """{"format":"mobibot-project","version":1,"scriptName":"demo","scriptPath":"scripts/demo.json","scriptSizeBytes":2,"assets":[]}"""

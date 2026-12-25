@@ -16,6 +16,19 @@ _MAX_TOTAL_BYTES = 20 * 1024 * 1024
 _MAX_JSON_BYTES = 28 * 1024 * 1024
 
 
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("项目资源清单包含重复字段")
+        result[key] = value
+    return result
+
+
+def _encoded_limit(byte_limit: int) -> int:
+    return 4 * ((byte_limit + 2) // 3)
+
+
 class ProjectAssetLoader:
     """按资源文件名读取项目图片字节，供 ScriptRunner 的 asset_loader 使用。"""
 
@@ -37,7 +50,7 @@ class ProjectAssetLoader:
         if payload_bytes > _MAX_JSON_BYTES:
             raise ValueError("项目资源清单超过大小限制")
         try:
-            items = json.loads(payload)
+            items = json.loads(payload, object_pairs_hook=_unique_object)
         except (json.JSONDecodeError, UnicodeError) as exc:
             raise ValueError("项目资源清单 JSON 格式无效") from exc
         if not isinstance(items, list) or len(items) > _MAX_ASSETS:
@@ -64,6 +77,12 @@ class ProjectAssetLoader:
             if name in seen_names:
                 raise ValueError(f"项目资源名称重复：{name}")
             seen_names.add(name)
+            # Bound allocation before decoding; padding makes the estimate
+            # conservative, so still verify the exact decoded length below.
+            if len(encoded) > _encoded_limit(_MAX_ASSET_BYTES):
+                raise ValueError(f"项目资源为空或超过 5 MiB：{filename}")
+            if len(encoded) > _encoded_limit(_MAX_TOTAL_BYTES - total_bytes):
+                raise ValueError("项目资源解码后总大小不能超过 20 MiB")
             try:
                 content = base64.b64decode(encoded, validate=True)
             except (binascii.Error, ValueError) as exc:

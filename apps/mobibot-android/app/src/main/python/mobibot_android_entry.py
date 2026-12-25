@@ -651,11 +651,13 @@ def run_script(
             execution_control=control,
             on_breakpoint=report_breakpoint,
         )
-    except ScriptCancelledError:
-        return json.dumps(
-            {"status": "cancelled", "name": script.name, "executed_steps": executed},
-            ensure_ascii=False,
-        )
+    except ScriptCancelledError as exc:
+        terminal: dict[str, Any] = {"status": "cancelled", "name": script.name, "executed_steps": executed}
+        # Only report a positive fact for an interrupted multi-action step. Its
+        # actual device effect is still unknown; absence is not proof of rollback.
+        if exc.partial_effect_possible:
+            terminal["partial_effect_possible"] = True
+        return json.dumps(terminal, ensure_ascii=False)
     finally:
         with _SCRIPT_CONTROL_LOCK:
             if _SCRIPT_EXECUTION_CONTROL is control:

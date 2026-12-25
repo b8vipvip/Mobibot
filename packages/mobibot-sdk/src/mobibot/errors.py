@@ -48,3 +48,7 @@ class ScriptExecutionError(MobibotError):
 
 class ScriptCancelledError(MobibotError):
     """自动化脚本被用户或运行控制器主动取消。"""
+
+    def __init__(self, message: str = "", *, partial_effect_possible: bool = False) -> None:
+        super().__init__(message)
+        self.partial_effect_possible = partial_effect_possible
