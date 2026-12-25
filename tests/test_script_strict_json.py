@@ -1,6 +1,6 @@
 """Script JSON must represent a unique reviewed action and finite values."""
 import pytest
-from mobibot import AutomationScript
+from mobibot import AutomationScript, ScriptStep
 
 
 @pytest.mark.parametrize("step", [
@@ -63,3 +63,39 @@ def test_raw_script_bytes_budget_is_enforced_before_json_parser(monkeypatch):
     for payload in ("x" * 65, "字" * 22):
         with pytest.raises(ValueError, match="16 MiB"):
             AutomationScript.from_json(payload)
+
+
+@pytest.mark.parametrize("raw", [
+    r'{"name":"\ud800","version":1,"steps":[]}',
+    r'{"name":"demo","version":1,"steps":[{"action":"text","params":{"value":"\ud800"}}]}',
+    r'{"name":"demo","version":1,"steps":[{"action":"set_variable","params":{"name":"data",'
+    r'"value":{"\udc00":1}}}]}',
+    '{"name":"demo","version":1,"steps":[{"action":"set_variable","params":{"name":"data",'
+    '"value":' + "[" * 65 + "0" + "]" * 65 + "}}]}",
+])
+def test_decoded_script_json_rejects_unpersistable_text_and_nesting(raw):
+    with pytest.raises(ValueError, match="UTF-8|嵌套过深"):
+        AutomationScript.from_json(raw)
+
+
+def test_direct_script_construction_and_mutated_parameter_cannot_export_invalid_utf8():
+    with pytest.raises(ValueError, match="UTF-8"):
+        AutomationScript("\ud800", [])
+    with pytest.raises(ValueError, match="UTF-8"):
+        ScriptStep("text", {"value": "\ud800"})
+    with pytest.raises(ValueError, match="对象键"):
+        ScriptStep("set_variable", {"name": "data", "value": {1: "a", "1": "b"}})
+    step = ScriptStep("text", {"value": "有效"})
+    script = AutomationScript("测试", [step])
+    step.params["value"] = "\ud800"
+    with pytest.raises(ValueError, match="UTF-8"):
+        script.to_json()
+
+
+def test_script_unicode_pair_and_tuple_options_remain_compatible():
+    raw = r'{"name":"\ud83d\ude00","version":1,"steps":[{"action":"text","params":{"value":"中文"}}]}'
+    assert AutomationScript.from_json(raw).name == "😀"
+    script = AutomationScript("图像", [
+        ScriptStep("wait_image", {"template": "资源.png", "scales": (1.0, 1.5)}),
+    ])
+    assert AutomationScript.from_json(script.to_json()).steps[0].params["scales"] == [1.0, 1.5]
