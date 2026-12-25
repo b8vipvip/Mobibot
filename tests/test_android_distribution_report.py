@@ -133,7 +133,10 @@ class AndroidDistributionReportTests(unittest.TestCase):
         with patch.object(REPORT, "inspect_variant") as inspect:
             for code, name in ((1, None), (None, "0.1.0"), (0, "0.1.0"),
                                (True, "0.1.0"), (2_100_000_001, "0.1.0"), (1, "bad/name")):
-                with self.subTest(code=code, name=name), self.assertRaisesRegex(ValueError, "预期版本"):
+                with (
+                    self.subTest(code=code, name=name),
+                    self.assertRaisesRegex(ValueError, "预期版本"),
+                ):
                     REPORT.build_report(
                         self.root, self.root, self.root, "a" * 40,
                         expected_version_code=code, expected_version_name=name,
