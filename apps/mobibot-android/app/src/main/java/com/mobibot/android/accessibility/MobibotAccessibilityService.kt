@@ -8,6 +8,8 @@ import android.graphics.Rect
 import android.os.SystemClock
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityEvent
@@ -43,8 +45,11 @@ data class AccessibilitySemanticEvent(
  * 服务关闭或系统撤销授权后，所有控制入口立即不可用。
  */
 class MobibotAccessibilityService : AccessibilityService() {
+    private val gestureFence = GestureDispatchFence()
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        gestureFence.invalidate()
         instance = this
         try {
             serviceLifecycleListener?.invoke(true)
@@ -94,6 +99,7 @@ class MobibotAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        gestureFence.interruptWaiter()
         semanticEventListener = null
         val interruptionListener = serviceInterruptionListener
         serviceInterruptionListener = null
@@ -115,6 +121,7 @@ class MobibotAccessibilityService : AccessibilityService() {
     }
 
     private fun deactivate() {
+        gestureFence.invalidate()
         if (instance === this) {
             instance = null
             semanticEventListener = null
@@ -136,8 +143,9 @@ class MobibotAccessibilityService : AccessibilityService() {
     }
 
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int) {
-        requireWithinScreen(x1, y1)
-        requireWithinScreen(x2, y2)
+        val size = screenSize()
+        requireWithinScreen(x1, y1, size)
+        requireWithinScreen(x2, y2, size)
         require(durationMs in 1..10_000) { "手势时长必须在 1～10000 毫秒之间" }
         val path = Path().apply {
             moveTo(x1.toFloat(), y1.toFloat())
@@ -146,7 +154,13 @@ class MobibotAccessibilityService : AccessibilityService() {
         dispatch(path, durationMs.toLong())
     }
 
+    private fun requireKnownDeviceInputBoundary() {
+        check(instance === this) { "无障碍服务已变化，拒绝发送旧请求" }
+        check(!gestureFence.hasOutstanding()) { "上一 Android 手势尚未确认终态，拒绝其他设备输入" }
+    }
+
     fun press(keycode: String) {
+        requireKnownDeviceInputBoundary()
         val action = when (keycode.uppercase()) {
             "KEYCODE_HOME", "HOME" -> GLOBAL_ACTION_HOME
             "KEYCODE_BACK", "BACK" -> GLOBAL_ACTION_BACK
@@ -159,6 +173,7 @@ class MobibotAccessibilityService : AccessibilityService() {
     }
 
     fun inputText(value: String) {
+        requireKnownDeviceInputBoundary()
         val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             ?: throw IllegalStateException("当前没有可输入文本的焦点控件")
         try {
@@ -202,6 +217,7 @@ class MobibotAccessibilityService : AccessibilityService() {
     }
 
     fun launchApp(packageName: String): String {
+        requireKnownDeviceInputBoundary()
         val intent = packageManager.getLaunchIntentForPackage(packageName)
             ?: throw IllegalArgumentException("找不到可启动的应用：$packageName")
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -210,16 +226,58 @@ class MobibotAccessibilityService : AccessibilityService() {
     }
 
     private fun dispatch(path: Path, durationMs: Long) {
+        // Delivery of the result callback must remain possible while the
+        // worker waits. Never block Android's main event loop.
+        check(Looper.myLooper() !== Looper.getMainLooper()) { "手势必须由后台任务提交" }
+        check(instance === this) { "无障碍服务已变化，拒绝发送旧请求" }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
             .build()
-        check(dispatchGesture(gesture, null, null)) {
-            "Android 无障碍服务未能提交手势，请检查授权状态"
+        val receipt = gestureFence.begin()
+        if (instance !== this || !gestureFence.canDispatch(receipt)) {
+            gestureFence.finish(receipt, GestureDispatchResult.REJECTED)
+            throw IllegalStateException("无障碍服务已变化，未继续发送旧请求")
+        }
+        val callback = object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription) {
+                gestureFence.finish(receipt, GestureDispatchResult.COMPLETED)
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription) {
+                gestureFence.finish(receipt, GestureDispatchResult.CANCELLED)
+            }
+        }
+        val accepted = try {
+            dispatchGesture(gesture, callback, Handler(Looper.getMainLooper()))
+        } catch (error: RuntimeException) {
+            // A thrown binder call is not proof that the gesture had no effect.
+            // Keep the exact attempt fenced until a callback or service loss.
+            receipt.markUnknown()
+            throw IllegalStateException("Android 手势提交异常，结果未知；请核对设备，不会自动重放。", error)
+        }
+        if (!accepted) {
+            gestureFence.finish(receipt, GestureDispatchResult.REJECTED)
+            throw IllegalStateException("Android 无障碍服务未能提交手势，请检查授权状态")
+        }
+        val result = try {
+            receipt.await(durationMs + 2_000L)
+        } catch (error: InterruptedException) {
+            receipt.markUnknown()
+            Thread.currentThread().interrupt()
+            throw IllegalStateException("等待 Android 手势回执被中断，结果未知；不会自动重放。", error)
+        }
+        when (result) {
+            GestureDispatchResult.COMPLETED -> Unit
+            GestureDispatchResult.CANCELLED ->
+                throw IllegalStateException("Android 系统取消了手势，部分动作可能生效；请核对设备，不会自动重放。")
+            GestureDispatchResult.UNKNOWN ->
+                throw IllegalStateException("Android 手势完成状态未知；等待回执或重新授权前不会发送新手势。")
+            GestureDispatchResult.REJECTED ->
+                throw IllegalStateException("Android 拒绝手势")
         }
     }
 
-    private fun requireWithinScreen(x: Int, y: Int) {
-        val size = screenSize()
+    private fun requireWithinScreen(x: Int, y: Int, size: IntArray = screenSize()) {
         require(x in 0 until size[0] && y in 0 until size[1]) {
             "屏幕坐标超出当前屏幕范围：(${x}, ${y})，屏幕尺寸：${size[0]}x${size[1]}"
         }

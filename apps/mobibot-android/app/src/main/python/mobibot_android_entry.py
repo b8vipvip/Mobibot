@@ -399,6 +399,17 @@ def find_screen_color(
             or item["x"] >= width or item["y"] >= height
         ):
             raise ValueError("Android 找色坐标或颜色值无效")
+        if region is not None:
+            rx, ry, rw, rh = region_bounds
+            if not (rx <= item["x"] < rx + rw and ry <= item["y"] < ry + rh):
+                raise ValueError("Android 找色结果超出请求搜索区域")
+        actual = (item["r"], item["g"], item["b"])
+        deltas = [abs(value - target) for value, target in zip(actual, target_rgb, strict=True)]
+        if (
+            (mode == "channel" and max(deltas) > tolerance)
+            or (mode == "euclidean" and sum(delta * delta for delta in deltas) > tolerance ** 2)
+        ):
+            raise ValueError("Android 找色结果不满足请求的颜色容差")
     return json.dumps(payload, ensure_ascii=False)
 
 
@@ -476,6 +487,16 @@ def find_screen_image(
             or not 0.0 <= item["score"] <= 1.0
         ):
             raise ValueError("Android 找图坐标或相似度无效")
+        if region is not None:
+            rx, ry, rw, rh = region_bounds
+            if (
+                item["x"] < rx or item["y"] < ry
+                or item["x"] + item["width"] > rx + rw
+                or item["y"] + item["height"] > ry + rh
+            ):
+                raise ValueError("Android 找图结果超出请求搜索区域")
+        if item["score"] < threshold:
+            raise ValueError("Android 找图结果低于请求相似度阈值")
     return json.dumps(payload, ensure_ascii=False)
 
 

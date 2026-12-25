@@ -57,7 +57,8 @@
 
 ### 3.3 坐标边界
 
-- Android AccessibilityService 在执行 tap/swipe 前校验坐标必须落在当前逻辑屏幕范围内。
+- Android AccessibilityService 在执行 tap/swipe 前校验坐标必须落在当前逻辑屏幕范围内，滑动两端使用同一尺寸快照。
+- Android `dispatchGesture` 返回 true 仅表示提交，脚本手势步骤须等待系统的 `onCompleted`；`onCancelled`、超时或授权变化不应计为完成。在未知结果仍缺少系统回执时不覆盖发送下一手势，不自动重放；即使手势完成也不等同于业务动作成功。依据：[Android AccessibilityService 手势 API](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService#dispatchGesture(android.accessibilityservice.GestureDescription,%20android.accessibilityservice.AccessibilityService.GestureResultCallback,%20android.os.Handler))、[GestureResultCallback](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService.GestureResultCallback)。仍须真实设备验收。
 - Python `Phone._validate_points()` 已在 PR #268 合并：每次手势读取一次当前逻辑屏幕尺寸，swipe/drag 的起点和终点共享同一尺寸快照。
 - 不使用长期缓存；屏幕旋转或显示模式变化后下一次手势立即使用新尺寸。仍需真实设备验证外接显示器和折叠形态变化。
 
