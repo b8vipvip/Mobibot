@@ -2025,3 +2025,57 @@ def test_interrupted_recording_requires_manual_review_before_run(monkeypatch):
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_transport_replacement_preserves_stopped_recording_and_cancels_pending_script():
+    from dataclasses import replace
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    first = replace(_ready_phone(), transport_id="1")
+    replacement = replace(first, transport_id="2")
+    try:
+        panel.set_device(first)
+        panel.start_recording()
+        assert panel.has_recording_session
+        panel.record_action("tap", {"x": 10, "y": 20})
+        panel.set_device(replacement)
+        assert not panel.has_recording_session
+        assert panel._interrupted_recording is not None
+        assert panel._script is not None and panel._script.steps
+
+        class Pending:
+            def isRunning(self):
+                return False
+
+        panel._run_thread = Pending()
+        panel._cancel_event.clear()
+        panel.set_device(first)
+        assert panel._cancel_event.is_set()
+        panel._run_thread = None
+    finally:
+        panel._run_thread = None
+        panel.close()
+        app.processEvents()
+
+
+def test_recording_confirmation_rejects_same_serial_transport_swap(monkeypatch):
+    from dataclasses import replace
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    first = replace(_ready_phone(), transport_id="1")
+    replacement = replace(first, transport_id="2")
+    panel.set_device(first)
+
+    def confirm(*, starting_recording):
+        panel.set_device(replacement)
+        return True
+
+    try:
+        monkeypatch.setattr(panel, "_confirm_discard_structured_changes", confirm)
+        panel.start_recording()
+        assert not panel.has_recording_session
+    finally:
+        panel.close()
+        app.processEvents()

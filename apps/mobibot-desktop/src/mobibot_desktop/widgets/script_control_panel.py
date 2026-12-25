@@ -93,9 +93,11 @@ class _ScriptRunThread(QThread):
         cancel_event: threading.Event,
         execution_control: ScriptExecutionControl,
         parent: QWidget,
+        *, approved_device: DeviceInfo | None = None,
     ) -> None:
         super().__init__(parent)
         self._serial = serial
+        self._approved_device = approved_device
         self._script = script
         self._asset_directory = asset_directory
         self._cancel_event = cancel_event
@@ -129,7 +131,12 @@ class _ScriptRunThread(QThread):
 
     def run(self) -> None:
         try:
-            phone = Phone(AdbClient(), self._serial)
+            if self._cancel_event.is_set():
+                raise ScriptCancelledError("设备连接或脚本执行已取消")
+            adb = AdbClient()
+            if self._approved_device is not None:
+                adb = adb.bound_to(self._approved_device)
+            phone = Phone(adb, self._serial)
             runner = ScriptRunner(phone)
             runner.run(
                 self._script,
@@ -473,15 +480,15 @@ class ScriptControlPanel(QGroupBox):
 
     def set_device(self, device: DeviceInfo | None) -> None:
         if (device is None or not device.is_ready or self._device is None
-                or device.serial != self._device.serial
+                or device.discovery_identity != self._device.discovery_identity
                 or device.screen_size != self._device.screen_size):
             self._delay_revision += 1
         if (
-            self._is_running()
+            self._run_thread is not None
             and self._device is not None
             and (
                 device is None
-                or device.serial != self._device.serial
+                or device.discovery_identity != self._device.discovery_identity
                 or device.screen_size != self._device.screen_size
                 or not device.is_ready
             )
@@ -495,7 +502,7 @@ class ScriptControlPanel(QGroupBox):
             and self._device is not None
             and (
                 device is None
-                or device.serial != self._device.serial
+                or device.discovery_identity != self._device.discovery_identity
                 or device.screen_size != self._device.screen_size
                 or not device.is_ready
             )
@@ -532,13 +539,17 @@ class ScriptControlPanel(QGroupBox):
         if self.has_recording_session or self._action_pending:
             self.status_changed.emit("请先结束当前录制或手机操作。")
             return
+        revision = self._delay_revision
+        approved_editor = self._structured_editor_token()
         if not self._confirm_discard_structured_changes(starting_recording=True):
             return
         # 确认对话框期间轮询仍可能报告断连、切换或屏幕旋转。
         current = self._device
         if (
             current is None or not current.is_ready
-            or current.serial != device.serial or current.screen_size != size
+            or current.discovery_identity != device.discovery_identity
+            or current.screen_size != size or self._delay_revision != revision
+            or self._structured_editor_token() != approved_editor
             or self.has_recording_session or self._action_pending
             or self._run_thread is not None
         ):
@@ -1594,7 +1605,8 @@ class ScriptControlPanel(QGroupBox):
                 or self._action_pending or self._interrupted_recording is not None):
             return None
         return (self._device.serial, self._device.screen_size, id(self._script),
-                self._script_directory, self.script_name_input.text())
+                self._script_directory, self.script_name_input.text(),
+                self._device.discovery_identity)
 
     def _reset_delay(self) -> None:
         self._scheduled = None
@@ -1720,6 +1732,9 @@ class ScriptControlPanel(QGroupBox):
         self._last_step_index = -1
         self.variable_table.setRowCount(0)
         self.execution_log_table.setRowCount(0)
+        binding = (
+            {"approved_device": self._device} if self._device.transport_id is not None else {}
+        )
         thread = _ScriptRunThread(
             self._device.serial,
             self._script,
@@ -1727,6 +1742,7 @@ class ScriptControlPanel(QGroupBox):
             self._cancel_event,
             self._execution_control or ScriptExecutionControl(),
             self,
+            **binding,
         )
         self._run_thread = thread
         thread.started.connect(self._update_controls)
@@ -1766,7 +1782,7 @@ class ScriptControlPanel(QGroupBox):
 
     def stop_script(self) -> None:
         self._cancel_delay()
-        if self._run_thread is None or not self._run_thread.isRunning():
+        if self._run_thread is None:
             return
         self._cancel_event.set()
         self.status_changed.emit("已请求停止脚本，将在当前设备操作结束后停止。")

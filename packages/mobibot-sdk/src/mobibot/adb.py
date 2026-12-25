@@ -73,7 +73,10 @@ def _require_timeout(timeout: float) -> None:
 
 
 class AdbClient:
-    def __init__(self, executable: str = "adb", timeout: float = 15.0) -> None:
+    def __init__(
+        self, executable: str = "adb", timeout: float = 15.0,
+        *, bound_device: models.DeviceInfo | None = None,
+    ) -> None:
         resolved = shutil.which(executable) or (
             executable if executable != "adb" else None
         )
@@ -82,6 +85,20 @@ class AdbClient:
         self.executable: str = resolved
         _require_timeout(timeout)
         self.timeout = timeout
+        if bound_device is not None:
+            require_device_serial(bound_device.serial)
+            transport = bound_device.transport_id
+            if (
+                not bound_device.is_ready or not isinstance(transport, str)
+                or not re.fullmatch(r"[1-9][0-9]{0,19}", transport)
+                or int(transport) > 2**64 - 1
+            ):
+                raise ValueError("绑定 ADB 连接需要已授权设备和明确传输标识")
+        self._bound_device = bound_device
+
+    def bound_to(self, device: models.DeviceInfo) -> AdbClient:
+        """Create a separate, exact daemon-transport client; never fall back to serial."""
+        return AdbClient(self.executable, self.timeout, bound_device=device)
 
     def _run(
         self,
@@ -101,7 +118,24 @@ class AdbClient:
                 raise ValueError("ADB 设备命令必须指定明确的设备序列号")
         else:
             require_device_serial(serial)
-            command.extend(["-s", serial])
+            bound = self._bound_device
+            if bound is None:
+                command.extend(["-s", serial])
+            else:
+                if serial != bound.serial:
+                    raise ValueError("ADB 连接绑定与请求设备不一致")
+                current = next(
+                    (item for item in self.list_devices() if item.serial == serial), None
+                )
+                if (
+                    current is None or not current.is_ready
+                    or current.discovery_identity != bound.discovery_identity
+                ):
+                    raise errors.DeviceNotFoundError("已确认的设备连接失效，禁止向替换连接发送命令")
+                assert bound.transport_id is not None
+                # adb(1) -t ID selects a transport in this ADB daemon, not
+                # simply whichever device now has the same serial.
+                command.extend(["-t", bound.transport_id])
         command.extend(args)
         # ADB may echo input text in stderr and TimeoutExpired retains the
         # actual argv. Diagnostics must never persist text merely because sending failed.

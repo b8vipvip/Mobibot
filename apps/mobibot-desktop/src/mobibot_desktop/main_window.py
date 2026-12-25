@@ -44,8 +44,11 @@ class MainWindow(QMainWindow):
         self.scrcpy.output_received.connect(self._on_scrcpy_output)
         self._scrcpy_window_title = ""
         self._mirroring_serial: str | None = None
+        self._mirroring_identity: tuple | None = None
+        self._mirroring_selection_revision = 0
         self._closing = False
         self._pending_mirroring_restart = False
+        self._pending_rotation_identity: tuple | None = None
         self._pending_device_reconnect_serial: str | None = None
         self._reconnect_start_scheduled = False
         self._window_host: Win32WindowHost | None = None
@@ -69,7 +72,7 @@ class MainWindow(QMainWindow):
         self.stop_mirroring_button = QPushButton("停止投屏")
         self.stop_mirroring_button.setEnabled(False)
         self.start_mirroring_button.clicked.connect(self.start_mirroring)
-        self.stop_mirroring_button.clicked.connect(self.scrcpy.stop)
+        self.stop_mirroring_button.clicked.connect(self._request_stop_mirroring)
         controls.addWidget(self.start_mirroring_button)
         controls.addWidget(self.stop_mirroring_button)
         controls.addStretch(1)
@@ -162,6 +165,29 @@ class MainWindow(QMainWindow):
         self.tool_tabs.setCurrentWidget(self.python_editor)
         self.statusBar().showMessage("抓抓代码已插入 Python 编辑器，可继续编辑和保存。", 5000)
 
+    @staticmethod
+    def _connection_identity(device: DeviceInfo | None) -> tuple | None:
+        if device is None or not device.is_ready:
+            return None
+        return getattr(device, "discovery_identity", (getattr(device, "serial", None),))
+
+    def _request_stop_mirroring(self) -> None:
+        # QPushButton.clicked carries a bool; never pass it as a timer delay.
+        self._pending_mirroring_restart = False
+        self._pending_rotation_identity = None
+        self._pending_device_reconnect_serial = None
+        self._reconnect_start_scheduled = False
+        self._mirroring_selection_revision += 1
+        self._clear_device_reconnect_target()
+        self._mirroring_serial = None
+        self._mirroring_identity = None
+        self.touch_overlay.hide()
+        self.touch_overlay.setEnabled(False)
+        if self._window_host is not None:
+            self._window_host.detach()
+        self.scrcpy.stop()
+        self._update_mirroring_controls()
+
     def start_mirroring(self) -> None:
         self._reconnect_start_scheduled = False
         if getattr(self, "_closing", False):
@@ -177,15 +203,17 @@ class MainWindow(QMainWindow):
             self._scrcpy_window_title = f"Mobibot 投屏 - {device.serial}"
             if self._window_host is not None:
                 self._window_host.window_title = self._scrcpy_window_title
+            self._mirroring_serial = device.serial
+            self._mirroring_identity = self._connection_identity(device)
             self.scrcpy.start(
                 ScrcpyConfig(
                     serial=device.serial,
                     window_title=self._scrcpy_window_title,
                 )
             )
-            self._mirroring_serial = device.serial
         except (ScrcpyError, ValueError) as exc:
             self._mirroring_serial = None
+            self._mirroring_identity = None
             self.statusBar().showMessage(str(exc), 10000)
             QMessageBox.warning(self, "启动投屏失败", str(exc))
             return
@@ -222,6 +250,10 @@ class MainWindow(QMainWindow):
             or device is None
             or not device.is_ready
             or device.serial != self._mirroring_serial
+            or (
+                getattr(self, "_mirroring_identity", None) is not None
+                and self._connection_identity(device) != self._mirroring_identity
+            )
         ):
             if self._window_host is not None:
                 self._window_host.detach()
@@ -249,6 +281,10 @@ class MainWindow(QMainWindow):
             or device is None
             or not device.is_ready
             or device.serial != self._mirroring_serial
+            or (
+                getattr(self, "_mirroring_identity", None) is not None
+                and self._connection_identity(device) != self._mirroring_identity
+            )
             or device.screen_size is None
         ):
             return
@@ -279,20 +315,39 @@ class MainWindow(QMainWindow):
                 clear_target()
 
         previous_device = getattr(self.touch_controls, "_device", None)
+        previous_identity = self._connection_identity(previous_device)
+        current_identity = self._connection_identity(device)
+        if current_identity != previous_identity:
+            self._mirroring_selection_revision = (
+                getattr(self, "_mirroring_selection_revision", 0) + 1
+            )
+        if getattr(self, "_pending_mirroring_restart", False) and (
+            current_identity != getattr(self, "_pending_rotation_identity", None)
+        ):
+            self._pending_mirroring_restart = False
+            self._pending_rotation_identity = None
+        mirror_identity = getattr(self, "_mirroring_identity", None)
+        replaced_connection = (
+            device is not None and device.is_ready and mirror_identity is not None
+            and current_identity != mirror_identity
+        )
         rotation_changed = (
             self._mirroring_serial is not None
             and device is not None
             and device.is_ready
             and previous_device is not None
-            and previous_device.serial == device.serial
+            and previous_identity == current_identity
+            and not replaced_connection
             and previous_device.screen_size != device.screen_size
         )
         if rotation_changed and self.scrcpy.is_running:
             # scrcpy 旋转会重建 Android 视频采集会话。先关闭输入并销毁旧窗口，
             # 等旧进程退出后再启动新会话；新窗口嵌入完成前不接受任何触控。
             self._pending_mirroring_restart = True
+            self._pending_rotation_identity = current_identity
             previous_serial = self._mirroring_serial
             self._mirroring_serial = None
+            self._mirroring_identity = None
             self.touch_overlay.hide()
             self.touch_overlay.setEnabled(False)
             if self._window_host is not None:
@@ -307,12 +362,15 @@ class MainWindow(QMainWindow):
             self._mirroring_serial is not None
             and (
                 selected_serial != self._mirroring_serial
+                or replaced_connection
                 or device is None
                 or not device.is_ready
             )
         ):
             previous_serial = self._mirroring_serial
-            reconnect_same_device = selected_serial in (None, previous_serial)
+            reconnect_same_device = (
+                not replaced_connection and selected_serial in (None, previous_serial)
+            )
             if reconnect_same_device:
                 self._pending_device_reconnect_serial = previous_serial
                 self._set_device_reconnect_target(previous_serial)
@@ -321,7 +379,9 @@ class MainWindow(QMainWindow):
                 self._reconnect_start_scheduled = False
                 self._clear_device_reconnect_target()
             self._mirroring_serial = None
+            self._mirroring_identity = None
             self.touch_overlay.hide()
+            self.touch_overlay.setEnabled(False)
             if self._window_host is not None:
                 self._window_host.detach()
             if self.scrcpy.is_running:
@@ -353,7 +413,9 @@ class MainWindow(QMainWindow):
         self.touch_overlay.set_device_size(
             device.screen_size if device is not None and device.is_ready else None
         )
-        if getattr(self, "_pending_mirroring_restart", False):
+        if getattr(self, "_pending_mirroring_restart", False) or (
+            self._mirroring_serial is None and self.scrcpy.is_running
+        ):
             self.touch_overlay.setEnabled(False)
         pending_reconnect = getattr(self, "_pending_device_reconnect_serial", None)
         if (
@@ -394,15 +456,33 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"设备 {serial} 已恢复，正在自动重新启动投屏……"
         )
-        QTimer.singleShot(0, lambda target=serial: self._start_reconnected_device(target))
+        identity = self._connection_identity(device)
+        revision = getattr(self, "_mirroring_selection_revision", 0)
+        QTimer.singleShot(0, lambda: self._start_reconnected_device(serial, identity, revision))
         return True
 
-    def _start_reconnected_device(self, serial: str) -> None:
+    def _start_reconnected_device(
+        self, serial: str, identity: tuple, revision: int,
+    ) -> None:
         self._reconnect_start_scheduled = False
         if getattr(self, "_closing", False):
             return
         device = self.device_panel.selected_device
-        if device is None or not device.is_ready or device.serial != serial:
+        if (
+            device is None or not device.is_ready or device.serial != serial
+            or self._connection_identity(device) != identity
+            or getattr(self, "_mirroring_selection_revision", 0) != revision
+        ):
+            self._update_mirroring_controls()
+            return
+        self.start_mirroring()
+
+    def _start_rotated_device(self, identity: tuple, revision: int) -> None:
+        if (
+            getattr(self, "_closing", False) or self.scrcpy.is_running
+            or self._connection_identity(self.device_panel.selected_device) != identity
+            or getattr(self, "_mirroring_selection_revision", 0) != revision
+        ):
             self._update_mirroring_controls()
             return
         self.start_mirroring()
@@ -431,6 +511,8 @@ class MainWindow(QMainWindow):
 
     def _on_scrcpy_failed(self, message: str) -> None:
         self._mirroring_serial = None
+        self._mirroring_identity = None
+        self._pending_rotation_identity = None
         # 失败是旋转自动重建流程的终态：清除待重建标记，禁止 finished
         # 回调把一次失败再次当作正常旋转停止并无限自动重试。
         self._pending_mirroring_restart = False
@@ -457,18 +539,22 @@ class MainWindow(QMainWindow):
         if getattr(self, "_closing", False):
             return
         self._mirroring_serial = None
+        self._mirroring_identity = None
         self.touch_overlay.hide()
         if self._window_host is not None:
             self._window_host.detach()
         self._update_mirroring_controls()
         if getattr(self, "_pending_mirroring_restart", False):
+            identity = getattr(self, "_pending_rotation_identity", None)
             self._pending_mirroring_restart = False
+            self._pending_rotation_identity = None
             device = self.device_panel.selected_device
-            if device is not None and device.is_ready:
+            if identity is not None and identity == self._connection_identity(device):
+                revision = getattr(self, "_mirroring_selection_revision", 0)
                 self.statusBar().showMessage(
                     "旧投屏已停止，正在以最新屏幕方向重新启动投屏……"
                 )
-                QTimer.singleShot(0, self.start_mirroring)
+                QTimer.singleShot(0, lambda: self._start_rotated_device(identity, revision))
                 return
         pending_reconnect = getattr(self, "_pending_device_reconnect_serial", None)
         if pending_reconnect is not None and self._schedule_device_reconnect(pending_reconnect):
