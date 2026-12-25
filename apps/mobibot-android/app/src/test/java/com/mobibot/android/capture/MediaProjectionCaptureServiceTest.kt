@@ -1,5 +1,7 @@
 package com.mobibot.android.capture
 
+import java.nio.ByteBuffer
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -54,7 +56,37 @@ class MediaProjectionCaptureServiceTest {
 
     @Test
     fun rejectsTruncatedImagePlaneBuffer() {
-        assertNull(capturePaddedBitmapWidth(100, 200, 4, 416, 83_199))
+        // 199 full strides + 100 actual RGBA pixels in last row.
+        assertNull(capturePaddedBitmapWidth(100, 200, 4, 416, 83_183))
+        assertEquals(104, capturePaddedBitmapWidth(100, 200, 4, 416, 83_184))
+        assertEquals(104, capturePaddedBitmapWidth(100, 200, 4, 416, 83_199))
+    }
+
+    @Test
+    fun missingLastRowPaddingIsZeroFilledWithoutChangingSourceOrPixelData() {
+        val actual = ByteArray(20) { (it + 1).toByte() }
+        val source = ByteBuffer.allocate(22)
+        source.put(111.toByte()).put(112.toByte()).put(actual)
+        source.position(2)
+        val pixels = checkNotNull(prepareCaptureBitmapPixels(2, 2, 4, 12, source))
+        assertEquals(3, pixels.paddedWidth)
+        val prepared = ByteArray(pixels.buffer.remaining())
+        pixels.buffer.get(prepared)
+        assertArrayEquals(actual + ByteArray(4), prepared)
+        assertEquals(2, source.position())
+        source.limit(21) // a real last-row pixel byte is now absent
+        assertNull(prepareCaptureBitmapPixels(2, 2, 4, 12, source))
+    }
+
+    @Test
+    fun fullyMappedRowsUseBoundedSliceOfOriginalBuffer() {
+        val source = ByteBuffer.allocate(30)
+        source.position(2)
+        val pixels = checkNotNull(prepareCaptureBitmapPixels(2, 2, 4, 12, source))
+        assertEquals(24, pixels.buffer.remaining())
+        assertEquals(2, source.position())
+        source.put(2, 55.toByte())
+        assertEquals(55.toByte(), pixels.buffer.get(0))
     }
 
     @Test

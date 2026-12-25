@@ -32,30 +32,65 @@ def safe_evaluate_expression(
     nodes = list(ast.walk(root))
     if len(nodes) > 64:
         raise DebugExpressionError("表达式过于复杂")
-    def sanitize(value: object, depth: int = 0) -> object:
-        if type(value) in (bool, int, float, type(None)):
-            return value
-        if type(value) is str:
-            return value[:1000]
-        if depth >= 5:
-            return "<嵌套层级已截断>"
-        if type(value) in (list, tuple):
-            items = [sanitize(item, depth + 1) for item in value[:100]]
-            return items if type(value) is list else tuple(items)
-        if type(value) is dict:
-            result = {}
-            for key, item in list(value.items())[:100]:
-                safe_key = sanitize(key, depth + 1)
-                if type(safe_key) in (str, int, float, bool, type(None)):
-                    result[safe_key] = sanitize(item, depth + 1)
-            return result
-        return f"<{type(value).__name__}：不支持安全求值>"
+    remaining = 512
+    namespace: dict[str, object] = {}
 
-    namespace = {
-        name: sanitize(value)
-        for name, value in {**(global_values or {}), **local_values}.items()
-        if isinstance(name, str) and not name.startswith("__")
-    }
+    def sanitize(value: object, depth: int = 0) -> object:
+        nonlocal remaining
+        remaining -= 1
+        if remaining < 0 or depth >= 5:
+            raise DebugExpressionError("变量快照超出安全预算")
+        kind = type(value)
+        if value is None or kind is bool:
+            return value
+        if kind is int:
+            if value.bit_length() > 4096:
+                raise DebugExpressionError("变量整数过大")
+            return value
+        if kind is float:
+            if not math.isfinite(value):
+                raise DebugExpressionError("变量浮点值必须为有限值")
+            return value
+        if kind is str:
+            if len(value) > 1000:
+                raise DebugExpressionError("变量字符串过长")
+            return value
+        if kind is list or kind is tuple:
+            if len(value) > 100:
+                raise DebugExpressionError("变量容器过大")
+            items = [sanitize(item, depth + 1) for item in value]
+            return items if kind is list else tuple(items)
+        if kind is dict:
+            if len(value) > 100:
+                raise DebugExpressionError("变量容器过大")
+            result = {}
+            for key, item in value.items():
+                safe_key = sanitize(key, depth + 1)
+                key_type = type(safe_key)
+                if not (safe_key is None or key_type is str or key_type is int
+                        or key_type is float or key_type is bool):
+                    raise DebugExpressionError("不支持该字典键类型")
+                result[safe_key] = sanitize(item, depth + 1)
+            return result
+        raise DebugExpressionError("不支持安全求值的变量类型")
+
+    def lookup(name: str) -> object:
+        if name.startswith("__"):
+            raise DebugExpressionError(f"变量不存在：{name}")
+        if name in namespace:
+            return namespace[name]
+        for values in (local_values, global_values):
+            if values is None:
+                continue
+            if type(values) is not dict:
+                raise DebugExpressionError("不支持该变量命名空间")
+            for index, (key, value) in enumerate(values.items()):
+                if index >= 10_000:
+                    raise DebugExpressionError("变量命名空间超出安全预算")
+                if type(key) is str and key == name:
+                    namespace[name] = sanitize(value)
+                    return namespace[name]
+        raise DebugExpressionError(f"变量不存在：{name}")
 
     binary = {
         ast.Add: operator.add, ast.Sub: operator.sub,
@@ -74,12 +109,10 @@ def safe_evaluate_expression(
             return evaluate(node.body)
         if isinstance(node, ast.Constant):
             if isinstance(node.value, (str, int, float, bool, type(None))):
-                return node.value
+                return sanitize(node.value)
             raise DebugExpressionError("不支持该常量类型")
         if isinstance(node, ast.Name):
-            if node.id not in namespace:
-                raise DebugExpressionError(f"变量不存在：{node.id}")
-            return namespace[node.id]
+            return lookup(node.id)
         if isinstance(node, (ast.List, ast.Tuple)):
             values = [evaluate(item) for item in node.elts]
             return values if isinstance(node, ast.List) else tuple(values)
@@ -144,7 +177,7 @@ def safe_evaluate_expression(
         result = evaluate(root)
     except DebugExpressionError:
         raise
-    except (ArithmeticError, TypeError, ValueError, KeyError, IndexError) as exc:
+    except (ArithmeticError, TypeError, ValueError, KeyError, IndexError, RuntimeError) as exc:
         raise DebugExpressionError(f"表达式求值失败：{exc}") from exc
     try:
         rendered = repr(result)
@@ -228,21 +261,30 @@ class PythonDebugSession:
         return self._finished.wait(timeout)
 
     @staticmethod
-    def _safe_value_repr(value: object, depth: int = 0) -> str:
-        """只格式化精确内置类型，绝不调用用户对象的 repr/迭代协议。"""
+    def _safe_value_repr(value: object, depth: int = 0, budget: list[int] | None = None) -> str:
+        """只格式化精确内置类型，不调用用户对象或元类的协议。"""
+        if budget is None:
+            budget = [256]
+        budget[0] -= 1
+        if budget[0] < 0:
+            return "<预览预算已截断>"
         value_type = type(value)
-        if value is None or value_type in (bool, int, float):
+        if value is None or value_type is bool or value_type is float:
             return repr(value)
+        if value_type is int:
+            return repr(value) if value.bit_length() <= 4096 else "<整数过大>"
         if value_type is str:
             suffix = "…" if len(value) > 256 else ""
             return repr(value[:256]) + suffix
         if depth >= 4:
             return "<嵌套层级已截断>"
-        if value_type in (list, tuple):
-            parts = [
-                PythonDebugSession._safe_value_repr(item, depth + 1)
-                for item in value[:20]
-            ]
+        if value_type is list or value_type is tuple:
+            parts = []
+            for item in value[:20]:
+                if budget[0] <= 0:
+                    parts.append("…")
+                    break
+                parts.append(PythonDebugSession._safe_value_repr(item, depth + 1, budget))
             if len(value) > 20:
                 parts.append("…")
             opening, closing = ("[", "]") if value_type is list else ("(", ")")
@@ -250,25 +292,31 @@ class PythonDebugSession:
         if value_type is dict:
             parts = []
             for index, (key, item) in enumerate(value.items()):
-                if index >= 20:
+                if index >= 20 or budget[0] <= 1:
                     parts.append("…")
                     break
-                safe_key = PythonDebugSession._safe_value_repr(key, depth + 1)
-                safe_item = PythonDebugSession._safe_value_repr(item, depth + 1)
+                safe_key = PythonDebugSession._safe_value_repr(key, depth + 1, budget)
+                safe_item = PythonDebugSession._safe_value_repr(item, depth + 1, budget)
                 parts.append(f"{safe_key}: {safe_item}")
             return "{" + ", ".join(parts) + "}"
-        return f"<{value_type.__name__}：对象预览已禁用>"
+        return "<对象预览已禁用>"
 
     @staticmethod
     def _snapshot(namespace: dict) -> dict[str, str]:
+        if type(namespace) is not dict:
+            return {}
         result: dict[str, str] = {}
+        remaining = 2048
         for index, (name, value) in enumerate(namespace.items()):
-            if index >= 200:
+            if index >= 200 or remaining <= 0:
                 result["…"] = "<变量数量已截断>"
                 break
-            if not isinstance(name, str) or name.startswith("__"):
+            if type(name) is not str or name.startswith("__"):
                 continue
-            result[name[:256]] = PythonDebugSession._safe_value_repr(value)[:1000]
+            budget = [min(256, remaining)]
+            initial = budget[0]
+            result[name[:256]] = PythonDebugSession._safe_value_repr(value, budget=budget)[:1000]
+            remaining -= initial - budget[0]
         return result
 
     def _emit(self, event: dict) -> None:

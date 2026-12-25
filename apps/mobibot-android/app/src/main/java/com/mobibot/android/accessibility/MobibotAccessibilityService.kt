@@ -136,15 +136,37 @@ class MobibotAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun tap(x: Int, y: Int) {
-        val size = screenSize()
+    fun tap(x: Int, y: Int) = tapWithinSize(x, y, screenSize())
+
+    internal fun tapAtScreenSize(x: Int, y: Int, expectedSize: IntArray) {
+        requireExpectedScreenSize(expectedSize)
+        tapWithinSize(x, y, expectedSize)
+    }
+
+    private fun tapWithinSize(x: Int, y: Int, size: IntArray) {
         requireWithinScreen(x, y, size)
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         dispatch(path, 60L, size)
     }
 
-    fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int) {
-        val size = screenSize()
+    fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int) =
+        swipeWithinSize(x1, y1, x2, y2, durationMs, screenSize())
+
+    internal fun swipeAtScreenSize(
+        x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int, expectedSize: IntArray,
+    ) {
+        requireExpectedScreenSize(expectedSize)
+        swipeWithinSize(x1, y1, x2, y2, durationMs, expectedSize)
+    }
+
+    private fun requireExpectedScreenSize(expectedSize: IntArray) {
+        require(expectedSize.size == 2 && expectedSize.all { it > 0 }) { "预期屏幕尺寸无效" }
+        if (!screenSize().contentEquals(expectedSize)) throw AndroidDisplayChangedException()
+    }
+
+    private fun swipeWithinSize(
+        x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int, size: IntArray,
+    ) {
         requireWithinScreen(x1, y1, size)
         requireWithinScreen(x2, y2, size)
         require(durationMs in 1..10_000) { "手势时长必须在 1～10000 毫秒之间" }

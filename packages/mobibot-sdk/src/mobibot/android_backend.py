@@ -6,11 +6,12 @@ import json
 import math
 import re
 import time
-from collections.abc import Iterable, Mapping, Set
+from collections.abc import Callable, Iterable, Mapping, Set
 from dataclasses import dataclass
 from itertools import islice
-from typing import Protocol
+from typing import Protocol, cast
 
+from .errors import ScreenSizeChangedError, ScriptCancelledError
 from .models import ScreenSize, validate_png_payload
 from .ocr import TextMatch
 from .recording import OperationRecorder, RecordedAction, RecordingSnapshot
@@ -86,15 +87,100 @@ class AndroidRuntimeBackend:
     ) -> None:
         timestamp_ns = time.monotonic_ns()
         self.bridge.swipe(self.serial, x1, y1, x2, y2, duration_ms)
+        self._record_swipe(x1, y1, x2, y2, duration_ms, timestamp_ns)
+
+    def _record_swipe(
+        self, x1: int, y1: int, x2: int, y2: int, duration_ms: int,
+        timestamp_ns: int, *, known_size: ScreenSize | None = None,
+    ) -> None:
         if (x1, y1) == (x2, y2):
             self._record_operation(RecordedAction.LONG_PRESS, {
                 "x": x1, "y": y1, "duration": duration_ms / 1000,
-            }, timestamp_ns)
+            }, timestamp_ns, known_size=known_size)
         else:
             self._record_operation(RecordedAction.SWIPE, {
                 "x1": x1, "y1": y1, "x2": x2, "y2": y2,
                 "duration": duration_ms / 1000,
-            }, timestamp_ns)
+            }, timestamp_ns, known_size=known_size)
+
+    def _bound_native_method(self, name: str) -> Callable[..., bool] | None:
+        discover = getattr(self.bridge, "supports_screen_bound_gestures", None)
+        if not callable(discover) or discover(self.serial) is not True:
+            return None
+        method = getattr(self.bridge, name, None)
+        if not callable(method):
+            raise RuntimeError("Android 桥接声明支持尺寸绑定却缺少对应方法")
+        return cast(Callable[..., bool], method)
+
+    @staticmethod
+    def _bound_cancel(should_cancel: Callable[[], bool] | None) -> None:
+        if should_cancel is not None and should_cancel():
+            raise ScriptCancelledError("设备操作发送前已取消")
+
+    @staticmethod
+    def _bound_result(accepted: bool) -> None:
+        if type(accepted) is not bool:
+            raise RuntimeError("Android 尺寸绑定回执无效，设备操作结果未知，请核对设备")
+        if not accepted:
+            raise ScreenSizeChangedError("设备逻辑屏幕尺寸已改变，已阻止旧坐标手势。")
+
+    def _legacy_bound_check(
+        self, size: ScreenSize, should_cancel: Callable[[], bool] | None,
+    ) -> None:
+        if self.screen_size() != size:
+            raise ScreenSizeChangedError("设备逻辑屏幕尺寸已改变，已阻止旧坐标手势。")
+        self._bound_cancel(should_cancel)
+
+    def tap_at_screen_size(
+        self, x: int, y: int, size: ScreenSize, *,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> None:
+        self._bound_cancel(should_cancel)
+        self._validate_bound_points(size, (x, y))
+        native = self._bound_native_method("tap_at_screen_size")
+        self._bound_cancel(should_cancel)
+        if native is None:
+            self._legacy_bound_check(size, should_cancel)
+            self.tap(x, y)
+            return
+        timestamp_ns = time.monotonic_ns()
+        self._bound_result(native(self.serial, x, y, size.width, size.height))
+        self._record_operation(
+            RecordedAction.TAP, {"x": x, "y": y}, timestamp_ns, known_size=size,
+        )
+
+    def swipe_at_screen_size(
+        self, x1: int, y1: int, x2: int, y2: int, duration_ms: int, size: ScreenSize, *,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> None:
+        self._bound_cancel(should_cancel)
+        self._validate_bound_points(size, (x1, y1), (x2, y2))
+        if type(duration_ms) is not int or not 1 <= duration_ms <= 10_000:
+            raise ValueError("手势时长必须在 1 到 10000 毫秒之间")
+        native = self._bound_native_method("swipe_at_screen_size")
+        self._bound_cancel(should_cancel)
+        if native is None:
+            self._legacy_bound_check(size, should_cancel)
+            self.swipe(x1, y1, x2, y2, duration_ms)
+            return
+        timestamp_ns = time.monotonic_ns()
+        self._bound_result(native(
+            self.serial, x1, y1, x2, y2, duration_ms, size.width, size.height,
+        ))
+        self._record_swipe(
+            x1, y1, x2, y2, duration_ms, timestamp_ns, known_size=size,
+        )
+
+    @staticmethod
+    def _validate_bound_points(size: ScreenSize, *points: tuple[int, int]) -> None:
+        if not isinstance(size, ScreenSize):
+            raise TypeError("预期屏幕尺寸必须为 ScreenSize")
+        if any(
+            type(x) is not int or type(y) is not int
+            or not (0 <= x < size.width and 0 <= y < size.height)
+            for x, y in points
+        ):
+            raise ValueError("旧坐标不属于预期屏幕范围")
 
     def supported_keycodes(self) -> tuple[str, ...] | None:
         provider = getattr(self.bridge, "supported_keycodes", None)
@@ -211,12 +297,13 @@ class AndroidRuntimeBackend:
         self._export_pending = False
 
     def _record_operation(
-        self, action: RecordedAction, params: dict[str, object], timestamp_ns: int
+        self, action: RecordedAction, params: dict[str, object], timestamp_ns: int, *,
+        known_size: ScreenSize | None = None,
     ) -> None:
         if self.recorder.state != "recording":
             return
         try:
-            size = self.screen_size()
+            size = known_size if known_size is not None else self.screen_size()
             orientation = "portrait" if size.is_portrait else "landscape"
             self.recorder.record(
                 action, params, device_serial=self.serial,

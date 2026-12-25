@@ -23,6 +23,7 @@ import android.util.DisplayMetrics
 import android.view.WindowManager
 import android.view.Display
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -78,12 +79,44 @@ internal fun capturePaddedBitmapWidth(
     if (imageWidth <= 0 || imageHeight <= 0 || pixelStride != 4 || rowStride <= 0) return null
     if (rowStride % pixelStride != 0) return null
     if (rowStride.toLong() < imageWidth.toLong() * pixelStride) return null
-    val requiredBytes = rowStride.toLong() * imageHeight.toLong()
-    if (requiredBytes > bufferRemaining.toLong()) return null
+    // The last row need not expose trailing padding bytes (Image.Plane
+    // getBuffer contract). Actual pixel bytes must still all be present.
+    val requiredPixels = rowStride.toLong() * (imageHeight.toLong() - 1L) +
+        imageWidth.toLong() * pixelStride.toLong()
+    if (requiredPixels > bufferRemaining.toLong()) return null
     val paddedWidth = rowStride / pixelStride
     if (paddedWidth < imageWidth) return null
     if (paddedWidth.toLong() * imageHeight.toLong() > 16_777_216L) return null
     return paddedWidth
+}
+
+/** The Bitmap copy needs full padded rows, including the final padding.
+ *  Never read missing bytes; synthesize only absent non-pixel tail padding.
+ */
+internal data class CaptureBitmapPixels(val paddedWidth: Int, val buffer: ByteBuffer)
+
+internal fun prepareCaptureBitmapPixels(
+    imageWidth: Int,
+    imageHeight: Int,
+    pixelStride: Int,
+    rowStride: Int,
+    source: ByteBuffer,
+): CaptureBitmapPixels? {
+    val paddedWidth = capturePaddedBitmapWidth(
+        imageWidth, imageHeight, pixelStride, rowStride, source.remaining(),
+    ) ?: return null
+    val fullBytes = paddedWidth * imageHeight * pixelStride
+    val view = source.duplicate()
+    if (view.remaining() >= fullBytes) {
+        view.limit(view.position() + fullBytes)
+        return CaptureBitmapPixels(paddedWidth, view.slice())
+    }
+    // The validated minimum proves only the final padding is missing.
+    // Allocate at most the existing Bitmap pixel budget; new bytes are zero.
+    val complete = ByteBuffer.allocate(fullBytes)
+    complete.put(view)
+    complete.position(0)
+    return CaptureBitmapPixels(paddedWidth, complete)
 }
 
 /** Exact service publication survives late stop callbacks from an old instance. */
@@ -370,17 +403,14 @@ class MediaProjectionCaptureService : Service() {
 
     private fun imageToPng(image: Image): ByteArray? {
         val plane = image.planes.firstOrNull() ?: return null
-        val paddedWidth = capturePaddedBitmapWidth(
-            image.width,
-            image.height,
-            plane.pixelStride,
-            plane.rowStride,
-            plane.buffer.remaining(),
+        val pixels = prepareCaptureBitmapPixels(
+            image.width, image.height, plane.pixelStride, plane.rowStride, plane.buffer,
         ) ?: return null
+        val paddedWidth = pixels.paddedWidth
         val bitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
         var cropped: Bitmap? = null
         return try {
-            bitmap.copyPixelsFromBuffer(plane.buffer)
+            bitmap.copyPixelsFromBuffer(pixels.buffer)
             val outputBitmap = if (paddedWidth == image.width) {
                 bitmap
             } else {
@@ -433,18 +463,15 @@ class MediaProjectionCaptureService : Service() {
 
     private fun imageToJpeg(image: Image, quality: Int): ByteArray? {
         val plane = image.planes.firstOrNull() ?: return null
-        val paddedWidth = capturePaddedBitmapWidth(
-            image.width,
-            image.height,
-            plane.pixelStride,
-            plane.rowStride,
-            plane.buffer.remaining(),
+        val pixels = prepareCaptureBitmapPixels(
+            image.width, image.height, plane.pixelStride, plane.rowStride, plane.buffer,
         ) ?: return null
+        val paddedWidth = pixels.paddedWidth
         val bitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
         var cropped: Bitmap? = null
         var resized: Bitmap? = null
         return try {
-            bitmap.copyPixelsFromBuffer(plane.buffer)
+            bitmap.copyPixelsFromBuffer(pixels.buffer)
             val croppedBitmap = if (paddedWidth == image.width) bitmap
                 else Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
             cropped = croppedBitmap
