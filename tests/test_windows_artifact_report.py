@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "windows_artifact_report.py"
 SCRIPT_SPEC = importlib.util.spec_from_file_location("windows_artifact_report", SCRIPT_PATH)
@@ -173,6 +174,37 @@ class WindowsArtifactReportTests(unittest.TestCase):
             archive.writestr("Mobibot/runtime/", b"")
         REPORT.check_portable_before_extraction(self.portable)
         self.report()
+
+    def test_portable_reports_and_enforces_pre_extraction_budgets(self) -> None:
+        self.write_portable()
+        with zipfile.ZipFile(self.portable) as archive:
+            records = archive.infolist()
+            expected_total = sum(row.file_size for row in records)
+            expected_largest = max(row.file_size for row in records)
+            self.assertEqual({"entry_count": len(records), "uncompressed_bytes": expected_total,
+                              "largest_file_bytes": expected_largest},
+                             REPORT.check_portable_layout(archive))
+        self.assertEqual(expected_total, self.report()["portable_layout"]["uncompressed_bytes"])
+        for name, limit, message in [
+            ("MAX_PORTABLE_ENTRIES", len(records) - 1, "条目数量"),
+            ("MAX_PORTABLE_FILE_BYTES", expected_largest - 1, "大小无效"),
+            ("MAX_PORTABLE_TOTAL_BYTES", expected_total - 1, "总大小"),
+        ]:
+            with self.subTest(name=name), patch.object(REPORT, name, limit):
+                with self.assertRaisesRegex(ValueError, message):
+                    REPORT.check_portable_before_extraction(self.portable)
+
+    def test_rejects_directory_data_and_unsupported_compression_before_extraction(self) -> None:
+        self.write_portable()
+        with zipfile.ZipFile(self.portable, "a") as archive:
+            archive.writestr("Mobibot/data/", b"unexpected")
+        with self.assertRaisesRegex(ValueError, "大小无效"):
+            REPORT.check_portable_before_extraction(self.portable)
+        self.write_portable()
+        with zipfile.ZipFile(self.portable, "a") as archive:
+            archive.writestr("Mobibot/unsupported.txt", b"fixture", compress_type=zipfile.ZIP_BZIP2)
+        with self.assertRaisesRegex(ValueError, "压缩方式"):
+            REPORT.check_portable_before_extraction(self.portable)
 
     def test_rejects_corrupt_payload_despite_zip_directory(self) -> None:
         self.write_portable()

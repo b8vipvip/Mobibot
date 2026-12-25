@@ -215,6 +215,89 @@ class VerifyDownloadedTests(unittest.TestCase):
                     license_inventory=dict(inventory, apks=bad_rows),
                 )
 
+    def test_release_windows_requires_actual_build_version_and_pinned_report_signers(self):
+        report, paths = self.windows()
+        executable = b"fixture"
+        with zipfile.ZipFile(paths[0], "w") as archive:
+            archive.writestr("Mobibot/Mobibot.exe", executable)
+            archive.writestr("Mobibot/BUILD_INFO.txt", f"版本：0.1.1\n构建提交：{COMMIT}\n")
+        report["portable"].update(
+            size_bytes=paths[0].stat().st_size,
+            sha256=hashlib.sha256(paths[0].read_bytes()).hexdigest(),
+        )
+        report.update(version="0.1.1", gui_smoke_verified=True)
+        report["gui_smoke_evidence"] = [
+            {"stage": stage, "commit": COMMIT, "exit_code": 0,
+             "application_receipt_verified": True, "executable_size": len(executable),
+             "executable_sha256": hashlib.sha256(executable).hexdigest()}
+            for stage in ["built", "portable", "installed"]
+        ]
+        opts = dict(require_ci_evidence=True, expected_windows_version="0.1.1",
+                    require_release_signing_evidence=True,
+                    expected_windows_portable_signer="b" * 64,
+                    expected_windows_installer_signer="c" * 64)
+        with self.assertRaisesRegex(ValueError, "签名证据"):
+            VERIFY.verify_downloaded(report, "windows", COMMIT, paths, **opts)
+        report.update(expected_release_signers_verified=True,
+                      authenticode_status={"portable_executable": "Valid", "installer": "Valid"},
+                      signer_certificate_sha256={
+                          "portable_executable": "b" * 64, "installer": "c" * 64
+                      })
+        result = VERIFY.verify_downloaded(report, "windows", COMMIT, paths, **opts)
+        self.assertEqual(result["release_signing_evidence_against_supplied_report"],
+                         "windows_reported_release_signers_match")
+        with self.assertRaisesRegex(ValueError, "版本"):
+            VERIFY.verify_downloaded(report, "windows", COMMIT, paths,
+                                       **dict(opts, expected_windows_version="0.1.2"))
+        with self.assertRaisesRegex(ValueError, "证书"):
+            VERIFY.verify_downloaded(report, "windows", COMMIT, paths,
+                                       **dict(opts, expected_windows_installer_signer="d" * 64))
+        # A conflicting inner version cannot be hidden by a newly hashed report.
+        with zipfile.ZipFile(paths[0], "w") as archive:
+            archive.writestr("Mobibot/Mobibot.exe", executable)
+            archive.writestr(
+                "Mobibot/BUILD_INFO.txt",
+                f"版本：0.1.1\n版本：0.1.0\n构建提交：{COMMIT}\n",
+            )
+        report["portable"].update(size_bytes=paths[0].stat().st_size,
+                                  sha256=hashlib.sha256(paths[0].read_bytes()).hexdigest())
+        with self.assertRaisesRegex(ValueError, "包内实际版本"):
+            VERIFY.verify_downloaded(report, "windows", COMMIT, paths, **opts)
+
+    def test_release_android_requires_production_signature_and_exact_pins(self):
+        dev, d = self.file_record("dev.apk", b"dev")
+        prod, p = self.file_record("prod.apk", b"prod")
+        report = {"commit": COMMIT, "expected_version_verified": True,
+                  "expected_production_signer_verified": False,
+                  "apks": [{**item, "variant": variant, "application_id": "com.mobibot.android",
+                             "version_code": 2, "version_name": "0.1.1",
+                             "apk_signature_verified": False, "signer_certificate_sha256": []}
+                            for item, variant in [
+                                (d, "developmentDebug"), (p, "productionRelease")
+                            ]]}
+        opts = dict(require_ci_evidence=True, expected_version_code=2,
+                    expected_version_name="0.1.1", require_release_signing_evidence=True,
+                    expected_android_production_signers=["d" * 64])
+        with self.assertRaisesRegex(ValueError, "生产签名"):
+            VERIFY.verify_downloaded(report, "android", COMMIT, [dev, prod], **opts)
+        report["expected_production_signer_verified"] = True
+        report["apks"][1].update(apk_signature_verified=True, signer_certificate_sha256=["d" * 64])
+        result = VERIFY.verify_downloaded(report, "android", COMMIT, [dev, prod], **opts)
+        self.assertEqual(result["release_signing_evidence_against_supplied_report"],
+                         "android_reported_release_signers_match")
+        report["apks"][1]["signer_certificate_sha256"].append("e" * 64)
+        with self.assertRaisesRegex(ValueError, "生产签名"):
+            VERIFY.verify_downloaded(report, "android", COMMIT, [dev, prod], **opts)
+
+    def test_report_parser_rejects_duplicate_keys_and_nonfinite_values(self):
+        path = self.root / "report.json"
+        path.write_text('{"commit":"old","co\\u006dmit":"new"}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "重复"):
+            VERIFY.load_report(path)
+        path.write_text('{"version":NaN}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "非有限"):
+            VERIFY.load_report(path)
+
     def test_oversized_report_is_rejected_before_parsing(self):
         path = self.root / "report.json"
         path.write_bytes(b"x" * (VERIFY.MAX_REPORT_BYTES + 1))
