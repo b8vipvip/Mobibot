@@ -14,6 +14,13 @@ data class StoredAndroidProject(
     val sizeBytes: Long,
 )
 
+/** Single app-process transaction boundary for all Activity/store instances. */
+internal object AndroidProjectStoreTransactions {
+    private val lock = Any()
+
+    fun <T> run(action: () -> T): T = synchronized(lock) { action() }
+}
+
 /** 将完整项目包作为单个原子替换文件持久化，避免脚本与资源部分写入。 */
 class AndroidProjectStore(private val directory: File) {
     companion object {
@@ -30,7 +37,10 @@ class AndroidProjectStore(private val directory: File) {
         }
     }
 
-    fun save(project: AndroidProjectBundle): StoredAndroidProject {
+    fun save(project: AndroidProjectBundle): StoredAndroidProject =
+        AndroidProjectStoreTransactions.run { saveLocked(project) }
+
+    private fun saveLocked(project: AndroidProjectBundle): StoredAndroidProject {
         val name = validateName(project.scriptName)
         val target = projectFile(name)
         val backup = projectBackupFile(name)
@@ -74,7 +84,10 @@ class AndroidProjectStore(private val directory: File) {
     fun import(input: InputStream): StoredAndroidProject =
         save(AndroidProjectArchive.read(input))
 
-    fun load(name: String): AndroidProjectBundle {
+    fun load(name: String): AndroidProjectBundle =
+        AndroidProjectStoreTransactions.run { loadLocked(name) }
+
+    private fun loadLocked(name: String): AndroidProjectBundle {
         val safeName = validateName(name)
         val file = projectFile(safeName)
         val backup = projectBackupFile(safeName)
@@ -94,7 +107,7 @@ class AndroidProjectStore(private val directory: File) {
                 activeError.addSuppressed(backupError)
                 throw activeError
             }
-            val corrupt = File(directory, ".$safeName.mobiproj.corrupt")
+            val corrupt = directProjectFile(".$safeName.mobiproj.corrupt")
             if (corrupt.exists() && !corrupt.delete()) {
                 throw IOException("无法保留损坏项目文件", activeError)
             }
@@ -128,7 +141,10 @@ class AndroidProjectStore(private val directory: File) {
         AndroidProjectArchive.write(output, load(name))
     }
 
-    fun delete(name: String): Boolean {
+    fun delete(name: String): Boolean =
+        AndroidProjectStoreTransactions.run { deleteLocked(name) }
+
+    private fun deleteLocked(name: String): Boolean {
         val safeName = validateName(name)
         val file = projectFile(safeName)
         val backup = projectBackupFile(safeName)
@@ -137,7 +153,10 @@ class AndroidProjectStore(private val directory: File) {
         return targetDeleted && backupDeleted
     }
 
-    fun list(): List<StoredAndroidProject> {
+    fun list(): List<StoredAndroidProject> =
+        AndroidProjectStoreTransactions.run { listLocked() }
+
+    private fun listLocked(): List<StoredAndroidProject> {
         val invalidBackupNames = mutableSetOf<String>()
         directory.listFiles().orEmpty()
             .filter { it.isFile && it.name.startsWith(".") && it.name.endsWith(".mobiproj.backup") }
