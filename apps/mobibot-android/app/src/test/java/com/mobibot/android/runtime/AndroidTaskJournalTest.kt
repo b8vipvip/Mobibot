@@ -594,6 +594,8 @@ class AndroidTaskJournalTest {
             val backup = File(directory, ".active-task.backup")
             assertTrue(active.renameTo(backup))
             assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+            assertFalse(journal.load()!!.scriptIdentityKnown)
+            assertNull(journal.load()?.projectAssetsSha256)
             assertTrue(active.isFile)
             assertTrue(backup.isFile)
             assertThrows(IOException::class.java) { journal.start("replacement", "{}", 200L) }
@@ -700,6 +702,34 @@ class AndroidTaskJournalTest {
             val changed = raw.replaceFirst("\"status\":\"running\"", "\"status\":\"succeeded\",\"status\":\"running\"")
             assertTrue(changed != raw)
             active.writeText(changed)
+            assertThrows(IOException::class.java) { journal.load() }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+    @Test
+    fun taskPayloadDigestIncludesExactUtf8AcrossChunkBoundaryAndSurvivesReload() {
+        val directory = Files.createTempDirectory("mobibot-task-payload").toFile()
+        try {
+            val assets = "a".repeat(8191) + "😀" + "尾"
+            val expected = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(assets.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+            val journal = AndroidTaskJournal(directory)
+            val record = journal.start("fixture", "{}", 100L, projectAssetsJson = assets)
+            assertEquals(expected, record.projectAssetsSha256)
+            assertEquals(expected, AndroidTaskJournal(directory).load()?.projectAssetsSha256)
+            assertTrue(AndroidTaskJournal(directory).recoverInterrupted(110L)?.scriptIdentityKnown == true)
+            val active = File(directory, "active-task.json")
+            val persisted = active.readText()
+            assertFalse(persisted.contains("a".repeat(100)))
+            val legacy = JSONObject(persisted)
+            legacy.remove("projectAssetsSha256")
+            legacy.remove("scriptIdentityKnown")
+            active.writeText(legacy.toString())
+            assertNull(journal.load()?.projectAssetsSha256)
+            assertTrue(journal.load()?.scriptIdentityKnown == true)
+            legacy.put("scriptIdentityKnown", "true")
+            active.writeText(legacy.toString())
             assertThrows(IOException::class.java) { journal.load() }
         } finally {
             directory.deleteRecursively()

@@ -45,4 +45,27 @@ class AndroidInterruptedTaskReportTest {
             directory.deleteRecursively()
         }
     }
+    @Test
+    fun exactProjectPayloadIsBoundAtStartAndLegacyRecordsStayUnknown() {
+        val directory = Files.createTempDirectory("mobibot-interrupted-assets").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val assets = """[{"name":"test","contentBase64":"sensitive-asset-fixture"}]"""
+            val task = journal.start("demo", "{}", 100L, projectAssetsJson = assets)
+            val recovered = journal.recoverInterrupted(120L)!!
+            assertTrue(task.projectAssetsSha256 == recovered.projectAssetsSha256)
+            val report = AndroidInterruptedTaskReport.build(recovered, "{}", assets)
+            assertTrue(report.summary.contains("资源运行载荷摘要一致"))
+            assertFalse(report.copyText.contains("sensitive-asset-fixture"))
+            assertTrue(AndroidInterruptedTaskReport.build(recovered, "{}", assets + " ").summary.contains("资源运行载荷摘要不一致"))
+            assertTrue(AndroidInterruptedTaskReport.build(recovered.copy(projectAssetsSha256 = null), "{}", assets).summary.contains("原任务资源载荷摘要未知"))
+            val historical = recovered.copy(projectAssetsSha256 = null, scriptIdentityKnown = false, scriptName = null)
+            val historicalReport = AndroidInterruptedTaskReport.build(historical, "{}", assets)
+            assertTrue(historicalReport.summary.contains("最新任务脚本身份未知"))
+            assertFalse(historicalReport.copyText.contains(recovered.scriptSha256))
+            assertFalse(historicalReport.summary.contains("脚本正文摘要一致"))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }

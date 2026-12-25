@@ -77,6 +77,7 @@ class OperationRecorder:
         self._last_timestamp_ns: int | None = None
         self._paused_at_ns: int | None = None
         self._paused_total_ns = 0
+        self._resumed_at_ns: int | None = None
 
     @property
     def state(self) -> str:
@@ -91,9 +92,14 @@ class OperationRecorder:
     ) -> str:
         if self._state in {"recording", "paused"}:
             raise RuntimeError("当前录制尚未结束")
-        if not device_serial.strip():
+        if not isinstance(device_serial, str) or not device_serial.strip():
             raise ValueError("设备序列号不能为空")
-        if screen_width <= 0 or screen_height <= 0:
+        if any(ord(char) < 32 or ord(char) == 127 for char in device_serial):
+            raise ValueError("设备序列号不能包含控制字符")
+        if (
+            type(screen_width) is not int or type(screen_height) is not int
+            or screen_width <= 0 or screen_height <= 0
+        ):
             raise ValueError("屏幕宽高必须大于零")
         if orientation not in {"portrait", "landscape", "unknown"}:
             raise ValueError("屏幕方向必须是 portrait、landscape 或 unknown")
@@ -106,6 +112,7 @@ class OperationRecorder:
         self._last_timestamp_ns = self._clock()
         self._paused_at_ns = None
         self._paused_total_ns = 0
+        self._resumed_at_ns = None
         self._state = "recording"
         return self._session_id
 
@@ -120,6 +127,7 @@ class OperationRecorder:
         if self._paused_at_ns is not None:
             self._paused_total_ns += max(0, now - self._paused_at_ns)
         self._paused_at_ns = None
+        self._resumed_at_ns = now
         self._state = "recording"
 
     def stop(self) -> RecordingSnapshot:
@@ -134,6 +142,7 @@ class OperationRecorder:
         self._last_timestamp_ns = None
         self._paused_at_ns = None
         self._paused_total_ns = 0
+        self._resumed_at_ns = None
         self._state = "idle"
 
     def record(
@@ -165,6 +174,8 @@ class OperationRecorder:
             kind = RecordedAction(action)
         except ValueError as exc:
             raise ValueError("不支持的录制操作类型") from exc
+        if kind is RecordedAction.OBSERVATION:
+            raise ValueError("观察事件必须通过不可回放的语义记录入口")
         self._validate_params(kind, params)
         coordinate_pairs = {
             RecordedAction.TAP: (("x", "y"),),
@@ -187,7 +198,10 @@ class OperationRecorder:
         ):
             raise ValueError("操作时间戳必须是非负单调时钟整数")
         previous = self._last_timestamp_ns if self._last_timestamp_ns is not None else event_time
-        if event_time < previous or event_time > now:
+        if (
+            event_time < previous or event_time > now
+            or (self._resumed_at_ns is not None and event_time < self._resumed_at_ns)
+        ):
             raise ValueError("操作时间戳超出当前录制时间线")
         elapsed_ms = max(0, (event_time - previous - self._paused_total_ns) // 1_000_000)
         event = RecordingEvent(
@@ -282,7 +296,10 @@ class OperationRecorder:
         if isinstance(event_time, bool) or not isinstance(event_time, int) or event_time < 0:
             raise ValueError("操作时间戳必须是非负单调时钟整数")
         previous = self._last_timestamp_ns if self._last_timestamp_ns is not None else event_time
-        if event_time < previous or event_time > now:
+        if (
+            event_time < previous or event_time > now
+            or (self._resumed_at_ns is not None and event_time < self._resumed_at_ns)
+        ):
             raise ValueError("操作时间戳超出当前录制时间线")
         elapsed_ms = max(0, (event_time - previous - self._paused_total_ns) // 1_000_000)
         precision = (
@@ -323,6 +340,8 @@ class OperationRecorder:
 
     def remove_event(self, index: int) -> RecordingEvent:
         self._require_state("stopped")
+        if type(index) is not int or not 0 <= index < len(self._events):
+            raise IndexError("录制事件索引超出范围")
         removed = self._events.pop(index)
         if index < len(self._events):
             following = self._events[index]
@@ -379,7 +398,7 @@ class OperationRecorder:
         snapshot = self.snapshot()
         lines = [
             "# 由 Mobibot 录制器生成；请检查后再运行。",
-            f"# 设备：{snapshot.device_serial}",
+            f"# 设备：{snapshot.device_serial!r}",
             (
                 f"# 录制屏幕：{snapshot.screen_width}x{snapshot.screen_height}，"
                 f"方向：{snapshot.orientation}"
