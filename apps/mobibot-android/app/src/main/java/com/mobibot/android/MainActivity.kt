@@ -47,6 +47,7 @@ import com.mobibot.android.runtime.PythonTaskCoordinator
 import com.mobibot.android.runtime.AndroidScriptForegroundGuard
 import com.mobibot.android.runtime.AndroidTaskRecord
 import com.mobibot.android.runtime.AndroidInterruptedTaskReport
+import com.mobibot.android.runtime.presentRetainedTaskTerminal
 import com.mobibot.android.runtime.PythonTaskForegroundService
 import com.mobibot.android.runtime.AndroidRecordingControlState
 import com.mobibot.android.runtime.AndroidRetiredRecordingSessions
@@ -2559,18 +2560,23 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun displayRetainedTerminal(fallback: String? = null) {
+        val pending = coordinator.peekRecoveredTask()
+        val outcome = coordinator.takeLastScriptTaskOutcome()
+        presentRetainedTaskTerminal(
+            pending, outcome, fallback,
+            onReview = this::showInterruptedTaskReview,
+            onStatus = { status.text = it },
+        )
+    }
+
     private fun syncRetainedTaskState() {
         if (!coordinator.hasActiveScriptTask()) {
             if (coordinator.hasAnyScriptTask()) {
                 status.text = "另一个 Mobibot 界面仍在执行脚本，请返回原界面停止或等待结束。"
                 return
             }
-            val outcome = coordinator.takeLastScriptTaskOutcome()
-            if (outcome != null) {
-                status.text = outcome.displayMessage(previous = true)
-            } else {
-                coordinator.peekRecoveredTask()?.let { showInterruptedTaskReview(it) }
-            }
+            displayRetainedTerminal()
             return
         }
 
@@ -2601,9 +2607,8 @@ class MainActivity : Activity() {
                 pauseScriptButton?.isEnabled = false
                 resumeScriptButton?.isEnabled = false
                 stepScriptButton?.isEnabled = false
-                val outcome = coordinator.takeLastScriptTaskOutcome()
-                status.text = outcome?.displayMessage(previous = true) ?: "上一次设备任务已结束"
                 retainedTaskPoll = null
+                displayRetainedTerminal("上一次设备任务已结束")
             }
         }
         retainedTaskPoll = poll
