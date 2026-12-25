@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
+import re
 import os
 from pathlib import Path
 import tempfile
@@ -652,7 +654,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._template_payload: bytes | None = None
         self._template_path = ""
         self._image_search_options: (
-            tuple[str, float, tuple[int, int, int, int] | None] | None
+            tuple[str, float, tuple[int, int, int, int] | None, str, int] | None
         ) = None
         app_data = QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.AppDataLocation
@@ -887,21 +889,36 @@ class ScreenInspectorPanel(QGroupBox):
         region: tuple[int, int, int, int] | None = None,
         image_template_path: str = "",
         image_threshold: float = 0.90,
+        image_template_sha256: str | None = None,
+        image_template_size: int | None = None,
+        match_bounds: tuple[int, int, int, int] | None = None,
     ) -> str:
         """将抓抓选区转换为可粘贴到 Mobibot 脚本中的 Python 代码。"""
         if image_template_path:
+            if (
+                not isinstance(image_template_sha256, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", image_template_sha256)
+                or type(image_template_size) is not int
+                or not 1 <= image_template_size <= TemplateLibrary.MAX_TEMPLATE_BYTES
+            ):
+                raise ValueError("生成找图脚本需要当次模板的有效 SHA-256 和字节数")
             template_path = repr(image_template_path)
             return (
                 "# 需要先在脚本中定义 phone（当前设备的 Phone 实例）\n"
+                "import hashlib\n"
                 "from pathlib import Path\n"
                 "from mobibot import AutomationSession\n\n"
-                f"template = Path({template_path}).read_bytes()\n"
+                f"with Path({template_path}).open('rb') as stream:\n"
+                f"    template = stream.read({image_template_size + 1})\n"
+                f"if len(template) != {image_template_size} or "
+                f"hashlib.sha256(template).hexdigest() != {image_template_sha256!r}:\n"
+                "    raise RuntimeError('模板图片已变化，请重新选择并生成脚本')\n"
                 "match = AutomationSession(phone).tap_image(\n"
-                f"    template, threshold={image_threshold:.2f},\n"
-                f"    region={region!r},\n"
+                f"    template, threshold={image_threshold!r},\n"
+                f"    region={region!r}, match_bounds={match_bounds!r},\n"
                 ")\n"
                 "if match is None:\n"
-                "    print('未找到模板图片')\n"
+                "    print('未找到所选模板位置')\n"
             )
         if pixel is not None:
             x, y = pixel
@@ -922,26 +939,15 @@ class ScreenInspectorPanel(QGroupBox):
         template_path: str,
         threshold: float,
         match_bounds: tuple[int, int, int, int],
+        template_sha256: str,
+        template_size: int,
         region: tuple[int, int, int, int] | None = None,
     ) -> str:
-        """根据所选模板命中结果生成可复现的找图与点击脚本。"""
-        x, y, width, height = match_bounds
-        return (
-            "from pathlib import Path\n"
-            "from mobibot.vision import find_image\n\n"
-            f"template = Path({template_path!r}).read_bytes()\n"
-            "matches = find_image(\n"
-            "    phone.screenshot(), template,\n"
-            f"    threshold={threshold!r}, region={region!r},\n"
-            ")\n"
-            "target = next((\n"
-            "    item for item in matches\n"
-            f"    if (item.x, item.y, item.width, item.height) == ({x}, {y}, {width}, {height})\n"
-            "), None)\n"
-            "if target is not None:\n"
-            "    phone.tap(target.x + target.width // 2, target.y + target.height // 2)\n"
-            "else:\n"
-            "    print('未找到所选模板匹配位置')\n"
+        """只点击当次选择的匹配框，并重新验证模板和当前截图。"""
+        return ScreenInspectorPanel.build_python_snippet(
+            image_template_path=template_path, image_threshold=threshold,
+            region=region, image_template_sha256=template_sha256,
+            image_template_size=template_size, match_bounds=match_bounds,
         )
 
     @staticmethod
@@ -953,19 +959,13 @@ class ScreenInspectorPanel(QGroupBox):
         match_xy: tuple[int, int],
         region: tuple[int, int, int, int] | None = None,
     ) -> str:
-        """将已选找色结果转换为可重复执行的定位与点击代码。"""
-        options = [f"tolerance={tolerance}", f"mode={mode!r}"]
-        if region is not None:
-            options.append(f"region={region!r}")
-        x, y = match_xy
+        """将已选找色结果转换为安全的定位与点击代码。"""
         return (
-            "from mobibot.vision import find_color\n"
-            f"matches = find_color(phone.screenshot(), {target_rgb!r}, "
-            + ", ".join(options)
-            + ")\n"
-            + f"target = next((item for item in matches if item.x == {x} and item.y == {y}), None)\n"
-            + "if target is not None:\n"
-            + "    phone.tap(target.x, target.y)\n"
+            "from mobibot import AutomationSession\n"
+            "target = AutomationSession(phone).tap_color(\n"
+            f"    {target_rgb!r}, tolerance={tolerance}, mode={mode!r},\n"
+            f"    region={region!r}, match_xy={match_xy!r},\n"
+            ")\n"
         )
 
     @staticmethod
@@ -1377,13 +1377,12 @@ class ScreenInspectorPanel(QGroupBox):
         self.status_changed.emit(f"已框选区域：{self._last_region}")
 
     def _copy_python_snippet(self) -> None:
+        if self._selected_image_match is not None:
+            self._generate_image_script()
+            return
         snippet = self.build_python_snippet(
             pixel=self._selected_pixel,
             region=self._region_bounds,
-            image_template_path=(
-                self._template_path if self._selected_image_match is not None else ""
-            ),
-            image_threshold=self.image_threshold_input.value(),
         )
         if not snippet:
             self.status_changed.emit("请先拾取坐标、框选区域或选择找图结果。")
@@ -1524,12 +1523,14 @@ class ScreenInspectorPanel(QGroupBox):
             return
         try:
             with open(path, "rb") as template_file:
-                payload = template_file.read()
+                payload = template_file.read(TemplateLibrary.MAX_TEMPLATE_BYTES + 1)
         except OSError as exc:
+            self._clear_current_template()
             self.status_changed.emit(f"读取模板失败：{exc}")
             return
-        if not payload:
-            self.status_changed.emit("模板图片为空。")
+        if not payload or len(payload) > TemplateLibrary.MAX_TEMPLATE_BYTES:
+            self._clear_current_template()
+            self.status_changed.emit("模板图片为空或超过 5 MiB。")
             return
         self._set_template(payload, path)
         self.status_changed.emit("模板图片已载入，可以执行找图。")
@@ -1731,12 +1732,14 @@ class ScreenInspectorPanel(QGroupBox):
             return
         try:
             with open(path, "rb") as template_file:
-                payload = template_file.read()
+                payload = template_file.read(TemplateLibrary.MAX_TEMPLATE_BYTES + 1)
         except OSError as exc:
+            self._clear_current_template()
             self.status_changed.emit(f"模板已保存，但重新读取失败：{exc}")
             return
-        if not payload:
-            self.status_changed.emit("保存的模板图片为空。")
+        if not payload or len(payload) > TemplateLibrary.MAX_TEMPLATE_BYTES:
+            self._clear_current_template()
+            self.status_changed.emit("模板已保存，但内容为空或超过 5 MiB，请选择较小区域。")
             return
         self._set_template(payload, path)
         self.status_changed.emit("已将框选区域保存为找图模板。")
@@ -1769,7 +1772,8 @@ class ScreenInspectorPanel(QGroupBox):
         self._image_thread = thread
         self._image_search_revision = self._screenshot_revision
         self._image_search_options = (
-            self._template_path, self.image_threshold_input.value(), self._region_bounds
+            self._template_path, self.image_threshold_input.value(), self._region_bounds,
+            hashlib.sha256(self._template_payload).hexdigest(), len(self._template_payload),
         )
         thread.completed.connect(self._apply_image_results)
         thread.finished.connect(self._image_search_finished)
@@ -1866,14 +1870,10 @@ class ScreenInspectorPanel(QGroupBox):
         if region is not None:
             options.append(f"region={region!r}")
         snippet = (
-            "from mobibot import find_text\n"
-            "matches = find_text(phone.screenshot(), "
+            "from mobibot import AutomationSession\n"
+            f"target = AutomationSession(phone).tap_text({match.text!r}, exact=True, "
             + ", ".join(options)
             + ")\n"
-            + f"target = next((item for item in matches if item.text == {match.text!r}), None)\n"
-            + "if target is not None:\n"
-            + "    phone.tap(target.x + target.width // 2, "
-            + "target.y + target.height // 2)\n"
         )
         QApplication.clipboard().setText(snippet)
         self.code_generated.emit(snippet)
@@ -1926,8 +1926,11 @@ class ScreenInspectorPanel(QGroupBox):
 
     def _generate_image_script(self) -> None:
         if self._selected_image_match is None or self._image_search_options is None:
+            self.status_changed.emit("找图结果已失效，请重新搜索后生成脚本。")
             return
-        template_path, threshold, region = self._image_search_options
+        template_path, threshold, region, template_sha256, template_size = (
+            self._image_search_options
+        )
         if not template_path:
             self.status_changed.emit("当前模板没有可复用的文件路径，请重新选择或保存模板。")
             return
@@ -1936,6 +1939,8 @@ class ScreenInspectorPanel(QGroupBox):
             template_path=template_path,
             threshold=threshold,
             match_bounds=(match.x, match.y, match.width, match.height),
+            template_sha256=template_sha256,
+            template_size=template_size,
             region=region,
         )
         from PySide6.QtWidgets import QApplication

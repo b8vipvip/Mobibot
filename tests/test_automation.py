@@ -285,3 +285,57 @@ def test_ocr_cancelled_during_detection_never_taps():
     with pytest.raises(ScriptCancelledError):
         session.tap_text("登录", should_cancel=cancelled.is_set)
     assert phone.taps == []
+
+
+@pytest.mark.parametrize("method", ["tap_image", "tap_color"])
+def test_pc_visual_tap_revalidates_same_size_frame_before_dispatch(method):
+    screenshot, template = _sample()
+    changed = _png(Image.new("RGB", (40, 30), (1, 2, 3)))
+
+    class ChangingPhone(FakePhone):
+        reads = 0
+
+        def screenshot(self):
+            self.reads += 1
+            return screenshot if self.reads == 1 else changed
+
+    phone = ChangingPhone(screenshot)
+    session = AutomationSession(phone)
+    with pytest.raises(RuntimeError, match="屏幕内容已变化"):
+        if method == "tap_image":
+            session.tap_image(template, threshold=0.99)
+        else:
+            session.tap_color((0, 0, 255))
+    assert phone.taps == []
+
+
+def test_selected_image_and_color_never_fall_back_to_other_matching_positions():
+    screenshot, template = _sample()
+    phone = NativeVisionPhone(screenshot)
+    session = AutomationSession(phone)
+    assert session.tap_image(template, match_bounds=(1, 2, 6, 6)) is None
+    assert session.tap_color((0, 0, 255), match_xy=(1, 2)) is None
+    assert phone.taps == []
+    assert session.tap_image(template, match_bounds=(12, 9, 6, 6)) is not None
+    assert session.tap_color((0, 0, 255), match_xy=(3, 4)) is not None
+    assert phone.taps == [(15, 12), (3, 4)]
+
+
+def test_ocr_tap_preserves_requested_confidence_and_rejects_duplicate_text():
+    screenshot, _ = _sample()
+    phone = NativeOcrPhone(screenshot)
+    seen = []
+    fingerprint = hashlib.sha256(screenshot).hexdigest()
+
+    def recognize(**kwargs):
+        seen.append(kwargs["min_confidence"])
+        return [
+            TextMatch("登录", 10, 8, 12, 6, 99.0, fingerprint),
+            TextMatch("登录", 20, 8, 12, 6, 99.0, fingerprint),
+        ]
+
+    phone.backend.recognize_text = recognize
+    with pytest.raises(RuntimeError, match="多个匹配"):
+        AutomationSession(phone).tap_text("登录", min_confidence=55)
+    assert seen == [55]
+    assert phone.taps == []

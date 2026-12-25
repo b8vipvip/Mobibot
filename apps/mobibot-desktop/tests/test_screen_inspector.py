@@ -76,6 +76,8 @@ def test_build_python_snippet_for_image_template_uses_safe_path_literal() -> Non
         region=(1, 2, 30, 40),
         image_template_path=path,
         image_threshold=0.87,
+        image_template_sha256="a" * 64,
+        image_template_size=100,
     )
     assert repr(path) in snippet
     assert "threshold=0.87" in snippet
@@ -473,11 +475,10 @@ def test_ocr_results_are_drawn_and_generate_python_text_locator() -> None:
     panel._copy_text_result()
 
     assert len(emitted) == 1
-    assert "find_text(phone.screenshot()" in emitted[0]
-    assert "item.text == '登录'" in emitted[0]
+    assert "AutomationSession(phone).tap_text('登录', exact=True" in emitted[0]
     assert "min_confidence=55" in emitted[0]
     assert "region=(1, 2, 30, 40)" in emitted[0]
-    assert "phone.tap(target.x + target.width // 2" in emitted[0]
+    assert "phone.tap(" not in emitted[0]
     panel.close()
     app.processEvents()
 
@@ -606,12 +607,13 @@ def test_build_color_python_snippet_preserves_search_options_and_selected_pixel(
         region=(10, 20, 300, 400),
     )
 
-    assert "find_color(phone.screenshot(), (17, 34, 51)" in snippet
+    assert "AutomationSession(phone).tap_color(" in snippet
+    assert "(17, 34, 51)" in snippet
     assert "tolerance=12" in snippet
     assert "mode='euclidean'" in snippet
     assert "region=(10, 20, 300, 400)" in snippet
-    assert "item.x == 123 and item.y == 456" in snippet
-    assert "phone.tap(target.x, target.y)" in snippet
+    assert "match_xy=(123, 456)" in snippet
+    assert "phone.tap(" not in snippet
     compile(snippet, "<grab-color>", "exec")
 
 
@@ -644,7 +646,7 @@ def test_selected_color_result_generates_code_using_original_search_parameters()
     assert "tolerance=22" in emitted[0]
     assert "mode='channel'" in emitted[0]
     assert "region=(2, 3, 40, 50)" in emitted[0]
-    assert "item.x == 123 and item.y == 456" in emitted[0]
+    assert "match_xy=(123, 456)" in emitted[0]
     assert app.clipboard().text() == emitted[0]
     panel.close()
     app.processEvents()
@@ -713,15 +715,18 @@ def test_build_image_python_snippet_preserves_match_and_search_parameters() -> N
         template_path="C:/Mobibot/templates/login button.png",
         threshold=0.87,
         match_bounds=(12, 34, 56, 78),
+        template_sha256="b" * 64,
+        template_size=32,
         region=(5, 6, 700, 800),
     )
 
-    assert "from mobibot.vision import find_image" in snippet
+    assert "from mobibot import AutomationSession" in snippet
+    assert "hashlib.sha256(template)" in snippet
     assert "C:/Mobibot/templates/login button.png" in snippet
     assert "threshold=0.87" in snippet
     assert "region=(5, 6, 700, 800)" in snippet
-    assert "(item.x, item.y, item.width, item.height) == (12, 34, 56, 78)" in snippet
-    assert "phone.tap(target.x + target.width // 2" in snippet
+    assert "match_bounds=(12, 34, 56, 78)" in snippet
+    assert "phone.tap(" not in snippet
     compile(snippet, "<grab-image>", "exec")
 
 
@@ -735,7 +740,7 @@ def test_selected_image_result_generates_script_with_original_search_snapshot() 
     emitted: list[str] = []
     panel.code_generated.connect(emitted.append)
     panel._image_search_options = (
-        "C:/Mobibot/templates/original.png", 0.83, (10, 20, 300, 400)
+        "C:/Mobibot/templates/original.png", 0.83, (10, 20, 300, 400), "a" * 64, 42,
     )
     panel._apply_image_results(
         [SimpleNamespace(x=12, y=34, width=56, height=78, score=0.91)], ""
@@ -1186,5 +1191,36 @@ def test_undo_arrow_or_text_keeps_clear_button_state_consistent() -> None:
     assert len(panel.image_view.annotation_items) == 1
     assert panel.clear_annotations_button.isEnabled()
     assert not panel.redo_annotation_button.isEnabled()
+    panel.close()
+    app.processEvents()
+
+
+def test_generated_template_code_rejects_disk_replacement_before_any_phone_action(tmp_path):
+    import hashlib
+
+    template = tmp_path / "template.png"
+    original = b"original"
+    template.write_bytes(b"modified")
+    snippet = ScreenInspectorPanel.build_image_python_snippet(
+        template_path=str(template), threshold=0.9, match_bounds=(1, 2, 3, 4),
+        template_sha256=hashlib.sha256(original).hexdigest(), template_size=len(original),
+    )
+    # No phone supplied: a changed template must fail before any device access.
+    with pytest.raises(RuntimeError, match="模板图片已变化"):
+        exec(snippet, {})
+
+
+def test_failed_external_template_load_clears_previous_selection(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    panel._set_template(b"old", "old.png")
+    missing = tmp_path / "missing.png"
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(missing), ""))
+    panel._load_template()
+    assert panel._template_payload is None
+    assert panel._template_path == ""
+    assert not panel.find_image_button.isEnabled()
     panel.close()
     app.processEvents()
