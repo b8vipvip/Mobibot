@@ -1,5 +1,6 @@
 import json
 import unittest
+from functools import partial
 from unittest.mock import Mock
 
 import pytest
@@ -851,3 +852,48 @@ def test_native_bound_recording_retains_dispatch_display_not_later_rotation():
     event = snapshot.events[0]
     assert (event.screen_width, event.screen_height) == (1080, 2400)
     assert dict(event.params) == {"x": 10, "y": 20}
+
+
+@pytest.mark.parametrize("operation", ["ocr", "color", "image"])
+@pytest.mark.parametrize("ambiguity", ["duplicate", "nonfinite", "oversize"])
+def test_native_visual_json_must_be_unambiguous_and_bounded(operation, ambiguity):
+    bridge = ready_bridge()
+    backend = AndroidRuntimeBackend(bridge)
+    if operation == "ocr":
+        row = '{"text":"继续","x":12,"y":34,"width":10,"height":12}'
+        root = '{"status":"recognized","language":"zh","items":[' + row + ']'
+        method = bridge.recognize_text
+        invoke = backend.recognize_text
+    elif operation == "color":
+        row = '{"x":12,"y":34,"r":255,"g":0,"b":0}'
+        root = '{"status":"completed","matches":[' + row + ']'
+        method = bridge.find_color
+        invoke = partial(backend.find_color, (255, 0, 0))
+    else:
+        row = '{"x":12,"y":34,"width":10,"height":12,"score":0.98}'
+        root = '{"status":"completed","matches":[' + row + ']'
+        method = bridge.find_image
+        invoke = partial(backend.find_image, png_fixture())
+    root += ',"width":1080,"height":2400,"count":1,"image_sha256":"' + "a" * 64 + '"'
+    method.return_value = root + "}"
+    assert len(invoke()) == 1
+    if ambiguity == "duplicate":
+        invalid = root.replace('"x":12', '"x":9999,"x":12') + "}"
+    elif ambiguity == "nonfinite":
+        invalid = root + ',"unused":1e999}'
+    else:
+        invalid = root + ',"unused":"' + "a" * (4 * 1024 * 1024) + '"}'
+    method.return_value = invalid
+    with pytest.raises(ValueError, match="无效 JSON"):
+        invoke()
+
+
+def test_native_ocr_rejects_invalid_unicode_before_returning_text():
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = json.dumps({
+        "status": "recognized", "language": "zh", "width": 1080, "height": 2400,
+        "count": 1, "image_sha256": "a" * 64,
+        "items": [{"text": "\ud800", "x": 12, "y": 34, "width": 10, "height": 12}],
+    })
+    with pytest.raises(ValueError, match="文字记录无效"):
+        AndroidRuntimeBackend(bridge).recognize_text()
