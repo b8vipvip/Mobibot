@@ -562,7 +562,12 @@ class ScriptRunner:
         on_variables: Callable[[Mapping[str, Any]], None] | None = None,
         max_executed_steps: int = 100000,
     ) -> list[Any]:
-        jumps = _compile_control_flow(script.steps)
+        # A frozen dataclass still exposes mutable lists/dictionaries. Capture
+        # and revalidate the complete JSON program before delivering callbacks,
+        # so editing the source model or a callback's copy cannot change the
+        # already-reviewed execution plan or its control-flow jumps.
+        steps = AutomationScript.from_json(script.to_json()).steps
+        jumps = _compile_control_flow(steps)
         results: list[Any] = []
         variables: dict[str, Any] = {}
         if on_variables is not None:
@@ -571,14 +576,14 @@ class ScriptRunner:
         pc = 0
         executed = 0
 
-        while pc < len(script.steps):
-            step = script.steps[pc]
+        while pc < len(steps):
+            step = steps[pc]
             breakpoint_callback: Callable[[int], None] | None = None
             if on_breakpoint is not None:
                 def notify_breakpoint(
                     index: int, current_step: ScriptStep = step
                 ) -> None:
-                    on_breakpoint(index, current_step)
+                    on_breakpoint(index, deepcopy(current_step))
 
                 breakpoint_callback = notify_breakpoint
             if execution_control is not None and not execution_control.wait_for_permission(
@@ -594,7 +599,7 @@ class ScriptRunner:
             if executed > max_executed_steps:
                 raise ScriptExecutionError(pc, step.action, "超过最大执行步骤数限制")
             if on_step is not None:
-                on_step(pc, step)
+                on_step(pc, deepcopy(step))
             self._check_cancel(should_cancel)
             step_started_at = time.perf_counter()
             next_pc: int | None = None
@@ -646,14 +651,14 @@ class ScriptRunner:
             except Exception as exc:
                 if on_step_result is not None:
                     on_step_result(
-                        pc, step, None,
+                        pc, deepcopy(step), None,
                         max(0.0, time.perf_counter() - step_started_at),
                         str(exc),
                     )
                 raise ScriptExecutionError(pc, step.action, str(exc)) from exc
             duration = max(0.0, time.perf_counter() - step_started_at)
             if on_step_result is not None:
-                on_step_result(pc, step, result, duration, None)
+                on_step_result(pc, deepcopy(step), result, duration, None)
             results.append(result)
             pc = next_pc if next_pc is not None else pc + 1
         return results

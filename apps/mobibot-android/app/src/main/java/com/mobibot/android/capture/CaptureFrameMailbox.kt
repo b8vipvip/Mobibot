@@ -1,0 +1,55 @@
+package com.mobibot.android.capture
+
+/**
+ * Exact frame-request and reader ownership. The service calls these methods
+ * under its frameLock; expensive encoding runs outside that lock.
+ */
+internal class CaptureFrameMailbox {
+    class Request internal constructor(val format: Int, val quality: Int)
+
+    private var source: Any? = null
+    private var active: Request? = null
+    private var received: ByteArray? = null
+
+    fun isCurrentSource(candidate: Any): Boolean = source === candidate
+
+    fun setSource(candidate: Any) {
+        if (source !== candidate) {
+            source = candidate
+            // Rotation/resize invalidates even a received but not consumed
+            // frame; keep the current request eligible on the new reader.
+            received = null
+        }
+    }
+
+    fun begin(format: Int, quality: Int): Request {
+        check(source != null) { "屏幕采集表面尚未就绪" }
+        check(active == null) { "已有屏幕帧请求" }
+        received = null
+        return Request(format, quality).also { active = it }
+    }
+
+    fun claim(candidate: Any): Request? =
+        if (isCurrentSource(candidate) && received == null) active else null
+
+    fun complete(candidate: Any, request: Request, bytes: ByteArray): Boolean {
+        if (!isCurrentSource(candidate) || active !== request || received != null) return false
+        received = bytes
+        return true
+    }
+
+    fun frame(request: Request): ByteArray? = if (active === request) received else null
+
+    fun end(request: Request) {
+        if (active === request) {
+            active = null
+            received = null
+        }
+    }
+
+    fun clear() {
+        source = null
+        active = null
+        received = null
+    }
+}

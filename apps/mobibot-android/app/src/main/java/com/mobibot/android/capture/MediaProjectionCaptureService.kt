@@ -24,7 +24,6 @@ import android.view.WindowManager
 import android.view.Display
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Bound screen capture dimensions before allocating an ImageReader or Bitmap.
@@ -101,16 +100,9 @@ class MediaProjectionCaptureService : Service() {
     private var worker: HandlerThread? = null
     private var workerHandler: Handler? = null
     private val stopped = AtomicBoolean(false)
-    private val captureRequested = AtomicBoolean(false)
-    private val captureFormat = AtomicInteger(FORMAT_PNG)
-    private val captureQuality = AtomicInteger(72)
     private val captureMutex = Any()
     private val frameLock = java.lang.Object()
-
-    @Volatile
-    private var latestPng: ByteArray? = null
-    @Volatile
-    private var latestJpeg: ByteArray? = null
+    private val mailbox = CaptureFrameMailbox()
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
@@ -229,6 +221,7 @@ class MediaProjectionCaptureService : Service() {
         captureDensityDpi = metrics.densityDpi
         val reader = createImageReader(width, height)
         imageReader = reader
+        synchronized(frameLock) { mailbox.setSource(reader) }
 
         virtualDisplay = activeProjection.createVirtualDisplay(
             "MobibotScreenCapture",
@@ -253,26 +246,40 @@ class MediaProjectionCaptureService : Service() {
             2,
         )
         reader.setOnImageAvailableListener({ source ->
-            val frame = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+            val request = synchronized(frameLock) {
+                if (stopped.get() || !mailbox.isCurrentSource(source)) return@setOnImageAvailableListener
+                mailbox.claim(source)
+            }
+            // Drain current-source frames even with no request. A queued event
+            // from a closed/rotated reader must never be used for a replacement.
+            val frame = try {
+                source.acquireLatestImage()
+            } catch (error: IllegalStateException) {
+                val obsolete = synchronized(frameLock) { stopped.get() || !mailbox.isCurrentSource(source) }
+                if (obsolete) return@setOnImageAvailableListener
+                throw error
+            } ?: return@setOnImageAvailableListener
             frame.use { image ->
-                if (!captureRequested.get()) return@use
-                // ImageReader can still deliver a queued frame from the old
-                // surface while a display rotation is being applied.
+                if (request == null) return@use
                 if (!isCurrentCaptureFrame(
                     image.width,
                     image.height,
                     captureWidth,
                     captureHeight,
                 )) return@use
-                val format = captureFormat.get()
-                val frameBytes = (if (format == FORMAT_JPEG) {
-                    imageToJpeg(image, captureQuality.get())
-                } else {
-                    imageToPng(image)
-                }) ?: return@use
+                val frameBytes = try {
+                    if (request.format == FORMAT_JPEG) {
+                        imageToJpeg(image, request.quality)
+                    } else {
+                        imageToPng(image)
+                    }
+                } catch (error: IllegalStateException) {
+                    val obsolete = synchronized(frameLock) { stopped.get() || !mailbox.isCurrentSource(source) }
+                    if (obsolete) return@use
+                    throw error
+                } ?: return@use
                 synchronized(frameLock) {
-                    if (captureRequested.compareAndSet(true, false)) {
-                        if (format == FORMAT_JPEG) latestJpeg = frameBytes else latestPng = frameBytes
+                    if (!stopped.get() && mailbox.complete(source, request, frameBytes)) {
                         frameLock.notifyAll()
                     }
                 }
@@ -310,8 +317,7 @@ class MediaProjectionCaptureService : Service() {
         captureHeight = metrics.heightPixels
         captureDensityDpi = metrics.densityDpi
         synchronized(frameLock) {
-            latestPng = null
-            latestJpeg = null
+            if (!stopped.get()) mailbox.setSource(replacement)
         }
         previous?.setOnImageAvailableListener(null, null)
         previous?.close()
@@ -363,27 +369,19 @@ class MediaProjectionCaptureService : Service() {
     ): ByteArray = synchronized(captureMutex) {
         check(!stopped.get() && projection != null) { "屏幕采集未启动或授权已撤销" }
         synchronized(frameLock) {
-            latestPng = null
-            latestJpeg = null
-            captureFormat.set(format)
-            captureQuality.set(jpegQuality)
-            captureRequested.set(true)
+            val request = mailbox.begin(format, jpegQuality)
             try {
                 val deadline = SystemClock.elapsedRealtime() + timeoutMs
-                while (
-                    (if (format == FORMAT_JPEG) latestJpeg else latestPng) == null &&
-                    !stopped.get()
-                ) {
+                while (mailbox.frame(request) == null && !stopped.get()) {
                     val remaining = deadline - SystemClock.elapsedRealtime()
                     if (remaining <= 0) break
                     frameLock.wait(remaining)
                 }
                 check(!stopped.get()) { "屏幕采集已停止或授权已撤销" }
-                val frame = if (format == FORMAT_JPEG) latestJpeg else latestPng
-                return@synchronized frame?.copyOf()
+                return@synchronized mailbox.frame(request)?.copyOf()
                     ?: throw IllegalStateException("等待屏幕帧超时，请确认设备屏幕处于唤醒状态")
             } finally {
-                captureRequested.set(false)
+                mailbox.end(request)
             }
         }
     }
@@ -435,6 +433,10 @@ class MediaProjectionCaptureService : Service() {
 
     private fun stopCapture() {
         if (!stopped.compareAndSet(false, true)) return
+        synchronized(frameLock) {
+            mailbox.clear()
+            frameLock.notifyAll()
+        }
         if (displayListenerRegistered) {
             (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
                 .unregisterDisplayListener(displayListener)
@@ -447,12 +449,6 @@ class MediaProjectionCaptureService : Service() {
         imageReader = null
         projection?.stop()
         projection = null
-        captureRequested.set(false)
-        synchronized(frameLock) {
-            latestPng = null
-            latestJpeg = null
-            frameLock.notifyAll()
-        }
         worker?.quitSafely()
         worker = null
         workerHandler = null

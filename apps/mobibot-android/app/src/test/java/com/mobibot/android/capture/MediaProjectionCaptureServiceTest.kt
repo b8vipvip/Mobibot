@@ -2,6 +2,10 @@ package com.mobibot.android.capture
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class MediaProjectionCaptureServiceTest {
@@ -130,4 +134,70 @@ class MediaProjectionCaptureServiceTest {
         assertNull(previewFrameDimensions(1920, 1080, maxDimension = 0))
     }
 
+    @Test
+    fun slowOldEncodingCannotSatisfyNewRequestAfterTimeout() {
+        val mailbox = CaptureFrameMailbox()
+        val reader = Any()
+        mailbox.setSource(reader)
+        val expired = mailbox.begin(0, 72)
+        assertSame(expired, mailbox.claim(reader))
+        mailbox.end(expired)
+        val next = mailbox.begin(0, 72)
+        assertFalse(mailbox.complete(reader, expired, byteArrayOf(1)))
+        assertNull(mailbox.frame(next))
+        assertSame(next, mailbox.claim(reader))
+        assertTrue(mailbox.complete(reader, next, byteArrayOf(2)))
+        assertEquals(listOf(2.toByte()), mailbox.frame(next)!!.toList())
+        assertFalse(mailbox.complete(reader, next, byteArrayOf(3)))
+        mailbox.end(expired)
+        assertEquals(listOf(2.toByte()), mailbox.frame(next)!!.toList())
+        mailbox.end(next)
+    }
+
+    @Test
+    fun expiredJpegCannotConsumeNewPngRequest() {
+        val mailbox = CaptureFrameMailbox()
+        val reader = Any()
+        mailbox.setSource(reader)
+        val jpeg = mailbox.begin(1, 92)
+        val captured = mailbox.claim(reader)!!
+        assertEquals(1, captured.format)
+        assertEquals(92, captured.quality)
+        mailbox.end(jpeg)
+        val png = mailbox.begin(0, 72)
+        assertFalse(mailbox.complete(reader, captured, byteArrayOf(1)))
+        assertSame(png, mailbox.claim(reader))
+        assertEquals(0, png.format)
+        assertTrue(mailbox.complete(reader, png, byteArrayOf(2)))
+    }
+
+    @Test
+    fun replacementReaderRevokesOldResultEvenWhenDimensionsAreEqual() {
+        val mailbox = CaptureFrameMailbox()
+        val old = Any()
+        val replacement = Any()
+        mailbox.setSource(old)
+        val request = mailbox.begin(0, 72)
+        assertTrue(mailbox.complete(old, request, byteArrayOf(1)))
+        mailbox.setSource(replacement)
+        assertNull(mailbox.frame(request))
+        assertNull(mailbox.claim(old))
+        assertFalse(mailbox.complete(old, request, byteArrayOf(2)))
+        assertSame(request, mailbox.claim(replacement))
+        assertTrue(mailbox.complete(replacement, request, byteArrayOf(3)))
+        assertEquals(listOf(3.toByte()), mailbox.frame(request)!!.toList())
+    }
+
+    @Test
+    fun stopRevokesAllOutstandingOwnership() {
+        val mailbox = CaptureFrameMailbox()
+        val reader = Any()
+        mailbox.setSource(reader)
+        val request = mailbox.begin(1, 72)
+        mailbox.clear()
+        assertNull(mailbox.claim(reader))
+        assertNull(mailbox.frame(request))
+        assertFalse(mailbox.complete(reader, request, byteArrayOf(1)))
+        assertThrows(IllegalStateException::class.java) { mailbox.begin(0, 72) }
+    }
 }
