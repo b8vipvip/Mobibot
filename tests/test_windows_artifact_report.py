@@ -5,9 +5,9 @@ import importlib.util
 import json
 import tempfile
 import unittest
-from unittest.mock import patch
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "windows_artifact_report.py"
 SCRIPT_SPEC = importlib.util.spec_from_file_location("windows_artifact_report", SCRIPT_PATH)
