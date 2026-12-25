@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import pytest
 from mobibot.adb import AdbClient
-from mobibot.errors import AdbCommandError, DeviceNotFoundError
+from mobibot.errors import AdbCommandError, DeviceInfoError, DeviceNotFoundError
 from mobibot.models import DeviceState
 
 
@@ -306,3 +306,49 @@ def test_screenshot_rejects_header_only_png_output(run):
     with pytest.raises(AdbCommandError, match="完整有效 PNG"):
         client().screenshot("serial-1")
 
+
+
+@pytest.mark.parametrize("serial", ["", " ", None, 0, "serial-1\n", "serial 1", "serial\x00"])
+def test_device_calls_never_fall_back_to_an_ambient_adb_target(serial):
+    adb = client()
+    with patch("mobibot.adb.subprocess.run") as run:
+        for call in (
+            lambda: adb.shell(serial, "getprop", "ro.build.version.release"),
+            lambda: adb.screenshot(serial),
+            lambda: adb.get_screen_size(serial),
+            lambda: adb.wait_for_device(serial),
+            lambda: adb.get_device_info(serial),
+        ):
+            with pytest.raises(ValueError, match="设备序列号"):
+                call()
+        run.assert_not_called()
+
+
+def test_unscoped_private_device_command_cannot_invoke_subprocess():
+    with patch("mobibot.adb.subprocess.run") as run:
+        with pytest.raises(ValueError, match="明确的设备序列号"):
+            client()._run(["shell", "getprop", "ro.build.version.release"])
+        run.assert_not_called()
+
+
+@patch.object(AdbClient, "_run")
+def test_device_list_requires_header_and_rejects_duplicate_identity(run):
+    run.return_value = "* daemon started successfully\nunexpected device\n"
+    with pytest.raises(DeviceInfoError, match="缺少有效表头"):
+        client().list_devices()
+    run.return_value = (
+        "* daemon started successfully\nList of devices attached\n"
+        "serial-1 device model:one\nserial-1 unauthorized model:two\n"
+    )
+    with pytest.raises(DeviceInfoError, match="重复序列号"):
+        client().list_devices()
+
+
+@patch.object(AdbClient, "_run")
+def test_device_list_ignores_daemon_diagnostics_around_header(run):
+    run.return_value = (
+        "* daemon not running; starting now at tcp:5037\n"
+        "List of devices attached\n"
+        "* daemon started successfully\nserial-1 device model:one\n"
+    )
+    assert [device.serial for device in client().list_devices()] == ["serial-1"]
