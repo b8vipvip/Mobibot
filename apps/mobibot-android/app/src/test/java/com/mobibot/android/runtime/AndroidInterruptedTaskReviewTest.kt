@@ -1,5 +1,6 @@
 package com.mobibot.android.runtime
 
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -52,6 +53,65 @@ class AndroidInterruptedTaskReviewTest {
         assertEquals(initial, review.peek())
         fail = false
         review.confirm("task")
+        assertNull(review.peek())
+    }
+
+    @Test
+    fun aLateUnfinishedJournalBecomesReviewableInTheSameCoordinator() {
+        val directory = Files.createTempDirectory("mobibot-late-recovery").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val review = AndroidInterruptedTaskReview(null) { id ->
+                acknowledgeCurrentJournalReview(journal, id)
+            }
+            assertNull(review.peek())
+            // Simulate a task whose terminal persistence did not complete.
+            val task = journal.start("demo", "{}", 100L)
+            journal.recordScriptProgress(task.id, """{"type":"step","index":1,"total":1,"action":"tap"}""", 110L)
+            val recovered = review.refresh { recoverJournalForReview(journal) }
+            assertEquals(task.id, recovered?.id)
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+            assertThrows(java.io.IOException::class.java) { journal.start("next", "{}", 200L) }
+            review.confirm(task.id)
+            assertNull(review.refresh { recoverJournalForReview(journal) })
+            assertEquals("next", journal.start("next", "{}", 300L).scriptName)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun confirmationRetriesMissingInterruptedMarkerForExactIdentityOnly() {
+        val directory = Files.createTempDirectory("mobibot-retry-recovery-marker").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}", 100L)
+            // A previous read could identify the running record but failed
+            // to write an interrupted marker. Never acknowledge another ID.
+            val pending = task.copy(status = AndroidTaskJournal.STATUS_INTERRUPTED)
+            val review = AndroidInterruptedTaskReview(pending) { id ->
+                acknowledgeCurrentJournalReview(journal, id)
+            }
+            assertThrows(java.io.IOException::class.java) {
+                acknowledgeCurrentJournalReview(journal, "wrong")
+            }
+            assertEquals(AndroidTaskJournal.STATUS_RUNNING, journal.load()?.status)
+            assertEquals(task.id, review.confirm(task.id).id)
+            assertEquals(AndroidTaskJournal.STATUS_ACKNOWLEDGED, journal.load()?.status)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedRefreshDoesNotErasePendingEvidence() {
+        val initial = record()
+        val review = AndroidInterruptedTaskReview(initial) { }
+        assertThrows(java.io.IOException::class.java) {
+            review.refresh { throw java.io.IOException("temporary read failure") }
+        }
+        assertEquals(initial, review.peek())
+        review.refresh { null }
         assertNull(review.peek())
     }
 }

@@ -8,6 +8,8 @@ import os
 import re
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,6 +33,7 @@ class TemplateLibrary:
 
     MAX_TEMPLATE_BYTES = 5 * 1024 * 1024
     MAX_METADATA_BYTES = 64 * 1024
+    LOCK_TIMEOUT_SECONDS = 2.0
 
     def __init__(self, directory: str | Path) -> None:
         self.directory = Path(directory).resolve()
@@ -92,6 +95,51 @@ class TemplateLibrary:
             if temporary and os.path.exists(temporary):
                 os.unlink(temporary)
 
+    @contextmanager
+    def _mutation_lock(self) -> Iterator[None]:
+        """Serialize metadata/image mutations across workbench processes.
+
+        Keep the same lock file for all callers; the OS releases the handle
+        on process exit. A timeout never removes another owner's lock.
+        """
+        path = self._managed_child(".mobibot-library.lock")
+        with path.open("a+b") as stream:
+            deadline = time.monotonic() + self.LOCK_TIMEOUT_SECONDS
+            def acquire() -> None:
+                if os.name == "nt":
+                    import msvcrt
+
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            def release() -> None:
+                if os.name == "nt":
+                    import msvcrt
+
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+            while True:
+                try:
+                    acquire()
+                    break
+                except OSError as error:
+                    if time.monotonic() >= deadline:
+                        raise OSError("模板资源库正被另一操作使用，请稍后重试") from error
+                    time.sleep(0.025)
+            try:
+                yield
+            finally:
+                release()
+
     def add(
         self,
         name: str,
@@ -99,6 +147,10 @@ class TemplateLibrary:
         *,
         extension: str = ".png",
     ) -> TemplateAsset:
+        with self._mutation_lock():
+            return self._add_locked(name, payload, extension)
+
+    def _add_locked(self, name: str, payload: bytes, extension: str) -> TemplateAsset:
         safe_name = self._validate_name(name)
         safe_extension = self._validate_extension(extension)
         if not isinstance(payload, bytes) or not payload:
@@ -221,6 +273,10 @@ class TemplateLibrary:
         return payload
 
     def rename(self, sha256: str, name: str) -> TemplateAsset:
+        with self._mutation_lock():
+            return self._rename_locked(sha256, name)
+
+    def _rename_locked(self, sha256: str, name: str) -> TemplateAsset:
         asset = self._read_metadata(self._metadata_path(sha256))
         safe_name = self._validate_name(name)
         updated = TemplateAsset(
@@ -244,6 +300,10 @@ class TemplateLibrary:
         return updated
 
     def delete(self, sha256: str) -> bool:
+        with self._mutation_lock():
+            return self._delete_locked(sha256)
+
+    def _delete_locked(self, sha256: str) -> bool:
         asset = self._read_metadata(self._metadata_path(sha256))
         metadata = self._metadata_path(sha256)
         image = self._asset_path(asset.sha256, Path(asset.file_name).suffix)
