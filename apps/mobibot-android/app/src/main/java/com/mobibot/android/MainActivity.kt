@@ -1439,9 +1439,7 @@ class MainActivity : Activity() {
                         projectAssetsJson = assetsJson,
                         scriptName = scriptNameInput.text.toString().trim(),
                         onProgress = { event ->
-                            PythonTaskForegroundService.update(
-                                appContext, "脚本执行进度：${event.take(150)}"
-                            )
+                            PythonTaskForegroundService.updateProgress(appContext, event)
                             activityReference.get()?.let { activity ->
                                 activity.postUi {
                                     val progress = try {

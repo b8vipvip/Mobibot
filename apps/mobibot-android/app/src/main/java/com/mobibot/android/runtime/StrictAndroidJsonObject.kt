@@ -160,6 +160,7 @@ internal object StrictAndroidJsonObject {
         }
 
         private fun numberValue() {
+            val start = index
             take('-')
             if (take('0')) {
                 if (isDigit()) invalid("数字有多余前导零")
@@ -171,6 +172,11 @@ internal object StrictAndroidJsonObject {
                 if (!take('+')) take('-')
                 digits()
             }
+            // JSONObject implementations disagree on exponent overflow
+            // (some retain text, others produce non-finite doubles). Reject
+            // ambiguity before any platform parser or later opt* coercion.
+            val number = text.substring(start, index).toDoubleOrNull()
+            if (number == null || !number.isFinite()) invalid("数字必须有限")
         }
     }
 }
