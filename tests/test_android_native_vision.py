@@ -191,6 +191,7 @@ class RegionPhoneBridge(ColorBridge, ImageBridge):
 
 def test_find_screen_color_passes_region_to_native_bridge():
     bridge = RegionPhoneBridge()
+    bridge.payload["matches"][0].update(x=100, y=200)
     result = json.loads(
         ENTRY["find_screen_color"](
             bridge, (255, 0, 0), region=(100, 200, 300, 400)
@@ -198,6 +199,34 @@ def test_find_screen_color_passes_region_to_native_bridge():
     )
     assert result["status"] == "completed"
     assert bridge.calls[0][-5:-1] == (100, 200, 300, 400)
+
+
+def test_direct_color_entry_rejects_wrong_region_or_color_criteria():
+    bridge = ColorBridge()
+    with pytest.raises(ValueError, match="请求搜索区域"):
+        ENTRY["find_screen_color"](bridge, (255, 0, 0), region=(100, 200, 10, 10))
+    with pytest.raises(ValueError, match="颜色容差"):
+        ENTRY["find_screen_color"](bridge, (250, 0, 0), tolerance=4)
+    bridge.payload["matches"][0].update(r=14, g=14, b=10)
+    with pytest.raises(ValueError, match="颜色容差"):
+        ENTRY["find_screen_color"](bridge, (10, 10, 10), tolerance=5, mode="euclidean")
+    bridge.payload["matches"][0].update(r=13, g=14, b=10)
+    result = json.loads(ENTRY["find_screen_color"](
+        bridge, (10, 10, 10), tolerance=5, mode="euclidean", region=(12, 30, 1, 1),
+    ))
+    assert result["count"] == 1
+
+
+def test_direct_image_entry_rejects_wrong_region_or_score():
+    bridge = ImageBridge()
+    with pytest.raises(ValueError, match="请求搜索区域"):
+        ENTRY["find_screen_image"](bridge, PNG_TEMPLATE, region=(30, 40, 19, 12))
+    with pytest.raises(ValueError, match="相似度阈值"):
+        ENTRY["find_screen_image"](bridge, PNG_TEMPLATE, threshold=0.99)
+    result = json.loads(ENTRY["find_screen_image"](
+        bridge, PNG_TEMPLATE, threshold=0.98, region=(30, 40, 20, 12),
+    ))
+    assert result["count"] == 1
 
 
 def test_find_screen_image_passes_region_to_native_bridge():
