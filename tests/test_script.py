@@ -973,3 +973,61 @@ def test_script_cancelled_during_asset_load_does_not_dispatch_vision():
     with pytest.raises(ScriptCancelledError):
         runner.run(script, asset_loader=loader, should_cancel=cancelled.is_set)
     assert phone.calls == []
+
+
+@pytest.mark.parametrize("limit", [True, 0, -1, float("nan"), float("inf"), 1.5, 1_000_001])
+def test_invalid_execution_budget_is_rejected_before_callbacks_or_input(limit):
+    phone = FakePhone()
+    callbacks = []
+    program = AutomationScript("fixture", [ScriptStep("tap", {"x": 1, "y": 2})])
+    with pytest.raises(ValueError, match="最大执行步骤数"):
+        ScriptRunner(phone).run(
+            program, max_executed_steps=limit,
+            on_step=lambda *args: callbacks.append(args),
+            on_variables=callbacks.append,
+        )
+    assert phone.calls == [] and callbacks == []
+
+
+def test_exhausted_execution_budget_does_not_enter_next_breakpoint():
+    phone = FakePhone()
+    control = ScriptExecutionControl()
+    control.add_breakpoint(1)
+    program = AutomationScript("fixture", [
+        ScriptStep("tap", {"x": 1, "y": 2}),
+        ScriptStep("tap", {"x": 3, "y": 4}),
+    ])
+    hits = []
+    def break_callback(index, _step):
+        # Avoid a hanging regression test on old code.
+        hits.append(index)
+        control.resume()
+    with pytest.raises(ScriptExecutionError, match="超过最大执行步骤数"):
+        ScriptRunner(phone).run(
+            program, max_executed_steps=1,
+            execution_control=control, on_breakpoint=break_callback,
+        )
+    assert phone.calls == [("tap", 1, 2)]
+    assert hits == []
+
+
+def test_breakpoint_callback_does_not_hold_control_condition():
+    import threading
+
+    control = ScriptExecutionControl()
+    control.add_breakpoint(0)
+    resumed = threading.Event()
+    worker = None
+    def callback(_index):
+        nonlocal worker
+        def resume():
+            control.resume()
+            resumed.set()
+        worker = threading.Thread(target=resume, daemon=True)
+        worker.start()
+        assert resumed.wait(2), "复核回调等待另一个线程时，控制锁不应阻止继续"
+    try:
+        assert control.wait_for_permission(step_index=0, on_breakpoint=callback)
+    finally:
+        if worker is not None:
+            worker.join(timeout=2)

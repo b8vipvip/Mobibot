@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from mobibot.recording import OperationRecorder, RecordedAction
+from mobibot.recording import OperationRecorder, RecordedAction, RecordingCapacityError
 
 
 class FakeClock:
@@ -592,3 +592,49 @@ def test_observation_rejects_non_package_text_and_unbounded_numeric_metadata(met
             screen_width=1080, screen_height=2400, orientation="portrait",
         )
     assert recorder.snapshot().events == ()
+
+
+def test_recording_capacity_rejects_next_event_without_losing_prior_actions(monkeypatch) -> None:
+    monkeypatch.setattr(OperationRecorder, "MAX_EVENTS", 3)
+    recorder, clock = make_recorder()
+    for _ in range(3):
+        clock.advance(50)
+        record_tap(recorder)
+    before = recorder.snapshot()
+    clock.advance(50)
+    with pytest.raises(RecordingCapacityError, match="事件达到上限"):
+        record_tap(recorder)
+    assert recorder.snapshot() == before
+    assert recorder.remaining_event_capacity == 0
+    recorder.stop()
+    from mobibot.script import AutomationScript
+    assert len(AutomationScript.from_json(recorder.to_script_json()).steps) == 6
+    recorder.start("device-1", 1080, 2400, "portrait")
+    assert recorder.remaining_event_capacity == 3
+
+
+def test_utf8_export_budget_and_rejected_large_text_are_atomic(monkeypatch) -> None:
+    monkeypatch.setattr(OperationRecorder, "MAX_SCRIPT_BYTES", 6_000)
+    monkeypatch.setattr(OperationRecorder, "MAX_TEXT_BYTES", 200)
+    recorder, clock = make_recorder()
+    clock.advance(100)
+    record_tap(recorder)
+    before = recorder.snapshot()
+    with pytest.raises(RecordingCapacityError, match="单个录制文本"):
+        recorder.record("text", {"value": "中" * 100}, device_serial="device-1",
+                        screen_width=1080, screen_height=2400, orientation="portrait")
+    assert recorder.snapshot() == before
+    count = 0
+    while True:
+        saved = recorder.snapshot()
+        try:
+            recorder.record("text", {"value": "中" * 50}, device_serial="device-1",
+                            screen_width=1080, screen_height=2400, orientation="portrait")
+        except RecordingCapacityError:
+            assert recorder.snapshot() == saved
+            break
+        count += 1
+        assert count < 100
+    assert count > 0
+    recorder.stop()
+    assert len(recorder.to_script_json().encode("utf-8")) <= 6_000

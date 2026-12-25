@@ -399,7 +399,12 @@ class AutomationSession:
         if not (0 <= x < width and 0 <= y < height):
             raise ValueError("视觉匹配坐标超出设备屏幕范围，已阻止点击")
         self._check_cancel(should_cancel)
-        if should_cancel is None:
+        # The high-level Phone performs another display measurement immediately
+        # before dispatch. Bind it to the frame's coordinate space too, instead
+        # of merely checking that the old point fits inside a new rotation.
+        if isinstance(self.phone, Phone):
+            self.phone.tap_at_screen_size(x, y, screen_size, should_cancel=should_cancel)
+        elif should_cancel is None:
             self.phone.tap(x, y)
         else:
             self.phone.tap(x, y, should_cancel=should_cancel)

@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from mobibot.recording import OperationRecorder
+from mobibot.recording import OperationRecorder, RecordingCapacityError
 from mobibot.semantic import SemanticReceiver
 
 
@@ -54,5 +54,21 @@ class SemanticTest(unittest.TestCase):
 
     def test_timeout(self):
         with patch("mobibot.semantic.monotonic_ns", return_value=10**20):
+            with self.assertRaises(RuntimeError):
+                self.receive()
+
+
+    def test_capacity_rejects_whole_page_without_advancing_cursor(self):
+        with patch.object(OperationRecorder, "MAX_EVENTS", 2):
+            self.rec.record_observation(
+                "view_clicked", {"package_name": "app"},
+                device_serial="a", screen_width=100, screen_height=200,
+                orientation="portrait",
+            )
+            before = self.rec.snapshot()
+            with self.assertRaises(RecordingCapacityError):
+                self.receive()
+            self.assertEqual(self.rec.snapshot(), before)
+            self.assertEqual((self.rx.cursor, self.rx.lost), (0, 0))
             with self.assertRaises(RuntimeError):
                 self.receive()
