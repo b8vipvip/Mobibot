@@ -36,6 +36,7 @@ class ScreenTouchOverlay(QWidget):
         # 原生 scrcpy 子窗口完成当前容器/DPI 尺寸同步前，禁止派发输入。
         self._viewport_ready = False
         self._last_viewport_size = parent.size()
+        self._gesture_epoch = 0
         self._press_position: QPoint | None = None
         self._long_press_triggered = False
         self._gesture_moved = False
@@ -109,6 +110,13 @@ class ScreenTouchOverlay(QWidget):
                 self.raise_()
         return super().eventFilter(watched, event)
 
+    def event(self, event: QEvent) -> bool:
+        # A native mouse grab can be lost without a release or hide event.
+        # Cancel the timer so it cannot emit a late long press.
+        if event.type() == QEvent.Type.UngrabMouse and hasattr(self, "_long_press_timer"):
+            self._cancel_gesture()
+        return super().event(event)
+
     def hideEvent(self, event: QHideEvent) -> None:
         # 停止投屏或关闭工作区时，不能再派发之前尚未完成的触控。
         self._cancel_gesture()
@@ -125,13 +133,17 @@ class ScreenTouchOverlay(QWidget):
         return transform.to_device(point.x(), point.y())
 
     def _cancel_gesture(self) -> None:
+        self._gesture_epoch += 1
         self._long_press_timer.stop()
         self._press_position = None
         self._long_press_triggered = False
         self._gesture_moved = False
 
     def _trigger_long_press(self) -> None:
-        if self._press_position is None or self._long_press_triggered:
+        if (
+            self._press_position is None or self._long_press_triggered
+            or self._script_run_pending or self._gesture_moved
+        ):
             return
         try:
             x, y = self._map(self._press_position)
@@ -148,9 +160,22 @@ class ScreenTouchOverlay(QWidget):
         if self._script_run_pending:
             event.accept()
             return
-        if self._viewport_ready and self._device_size is not None:
-            self.focus_requested.emit()
-        self._press_position = event.position().toPoint()
+        self._cancel_gesture()
+        position = event.position().toPoint()
+        try:
+            self._map(position)
+        except ValueError as exc:
+            self._on_rejected(str(exc))
+            event.accept()
+            return
+        # Focus transfer is synchronous; the host may switch the device,
+        # invalidate the viewport or start a script during that callback.
+        epoch = self._gesture_epoch
+        self.focus_requested.emit()
+        if epoch != self._gesture_epoch or self._script_run_pending:
+            event.accept()
+            return
+        self._press_position = position
         self._long_press_triggered = False
         self._gesture_moved = False
         self._long_press_timer.start()

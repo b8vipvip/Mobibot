@@ -87,6 +87,7 @@ class DevicePanel(QWidget):
         self.device_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
         )
+        self.device_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.device_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.device_table.itemSelectionChanged.connect(self._show_selected_device)
         layout.addWidget(self.device_table, 1)
@@ -110,11 +111,20 @@ class DevicePanel(QWidget):
     @property
     def selected_device(self) -> DeviceInfo | None:
         """返回当前选中设备；仅允许对已授权在线设备启动投屏。"""
-        row = self.device_table.currentRow()
-        if row < 0 or row >= len(self.devices):
+        row = self._selected_row()
+        if row is None:
             return None
         device = self.devices[row]
         return device if device.is_ready else None
+
+    def _selected_row(self) -> int | None:
+        # Qt's current index may remain after a row is explicitly deselected.
+        # Only an actual unique selected row may authorize the current target.
+        rows = self.device_table.selectionModel().selectedRows(0)
+        if len(rows) != 1:
+            return None
+        row = rows[0].row()
+        return row if 0 <= row < len(self.devices) else None
 
     @property
     def has_pending_scan(self) -> bool:
@@ -150,8 +160,12 @@ class DevicePanel(QWidget):
 
     def _apply_scan_result(self, payload: object, error: str) -> None:
         if error:
-            self.device_table.setRowCount(0)
-            self.devices = []
+            previous_block = self.device_table.blockSignals(True)
+            try:
+                self.device_table.setRowCount(0)
+                self.devices = []
+            finally:
+                self.device_table.blockSignals(previous_block)
             self._clear_details()
             if "adb" in error.lower():
                 self.status_changed.emit(
@@ -162,10 +176,10 @@ class DevicePanel(QWidget):
             return
 
         devices = payload if isinstance(payload, list) else []
-        previous_row = self.device_table.currentRow()
+        previous_row = self._selected_row()
         previous_serial = (
             self.devices[previous_row].serial
-            if 0 <= previous_row < len(self.devices)
+            if previous_row is not None
             else self._reconnect_target_serial
         )
         selected_row = next(
@@ -204,8 +218,12 @@ class DevicePanel(QWidget):
             self._clear_details()
 
     def _show_selected_device(self) -> None:
-        row = self.device_table.currentRow()
-        if row < 0 or row >= len(self.devices):
+        row = self._selected_row()
+        if row is None:
+            # User deselection revokes old target; automatic refresh blocks
+            # intermediate signals and keeps an explicit reconnect target.
+            self._reconnect_target_serial = None
+            self._clear_details()
             return
         device = self.devices[row]
         self._has_selected_device = True
