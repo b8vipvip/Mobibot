@@ -49,7 +49,7 @@
 
 ### 3.2 文本输入焦点
 
-- PC ADB 使用系统输入命令。
+- PC ADB 使用系统输入命令：输入为可打印 ASCII；将空格转换成系统 `%s` 转义并对远端单个文本参数安全引用，不使用 URL 百分号编码。含非 ASCII、控制字符或字面 `%s` 的输入在发送前明确拒绝；不能声称 ADB 直接支持中文 IME。Android 原生授权文本路径不受此限制。源码依据：[AOSP InputShellCommand](https://android.googlesource.com/platform/frameworks/base/+/master/services/core/java/com/android/server/input/InputShellCommand.java) 与 [ADB 官方参数引用说明](https://developer.android.com/tools/adb)。真实输入仍需设备验收。
 - Android 原生端必须存在可访问的焦点输入节点；没有焦点控件或控件拒绝 `ACTION_SET_TEXT` 时会明确失败。
 - `Phone.text_input_semantics()` 明确返回 `insert_at_cursor` 或 `replace_focused_text`；旧版后端返回 `None`，不推断行为。
 - Android `ACTION_SET_TEXT` 会替换焦点输入框的全部文本，不等同于 ADB 在当前光标位置输入字符；密码框和安全输入控件也可能拒绝设置。

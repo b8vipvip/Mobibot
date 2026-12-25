@@ -15,29 +15,33 @@ class FakePhone:
     def __init__(self) -> None:
         self.calls: list[tuple[object, ...]] = []
 
-    def tap(self, x: int, y: int) -> None:
+    def tap(self, x: int, y: int, *, should_cancel=None) -> None:
         self.calls.append(("tap", x, y))
 
-    def double_tap(self, x: int, y: int, *, interval: float = 0.1) -> None:
+    def double_tap(self, x: int, y: int, *, interval: float = 0.1,
+                   should_cancel=None) -> None:
         self.calls.append(("double_tap", x, y, interval))
 
-    def long_press(self, x: int, y: int, *, duration: float = 1.0) -> None:
+    def long_press(self, x: int, y: int, *, duration: float = 1.0,
+                   should_cancel=None) -> None:
         self.calls.append(("long_press", x, y, duration))
 
     def swipe(
-        self, x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.3
+        self, x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.3,
+        should_cancel=None,
     ) -> None:
         self.calls.append(("swipe", x1, y1, x2, y2, duration))
 
     def drag(
-        self, x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.5
+        self, x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.5,
+        should_cancel=None,
     ) -> None:
         self.calls.append(("drag", x1, y1, x2, y2, duration))
 
-    def text(self, value: str) -> None:
+    def text(self, value: str, *, should_cancel=None) -> None:
         self.calls.append(("text", value))
 
-    def press(self, keycode: str) -> None:
+    def press(self, keycode: str, *, should_cancel=None) -> None:
         self.calls.append(("press", keycode))
 
 
@@ -937,3 +941,35 @@ def test_script_runner_passes_multiscale_and_euclidean_options_to_automation() -
         "find_color",
         {"tolerance": 350, "region": None, "max_results": 1, "mode": "euclidean"},
     )
+
+
+def test_script_cancelled_by_step_callback_does_not_dispatch_action():
+    import threading
+
+    phone = FakePhone()
+    cancelled = threading.Event()
+    script = AutomationScript("cancel", [ScriptStep("tap", {"x": 1, "y": 2})])
+    with pytest.raises(ScriptCancelledError):
+        ScriptRunner(phone).run(
+            script, should_cancel=cancelled.is_set,
+            on_step=lambda *_: cancelled.set(),
+        )
+    assert phone.calls == []
+
+
+def test_script_cancelled_during_asset_load_does_not_dispatch_vision():
+    import threading
+
+    phone = FakePhone()
+    runner = ScriptRunner(phone)
+    cancelled = threading.Event()
+
+    def loader(name):
+        cancelled.set()
+        return b"fixture"
+
+    runner.automation.tap_image = lambda *a, **k: pytest.fail("late vision dispatch")
+    script = AutomationScript("cancel", [ScriptStep("tap_image", {"template": "sample.png"})])
+    with pytest.raises(ScriptCancelledError):
+        runner.run(script, asset_loader=loader, should_cancel=cancelled.is_set)
+    assert phone.calls == []

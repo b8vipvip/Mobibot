@@ -562,6 +562,7 @@ class ScriptRunner:
                 raise ScriptExecutionError(pc, step.action, "超过最大执行步骤数限制")
             if on_step is not None:
                 on_step(pc, step)
+            self._check_cancel(should_cancel)
             step_started_at = time.perf_counter()
             next_pc: int | None = None
             try:
@@ -659,6 +660,20 @@ class ScriptRunner:
             return bool(left)
         raise ValueError(f"不支持的条件运算符：{operator}")
 
+    @staticmethod
+    def _check_cancel(should_cancel: Callable[[], bool] | None) -> None:
+        if should_cancel is not None and should_cancel():
+            raise ScriptCancelledError("脚本动作发送前已取消")
+
+    def _call_with_cancel(
+        self, method: Callable[..., Any], *args: Any,
+        should_cancel: Callable[[], bool] | None, **kwargs: Any,
+    ) -> Any:
+        self._check_cancel(should_cancel)
+        if should_cancel is None:
+            return method(*args, **kwargs)
+        return method(*args, should_cancel=should_cancel, **kwargs)
+
     def _execute_step(
         self,
         action: str,
@@ -667,32 +682,41 @@ class ScriptRunner:
         asset_loader: Callable[[str], bytes] | None,
         should_cancel: Callable[[], bool] | None,
     ) -> Any:
+        self._check_cancel(should_cancel)
         if action == "tap":
-            return self.phone.tap(params["x"], params["y"])
+            return self._call_with_cancel(
+                self.phone.tap, params["x"], params["y"], should_cancel=should_cancel,
+            )
         if action == "double_tap":
-            return self.phone.double_tap(
-                params["x"], params["y"], interval=params.get("interval", 0.1)
+            return self._call_with_cancel(
+                self.phone.double_tap, params["x"], params["y"],
+                interval=params.get("interval", 0.1), should_cancel=should_cancel,
             )
         if action == "long_press":
-            return self.phone.long_press(
-                params["x"], params["y"], duration=params["duration"]
+            return self._call_with_cancel(
+                self.phone.long_press, params["x"], params["y"],
+                duration=params["duration"], should_cancel=should_cancel,
             )
         if action == "swipe":
-            return self.phone.swipe(
-                params["x1"], params["y1"], params["x2"], params["y2"],
-                duration=params["duration"],
+            return self._call_with_cancel(
+                self.phone.swipe, params["x1"], params["y1"], params["x2"], params["y2"],
+                duration=params["duration"], should_cancel=should_cancel,
             )
         if action == "drag":
-            return self.phone.drag(
-                params["x1"], params["y1"], params["x2"], params["y2"],
-                duration=params["duration"],
+            return self._call_with_cancel(
+                self.phone.drag, params["x1"], params["y1"], params["x2"], params["y2"],
+                duration=params["duration"], should_cancel=should_cancel,
             )
         if action == "text":
             if not isinstance(params["value"], str):
                 raise ValueError("text.value 变量解析后必须是字符串")
-            return self.phone.text(params["value"])
+            return self._call_with_cancel(
+                self.phone.text, params["value"], should_cancel=should_cancel,
+            )
         if action == "press":
-            return self.phone.press(params["keycode"])
+            return self._call_with_cancel(
+                self.phone.press, params["keycode"], should_cancel=should_cancel,
+            )
         if action == "wait":
             self._wait(params["seconds"], should_cancel)
             return None
@@ -701,11 +725,12 @@ class ScriptRunner:
             if asset_loader is None:
                 raise ValueError("视觉脚本步骤需要提供 asset_loader 读取模板资源")
             template = asset_loader(params["template"])
+            self._check_cancel(should_cancel)
             if action == "tap_image":
-                match = self.automation.tap_image(
-                    template, threshold=params.get("threshold", 0.90),
+                match = self._call_with_cancel(
+                    self.automation.tap_image, template, threshold=params.get("threshold", 0.90),
                     region=params.get("region"),
-                    scales=tuple(params.get("scales", (1.0,))),
+                    scales=tuple(params.get("scales", (1.0,))), should_cancel=should_cancel,
                 )
             else:
                 deadline = time.monotonic() + params.get("timeout", 10)
@@ -717,6 +742,7 @@ class ScriptRunner:
                         region=params.get("region"), max_results=1,
                         scales=tuple(params.get("scales", (1.0,))),
                     )
+                    self._check_cancel(should_cancel)
                     if matches:
                         return matches[0]
                     remaining = deadline - time.monotonic()
@@ -728,8 +754,9 @@ class ScriptRunner:
             return match
 
         if action == "tap_text":
-            text_match = self.automation.tap_text(
-                params["target"],
+            text_match = self._call_with_cancel(
+                self.automation.tap_text, params["target"],
+                should_cancel=should_cancel,
                 exact=params.get("exact", True),
                 language=params.get("language", "zh"),
                 region=params.get("region"),
@@ -748,6 +775,7 @@ class ScriptRunner:
                     region=params.get("region"),
                     min_confidence=0,
                 )
+                self._check_cancel(should_cancel)
                 target = params["target"].strip()
                 text_found = [
                     item for item in text_matches
@@ -769,8 +797,9 @@ class ScriptRunner:
         if action in {"tap_color", "wait_color"}:
             rgb = tuple(params["rgb"])
             if action == "tap_color":
-                color_match = self.automation.tap_color(
-                    rgb, tolerance=params.get("tolerance", 0),
+                color_match = self._call_with_cancel(
+                    self.automation.tap_color, rgb, tolerance=params.get("tolerance", 0),
+                    should_cancel=should_cancel,
                     region=params.get("region"),
                     mode=params.get("mode", "channel"),
                 )
@@ -786,6 +815,7 @@ class ScriptRunner:
                     region=params.get("region"), max_results=1,
                     mode=params.get("mode", "channel"),
                 )
+                self._check_cancel(should_cancel)
                 if color_matches:
                     return color_matches[0]
                 remaining = deadline - time.monotonic()
