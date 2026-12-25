@@ -1198,7 +1198,8 @@ def test_phone_pairing_lifecycle(monkeypatch) -> None:
     panel.set_device(_ready_phone("phone"))
     panel.start_recording()
     monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("0" * 16, True))
-    def fake_link(snapshot, code):
+    def fake_link(snapshot, code, *, approved_device=None):
+        assert approved_device == panel._device
         cancel = Event()
         return SimpleNamespace(
             desktop=snapshot.session_id, cancel=cancel, pages=Queue(), acks=Queue(),
@@ -2075,6 +2076,34 @@ def test_recording_confirmation_rejects_same_serial_transport_swap(monkeypatch):
     try:
         monkeypatch.setattr(panel, "_confirm_discard_structured_changes", confirm)
         panel.start_recording()
+        assert not panel.has_recording_session
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_pairing_dialog_rejects_replaced_transport_before_creating_link(monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import Mock
+    from mobibot_desktop.widgets import script_control_panel as module
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    first = replace(_ready_phone("phone"), transport_id="1")
+    second = replace(first, transport_id="2")
+    panel.set_device(first)
+    panel.start_recording()
+    link_factory = Mock()
+    monkeypatch.setattr(module, "PhoneLink", link_factory)
+
+    def confirm(*args):
+        panel.set_device(second)
+        return "0" * 16, True
+
+    try:
+        monkeypatch.setattr(QInputDialog, "getText", confirm)
+        panel._toggle_phone()
+        link_factory.assert_not_called()
         assert not panel.has_recording_session
     finally:
         panel.close()
