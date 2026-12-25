@@ -248,13 +248,23 @@ def tap_screen_text(
     target: str,
     serial: str = "android-local",
     exact: bool = True,
+    cancellation: Any = None,
 ) -> str:
     """Tap a uniquely matched text line after checking current screen dimensions."""
+    should_cancel = cancellation.isCancelled if cancellation is not None else None
+
+    def check_cancel() -> None:
+        if should_cancel is not None and should_cancel():
+            raise ScriptCancelledError("文字点击已取消，未继续发送设备动作")
+
+    check_cancel()
     payload = json.loads(locate_screen_text(bridge, target, serial, exact))
+    check_cancel()
     if payload["status"] != "found":
         return json.dumps(payload, ensure_ascii=False)
     phone = create_phone(bridge, serial=serial)
     size = phone.screen_size()
+    check_cancel()
     if (size.width, size.height) != (payload["width"], payload["height"]):
         payload["status"] = "screen_changed"
         return json.dumps(payload, ensure_ascii=False)
@@ -266,6 +276,7 @@ def tap_screen_text(
     ):
         raise ValueError("OCR 缺少有效的截图指纹，拒绝执行点击")
     current_png = phone.screenshot()
+    check_cancel()
     current_width, current_height = mobibot.validate_png_payload(current_png)
     _validate_image_dimensions(current_width, current_height, "点击前屏幕截图")
     if (current_width, current_height) != (size.width, size.height):
@@ -276,7 +287,8 @@ def tap_screen_text(
         payload["status"] = "screen_changed"
         return json.dumps(payload, ensure_ascii=False)
     match = payload["matches"][0]
-    phone.tap(match["x"], match["y"])
+    check_cancel()
+    phone.tap(match["x"], match["y"], should_cancel=should_cancel)
     payload["status"] = "tapped"
     return json.dumps(payload, ensure_ascii=False)
 

@@ -88,7 +88,7 @@ class PythonTaskCoordinator(context: Context) {
 
     fun hasActiveTask(): Boolean = activeToken != null || processScriptLease.isHeld()
 
-    fun hasAnyScriptTask(): Boolean = processScriptLease.isHeld()
+    fun hasAnyScriptTask(): Boolean = processScriptLease.isScriptHeld()
 
     fun hasActiveScriptTask(): Boolean = scriptTaskActive
 
@@ -231,15 +231,35 @@ class PythonTaskCoordinator(context: Context) {
             onError(IllegalArgumentException("请先输入要点击的屏幕文字"))
             return
         }
+        // Reserve the process-wide device-action owner before enqueueing.
+        // A second Activity must not start a script while this OCR is pending.
+        val owner = Any()
+        if (!processScriptLease.tryAcquire(owner, script = false)) {
+            onError(IllegalStateException("另一个窗口正在操作设备，请等待结束"))
+            return
+        }
+        val token = PythonCancellationToken()
+        activeToken = token
+        fun release() {
+            synchronized(this) {
+                if (activeToken === token) activeToken = null
+                processScriptLease.release(owner)
+            }
+        }
         try {
             executor.execute {
-                try {
-                    onResult(runtime.tapScreenText(target, exact))
+                val result = try {
+                    check(!token.isCancelled()) { "文字点击已取消" }
+                    Result.success(runtime.tapScreenText(target, exact, token))
                 } catch (error: Throwable) {
-                    onError(error)
+                    Result.failure(error)
+                } finally {
+                    release()
                 }
+                result.fold(onSuccess = onResult, onFailure = onError)
             }
         } catch (error: RejectedExecutionException) {
+            release()
             onError(error)
         }
     }

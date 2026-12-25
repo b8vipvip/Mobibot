@@ -1,16 +1,21 @@
 package com.mobibot.android.runtime
 
-/** One process-wide script owner prevents another Activity from recovering or replacing a live task. */
+/** One process-wide device-action owner prevents another Activity from overlapping script and manual input. */
 class AndroidProcessScriptLease {
     private var owner: Any? = null
+    private var scriptOwned = false
 
     @Synchronized
     fun isHeld(): Boolean = owner != null
 
     @Synchronized
-    fun tryAcquire(candidate: Any): Boolean {
+    fun isScriptHeld(): Boolean = owner != null && scriptOwned
+
+    @Synchronized
+    fun tryAcquire(candidate: Any, script: Boolean = true): Boolean {
         if (owner != null) return false
         owner = candidate
+        scriptOwned = script
         return true
     }
 
@@ -18,6 +23,7 @@ class AndroidProcessScriptLease {
     fun release(candidate: Any): Boolean {
         if (owner !== candidate) return false
         owner = null
+        scriptOwned = false
         return true
     }
 

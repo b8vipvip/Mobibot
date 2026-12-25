@@ -154,8 +154,8 @@ class AndroidTaskJournal(private val directory: File) {
         if (type == "step_result") {
             if (
                 previous == null || previous.opt("type") != "step" ||
-                previous.optInt("index", -1) != index ||
-                previous.optInt("total", -1) != total || previous.opt("action") != action
+                previous.exactPositiveInt("index") != index ||
+                previous.exactPositiveInt("total") != total || previous.opt("action") != action
             ) {
                 throw IOException("脚本步骤结果与已记录的开始边界不匹配")
             }
@@ -341,14 +341,14 @@ class AndroidTaskJournal(private val directory: File) {
         }
         val record = try {
             AndroidTaskRecord(
-                id = json.getString("id"),
-                scriptName = json.optString("scriptName").takeIf { it.isNotBlank() },
-                scriptSha256 = json.getString("scriptSha256"),
-                status = json.getString("status"),
-                startedAtMillis = json.getLong("startedAtMillis"),
-                updatedAtMillis = json.getLong("updatedAtMillis"),
-                progress = json.optString("progress").takeIf { it.isNotBlank() },
-                message = json.optString("message").takeIf { it.isNotBlank() },
+                id = json.stringField("id"),
+                scriptName = json.optionalStringField("scriptName"),
+                scriptSha256 = json.stringField("scriptSha256"),
+                status = json.stringField("status"),
+                startedAtMillis = json.integerField("startedAtMillis"),
+                updatedAtMillis = json.integerField("updatedAtMillis"),
+                progress = json.optionalStringField("progress"),
+                message = json.optionalStringField("message"),
             )
         } catch (error: Exception) {
             throw IOException("任务记录字段缺失或类型无效", error)
@@ -359,6 +359,18 @@ class AndroidTaskJournal(private val directory: File) {
             throw IOException("任务记录字段校验失败", error)
         }
         return record
+    }
+
+    private fun JSONObject.stringField(key: String): String =
+        opt(key) as? String ?: throw IOException("任务记录字段必须为字符串：$key")
+
+    private fun JSONObject.optionalStringField(key: String): String? =
+        if (!has(key) || isNull(key)) null else stringField(key).takeIf { it.isNotBlank() }
+
+    private fun JSONObject.integerField(key: String): Long = when (val value = opt(key)) {
+        is Int -> value.toLong()
+        is Long -> value
+        else -> throw IOException("任务记录字段必须为整数：$key")
     }
 
     private fun encodeRecord(record: AndroidTaskRecord): ByteArray {
@@ -412,6 +424,12 @@ class AndroidTaskJournal(private val directory: File) {
         }
     }
 
+    private fun JSONObject.exactPositiveInt(key: String): Int? = when (val value = opt(key)) {
+        is Int -> value.takeIf { it > 0 }
+        is Long -> value.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt()
+        else -> null
+    }
+
     private fun interruptionMessage(record: AndroidTaskRecord): String {
         val event = record.progress?.let { payload ->
             runCatching { JSONObject(payload) }.getOrNull()
@@ -419,18 +437,29 @@ class AndroidTaskJournal(private val directory: File) {
         if (event == null) {
             return "应用进程已中断。为避免重复点击、提交或支付等设备操作，脚本未自动重放。"
         }
-        val index = event.optInt("index", 0)
-        val action = event.optString("action").ifBlank { "未知动作" }
-        val stepLabel = if (index > 0) "第${index}步（${action}）" else "最近步骤"
-        return when (event.optString("type")) {
+        val index = event.exactPositiveInt("index")
+        val action = event.opt("action") as? String
+        val total = event.exactPositiveInt("total")
+        val valid = index != null && action != null && action.matches(Regex("[a-z][a-z0-9_]{0,63}")) &&
+            (!event.has("total") || (total != null && index <= total))
+        if (!valid) {
+            return "应用进程已中断，步骤记录无法核实，动作结果未知；未自动重放。"
+        }
+        val stepLabel = "第${index}步（${action}）"
+        return when (event.opt("type")) {
             "step" ->
                 "应用在${stepLabel}开始后中断，动作结果未知；为避免重复点击、提交或支付，未自动重放。"
-            "step_result" -> when (event.optString("status")) {
-                "completed" ->
-                    "最近确认${stepLabel}已完成，重放策略：${event.optString("replay_policy", "confirm")}；后续步骤状态未知，未自动重放。"
-                "failed" ->
-                    "${stepLabel}执行失败后应用中断；重放策略：${event.optString("replay_policy", "confirm")}；未自动重放。"
-                else -> "应用进程已中断，步骤结果未知；为避免重复设备操作，未自动重放。"
+            "step_result" -> {
+                val policy = event.opt("replay_policy") as? String
+                if (policy !in setOf("safe", "confirm")) {
+                    "应用进程已中断，步骤结果无法核实，动作结果未知；未自动重放。"
+                } else when (event.opt("status")) {
+                    "completed" ->
+                        "最近确认${stepLabel}已完成，重放策略：$policy；后续步骤状态未知，未自动重放。"
+                    "failed" ->
+                        "${stepLabel}执行失败后应用中断；重放策略：$policy；未自动重放。"
+                    else -> "应用进程已中断，步骤结果未知；为避免重复设备操作，未自动重放。"
+                }
             }
             else ->
                 "应用进程已中断。为避免重复点击、提交或支付等设备操作，脚本未自动重放。"
