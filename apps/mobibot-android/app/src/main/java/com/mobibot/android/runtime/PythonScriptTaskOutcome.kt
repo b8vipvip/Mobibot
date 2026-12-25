@@ -104,9 +104,16 @@ data class PythonScriptTaskOutcome(
         ): PythonScriptTaskOutcome {
             val outcome = fromRuntimeResult(result)
             return try {
-                journal.finish(taskId, outcome.status.journalStatus, outcome.message)
+                if (outcome.succeeded) {
+                    val facts = JSONObject(outcome.message)
+                    journal.finishRuntimeCompleted(
+                        taskId, facts.getInt("steps"), facts.getInt("executed_steps"), outcome.message,
+                    )
+                } else {
+                    journal.finish(taskId, outcome.status.journalStatus, outcome.message)
+                }
                 outcome
-            } catch (error: Exception) {
+            } catch (error: java.io.IOException) {
                 outcome.copy(message = outcome.message + "（任务已结束，但任务记录更新失败：${error.message}）")
             }
         }
