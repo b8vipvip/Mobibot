@@ -33,7 +33,7 @@ class AccessibilitySemanticEventBufferTest {
         assertEquals(sessionId, snapshot.sessionId)
         assertEquals("user_stopped", snapshot.stopReason)
         assertEquals(1, snapshot.events.size)
-        assertEquals(0, snapshot.droppedEvents)
+        assertEquals(0L, snapshot.droppedEvents)
         assertFalse(buffer.append(event(2)))
     }
 
@@ -46,8 +46,32 @@ class AccessibilitySemanticEventBufferTest {
         buffer.append(event(3))
         val snapshot = buffer.stop()
         assertEquals(2, snapshot.events.size)
-        assertEquals(1, snapshot.droppedEvents)
+        assertEquals(1L, snapshot.droppedEvents)
         assertEquals(2, snapshot.events.first().viewBounds?.left)
+    }
+
+    @Test
+    fun readBatchReportsLostCursorAndStableSequencesAfterOldestEventsDrop() {
+        val buffer = AccessibilitySemanticEventBuffer(maxEvents = 2)
+        val session = buffer.start()
+        buffer.append(event(1))
+        buffer.append(event(2))
+        buffer.append(event(3))
+
+        val first = JSONObject(buffer.readBatch(session, 0L, 1))
+        assertEquals(1L, first.getLong("dropped_events"))
+        assertEquals(1L, first.getLong("lost_since_cursor"))
+        assertEquals(2L, first.getLong("next_cursor"))
+        assertTrue(first.getBoolean("has_more"))
+        assertEquals(2L, first.getJSONArray("events").getJSONObject(0).getLong("sequence"))
+        assertEquals(2, first.getJSONArray("events").getJSONObject(0)
+            .getJSONObject("view_bounds").getInt("left"))
+
+        val second = JSONObject(buffer.readBatch(session, 2L, 1))
+        assertEquals(0L, second.getLong("lost_since_cursor"))
+        assertEquals(3L, second.getLong("next_cursor"))
+        assertFalse(second.getBoolean("has_more"))
+        assertEquals(3L, second.getJSONArray("events").getJSONObject(0).getLong("sequence"))
     }
 
     @Test
@@ -60,6 +84,7 @@ class AccessibilitySemanticEventBufferTest {
         assertEquals("user_stopped", json.getString("stop_reason"))
         assertEquals("accessibility_semantic", json.getString("source"))
         assertEquals("estimated_view_bounds_or_semantic_only", json.getString("coordinate_precision"))
+        assertEquals(0L, json.getLong("dropped_events"))
         assertFalse(json.getBoolean("replayable"))
         val row = json.getJSONArray("events").getJSONObject(0)
         assertEquals("view_clicked", row.getString("action"))
