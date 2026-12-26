@@ -33,7 +33,7 @@ class AccessibilitySemanticEventBufferTest {
         assertEquals(sessionId, snapshot.sessionId)
         assertEquals("user_stopped", snapshot.stopReason)
         assertEquals(1, snapshot.events.size)
-        assertEquals(0, snapshot.droppedEvents)
+        assertEquals(0L, snapshot.droppedEvents)
         assertFalse(buffer.append(event(2)))
     }
 
@@ -46,7 +46,7 @@ class AccessibilitySemanticEventBufferTest {
         buffer.append(event(3))
         val snapshot = buffer.stop()
         assertEquals(2, snapshot.events.size)
-        assertEquals(1, snapshot.droppedEvents)
+        assertEquals(1L, snapshot.droppedEvents)
         assertEquals(2, snapshot.events.first().viewBounds?.left)
     }
 
@@ -60,6 +60,7 @@ class AccessibilitySemanticEventBufferTest {
         assertEquals("user_stopped", json.getString("stop_reason"))
         assertEquals("accessibility_semantic", json.getString("source"))
         assertEquals("estimated_view_bounds_or_semantic_only", json.getString("coordinate_precision"))
+        assertEquals(0L, json.getLong("dropped_events"))
         assertFalse(json.getBoolean("replayable"))
         val row = json.getJSONArray("events").getJSONObject(0)
         assertEquals("view_clicked", row.getString("action"))
