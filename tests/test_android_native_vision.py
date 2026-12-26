@@ -352,3 +352,36 @@ def test_find_screen_image_rejects_header_only_template_before_bridge_call():
 def test_find_screen_image_rejects_non_bytes_template_as_value_error():
     with pytest.raises(ValueError, match="完整有效"):
         ENTRY["find_screen_image"](ImageBridge(), "not bytes")
+
+
+def test_direct_image_entry_converts_exact_native_byte_array(monkeypatch):
+    import sys
+    from array import array
+    from types import SimpleNamespace
+
+    class JavaByteArray(array):
+        pass
+
+    monkeypatch.setitem(sys.modules, "java", SimpleNamespace(
+        jbyte=object(), jarray=lambda kind: JavaByteArray,
+    ))
+    native = JavaByteArray("b", [x if x < 128 else x - 256 for x in PNG_TEMPLATE])
+    bridge = ImageBridge()
+    result = json.loads(ENTRY["find_screen_image"](bridge, native))
+    assert result["count"] == 1
+    assert bridge.calls[0][1] == PNG_TEMPLATE
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "BMP", "WEBP"])
+def test_direct_android_template_entry_preserves_original_static_image(fmt):
+    from io import BytesIO
+
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", (4, 3), "red").save(buffer, fmt)
+    raw = buffer.getvalue()
+    bridge = ImageBridge()
+    result = json.loads(ENTRY["find_screen_image"](bridge, raw))
+    assert result["count"] == 1
+    assert bridge.calls[0][1] == raw

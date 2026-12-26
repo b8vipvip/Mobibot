@@ -75,7 +75,7 @@ class FakeBridge:
     def recognize_text(self, serial, language, max_results):
         assert serial == "android-local"
         assert language == "zh"
-        assert max_results == 100
+        assert max_results in (100, 500)
         return self.result
 
 
@@ -310,5 +310,46 @@ def test_manual_ocr_bridge_rejects_count_mismatch_and_unmatched_invalid_box():
     payload["items"].append({"text": "other", "x": -1, "y": 2, "width": 3, "height": 4})
     bridge.result = json.dumps(payload)
     with pytest.raises(ValueError, match="超出屏幕范围"):
+        ANDROID_ENTRY["tap_screen_text"](bridge, "登录")
+    assert bridge.taps == []
+
+
+def test_direct_unique_ocr_checks_beyond_default_display_page():
+    class ManyLines(TapBridge):
+        def recognize_text(self, serial, language, max_results):
+            payload = json.loads(self.result)
+            first = payload["items"][0]
+            other = {"text": "other", "x": 1, "y": 1, "width": 2, "height": 2}
+            full = [first] + [other] * 99 + [first]
+            payload["items"] = full[:max_results]
+            payload["count"] = len(payload["items"])
+            payload["truncated"] = len(full) > max_results
+            return json.dumps(payload)
+    bridge = ManyLines()
+    result = json.loads(ANDROID_ENTRY["tap_screen_text"](bridge, "登录"))
+    assert result["status"] == "ambiguous"
+    assert bridge.taps == []
+
+
+@pytest.mark.parametrize("truncated", [True, False, None])
+def test_direct_unique_ocr_rejects_result_cap_even_for_legacy_bridge(truncated):
+    bridge = TapBridge()
+    payload = json.loads(bridge.result)
+    payload["items"] += [{"text": "other", "x": 1, "y": 1, "width": 2, "height": 2}] * 499
+    payload["count"] = len(payload["items"])
+    if truncated is not None:
+        payload["truncated"] = truncated
+    bridge.result = json.dumps(payload)
+    with pytest.raises(RuntimeError, match="无法确认目标唯一性"):
+        ANDROID_ENTRY["tap_screen_text"](bridge, "登录")
+    assert bridge.taps == []
+
+
+def test_direct_ocr_rejects_inconsistent_native_truncation():
+    bridge = TapBridge()
+    payload = json.loads(bridge.result)
+    payload["truncated"] = True
+    bridge.result = json.dumps(payload)
+    with pytest.raises(ValueError, match="截断标记"):
         ANDROID_ENTRY["tap_screen_text"](bridge, "登录")
     assert bridge.taps == []

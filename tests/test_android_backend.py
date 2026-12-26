@@ -940,3 +940,51 @@ def test_android_native_bridge_rejects_oversized_java_bytes_before_snapshot(monk
     ))
     with pytest.raises(ValueError, match="字节上限"):
         _android_bridge_bytes(JavaByteArray(), max_bytes=4, label="测试")
+
+
+@pytest.mark.parametrize("flag", [True, 1, "false"])
+def test_android_backend_rejects_inconsistent_ocr_truncation(flag):
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = json.dumps({
+        "status": "recognized", "language": "zh", "width": 1080, "height": 2400,
+        "count": 1, "image_sha256": "c" * 64, "truncated": flag,
+        "items": [{"text": "登录", "x": 20, "y": 30, "width": 80, "height": 40}],
+    })
+    with pytest.raises(ValueError, match="截断标记"):
+        AndroidRuntimeBackend(bridge).recognize_text(max_results=2)
+
+
+def test_android_backend_rejects_truncated_response_filtered_by_wrong_region():
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = json.dumps({
+        "status": "recognized", "language": "zh", "width": 1080, "height": 2400,
+        "count": 2, "image_sha256": "c" * 64, "truncated": True,
+        "items": [
+            {"text": "区域内", "x": 20, "y": 30, "width": 10, "height": 10},
+            {"text": "区域外", "x": 200, "y": 300, "width": 10, "height": 10},
+        ],
+    })
+    with pytest.raises(ValueError, match="无法确认完整性"):
+        AndroidRuntimeBackend(bridge).recognize_text(
+            region=(0, 0, 100, 100), max_results=2,
+        )
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "BMP", "WEBP"])
+def test_android_backend_passes_original_static_template_bytes(fmt):
+    from io import BytesIO
+
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", (4, 3), "red").save(buffer, fmt)
+    raw = buffer.getvalue()
+    bridge = ready_bridge()
+    bridge.find_image.return_value = json.dumps({
+        "status": "completed", "width": 1080, "height": 2400,
+        "count": 0, "image_sha256": "c" * 64, "matches": [],
+    })
+    assert AndroidRuntimeBackend(bridge).find_image(raw) == []
+    assert bridge.find_image.call_args.args[1] == raw
+    with pytest.raises(ValueError):
+        AndroidRuntimeBackend(bridge).find_image(raw[:-1])

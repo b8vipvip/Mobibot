@@ -15,6 +15,7 @@ from typing import Any
 
 import mobibot
 from mobibot.android_backend import _android_bridge_bytes
+from mobibot.android_template_format import validate_android_template
 from mobibot.errors import ScriptCancelledError
 from mobibot.script import _MAX_SCRIPT_STEPS
 from mobibot.vision import _validate_image_dimensions
@@ -507,13 +508,22 @@ def recognize_screen_text(
     items = payload.get("items")
     width, height = payload.get("width"), payload.get("height")
     if (
-        payload.get("status") != "recognized" or not isinstance(items, list)
+        payload.get("status") != "recognized" or payload.get("language") != language
+        or not isinstance(items, list)
         or type(payload.get("count")) is not int or payload["count"] != len(items)
         or len(items) > max_results
         or type(width) is not int or type(height) is not int
     ):
         raise ValueError("Android OCR 返回了无效识别结果")
     _validate_image_dimensions(width, height, "OCR 图像")
+    if "truncated" in payload and (
+        type(payload["truncated"]) is not bool
+        or (payload["truncated"] and payload["count"] != max_results)
+    ):
+        raise ValueError("OCR 原生截断标记无效")
+    fingerprint = payload.get("image_sha256")
+    if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+        raise ValueError("OCR 缺少有效截图指纹")
     for item in items:
         if not isinstance(item, dict) or not isinstance(item.get("text"), str):
             raise ValueError("OCR 文字记录无效")
@@ -536,7 +546,12 @@ def locate_screen_text(
     """Locate a unique visible text line without injecting input."""
     if not isinstance(target, str) or not target.strip():
         raise ValueError("目标文字不能为空")
-    payload = json.loads(recognize_screen_text(bridge, serial=serial))
+    uniqueness_limit = 500
+    payload = json.loads(recognize_screen_text(
+        bridge, serial=serial, max_results=uniqueness_limit,
+    ))
+    if payload.get("truncated") or payload["count"] >= uniqueness_limit:
+        raise RuntimeError("OCR 结果达到识别上限，无法确认目标唯一性；请缩小搜索区域")
     width, height = payload.get("width"), payload.get("height")
     if any(type(v) is not int or v <= 0 for v in (width, height)):
         raise ValueError("OCR 图像尺寸无效")
@@ -749,12 +764,14 @@ def find_screen_image(
     region: tuple[int, int, int, int] | None = None,
     scales: tuple[float, ...] = (1.0,),
 ) -> str:
-    """Find a PNG template on the authorized Android screen using native bitmap matching."""
+    """Match a static project template on the authorized Android screen."""
     try:
-        template_width, template_height = mobibot.validate_png_payload(template_png)
-        _validate_image_dimensions(template_width, template_height, "找图模板")
+        template_png = _android_bridge_bytes(
+            template_png, max_bytes=64 * 1024 * 1024, label="Android 找图模板字节",
+        )
+        validate_android_template(template_png)
     except (TypeError, ValueError) as error:
-        raise ValueError("找图模板必须是完整有效的 PNG 图片") from error
+        raise ValueError("找图模板必须是完整有效的 PNG、JPEG、BMP 或静态 WebP 图片") from error
     if (
         isinstance(threshold, bool)
         or not isinstance(threshold, (int, float))
