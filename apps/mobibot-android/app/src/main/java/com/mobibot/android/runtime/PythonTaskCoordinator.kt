@@ -335,6 +335,10 @@ class PythonTaskCoordinator(context: Context) {
 
     @Synchronized
     fun stopSemanticEventRecording(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
+        if (closed.get()) {
+            onError(IllegalStateException("Python 任务协调器已关闭"))
+            return
+        }
         semanticRecordingEpoch++
         // Stop must not wait behind a running script or queued start operation.
         try {
