@@ -438,6 +438,13 @@ class MediaProjectionCaptureService : Service() {
             return@synchronized
         }
         val previous = imageReader
+        // Fence the old reader before resizing/rebinding the VirtualDisplay.
+        // Its queued callbacks must not satisfy a request in the interval
+        // between the display change and publication of the new dimensions.
+        synchronized(frameLock) {
+            check(!stopped.get()) { "屏幕采集已停止，拒绝切换采集器" }
+            mailbox.setSource(replacement)
+        }
         try {
             virtualDisplay?.resize(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
             virtualDisplay?.setSurface(replacement.surface)
@@ -453,9 +460,6 @@ class MediaProjectionCaptureService : Service() {
         captureWidth = metrics.widthPixels
         captureHeight = metrics.heightPixels
         captureDensityDpi = metrics.densityDpi
-        synchronized(frameLock) {
-            if (!stopped.get()) mailbox.setSource(replacement)
-        }
         try {
             previous?.setOnImageAvailableListener(null, null)
         } catch (error: Exception) {
