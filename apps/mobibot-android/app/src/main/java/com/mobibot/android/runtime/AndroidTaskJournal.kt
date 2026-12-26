@@ -73,6 +73,7 @@ class AndroidTaskJournal(private val directory: File) {
     }
 
     init {
+        requireCanonicalManagedDirectory(directory, "任务记录目录")
         if (!directory.exists() && !directory.mkdirs()) {
             throw IOException("无法创建任务记录目录")
         }
@@ -83,6 +84,7 @@ class AndroidTaskJournal(private val directory: File) {
         if (absoluteDirectory.canonicalFile != absoluteDirectory) {
             throw IOException("任务记录目录不能使用符号链接或非规范路径")
         }
+        requireCanonicalManagedDirectory(directory, "任务记录目录")
     }
 
     fun start(
