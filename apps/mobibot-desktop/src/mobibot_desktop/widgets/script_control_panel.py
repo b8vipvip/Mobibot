@@ -14,7 +14,7 @@ from queue import Empty, Queue
 from mobibot.semantic import SemanticReceiver
 from mobibot.semantic_adb import AdbSemanticSession
 
-from PySide6.QtCore import QThread, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -151,6 +151,65 @@ class _ScriptRunThread(QThread):
             self.completed.emit("脚本执行完成。", True)
 
 
+class _ScriptRunRelay(QObject):
+    """GUI-affine signal receiver scoped to one exact structured run."""
+
+    def __init__(self, panel: ScriptControlPanel, owner: _ScriptRunThread) -> None:
+        super().__init__(panel)
+        self._panel = panel
+        self._owner = owner
+
+    def _current(self) -> bool:
+        return self._panel._run_thread is self._owner
+
+    @Slot()
+    def started(self) -> None:
+        if self._current():
+            self._panel._update_controls()
+
+    @Slot(int, str)
+    def step_started(self, index: int, action: str) -> None:
+        if self._current():
+            self._panel._on_step_started(index, action)
+
+    @Slot(int, str)
+    def breakpoint_hit(self, index: int, action: str) -> None:
+        if self._current():
+            self._panel._on_breakpoint_hit(index, action)
+
+    @Slot(dict)
+    def variables_changed(self, values: dict) -> None:
+        if self._current():
+            self._panel._on_variables_changed(values)
+
+    @Slot(int, str, str, float, str)
+    def step_result(
+        self, index: int, action: str, status: str, duration_ms: float, detail: str,
+    ) -> None:
+        if self._current():
+            self._panel._on_step_result(index, action, status, duration_ms, detail)
+
+    @Slot(str, bool)
+    def completed(self, message: str, success: bool) -> None:
+        if self._current():
+            self._panel._on_run_completed(message, success)
+
+    @Slot(str)
+    def failed(self, traceback_text: str) -> None:
+        if self._current():
+            self._panel._on_run_failed(traceback_text)
+
+    @Slot()
+    def finished(self) -> None:
+        try:
+            if self._current():
+                self._panel._on_run_finished()
+        finally:
+            # This GUI receiver may still have old queued events. Once deleted they
+            # are discarded; until then each entry also checks exact run ownership.
+            self.deleteLater()
+
+
 class PhoneLink:
     """一次连接独享队列，界面确认后才请求下一页。"""
 
@@ -250,6 +309,7 @@ class ScriptControlPanel(QGroupBox):
         self._redo_steps: list[tuple[bytes | None, int | None]] = []
         self._script_directory = Path.cwd()
         self._run_thread: _ScriptRunThread | None = None
+        self._run_relay: _ScriptRunRelay | None = None
         self._cancel_event = threading.Event()
         self._execution_control: ScriptExecutionControl | None = None
         self._last_step_index = -1
@@ -1748,14 +1808,18 @@ class ScriptControlPanel(QGroupBox):
             **binding,
         )
         self._run_thread = thread
-        thread.started.connect(self._update_controls)
-        thread.step_started.connect(self._on_step_started)
-        thread.breakpoint_hit.connect(self._on_breakpoint_hit)
-        thread.variables_changed.connect(self._on_variables_changed)
-        thread.step_result.connect(self._on_step_result)
-        thread.completed.connect(self._on_run_completed)
-        thread.failed.connect(self._on_run_failed)
-        thread.finished.connect(self._on_run_finished)
+        relay = _ScriptRunRelay(self, thread)
+        self._run_relay = relay
+        # QObject receiver lives on the GUI thread; AutoConnection queues worker
+        # emissions instead of running widget code from an arbitrary lambda.
+        thread.started.connect(relay.started)
+        thread.step_started.connect(relay.step_started)
+        thread.breakpoint_hit.connect(relay.breakpoint_hit)
+        thread.variables_changed.connect(relay.variables_changed)
+        thread.step_result.connect(relay.step_result)
+        thread.completed.connect(relay.completed)
+        thread.failed.connect(relay.failed)
+        thread.finished.connect(relay.finished)
         thread.finished.connect(thread.deleteLater)
         self.run_pending_changed.emit(True)
         self.status_changed.emit(f"正在运行脚本：{self._script.name}")
@@ -1841,6 +1905,7 @@ class ScriptControlPanel(QGroupBox):
 
     def _on_run_finished(self) -> None:
         self._run_thread = None
+        self._run_relay = None
         self._execution_control = None
         self._update_controls()
         self.run_pending_changed.emit(False)

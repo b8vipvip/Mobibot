@@ -713,7 +713,7 @@ def test_manual_input_waits_until_script_finished_signal(monkeypatch) -> None:
         step_started = Signal(int, str)
         breakpoint_hit = Signal(int, str)
         variables_changed = Signal(dict)
-        step_result = Signal(int, str, bool, str)
+        step_result = Signal(int, str, str, float, str)
         completed = Signal(str, bool)
         failed = Signal(str)
         finished = Signal()
