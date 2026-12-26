@@ -349,6 +349,22 @@ class MediaProjectionCaptureServiceTest {
     }
 
     @Test
+    fun interruptedCaptureWaitRestoresTheThreadInterruptFlag() {
+        val interrupted = InterruptedException("fixture")
+        Thread.interrupted() // Ensure the test starts with a clear interrupt flag.
+        try {
+            val error = assertThrows(IllegalStateException::class.java) {
+                throwCaptureWaitInterrupted(interrupted)
+            }
+            assertEquals("等待屏幕帧被中断", error.message)
+            assertSame(interrupted, error.cause)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted() // Do not leak the test's interrupt state to JUnit.
+        }
+    }
+
+    @Test
     fun captureGateSaturatesDeadlineInsteadOfOverflowing() {
         val gate = CaptureRequestGate { Long.MAX_VALUE - 5L }
         assertEquals(Long.MAX_VALUE, gate.withDeadline(10L) { it })
