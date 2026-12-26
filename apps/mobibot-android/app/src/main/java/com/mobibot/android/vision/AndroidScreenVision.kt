@@ -219,14 +219,11 @@ object AndroidScreenVision {
             val pixelTolerance = 36
             val budget = AndroidTemplateSearchBudget()
             for (scale in scales.distinct()) {
-                val scaledWidth = kotlin.math.round(originalTemplateWidth * scale)
-                    .toInt().coerceAtLeast(1)
-                val scaledHeight = kotlin.math.round(originalTemplateHeight * scale)
-                    .toInt().coerceAtLeast(1)
-                if (
-                    scaledWidth < 2 || scaledHeight < 2 ||
-                    scaledWidth > searchWidth || scaledHeight > searchHeight
-                ) continue
+                val scaledSize = resolveAndroidTemplateScale(
+                    originalTemplateWidth, originalTemplateHeight, scale,
+                    searchWidth, searchHeight,
+                ) ?: continue
+                val (scaledWidth, scaledHeight) = scaledSize
                 validScaleFound = true
                 val scaledTemplate = if (
                     scaledWidth == originalTemplateWidth &&
