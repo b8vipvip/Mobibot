@@ -618,7 +618,9 @@ class PythonEditorPanel(QWidget):
         self.expression_result.setText("正在求值……")
         self._remember_debug_expression(expression)
         try:
-            session.evaluate_expression(expression)
+            if session.evaluate_expression(expression) is False:
+                self.expression_button.setEnabled(True)
+                self.expression_result.setText("求值请求未接受：调试未暂停或队列已满。")
         except Exception as exc:
             self.expression_button.setEnabled(True)
             self.expression_result.setText(f"求值请求失败：{exc}")
@@ -647,8 +649,9 @@ class PythonEditorPanel(QWidget):
         if (session is not None and not session.is_finished
                 and self.debug_continue_button.isEnabled()):
             try:
-                session.evaluate_expression(expression)
-                item.setText(f"{expression}  =  （求值中）")
+                accepted = session.evaluate_expression(expression)
+                item.setText(f"{expression}  =  （暂未接受求值）" if accepted is False
+                             else f"{expression}  =  （求值中）")
             except Exception as exc:
                 item.setText(f"{expression}  =  求值请求失败：{exc}")
 
@@ -666,7 +669,8 @@ class PythonEditorPanel(QWidget):
             item = self.watch_list.item(index)
             expression = item.data(Qt.ItemDataRole.UserRole)
             item.setText(f"{expression}  =  （求值中）")
-            session.evaluate_expression(expression)
+            if session.evaluate_expression(expression) is False:
+                item.setText(f"{expression}  =  （暂未接受求值）")
 
     def _update_debug_watch_result(self, event: dict) -> bool:
         expression = event.get("expression")
