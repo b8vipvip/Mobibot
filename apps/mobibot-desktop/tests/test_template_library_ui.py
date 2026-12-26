@@ -102,7 +102,7 @@ def test_screen_inspector_renames_library_template(tmp_path, monkeypatch) -> Non
 
     panel._rename_template_in_library()
 
-    assert panel._template_library.list()[0].name == "新名称"
+    assert panel._template_library.list(include_damaged=True)[0].name == "新名称"
     assert panel.template_library_combo.currentData() == asset.sha256
     panel.close()
     app.processEvents()
@@ -168,7 +168,7 @@ def test_rename_of_corrupted_active_template_invalidates_current_selection(tmp_p
         staticmethod(lambda *args, **kwargs: ("新名", True)),
     )
     panel._rename_template_in_library()
-    assert panel._template_library.list()[0].name == "新名"
+    assert panel._template_library.list(include_damaged=True)[0].name == "新名"
     assert panel._template_payload is None
     assert not panel.find_image_button.isEnabled()
     panel.close()
@@ -196,7 +196,7 @@ def test_confirmed_damaged_cleanup_rejects_replacement_during_dialog(tmp_path, m
         monkeypatch.setattr(screen_inspector.QMessageBox, "question", confirm)
         panel._delete_template_from_library()
         assert path.read_bytes() == b"replaced"
-        assert panel._template_library.list()[0].name == "损坏模板"
+        assert panel._template_library.list(include_damaged=True)[0].name == "损坏模板"
         assert panel._template_payload is None
     finally:
         panel.close()

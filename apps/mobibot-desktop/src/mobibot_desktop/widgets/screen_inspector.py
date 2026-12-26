@@ -1687,7 +1687,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.template_library_combo.blockSignals(True)
         self.template_library_combo.clear()
         selected_index = -1
-        for asset in self._template_library.list():
+        for asset in self._template_library.list(include_damaged=True):
             self.template_library_combo.addItem(
                 f"{asset.name}（{asset.size_bytes // 1024} KB）", asset.sha256
             )
@@ -1695,6 +1695,9 @@ class ScreenInspectorPanel(QGroupBox):
                 selected_index = self.template_library_combo.count() - 1
         self.template_library_combo.setCurrentIndex(selected_index)
         self.template_library_combo.blockSignals(False)
+        if selected_sha256 is not None and selected_index < 0:
+            # A requested replacement disappeared or grew beyond the safe inspection limit.
+            self._clear_current_template()
         self._update_template_library_actions()
 
     def _update_template_library_actions(self, _index: int | None = None) -> None:
