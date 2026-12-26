@@ -17,14 +17,31 @@ internal object AndroidPreviewFrameContract {
             else -> 0
         }
         for (index in 0 until value.length - padding) {
-            val ch = value[index]
-            require(ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '+' || ch == '/') {
-                "实时预览帧 Base64 格式无效"
+            require(base64Value(value[index]) >= 0) { "实时预览帧 Base64 格式无效" }
+        }
+        // Reject non-canonical pad bits so multiple malformed encodings cannot
+        // represent the same payload or be interpreted differently by decoders.
+        if (padding == 1) {
+            require((base64Value(value[value.length - 2]) and 0x03) == 0) {
+                "实时预览帧 Base64 填充位无效"
+            }
+        } else if (padding == 2) {
+            require((base64Value(value[value.length - 3]) and 0x0f) == 0) {
+                "实时预览帧 Base64 填充位无效"
             }
         }
         val bytes = value.length / 4 * 3 - padding
         require(bytes in 5..MAX_BYTES) { "实时预览帧超过大小限制或不完整" }
         return bytes
+    }
+
+    private fun base64Value(ch: Char): Int = when (ch) {
+        in 'A'..'Z' -> ch.code - 'A'.code
+        in 'a'..'z' -> ch.code - 'a'.code + 26
+        in '0'..'9' -> ch.code - '0'.code + 52
+        '+' -> 62
+        '/' -> 63
+        else -> -1
     }
 
     fun requireJpeg(bytes: ByteArray, expected: Int) {

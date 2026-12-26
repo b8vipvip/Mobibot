@@ -18,11 +18,23 @@ class AndroidPreviewFrameContractTest {
         assertThrows(IllegalArgumentException::class.java) {
             AndroidPreviewFrameContract.requireJpeg(ByteArray(8), 8)
         }
-        listOf("", "A", "AAAA AAA", "A=AAAAAA", "AAAAA===", "A".repeat(6 * 1024 * 1024)).forEach {
+        listOf(
+            "", "A", "AAAA AAA", "A=AAAAAA", "AAAAA===",
+            "AAAAAAB=", // non-zero low two bits before one padding character
+            "AAAAAAAAAB==", // non-zero low four bits before two padding characters
+            "A".repeat(6 * 1024 * 1024),
+        ).forEach {
             assertThrows(IllegalArgumentException::class.java) {
                 AndroidPreviewFrameContract.decodedLength(it)
             }
         }
+    }
+
+    @Test
+    fun acceptsCanonicalBase64AtTheFourMiBPayloadBoundary() {
+        val maximum = ByteArray(4 * 1024 * 1024)
+        val encoded = Base64.getEncoder().encodeToString(maximum)
+        assertEquals(maximum.size, AndroidPreviewFrameContract.decodedLength(encoded))
     }
 
     @Test
