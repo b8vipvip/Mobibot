@@ -37,7 +37,8 @@ internal class CaptureFrameMailbox {
     fun complete(candidate: Any, request: Request, bytes: ByteArray): Boolean {
         if (!isCurrentSource(candidate) || active !== request || received != null) return false
         require(bytes.isNotEmpty()) { "屏幕帧编码结果不能为空" }
-        received = bytes
+        // Take ownership so a producer cannot mutate a frame after publication.
+        received = bytes.copyOf()
         return true
     }
 
