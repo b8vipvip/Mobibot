@@ -75,6 +75,18 @@ class SemanticTest(unittest.TestCase):
         self.assertEqual(second_page[0].elapsed_ms, 5)
         self.assertEqual(self.rx.cursor, 4)
 
+        self.rec.record(
+            "tap", {"x": 10, "y": 20}, device_serial="a",
+            screen_width=100, screen_height=200, orientation="portrait",
+            timestamp_ns=123,
+        )
+        self.rec.stop()
+        from mobibot.script import AutomationScript
+        script = AutomationScript.from_json(self.rec.to_script_json())
+        self.assertEqual(script.steps[0].action, "wait")
+        self.assertEqual(script.steps[0].params["seconds"], 0.007)
+        self.assertEqual(script.steps[1].action, "tap")
+
     def test_out_of_order_android_source_timestamps_reject_entire_page(self):
         self.page["events"][0]["elapsed_realtime_ns"] = 200
         self.page["events"][1]["elapsed_realtime_ns"] = 199
