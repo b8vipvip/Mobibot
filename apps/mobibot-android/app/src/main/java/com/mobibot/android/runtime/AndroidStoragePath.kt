@@ -16,6 +16,6 @@ internal fun hasUnreadableManagedEntry(expected: File): Boolean =
 internal fun requireCanonicalManagedDirectory(directory: File, description: String) {
     val absolute = directory.absoluteFile
     if (absolute.canonicalFile != absolute) {
-        throw IOException("$description不能使用符号链接或非规范路径")
+        throw IOException("${description}不能使用符号链接或非规范路径")
     }
 }
