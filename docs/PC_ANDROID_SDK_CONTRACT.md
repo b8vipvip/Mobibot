@@ -73,6 +73,7 @@
 
 - PC ADB 支持 `stop_app`；Android 原生后端的 `stop_app` capability 为 false。
 - Android 录制能力只记录 Mobibot 注入的操作及已接入的语义观察事件，不代表系统级全局原始触摸监听，也不能据此承诺记录所有第三方应用手势。
+- Android 原生语义事件进入缓冲区前，必须校验 action 白名单、应用包名、单调时间戳和屏幕身份；无效控件边界降级为 semantic-only，不伪造坐标；SDK 不接受的负滚动偏移作为缺失可选字段处理。
 - 语义观察事件不可回放；任务中断记录也不代表脚本可安全续跑。
 
 ### 3.6 截图与投屏
@@ -135,3 +136,11 @@
 - Android 新宿主通过 `supports_screen_bound_gestures(serial)` 明确声明原生尺寸绑定；Python 只接受精确布尔 `True`，再调用 `tap_at_screen_size(serial, x, y, width, height)` 或 `swipe_at_screen_size(serial, x1, y1, x2, y2, duration_ms, width, height)`。
 - Native 返回 `False` 仅表示已确定在提交前检测到尺寸变化，不可将未知结果或运行异常转化为成功，也不可据此自动重放。旧宿主没有该能力时保留前置再测尺寸检查，这不是原子原生尺寸绑定。
 - SDK AST 契约守卫登记全部直接及动态桥接名称；Android JVM 单测核对真实编译桥接类的公开方法、参数类型和布尔/字节/列表等返回类型，防止 Python 拼写或 Kotlin ABI 漂移。CI 不证明真机手势、厂商行为或授权变化已验收。
+
+
+## 2026-12-26 Android 原生语义事件归一化
+
+- 原生事件缓冲前按 Python SDK 的观察事件契约验证 action、package name（ASCII 包名规则及 255 字符上限）、非负单调时间戳、设备序列号和当前屏幕尺寸/方向。
+- 缺失或非法包名、未知 action、负时间戳事件直接丢弃；越界或倒置的控件边界降级为无坐标语义事件，不向 SDK 发送无效像素坐标。
+- Android 自定义容器可能报告负滚动偏移；不符合 SDK 非负整数约束的可选滚动字段被省略，其它有效语义信息保留。
+- Kotlin 单测覆盖合法身份绑定、包名边界、action/时间戳、越界边界、滚动元数据和设备/显示身份拒绝。以上是代码与模拟测试证据，不替代真实设备验收。
