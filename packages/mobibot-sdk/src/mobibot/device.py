@@ -8,6 +8,7 @@ import struct
 import time
 from collections.abc import Callable, Iterator, Mapping
 from itertools import islice
+from threading import TIMEOUT_MAX
 
 from .adb import AdbClient
 from .adb_backend import AdbBackend
@@ -354,16 +355,20 @@ class Phone:
         return self.backend.screenshot()
 
     def iter_screenshots(
-        self, *, fps: float = 5.0, max_frames: int | None = None
+        self, *, fps: float = 5.0, max_frames: int | None = None,
+        should_cancel: Callable[[], bool] | None = None,
     ) -> Iterator[ScreenFrame]:
-        """按指定帧率持续采集屏幕，关闭迭代器即可停止。
+        """按指定帧率持续采集屏幕，关闭迭代器或请求协作取消即可停止。
+
+        可选 should_cancel 在等待、采集前及采集后检查；不能强制中断
+        已经开始的底层截图，但取消后不会继续发布迟到帧。
 
         ADB screencap 属于轮询式采集，不是视频编码流；帧率受设备、
         USB/网络 ADB 和主机性能影响。fps 上限为 30，避免无意中压垮设备。
         """
         if isinstance(fps, bool) or not isinstance(fps, (int, float)):
             raise TypeError("采集帧率必须是数字")
-        if not math.isfinite(fps) or fps <= 0 or fps > 30:
+        if fps <= 0 or fps > 30 or not math.isfinite(fps):
             raise ValueError("采集帧率必须大于 0 且不超过 30 FPS")
         if max_frames is not None and (
             not isinstance(max_frames, int)
@@ -372,17 +377,35 @@ class Phone:
         ):
             raise ValueError("最大帧数必须是大于 0 的整数")
 
+        if should_cancel is not None and not callable(should_cancel):
+            raise TypeError("截图取消检查必须为可调用对象")
+
         interval = 1.0 / fps
+        if not math.isfinite(interval) or interval > TIMEOUT_MAX:
+            raise ValueError("采集帧率过低，等待间隔超出可表示范围")
         next_capture = time.monotonic()
         sequence = 0
         stale_frames = 0
         while max_frames is None or sequence < max_frames:
+            if should_cancel is not None and should_cancel():
+                return
             delay = next_capture - time.monotonic()
-            if delay > 0:
-                time.sleep(delay)
+            if should_cancel is None:
+                if delay > 0:
+                    time.sleep(delay)
+            else:
+                while delay > 0:
+                    time.sleep(min(0.05, delay))
+                    if should_cancel():
+                        return
+                    delay = next_capture - time.monotonic()
+                if should_cancel():
+                    return
 
             png = self.screenshot()
             captured_at = time.time()
+            if should_cancel is not None and should_cancel():
+                return
             try:
                 if not isinstance(png, bytes) or len(png) < 24:
                     raise ValueError("PNG 图像数据不完整")
@@ -397,6 +420,8 @@ class Phone:
             # metadata reads. Never publish a frame whose coordinate space is
             # stale relative to the device's current logical display.
             size = self.screen_size()
+            if should_cancel is not None and should_cancel():
+                return
             if (width, height) != (size.width, size.height):
                 stale_frames += 1
                 if stale_frames >= 3:
