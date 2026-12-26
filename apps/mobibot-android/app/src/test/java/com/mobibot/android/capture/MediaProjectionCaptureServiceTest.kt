@@ -250,6 +250,28 @@ class MediaProjectionCaptureServiceTest {
     }
 
     @Test
+    fun readerSwitchFencesQueuedOldCallbacksBeforeNewSurfaceIsReady() {
+        val mailbox = CaptureFrameMailbox()
+        val oldReader = Any()
+        val replacementReader = Any()
+        mailbox.setSource(oldReader)
+        val request = mailbox.begin(0, 72)
+        assertSame(request, mailbox.claim(oldReader))
+
+        // refreshDisplayMetrics installs the replacement as the mailbox source
+        // before it resizes/rebinds the VirtualDisplay surface.
+        mailbox.setSource(replacementReader)
+        assertNull(mailbox.claim(oldReader))
+        assertFalse(mailbox.complete(oldReader, request, byteArrayOf(1)))
+        assertNull(mailbox.frame(request))
+
+        assertSame(request, mailbox.claim(replacementReader))
+        assertTrue(mailbox.complete(replacementReader, request, byteArrayOf(2)))
+        assertArrayEquals(byteArrayOf(2), mailbox.frame(request))
+        mailbox.end(request)
+    }
+
+    @Test
     fun replacementReaderRevokesOldResultEvenWhenDimensionsAreEqual() {
         val mailbox = CaptureFrameMailbox()
         val old = Any()
