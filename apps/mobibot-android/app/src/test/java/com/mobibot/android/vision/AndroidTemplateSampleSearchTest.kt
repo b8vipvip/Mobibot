@@ -66,3 +66,32 @@ class AndroidTemplateSampleSearchTest {
         }
     }
 }
+
+
+    @Test
+    fun scaledTemplateDimensionsAreResolvedWithoutAllocatingBitmap() {
+        assertEquals(
+            150 to 300,
+            resolveAndroidTemplateScale(100, 200, 1.5, 500, 500),
+        )
+        assertEquals(
+            null,
+            resolveAndroidTemplateScale(100, 200, 2.0, 150, 500),
+        )
+    }
+
+    @Test
+    fun scaledTemplatePixelBudgetIsCheckedBeforeBitmapAllocation() {
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            resolveAndroidTemplateScale(4096, 4096, 4.0, 20_000, 20_000)
+        }
+        assertTrue(error.message.orEmpty().contains("像素上限"))
+    }
+
+    @Test
+    fun maximumAllowedScaledTemplateRemainsSupported() {
+        assertEquals(
+            4096 to 4096,
+            resolveAndroidTemplateScale(2048, 2048, 2.0, 4096, 4096),
+        )
+    }
