@@ -11,7 +11,7 @@ from importlib import import_module
 from io import BytesIO
 from typing import Any
 
-from .models import ScreenFrame
+from .models import ScreenFrame, validate_png_payload
 from .vision import _validate_image_dimensions
 
 
@@ -84,6 +84,8 @@ def find_text(
     try:
         with Image.open(BytesIO(payload)) as source:
             _validate_image_dimensions(source.width, source.height, "OCR 截图")
+            if frame is None:
+                validate_png_payload(payload)
             source.load()
             screenshot = source.convert("RGB")
     except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
