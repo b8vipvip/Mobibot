@@ -330,7 +330,9 @@ def _validate_preview_jpeg(frame: bytes) -> None:
     end = len(frame) - 2
     cursor = 2
     dimensions: tuple[int, int] | None = None
-    # Baseline/extended/progressive SOF; Android Bitmap JPEG is baseline.
+    frame_components: set[int] = set()
+    frame_marker: int | None = None
+    # Validate the frame/scan component relationship before forwarding a frame.
     while cursor < end:
         if frame[cursor] != 0xFF:
             invalid()
@@ -360,12 +362,51 @@ def _validate_preview_jpeg(frame: bytes) -> None:
                 or not 1 <= height <= _MAX_PREVIEW_JPEG_DIMENSION
             ):
                 invalid()
+            for index in range(components):
+                offset = cursor + 8 + 3 * index
+                component_id, sampling, quant_table = frame[offset:offset + 3]
+                horizontal, vertical = sampling >> 4, sampling & 0x0F
+                if (
+                    component_id in frame_components
+                    or not 1 <= horizontal <= 4
+                    or not 1 <= vertical <= 4
+                    or quant_table > 3
+                ):
+                    invalid()
+                frame_components.add(component_id)
+            frame_marker = marker
             dimensions = (width, height)
         if marker == 0xDA:
-            if dimensions is None or length < 6 or segment_end >= end:
+            if dimensions is None or frame_marker is None or length < 6 or segment_end >= end:
                 invalid()
             scan_components = frame[cursor + 2]
-            if not 1 <= scan_components <= 4 or length != 6 + 2 * scan_components:
+            if not 1 <= scan_components <= len(frame_components) or length != 6 + 2 * scan_components:
+                invalid()
+            scan_ids: set[int] = set()
+            for index in range(scan_components):
+                offset = cursor + 3 + 2 * index
+                component_id, selectors = frame[offset:offset + 2]
+                if (
+                    component_id not in frame_components
+                    or component_id in scan_ids
+                    or selectors >> 4 > 3
+                    or selectors & 0x0F > 3
+                ):
+                    invalid()
+                scan_ids.add(component_id)
+            spectral_start = frame[cursor + 3 + 2 * scan_components]
+            spectral_end = frame[cursor + 4 + 2 * scan_components]
+            approximation = frame[cursor + 5 + 2 * scan_components]
+            high, low = approximation >> 4, approximation & 0x0F
+            if frame_marker in (0xC0, 0xC1):
+                if spectral_start != 0 or spectral_end != 63 or approximation != 0:
+                    invalid()
+            elif (
+                spectral_start > spectral_end or spectral_end > 63
+                or high > 13 or low > 13
+                or (spectral_start == 0 and spectral_end != 0)
+                or (spectral_start != 0 and scan_components != 1)
+            ):
                 invalid()
             return
         cursor = segment_end
