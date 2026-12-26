@@ -159,7 +159,14 @@ class AccessibilitySemanticEventSource(
             screenHeight = size[1],
             orientation = orientation,
         ) ?: return
-        buffer.append(normalized)
+        val accepted = buffer.append(normalized)
+        if (!accepted && !buffer.isRecording()) {
+            // The buffer can stop itself when its source clock regresses.
+            // Mirror that terminal state at the owner boundary immediately:
+            // invalidate the session, notify ADB readers, and detach callbacks.
+            invalidateSession()
+            detachListeners()
+        }
     }
 
     @Synchronized
