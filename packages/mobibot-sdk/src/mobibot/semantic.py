@@ -41,6 +41,7 @@ class SemanticReceiver:
         self.lost = 0
         self._dropped = 0
         self._last_source_timestamp_ns: int | None = None
+        self._source_elapsed_remainder_ns = 0
 
     def close(self) -> None:
         self._deadline = 0
@@ -73,6 +74,7 @@ class SemanticReceiver:
         staged._events = []
         received = recorder._clock()
         last_source_timestamp = self._last_source_timestamp_ns
+        elapsed_remainder_ns = self._source_elapsed_remainder_ns
         for index, row in enumerate(rows, base + 1):
             _check(isinstance(row, dict) and _FIELDS <= row.keys() <= _FIELDS | _OPTIONAL)
             _check(_number(row["sequence"]) == index and row["source"] == page["source"])
@@ -96,8 +98,11 @@ class SemanticReceiver:
             if last_source_timestamp is not None:
                 # Absolute Android and desktop clocks are unrelated. Preserve only
                 # the monotonic interval between observations from this phone.
-                elapsed_ms = (source_timestamp - last_source_timestamp) // 1_000_000
-                staged._events[-1] = replace(event, elapsed_ms=int(elapsed_ms))
+                # Carry sub-millisecond fractions across events/pages so repeated
+                # flooring cannot systematically shorten the recorded timeline.
+                elapsed_total_ns = source_timestamp - last_source_timestamp + elapsed_remainder_ns
+                elapsed_ms, elapsed_remainder_ns = divmod(elapsed_total_ns, 1_000_000)
+                staged._events[-1] = replace(event, elapsed_ms=elapsed_ms)
             last_source_timestamp = source_timestamp
         recorder._events.extend(staged._events)
         recorder._last_timestamp_ns = staged._last_timestamp_ns
@@ -106,5 +111,6 @@ class SemanticReceiver:
         self.cursor = base + len(rows)
         self._dropped = dropped
         self._last_source_timestamp_ns = last_source_timestamp
+        self._source_elapsed_remainder_ns = elapsed_remainder_ns
         self._deadline = now + 10_000_000_000
         return tuple(staged._events)
