@@ -170,6 +170,33 @@ class MediaProjectionCaptureServiceTest {
     }
 
     @Test
+    fun mailboxRejectsUnsupportedFormatsAndInvalidQualityBeforeAcquiringRequest() {
+        val mailbox = CaptureFrameMailbox()
+        val reader = Any()
+        mailbox.setSource(reader)
+        assertThrows(IllegalArgumentException::class.java) { mailbox.begin(2, 72) }
+        assertThrows(IllegalArgumentException::class.java) { mailbox.begin(0, 29) }
+        assertThrows(IllegalArgumentException::class.java) { mailbox.begin(1, 96) }
+        val valid = mailbox.begin(0, 72)
+        assertSame(valid, mailbox.claim(reader))
+        mailbox.end(valid)
+    }
+
+    @Test
+    fun mailboxRejectsEmptyEncodedFramesWithoutConsumingTheRequest() {
+        val mailbox = CaptureFrameMailbox()
+        val reader = Any()
+        mailbox.setSource(reader)
+        val request = mailbox.begin(1, 72)
+        assertThrows(IllegalArgumentException::class.java) {
+            mailbox.complete(reader, request, byteArrayOf())
+        }
+        assertNull(mailbox.frame(request))
+        assertTrue(mailbox.complete(reader, request, byteArrayOf(0xff.toByte(), 0xd8.toByte())))
+        assertArrayEquals(byteArrayOf(0xff.toByte(), 0xd8.toByte()), checkNotNull(mailbox.frame(request)))
+    }
+
+    @Test
     fun slowOldEncodingCannotSatisfyNewRequestAfterTimeout() {
         val mailbox = CaptureFrameMailbox()
         val reader = Any()
