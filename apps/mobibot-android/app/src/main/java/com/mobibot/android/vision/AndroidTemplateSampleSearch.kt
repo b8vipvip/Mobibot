@@ -5,6 +5,26 @@ package com.mobibot.android.vision
  * Failure is explicit: never publish an incomplete candidate list as a match.
  * The cap bounds work, not wall time or interruption of an in-flight native call.
  */
+/**
+ * Resolve a scaled template before allocating a Bitmap or pixel array.
+ * Scales that cannot fit the requested search region are ignored; viable
+ * scales must remain within the shared 16 Mi-pixel decode/allocation budget.
+ */
+internal fun resolveAndroidTemplateScale(
+    width: Int, height: Int, scale: Double, searchWidth: Int, searchHeight: Int,
+): Pair<Int, Int>? {
+    require(width > 0 && height > 0) { "模板尺寸无效" }
+    require(scale.isFinite() && scale in 0.25..4.0) { "模板缩放比例无效" }
+    require(searchWidth > 0 && searchHeight > 0) { "找图区域尺寸无效" }
+    val scaledWidth = kotlin.math.round(width.toDouble() * scale).toInt().coerceAtLeast(1)
+    val scaledHeight = kotlin.math.round(height.toDouble() * scale).toInt().coerceAtLeast(1)
+    if (scaledWidth < 2 || scaledHeight < 2 ||
+        scaledWidth > searchWidth || scaledHeight > searchHeight
+    ) return null
+    validateAndroidVisionImageDimensions(scaledWidth, scaledHeight)
+    return scaledWidth to scaledHeight
+}
+
 internal class AndroidTemplateSearchBudget(private val maxWork: Long = 100_000_000L) {
     init { require(maxWork > 0) }
     private var used = 0L
