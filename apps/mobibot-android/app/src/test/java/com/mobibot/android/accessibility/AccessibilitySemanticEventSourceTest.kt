@@ -376,6 +376,44 @@ class AccessibilitySemanticEventSourceTest {
     }
 
     @Test
+    fun sourceTimestampRegressionInvalidatesOwnerAndNotifiesSharingReaders() {
+        var listener: ((AccessibilitySemanticEvent) -> Unit)? = null
+        var lifecycle: ((Boolean) -> Unit)? = null
+        var interruption: (() -> Unit)? = null
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = { listener = it },
+            setServiceLifecycleListener = { lifecycle = it },
+            setServiceInterruptionListener = { interruption = it },
+        )
+        val owner = source.startOwned("android-local")
+        val emit = listener!!
+        var notifications = 0
+        source.observeTermination(owner) {
+            assertNull(source.activeSessionId())
+            notifications++
+        }
+
+        emit(event().copy(elapsedRealtimeNanos = 200L))
+        emit(event().copy(elapsedRealtimeNanos = 199L))
+        emit(event().copy(elapsedRealtimeNanos = 201L))
+
+        assertFalse(source.isRecording())
+        assertNull(source.activeSessionId())
+        assertNull(listener)
+        assertNull(lifecycle)
+        assertNull(interruption)
+        assertEquals(1, notifications)
+        assertNull(source.observeTermination(owner) { error("stopped session") })
+
+        val snapshot = JSONObject(source.stopOwned(owner))
+        assertEquals("source_timestamp_regressed", snapshot.getString("stop_reason"))
+        assertEquals(1, snapshot.getJSONArray("events").length())
+        assertEquals(1, notifications)
+    }
+
+    @Test
     fun nativeSourceDropsInvalidPackageAndDowngradesOutOfBoundsViewToSemanticOnly() {
         var listener: ((AccessibilitySemanticEvent) -> Unit)? = null
         val source = AccessibilitySemanticEventSource(
