@@ -8,7 +8,7 @@ import java.util.UUID
 data class AccessibilitySemanticRecordingSnapshot(
     val sessionId: String,
     val events: List<AccessibilitySemanticEvent>,
-    val droppedEvents: Int,
+    val droppedEvents: Long,
     val stopReason: String?,
 )
 
@@ -17,7 +17,7 @@ class AccessibilitySemanticEventBuffer(
 ) {
     private val events = ArrayDeque<AccessibilitySemanticEvent>()
     private var recording = false
-    private var droppedEvents = 0
+    private var droppedEvents = 0L
     private var sessionId: String? = null
     private var stopReason: String? = null
 
@@ -41,7 +41,7 @@ class AccessibilitySemanticEventBuffer(
         if (!recording) return false
         if (events.size >= maxEvents) {
             events.removeFirst()
-            droppedEvents += 1
+            droppedEvents += 1L
         }
         events.addLast(event)
         return true
@@ -50,7 +50,7 @@ class AccessibilitySemanticEventBuffer(
     @Synchronized
     internal fun readBatch(session: String, after: Long, limit: Int): String {
         check(recording && sessionId == session) { "语义录制会话无效或已经停止" }
-        val dropped = droppedEvents.toLong()
+        val dropped = droppedEvents
         val latest = dropped + events.size
         require(after in 0L..latest && limit in 1..128) { "无效的语义事件游标或批量大小" }
         val base = maxOf(after, dropped)
