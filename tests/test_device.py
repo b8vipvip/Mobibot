@@ -874,3 +874,39 @@ def test_iter_screenshots_cooperative_cancel_during_frame_delay(monkeypatch):
     assert list(frames) == []
     assert sleeps == [0.05]
     adb.screenshot.assert_called_once()
+
+
+@pytest.mark.parametrize("stage", ["capture", "size"])
+def test_continuous_capture_cancel_during_native_failure_ends_without_late_error(stage):
+    adb = ready_adb()
+    adb.screenshot.return_value = png_header(1080, 2400)
+    phone = Phone(adb, "phone-1")
+    cancelled = False
+
+    def fail():
+        nonlocal cancelled
+        cancelled = True
+        raise RuntimeError("native capture stopped")
+
+    if stage == "capture":
+        phone.screenshot = fail
+    else:
+        phone.screen_size = fail
+    assert list(phone.iter_screenshots(should_cancel=lambda: cancelled)) == []
+
+
+@pytest.mark.parametrize("stage", ["capture", "size"])
+def test_continuous_capture_preserves_failure_without_cancellation(stage):
+    adb = ready_adb()
+    adb.screenshot.return_value = png_header(1080, 2400)
+    phone = Phone(adb, "phone-1")
+
+    def fail():
+        raise RuntimeError("native capture failure")
+
+    if stage == "capture":
+        phone.screenshot = fail
+    else:
+        phone.screen_size = fail
+    with pytest.raises(RuntimeError, match="native capture failure"):
+        next(phone.iter_screenshots(should_cancel=lambda: False))

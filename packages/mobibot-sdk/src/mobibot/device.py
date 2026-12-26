@@ -402,7 +402,14 @@ class Phone:
                 if should_cancel():
                     return
 
-            png = self.screenshot()
+            try:
+                png = self.screenshot()
+            except Exception:
+                if should_cancel is not None and should_cancel():
+                    # A requested stop can arrive while the transport is waiting.
+                    # No frame exists to publish; only uncancelled failures escape.
+                    return
+                raise
             captured_at = time.time()
             if should_cancel is not None and should_cancel():
                 return
@@ -419,7 +426,12 @@ class Phone:
             # A rotation/display-mode change can occur between capture and
             # metadata reads. Never publish a frame whose coordinate space is
             # stale relative to the device's current logical display.
-            size = self.screen_size()
+            try:
+                size = self.screen_size()
+            except Exception:
+                if should_cancel is not None and should_cancel():
+                    return
+                raise
             if should_cancel is not None and should_cancel():
                 return
             if (width, height) != (size.width, size.height):
