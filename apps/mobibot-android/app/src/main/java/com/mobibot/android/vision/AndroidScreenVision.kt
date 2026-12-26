@@ -150,7 +150,7 @@ object AndroidScreenVision {
         }
     }
     /**
-     * Coarse sampled template matching for Android devices without OpenCV.
+     * Bounded sampled-RGB template matching for Android devices without OpenCV.
      * A candidate is accepted when the requested fraction of sampled RGB pixels
      * is within the per-channel tolerance. Returned boxes use screenshot pixels.
      */
@@ -217,7 +217,7 @@ object AndroidScreenVision {
             val best = ArrayList<Match>()
             var validScaleFound = false
             val pixelTolerance = 36
-            val stride = 2
+            val budget = AndroidTemplateSearchBudget()
             for (scale in scales.distinct()) {
                 val scaledWidth = kotlin.math.round(originalTemplateWidth * scale)
                     .toInt().coerceAtLeast(1)
@@ -243,68 +243,43 @@ object AndroidScreenVision {
                     scaledTemplate.getPixels(
                         templatePixels, 0, scaledWidth, 0, 0, scaledWidth, scaledHeight
                     )
-                    val sampleWidth = minOf(12, scaledWidth)
-                    val sampleHeight = minOf(12, scaledHeight)
-                    val sampleX = (0 until sampleWidth).map { index ->
-                        if (sampleWidth == 1) 0 else index * (scaledWidth - 1) / (sampleWidth - 1)
-                    }
-                    val sampleY = (0 until sampleHeight).map { index ->
-                        if (sampleHeight == 1) 0 else index * (scaledHeight - 1) / (sampleHeight - 1)
-                    }
-                    val samples = ArrayList<Pair<Int, Int>>()
-                    for (y in sampleY) for (x in sampleX) samples.add(x to y)
-                    val distinctColors = samples.map {
-                        templatePixels[it.second * scaledWidth + it.first]
-                    }.distinct()
-                    require(distinctColors.size > 1) { "模板图片纹理信息不足，无法可靠匹配" }
-
-                    for (y in top..(top + searchHeight - scaledHeight) step stride) {
-                        for (x in left..(left + searchWidth - scaledWidth) step stride) {
-                            var matched = 0
-                            for ((sampleXOffset, sampleYOffset) in samples) {
-                                val actual = sourcePixels[
-                                    (y + sampleYOffset) * sourceWidth + x + sampleXOffset
-                                ]
-                                val expected = templatePixels[
-                                    sampleYOffset * scaledWidth + sampleXOffset
-                                ]
-                                if (
-                                    kotlin.math.abs(Color.red(actual) - Color.red(expected)) <= pixelTolerance &&
-                                    kotlin.math.abs(Color.green(actual) - Color.green(expected)) <= pixelTolerance &&
-                                    kotlin.math.abs(Color.blue(actual) - Color.blue(expected)) <= pixelTolerance
-                                ) matched++
+                    scanAndroidTemplateSamples(
+                        sourcePixels, sourceWidth, sourceHeight,
+                        templatePixels, scaledWidth, scaledHeight,
+                        left, top, searchWidth, searchHeight,
+                        threshold, pixelTolerance, budget,
+                    ) { x, y, score ->
+                        val candidate = Match(x, y, scaledWidth, scaledHeight, score)
+                        val overlapIndex = best.indexOfFirst {
+                            budget.charge()
+                            overlapRatio(candidate, it) >= 0.20
+                        }
+                        if (overlapIndex < 0) {
+                            best.add(candidate)
+                        } else {
+                            val existing = best[overlapIndex]
+                            val candidateArea = candidate.width * candidate.height
+                            val existingArea = existing.width * existing.height
+                            if (
+                                candidateArea > existingArea &&
+                                candidate.score >= existing.score - 0.10
+                            ) {
+                                best[overlapIndex] = candidate
+                            } else if (
+                                candidateArea == existingArea &&
+                                candidate.score > existing.score
+                            ) {
+                                best[overlapIndex] = candidate
+                            } else if (candidate.score > existing.score + 0.10) {
+                                best[overlapIndex] = candidate
                             }
-                            val score = matched.toDouble() / samples.size
-                            if (score < threshold) continue
-                            val candidate = Match(x, y, scaledWidth, scaledHeight, score)
-                            val overlapIndex = best.indexOfFirst {
-                                overlapRatio(candidate, it) >= 0.20
-                            }
-                            if (overlapIndex < 0) {
-                                best.add(candidate)
-                            } else {
-                                val existing = best[overlapIndex]
-                                val candidateArea = candidate.width * candidate.height
-                                val existingArea = existing.width * existing.height
-                                if (
-                                    candidateArea > existingArea &&
-                                    candidate.score >= existing.score - 0.10
-                                ) {
-                                    best[overlapIndex] = candidate
-                                } else if (
-                                    candidateArea == existingArea &&
-                                    candidate.score > existing.score
-                                ) {
-                                    best[overlapIndex] = candidate
-                                } else if (candidate.score > existing.score + 0.10) {
-                                    best[overlapIndex] = candidate
-                                }
-                            }
-                            val candidateLimit = maxResults * scales.size
-                            if (best.size > candidateLimit) {
-                                best.sortByDescending { it.score }
-                                while (best.size > candidateLimit) best.removeAt(best.lastIndex)
-                            }
+                        }
+                        val candidateLimit = maxResults * scales.size
+                        if (best.size > candidateLimit) {
+                            // Sorting a bounded candidate list also consumes work.
+                            budget.charge(best.size.toLong() * 10L)
+                            best.sortByDescending { it.score }
+                            while (best.size > candidateLimit) best.removeAt(best.lastIndex)
                         }
                     }
                 } finally {
