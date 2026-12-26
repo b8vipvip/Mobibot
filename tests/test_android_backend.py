@@ -900,8 +900,8 @@ def test_native_ocr_rejects_invalid_unicode_before_returning_text():
 
 
 def test_android_native_java_byte_array_screenshot_preserves_signed_bytes(monkeypatch):
-    from array import array
     import sys
+    from array import array
     from types import SimpleNamespace
 
     class JavaByteArray(array):
