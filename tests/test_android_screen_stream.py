@@ -154,6 +154,14 @@ def _mutate_jpeg_marker(frame, marker, relative_offset, value):
     return bytes(changed)
 
 
+def _mutate_jpeg_scan_field(frame, field_offset, value):
+    changed = bytearray(frame)
+    position = changed.index(b"\\xff\\xda")
+    components = changed[position + 4]
+    changed[position + 5 + 2 * components + field_offset] = value
+    return bytes(changed)
+
+
 @pytest.mark.parametrize(
     "frame",
     [
@@ -162,7 +170,7 @@ def _mutate_jpeg_marker(frame, marker, relative_offset, value):
         _mutate_jpeg_marker(_VALID_JPEG, 0xC0, 12, 4),  # unsupported quantization table
         _mutate_jpeg_marker(_VALID_JPEG, 0xDA, 5, 0xFE),  # scan references unknown component
         _mutate_jpeg_marker(_VALID_JPEG, 0xDA, 6, 0x40),  # unsupported Huffman table selector
-        _mutate_jpeg_marker(_VALID_JPEG, 0xDA, 7, 1),  # invalid baseline spectral start
+        _mutate_jpeg_scan_field(_VALID_JPEG, 0, 1),  # invalid baseline spectral start
     ],
 )
 def test_stream_screen_rejects_invalid_jpeg_component_and_scan_contracts(frame):
