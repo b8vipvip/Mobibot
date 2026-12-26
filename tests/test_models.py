@@ -214,7 +214,7 @@ def test_screen_size_rejects_android_integer_overflow(dimension):
         ScreenSize(dimension, 100)
 
 
-@pytest.mark.parametrize("serial", ["", "phone 1", "phone\\n1", "phone\\x00", "phone\\ufffd"])
+@pytest.mark.parametrize("serial", ["", "phone 1", "phone\n1", "phone\x00", "phone\ufffd"])
 def test_device_info_rejects_ambiguous_serial(serial):
     with pytest.raises(ValueError, match="序列号"):
         DeviceInfo(serial, DeviceState.DEVICE)
