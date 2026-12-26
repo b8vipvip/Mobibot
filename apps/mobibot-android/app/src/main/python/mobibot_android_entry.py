@@ -14,6 +14,7 @@ import weakref
 from typing import Any
 
 import mobibot
+from mobibot.android_backend import _android_bridge_bytes
 from mobibot.errors import ScriptCancelledError
 from mobibot.script import _MAX_SCRIPT_STEPS
 from mobibot.vision import _validate_image_dimensions
@@ -423,6 +424,14 @@ def stream_screen(
             continue
         # Cancellation may arrive while the native capture call is waiting for
         # the next ImageReader frame. Do not publish a late frame after stop.
+        if cancellation.isCancelled():
+            break
+        try:
+            frame = _android_bridge_bytes(
+                frame, max_bytes=_MAX_PREVIEW_JPEG_BYTES, label="Android 预览 JPEG 字节",
+            )
+        except (TypeError, ValueError) as error:
+            raise ValueError("Android 预览返回不完整或无效 JPEG 数据") from error
         if cancellation.isCancelled():
             break
         _validate_preview_jpeg(frame)

@@ -154,20 +154,51 @@ class PythonTaskCoordinator(context: Context) {
     fun captureScreen(
         onResult: (String) -> Unit,
         onError: (Throwable) -> Unit,
+    ) = enqueueExclusiveVision(onResult, onError) { runtime.captureScreen() }
+
+    /** A visible screen read must not queue behind a stale device action or another Activity. */
+    private fun enqueueExclusiveVision(
+        onResult: (String) -> Unit,
+        onError: (Throwable) -> Unit,
+        operation: () -> String,
     ) {
         if (closed.get()) {
             onError(IllegalStateException("Python 任务协调器已关闭"))
             return
         }
+        if (hasActiveTask()) {
+            onError(IllegalStateException("已有设备任务正在运行，请先停止或等待结束"))
+            return
+        }
+        val token = PythonCancellationToken()
+        if (!processScriptLease.tryAcquire(token, script = false)) {
+            onError(IllegalStateException("另一个窗口正在操作设备，请等待结束"))
+            return
+        }
+        activeToken = token
+        fun release() {
+            synchronized(this) {
+                if (activeToken === token) activeToken = null
+                processScriptLease.release(token)
+            }
+        }
         try {
-            executor.executeIfOpen {
-                try {
-                    onResult(runtime.captureScreen())
+            // Reserved ownership must drain even on coordinator shutdown.
+            executor.execute {
+                val result = try {
+                    check(!closed.get() && !token.isCancelled()) { "屏幕检查已取消" }
+                    val value = operation()
+                    check(!token.isCancelled()) { "屏幕检查已取消" }
+                    Result.success(value)
                 } catch (error: Throwable) {
-                    onError(error)
+                    Result.failure(error)
+                } finally {
+                    release()
                 }
+                if (!closed.get()) result.fold(onSuccess = onResult, onFailure = onError)
             }
         } catch (error: RejectedExecutionException) {
+            release()
             onError(error)
         }
     }
@@ -189,9 +220,19 @@ class PythonTaskCoordinator(context: Context) {
             return
         }
         val token = PythonCancellationToken()
-        lastScriptTaskOutcome = null
+        if (!processScriptLease.tryAcquire(token, script = false)) {
+            onError(IllegalStateException("另一个窗口正在操作设备，请等待结束"))
+            return
+        }
         activeToken = token
         activeScreenStreamToken = token
+        fun release() {
+            synchronized(this) {
+                if (activeToken === token) activeToken = null
+                if (activeScreenStreamToken === token) activeScreenStreamToken = null
+                processScriptLease.release(token)
+            }
+        }
         try {
             executor.execute {
                 val result = try {
@@ -205,17 +246,13 @@ class PythonTaskCoordinator(context: Context) {
                 } catch (error: Throwable) {
                     Result.failure(error)
                 } finally {
-                    synchronized(this) {
-                        if (activeToken === token) activeToken = null
-                        if (activeScreenStreamToken === token) activeScreenStreamToken = null
-                    }
+                    release()
                 }
-                // Release ownership before presenting terminal UI or accepting a new preview.
+                // Release exact process ownership before presenting terminal UI or accepting a new preview.
                 result.fold(onSuccess = onCompleted, onFailure = onError)
             }
         } catch (error: RejectedExecutionException) {
-            if (activeToken === token) activeToken = null
-            if (activeScreenStreamToken === token) activeScreenStreamToken = null
+            release()
             onError(error)
         }
     }
@@ -278,22 +315,8 @@ class PythonTaskCoordinator(context: Context) {
         maxResults: Int,
         onResult: (String) -> Unit,
         onError: (Throwable) -> Unit,
-    ) {
-        if (closed.get()) {
-            onError(IllegalStateException("Python 任务协调器已关闭"))
-            return
-        }
-        try {
-            executor.executeIfOpen {
-                try {
-                    onResult(runtime.recognizeScreenText(language, maxResults))
-                } catch (error: Throwable) {
-                    onError(error)
-                }
-            }
-        } catch (error: RejectedExecutionException) {
-            onError(error)
-        }
+    ) = enqueueExclusiveVision(onResult, onError) {
+        runtime.recognizeScreenText(language, maxResults)
     }
 
     @Synchronized

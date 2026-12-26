@@ -532,3 +532,38 @@ def test_direct_visual_wait_does_not_probe_again_after_sleep_deadline(
     monkeypatch.setattr(session, finder, recognize)
     assert getattr(session, method)(target, timeout=1, interval=1) is None
     assert calls == [0.0]
+
+
+def test_unique_ocr_tap_checks_beyond_default_display_page():
+    screenshot, _ = _sample()
+    phone = NativeOcrPhone(screenshot)
+    fingerprint = hashlib.sha256(screenshot).hexdigest()
+    lines = [TextMatch("登录", 2, 2, 8, 6, None, fingerprint)]
+    lines += [
+        TextMatch("other", 1, 1, 2, 2, None, fingerprint) for _ in range(99)
+    ]
+    lines += [TextMatch("登录", 20, 2, 8, 6, None, fingerprint)]
+    calls = []
+
+    def recognize(**kwargs):
+        calls.append(kwargs["max_results"])
+        return lines[:kwargs["max_results"]]
+
+    phone.backend.recognize_text = recognize
+    with pytest.raises(RuntimeError, match="存在多个匹配项"):
+        AutomationSession(phone).tap_text("登录")
+    assert calls == [500]
+    assert phone.taps == []
+
+
+def test_unique_ocr_tap_refuses_result_limit_even_with_only_one_observed_target():
+    screenshot, _ = _sample()
+    fingerprint = hashlib.sha256(screenshot).hexdigest()
+    lines = [TextMatch("登录", 2, 2, 8, 6, None, fingerprint)]
+    lines += [
+        TextMatch("other", 1, 1, 2, 2, None, fingerprint) for _ in range(499)
+    ]
+    phone = NativeOcrPhone(screenshot, matches=lines)
+    with pytest.raises(RuntimeError, match="无法确认目标唯一性"):
+        AutomationSession(phone).tap_text("登录")
+    assert phone.taps == []

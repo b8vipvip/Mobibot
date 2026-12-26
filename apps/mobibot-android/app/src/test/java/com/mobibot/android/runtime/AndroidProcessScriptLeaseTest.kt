@@ -67,4 +67,27 @@ class AndroidProcessScriptLeaseTest {
         assertTrue(recovered)
         assertTrue(lease.tryAcquire(second))
     }
+
+    @Test
+    fun previewAndScreenReadCannotOverlapOtherActivitiesAndLateStopIsHarmless() {
+        val lease = AndroidProcessScriptLease()
+        val preview = Any()
+        val screenshot = Any()
+        val ocr = Any()
+        val script = Any()
+        assertTrue(lease.tryAcquire(preview, script = false))
+        assertFalse(lease.isScriptHeld())
+        assertFalse(lease.tryAcquire(screenshot, script = false))
+        assertFalse(lease.tryAcquire(ocr, script = false))
+        assertFalse(lease.tryAcquire(script))
+        assertTrue(lease.release(preview))
+        assertTrue(lease.tryAcquire(screenshot, script = false))
+        assertFalse(lease.release(preview))
+        assertFalse(lease.tryAcquire(script))
+        assertTrue(lease.release(screenshot))
+        assertTrue(lease.tryAcquire(script))
+        assertFalse(lease.release(screenshot))
+        assertTrue(lease.isScriptHeld())
+        assertTrue(lease.release(script))
+    }
 }

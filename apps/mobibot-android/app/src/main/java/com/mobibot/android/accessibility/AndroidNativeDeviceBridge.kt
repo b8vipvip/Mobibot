@@ -129,6 +129,10 @@ class AndroidNativeDeviceBridge {
         )
     }
 
+    /** Direct Activity OCR entry uses the three-argument, full-screen JVM contract. */
+    fun recognize_text(serial: String, language: String, max_results: Int): String =
+        recognize_text(serial, language, max_results, -1, -1, -1, -1)
+
     fun recognize_text(
         serial: String,
         language: String,
