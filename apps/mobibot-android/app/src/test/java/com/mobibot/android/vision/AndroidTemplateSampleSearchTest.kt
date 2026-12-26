@@ -65,8 +65,6 @@ class AndroidTemplateSampleSearchTest {
             ) { _, _, _ -> }
         }
     }
-}
-
 
     @Test
     fun scaledTemplateDimensionsAreResolvedWithoutAllocatingBitmap() {
@@ -95,3 +93,5 @@ class AndroidTemplateSampleSearchTest {
             resolveAndroidTemplateScale(2048, 2048, 2.0, 4096, 4096),
         )
     }
+
+}
