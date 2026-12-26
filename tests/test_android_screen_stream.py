@@ -162,10 +162,17 @@ def _mutate_jpeg_scan_field(frame, field_offset, value):
     return bytes(changed)
 
 
+def _duplicate_first_jpeg_component(frame):
+    changed = bytearray(frame)
+    position = changed.index(b"\xff\xc0")
+    changed[position + 10] = changed[position + 13]
+    return bytes(changed)
+
+
 @pytest.mark.parametrize(
     "frame",
     [
-        _mutate_jpeg_marker(_VALID_JPEG, 0xC0, 10, 0),  # duplicate component id
+        _duplicate_first_jpeg_component(_VALID_JPEG),  # duplicate component id
         _mutate_jpeg_marker(_VALID_JPEG, 0xC0, 11, 0),  # zero horizontal/vertical sampling
         _mutate_jpeg_marker(_VALID_JPEG, 0xC0, 12, 4),  # unsupported quantization table
         _mutate_jpeg_marker(_VALID_JPEG, 0xDA, 5, 0xFE),  # scan references unknown component
