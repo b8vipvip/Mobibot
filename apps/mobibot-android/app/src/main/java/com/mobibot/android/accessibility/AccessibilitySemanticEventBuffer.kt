@@ -71,6 +71,10 @@ class AccessibilitySemanticEventBuffer(
         page.indices.forEach { index ->
             rows.getJSONObject(index).put("sequence", base + index + 1)
         }
+        // The incremental-read envelope is consumed by Python SemanticReceiver,
+        // whose strict header intentionally excludes the final-stop diagnostic.
+        // Keep stop_reason on stop() snapshots, but never on an active read page.
+        result.remove("stop_reason")
         return result.put("version", 1)
             .put("lost_since_cursor", base - after)
             .put("next_cursor", base + page.size)
