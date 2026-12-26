@@ -47,8 +47,13 @@ class PythonTaskCoordinator(context: Context) {
         },
     )
     private val closed = AtomicBoolean(false)
+    private val callbackGate = AndroidTaskCallbackGate()
     private val executor = AndroidPendingTaskQueue(closed::get)
     private val controlExecutor = AndroidPendingTaskQueue(closed::get)
+
+    private fun deliverCallback(callback: () -> Unit) {
+        callbackGate.deliver(callback)
+    }
 
     @Volatile
     private var activeToken: PythonCancellationToken? = null
@@ -117,11 +122,8 @@ class PythonTaskCoordinator(context: Context) {
         }
         try {
             executor.executeIfOpen {
-                try {
-                    onResult(runtime.runtimeInfo())
-                } catch (error: Throwable) {
-                    onError(error)
-                }
+                val result = runCatching { runtime.runtimeInfo() }
+                deliverCallback { result.fold(onSuccess = onResult, onFailure = onError) }
             }
         } catch (error: RejectedExecutionException) {
             onError(error)
@@ -139,11 +141,8 @@ class PythonTaskCoordinator(context: Context) {
         }
         try {
             executor.executeIfOpen {
-                try {
-                    onResult(runtime.inspectAndroidDevice())
-                } catch (error: Throwable) {
-                    onError(error)
-                }
+                val result = runCatching { runtime.inspectAndroidDevice() }
+                deliverCallback { result.fold(onSuccess = onResult, onFailure = onError) }
             }
         } catch (error: RejectedExecutionException) {
             onError(error)
@@ -195,7 +194,7 @@ class PythonTaskCoordinator(context: Context) {
                 } finally {
                     release()
                 }
-                if (!closed.get()) result.fold(onSuccess = onResult, onFailure = onError)
+                deliverCallback { result.fold(onSuccess = onResult, onFailure = onError) }
             }
         } catch (error: RejectedExecutionException) {
             release()
@@ -238,7 +237,11 @@ class PythonTaskCoordinator(context: Context) {
                 val result = try {
                     val sink = object : PythonFrameSink {
                         override fun onFrame(base64Jpeg: String) {
-                            onFrame(base64Jpeg)
+                            if (!token.isCancelled()) {
+                                deliverCallback {
+                                    if (!token.isCancelled()) onFrame(base64Jpeg)
+                                }
+                            }
                         }
                     }
                     check(!token.isCancelled()) { "实时预览已在启动前取消" }
@@ -249,7 +252,7 @@ class PythonTaskCoordinator(context: Context) {
                     release()
                 }
                 // Release exact process ownership before presenting terminal UI or accepting a new preview.
-                result.fold(onSuccess = onCompleted, onFailure = onError)
+                deliverCallback { result.fold(onSuccess = onCompleted, onFailure = onError) }
             }
         } catch (error: RejectedExecutionException) {
             release()
@@ -301,7 +304,7 @@ class PythonTaskCoordinator(context: Context) {
                 } finally {
                     release()
                 }
-                result.fold(onSuccess = onResult, onFailure = onError)
+                deliverCallback { result.fold(onSuccess = onResult, onFailure = onError) }
             }
         } catch (error: RejectedExecutionException) {
             release()
@@ -332,6 +335,10 @@ class PythonTaskCoordinator(context: Context) {
 
     @Synchronized
     fun stopSemanticEventRecording(onResult: (String) -> Unit, onError: (Throwable) -> Unit) {
+        if (closed.get()) {
+            onError(IllegalStateException("Python 任务协调器已关闭"))
+            return
+        }
         semanticRecordingEpoch++
         // Stop must not wait behind a running script or queued start operation.
         try {
@@ -357,11 +364,8 @@ class PythonTaskCoordinator(context: Context) {
             // Read-only, ordered after earlier recording or device operations,
             // even across Activity reconstruction; never start/stop a recorder.
             executor.executeIfOpen {
-                try {
-                    onResult(runtime.recordingStatus())
-                } catch (error: Throwable) {
-                    onError(error)
-                }
+                val result = runCatching { runtime.recordingStatus() }
+                deliverCallback { result.fold(onSuccess = onResult, onFailure = onError) }
             }
         } catch (error: RejectedExecutionException) {
             onError(error)
@@ -433,11 +437,8 @@ class PythonTaskCoordinator(context: Context) {
         }
         try {
             executor.executeIfOpen {
-                try {
-                    onResult(command())
-                } catch (error: Throwable) {
-                    onError(error)
-                }
+                val result = runCatching(command)
+                deliverCallback { result.fold(onSuccess = onResult, onFailure = onError) }
             }
         } catch (error: RejectedExecutionException) {
             onError(error)
@@ -496,6 +497,7 @@ class PythonTaskCoordinator(context: Context) {
         try {
             executor.execute {
                 var failure: Throwable? = null
+                var terminalOutcome: PythonScriptTaskOutcome? = null
                 try {
                     val outcome = try {
                         if (token.isCancelled()) {
@@ -514,7 +516,7 @@ class PythonTaskCoordinator(context: Context) {
                                         )
                                     }
                                     if (eventType == "breakpoint") scriptPaused = true
-                                    onProgress(payload)
+                                    deliverCallback { onProgress(payload) }
                                 }
                             }
                             val result = runtime.runScript(
@@ -534,17 +536,24 @@ class PythonTaskCoordinator(context: Context) {
                         PythonScriptTaskOutcome.failed(error)
                     }
                     lastScriptTaskOutcome = outcome
-                    // Notify outside execution's catch so a UI callback cannot rewrite
-                    // the already committed terminal status.
-                    val callbackError = failure
-                    if (callbackError == null) onCompleted(outcome) else onError(callbackError)
+                    terminalOutcome = outcome
                 } finally {
+                    // Release device ownership before notifying UI. A completion
+                    // callback may immediately enqueue the next script.
                     synchronized(this) {
                         if (activeToken === token) activeToken = null
                         scriptTaskActive = false
                         activeScriptId = null
                         scriptPaused = false
                         processScriptLease.release(scriptOwner)
+                    }
+                }
+                // Terminal persistence is committed before callback delivery; a
+                // stale Activity callback is discarded after coordinator shutdown.
+                terminalOutcome?.let { outcome ->
+                    val callbackError = failure
+                    deliverCallback {
+                        if (callbackError == null) onCompleted(outcome) else onError(callbackError)
                     }
                 }
             }
@@ -582,25 +591,26 @@ class PythonTaskCoordinator(context: Context) {
         activeToken = token
         try {
             executor.execute {
+                var result: Result<String>? = null
                 try {
                     val sink = object : PythonProgressSink {
                         override fun onProgress(payload: String) {
-                            onProgress(payload)
+                            deliverCallback { if (!token.isCancelled()) onProgress(payload) }
                         }
                     }
                     check(!token.isCancelled()) { "诊断任务已在启动前取消" }
-                    val result = runtime.module()
-                        .callAttr("run_probe", steps, token, sink)
-                        .toString()
-                    onCompleted(result)
+                    result = Result.success(
+                        runtime.module().callAttr("run_probe", steps, token, sink).toString()
+                    )
                 } catch (error: Throwable) {
-                    onError(error)
+                    result = Result.failure(error)
                 } finally {
                     synchronized(this) {
-                        if (activeToken === token) {
-                            activeToken = null
-                        }
+                        if (activeToken === token) activeToken = null
                     }
+                }
+                result?.let { terminal ->
+                    deliverCallback { terminal.fold(onSuccess = onCompleted, onFailure = onError) }
                 }
             }
         } catch (error: RejectedExecutionException) {
@@ -666,23 +676,28 @@ class PythonTaskCoordinator(context: Context) {
         activeToken?.cancel()
     }
 
-    @Synchronized
     fun shutdown() {
         if (closed.compareAndSet(false, true)) {
-            closeOwnedSemanticRecording()
-            cancelActive()
-            // Serialized with runtime control calls; late queued or in-flight
-            // requests cannot recreate this Activity's discarded idle controls.
-            runCatching { runtime.closePendingScriptControls() }
-            try {
-                executor.shutdown {
-                    runCatching { runtime.finalizeRecordingHost() }.onFailure {
-                        // Never log captured content or disclose it across Activities.
-                        android.util.Log.w("Mobibot", "录制宿主收尾失败，保留原录制证据")
+            // Close callback delivery before touching the runtime. Do this
+            // outside the coordinator monitor so an in-flight UI callback
+            // can safely call back into synchronized coordinator methods.
+            callbackGate.close()
+            synchronized(this) {
+                closeOwnedSemanticRecording()
+                cancelActive()
+                // Serialized with runtime control calls; late queued or in-flight
+                // requests cannot recreate this Activity's discarded idle controls.
+                runCatching { runtime.closePendingScriptControls() }
+                try {
+                    executor.shutdown {
+                        runCatching { runtime.finalizeRecordingHost() }.onFailure {
+                            // Never log captured content or disclose it across Activities.
+                            android.util.Log.w("Mobibot", "录制宿主收尾失败，保留原录制证据")
+                        }
                     }
+                } finally {
+                    controlExecutor.shutdown()
                 }
-            } finally {
-                controlExecutor.shutdown()
             }
         }
     }
