@@ -145,6 +145,7 @@ object AndroidScreenVision {
                 .put("image_sha256", sha256(png))
                 .put("matches", matches)
                 .toString()
+                .let(AndroidVisionResultBudget::requireResultWithinBudget)
         } finally {
             bitmap.recycle()
         }
@@ -305,6 +306,7 @@ object AndroidScreenVision {
                 .put("image_sha256", sha256(screenshotPng))
                 .put("matches", matches)
                 .toString()
+                .let(AndroidVisionResultBudget::requireResultWithinBudget)
         }
     }
 

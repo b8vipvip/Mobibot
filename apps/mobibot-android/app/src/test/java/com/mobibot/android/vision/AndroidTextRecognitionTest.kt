@@ -1,6 +1,7 @@
 package com.mobibot.android.vision
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -57,6 +58,35 @@ class AndroidTextRecognitionTest {
                     bounds[0], bounds[1], bounds[2], bounds[3], 10, 10,
                 )
             }
+        }
+    }
+
+
+    @Test
+    fun ocrTextBudgetCountsUtf8BytesAndRejectsOversizedLines() {
+        assertEquals(6, AndroidVisionResultBudget.addOcrText("中文", 0))
+        assertEquals(12, AndroidVisionResultBudget.addOcrText("中文", 6))
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidVisionResultBudget.addOcrText("x".repeat(4_097), 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidVisionResultBudget.addOcrText("中".repeat(4_096), 61_440)
+        }
+        assertEquals(
+            65_536,
+            AndroidVisionResultBudget.addOcrText("x".repeat(4_096), 61_440),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidVisionResultBudget.addOcrText("x", 65_536)
+        }
+    }
+
+    @Test
+    fun visionJsonPayloadMustFitBridgeByteBudget() {
+        val payload = "{\"text\":\"中文\"}"
+        assertEquals(payload, AndroidVisionResultBudget.requireResultWithinBudget(payload))
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidVisionResultBudget.requireResultWithinBudget("中".repeat(174_763))
         }
     }
 }

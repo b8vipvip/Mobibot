@@ -108,6 +108,7 @@ object AndroidTextRecognition {
             val result = Tasks.await(processingTask, 15, TimeUnit.SECONDS)
             val items = JSONArray()
             var count = 0
+            var textBytes = 0
             var truncated = false
             outer@ for (block in result.textBlocks) {
                 for (line in block.lines) {
@@ -118,6 +119,7 @@ object AndroidTextRecognition {
                     }
                     // Do not silently lose a possible duplicate target or guess a
                     // center by clipping a nonblank line with invalid coordinates.
+                    textBytes = AndroidVisionResultBudget.addOcrText(line.text, textBytes)
                     val bounds = line.boundingBox
                         ?: throw IllegalArgumentException("OCR 非空文字缺少定位坐标")
                     val box = requireLocalLineBounds(
@@ -149,6 +151,7 @@ object AndroidTextRecognition {
                 )
                 .put("items", items)
                 .toString()
+                .let(AndroidVisionResultBudget::requireResultWithinBudget)
         } finally {
             if (!releaseDeferred) {
                 val pending = processing

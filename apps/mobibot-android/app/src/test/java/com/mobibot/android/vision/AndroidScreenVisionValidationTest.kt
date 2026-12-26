@@ -1,6 +1,7 @@
 package com.mobibot.android.vision
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -125,5 +126,16 @@ class AndroidScreenVisionValidationTest {
         assertTrue(runCatching {
             validateDecodedVisionDimensions(4097, 4096, 4097, 4096)
         }.isFailure)
+    }
+
+
+    @Test
+    fun resultBudgetMeasuresUtf8RatherThanUtf16Characters() {
+        val within = "中".repeat(AndroidVisionResultBudget.MAX_RESULT_BYTES / 3)
+        assertEquals(within, AndroidVisionResultBudget.requireResultWithinBudget(within))
+        val beyond = within + "中"
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidVisionResultBudget.requireResultWithinBudget(beyond)
+        }
     }
 }
