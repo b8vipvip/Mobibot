@@ -752,7 +752,7 @@ def test_android_runtime_streams_long_loop_receipts_without_retaining_result_lis
         "steps": [
             {"action": "repeat", "params": {"count": 20}},
             {"action": "wait", "params": {"seconds": 0}},
-            {"action": "end_repeat"},
+            {"action": "end_repeat", "params": {}},
         ],
     })
     result = json.loads(ANDROID_ENTRY["run_script"](bridge, source, cancellation, progress))
