@@ -244,6 +244,72 @@ def test_stream_screen_retries_temporary_frame_timeouts_until_frame_arrives():
     assert len(progress.frames) == 2
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "等待屏幕帧超时",
+        "等待屏幕帧超时：采集器仍在处理上一请求",
+        "等待屏幕帧超时，请确认设备屏幕处于唤醒状态",
+    ],
+)
+def test_stream_screen_retries_only_documented_native_capture_timeouts(message):
+    class RecoveringBridge(FakeBridge):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def screenshot_jpeg(self, serial, quality):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError(message)
+            return super().screenshot_jpeg(serial, quality)
+
+    bridge = RecoveringBridge()
+    progress = FakeProgress()
+    with preview_clock():
+        result = ANDROID_ENTRY["stream_screen"](
+            bridge, FakeCancellation(progress), progress, fps=5,
+        )
+    assert json.loads(result)["frames"] == 2
+    assert bridge.calls == 3
+
+
+def test_stream_screen_does_not_retry_unrelated_error_containing_timeout_phrase():
+    class MisleadingBridge(FakeBridge):
+        def screenshot_jpeg(self, serial, quality):
+            raise RuntimeError("传输层故障：等待屏幕帧超时后连接已断开")
+
+    with pytest.raises(RuntimeError, match="传输层故障"):
+        ANDROID_ENTRY["stream_screen"](
+            MisleadingBridge(), FakeCancellation(FakeProgress()), FakeProgress(), fps=5,
+        )
+
+
+def test_stream_screen_skips_frame_pacing_when_callback_requests_cancellation():
+    class ManualCancellation:
+        cancelled = False
+
+        def isCancelled(self):
+            return self.cancelled
+
+    class StopAfterFrame(FakeProgress):
+        def onFrame(self, frame):
+            super().onFrame(frame)
+            cancellation.cancelled = True
+
+    cancellation = ManualCancellation()
+    progress = StopAfterFrame()
+    bridge = FakeBridge()
+    with preview_clock() as clock:
+        result = ANDROID_ENTRY["stream_screen"](
+            bridge, cancellation, progress, fps=1,
+        )
+    assert json.loads(result) == {"status": "cancelled", "frames": 1, "fps_limit": 1}
+    assert len(progress.frames) == 1
+    assert bridge.serials == ["android-local", "android-local"]
+    assert clock[0] == 0.0
+
+
 def test_stream_screen_stops_after_cancellation_during_native_frame_timeout():
     class ManualCancellation:
         cancelled = False

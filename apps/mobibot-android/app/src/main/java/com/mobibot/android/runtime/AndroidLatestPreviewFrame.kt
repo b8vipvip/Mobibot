@@ -9,10 +9,13 @@ internal class AndroidLatestPreviewFrame<T : Any>(private val dispose: (T) -> Un
     private var generation = 0L
     private var active = false
     private var scheduled = false
+    private var closed = false
     private var pending: T? = null
 
     fun begin(): Long {
         val (session, discarded) = synchronized(lock) {
+            check(!closed) { "预览帧邮箱已关闭，不能启动新会话" }
+            check(generation < Long.MAX_VALUE) { "预览会话序号已耗尽" }
             generation++
             val old = pending
             pending = null
@@ -34,7 +37,7 @@ internal class AndroidLatestPreviewFrame<T : Any>(private val dispose: (T) -> Un
      */
     fun offer(session: Long, frame: T): Boolean {
         val (schedule, discarded) = synchronized(lock) {
-            if (!active || generation != session) {
+            if (closed || !active || generation != session) {
                 false to frame
             } else {
                 val old = pending
@@ -59,7 +62,7 @@ internal class AndroidLatestPreviewFrame<T : Any>(private val dispose: (T) -> Un
     /** Late terminal callbacks must not stop a replacement session. */
     fun finish(session: Long): Boolean {
         val (finished, discarded) = synchronized(lock) {
-            if (!active || generation != session) {
+            if (closed || !active || generation != session) {
                 false to null
             } else {
                 val old = pending
@@ -75,6 +78,7 @@ internal class AndroidLatestPreviewFrame<T : Any>(private val dispose: (T) -> Un
 
     fun close() {
         val discarded = synchronized(lock) {
+            closed = true
             val old = pending
             pending = null
             scheduled = false
