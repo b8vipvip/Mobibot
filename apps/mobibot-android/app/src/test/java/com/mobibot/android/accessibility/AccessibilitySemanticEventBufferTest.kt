@@ -51,6 +51,30 @@ class AccessibilitySemanticEventBufferTest {
     }
 
     @Test
+    fun readBatchReportsLostCursorAndStableSequencesAfterOldestEventsDrop() {
+        val buffer = AccessibilitySemanticEventBuffer(maxEvents = 2)
+        val session = buffer.start()
+        buffer.append(event(1))
+        buffer.append(event(2))
+        buffer.append(event(3))
+
+        val first = JSONObject(buffer.readBatch(session, 0L, 1))
+        assertEquals(1L, first.getLong("dropped_events"))
+        assertEquals(1L, first.getLong("lost_since_cursor"))
+        assertEquals(2L, first.getLong("next_cursor"))
+        assertTrue(first.getBoolean("has_more"))
+        assertEquals(2L, first.getJSONArray("events").getJSONObject(0).getLong("sequence"))
+        assertEquals(2, first.getJSONArray("events").getJSONObject(0)
+            .getJSONObject("view_bounds").getInt("left"))
+
+        val second = JSONObject(buffer.readBatch(session, 2L, 1))
+        assertEquals(0L, second.getLong("lost_since_cursor"))
+        assertEquals(3L, second.getLong("next_cursor"))
+        assertFalse(second.getBoolean("has_more"))
+        assertEquals(3L, second.getJSONArray("events").getJSONObject(0).getLong("sequence"))
+    }
+
+    @Test
     fun exportsSemanticSourceAndNeverAddsTextContent() {
         val buffer = AccessibilitySemanticEventBuffer()
         val sessionId = buffer.start()
