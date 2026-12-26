@@ -395,7 +395,9 @@ def test_wm_ambiguous_or_invalid_size_fails_closed(output):
             client().get_screen_size("serial-1")
 
 
-@pytest.mark.parametrize("timeout", [True, float("nan"), float("inf"), -1, 0, "10"])
+@pytest.mark.parametrize(
+    "timeout", [True, float("nan"), float("inf"), -1, 0, "10", 86401, 1e300, 10**500],
+)
 def test_invalid_timeout_never_starts_adb(timeout):
     with patch("mobibot.adb.subprocess.run") as run:
         with pytest.raises(ValueError):
@@ -697,3 +699,31 @@ def test_bound_command_never_dispatches_after_preflight_deadline(monkeypatch):
         run.assert_called_once()
         assert run.call_args.args[0][-2:] == ["devices", "-l"]
         assert run.call_args.kwargs["timeout"] == 1
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_bound_wait_for_device_rejects_same_serial_replacement_after_command(replace):
+    import subprocess
+
+    from mobibot.models import DeviceInfo
+
+    approved = DeviceInfo("serial-1", DeviceState.DEVICE, transport_id="7")
+    adb = client().bound_to(approved)
+    first = b"List of devices attached\nserial-1 device transport_id:7\n"
+    last = b"List of devices attached\nserial-1 device transport_id:8\n" if replace else first
+
+    def completed(output=b""):
+        return subprocess.CompletedProcess([], 0, output, b"")
+
+    with patch("mobibot.adb.subprocess.run", side_effect=[
+        completed(first), completed(), completed(last),
+    ]) as run:
+        if replace:
+            with pytest.raises(DeviceNotFoundError, match="拒绝使用替换连接"):
+                adb.wait_for_device("serial-1", timeout=1)
+        else:
+            result = adb.wait_for_device("serial-1", timeout=1)
+            assert result.discovery_identity == approved.discovery_identity
+        assert [call.args[0][1:] for call in run.call_args_list] == [
+            ["devices", "-l"], ["-t", "7", "wait-for-device"], ["devices", "-l"],
+        ]
