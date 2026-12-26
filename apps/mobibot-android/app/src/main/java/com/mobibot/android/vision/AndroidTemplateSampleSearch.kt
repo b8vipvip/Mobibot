@@ -1,11 +1,6 @@
 package com.mobibot.android.vision
 
 /**
- * One actual-work budget across all template scales and candidate suppression.
- * Failure is explicit: never publish an incomplete candidate list as a match.
- * The cap bounds work, not wall time or interruption of an in-flight native call.
- */
-/**
  * Resolve a scaled template before allocating a Bitmap or pixel array.
  * Scales that cannot fit the requested search region are ignored; viable
  * scales must remain within the shared 16 Mi-pixel decode/allocation budget.
@@ -25,6 +20,11 @@ internal fun resolveAndroidTemplateScale(
     return scaledWidth to scaledHeight
 }
 
+/**
+ * One actual-work budget across all template scales and candidate suppression.
+ * Failure is explicit: never publish an incomplete candidate list as a match.
+ * The cap bounds work, not wall time or interruption of an in-flight native call.
+ */
 internal class AndroidTemplateSearchBudget(private val maxWork: Long = 100_000_000L) {
     init { require(maxWork > 0) }
     private var used = 0L
