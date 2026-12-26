@@ -17,6 +17,12 @@ _FIELDS = {
     "coordinate_kind", "confidence",
 }
 _OPTIONAL = {"view_bounds", "scroll_x", "scroll_y", "max_scroll_x", "max_scroll_y"}
+_ACTIONS = frozenset({
+    "view_clicked",
+    "view_scrolled",
+    "touch_interaction_start",
+    "touch_interaction_end",
+})
 
 
 def _check(valid: bool) -> None:
@@ -78,7 +84,7 @@ class SemanticReceiver:
         for index, row in enumerate(rows, base + 1):
             _check(isinstance(row, dict) and _FIELDS <= row.keys() <= _FIELDS | _OPTIONAL)
             _check(_number(row["sequence"]) == index and row["source"] == page["source"])
-            _check(isinstance(row["action"], str))
+            _check(isinstance(row["action"], str) and row["action"] in _ACTIONS)
             bounded = "view_bounds" in row
             _check(not bounded or isinstance(row["view_bounds"], dict))
             _check(row["coordinate_kind"] == ("view_bounds" if bounded else "none"))
