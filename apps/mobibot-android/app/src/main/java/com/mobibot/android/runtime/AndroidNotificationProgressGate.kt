@@ -34,7 +34,7 @@ internal class AndroidNotificationProgressGate<T : Any>(
     @Synchronized
     fun publish(status: String, nowMillis: Long, emit: (T, String) -> Unit): Boolean {
         require(nowMillis >= 0L) { "通知单调时钟时间无效" }
-        require(status.isNotBlank() && status.length <= 256 && status.none(Char::isISOControl)) {
+        require(status.isNotBlank() && status.length <= 256 && status.none { it.isISOControl() }) {
             "通知状态必须是 1～256 个无控制字符的安全文本"
         }
         val active = owner ?: return false
