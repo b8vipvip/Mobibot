@@ -156,7 +156,7 @@ def _mutate_jpeg_marker(frame, marker, relative_offset, value):
 
 def _mutate_jpeg_scan_field(frame, field_offset, value):
     changed = bytearray(frame)
-    position = changed.index(b"\\xff\\xda")
+    position = changed.index(b"\xff\xda")
     components = changed[position + 4]
     changed[position + 5 + 2 * components + field_offset] = value
     return bytes(changed)
