@@ -193,7 +193,7 @@ class MediaProjectionCaptureServiceTest {
         }
         assertNull(mailbox.frame(request))
         assertTrue(mailbox.complete(reader, request, byteArrayOf(0xff.toByte(), 0xd8.toByte())))
-        assertArrayEquals(byteArrayOf(0xff.toByte(), 0xd8.toByte()), mailbox.frame(request))
+        assertArrayEquals(byteArrayOf(0xff.toByte(), 0xd8.toByte()), checkNotNull(mailbox.frame(request)))
     }
 
     @Test
