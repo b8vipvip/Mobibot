@@ -26,7 +26,7 @@ def parse_current_display_size(output: str) -> models.ScreenSize | None:
         # Prefix matches and duplicate/conflicting fields cannot select a
         # potentially different coordinate space.
         def field_values(name: str) -> list[str]:
-            return re.findall(rf"(?:^|,\\s*){re.escape(name)}=([^,\\s]+)", fields)
+            return re.findall(rf"(?:^\\s*|,\\s*){re.escape(name)}=([^,\\s]+)", fields)
 
         display_ids = field_values("displayId")
         if len(display_ids) != 1 or display_ids[0] != "0":
