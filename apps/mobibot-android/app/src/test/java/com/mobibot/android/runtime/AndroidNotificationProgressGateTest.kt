@@ -71,6 +71,7 @@ class AndroidNotificationProgressGateTest {
     @Test
     fun rejectsInvalidClockAndUnboundedOrControlBearingNotificationText() {
         val gate = AndroidNotificationProgressGate<Any>()
+        assertFalse(gate.publish("x".repeat(257), -1L) { _, _ -> })
         gate.activate(Any())
         assertThrows(IllegalArgumentException::class.java) {
             gate.publish("status", -1L) { _, _ -> }
