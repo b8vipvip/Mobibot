@@ -197,6 +197,22 @@ class MediaProjectionCaptureServiceTest {
     }
 
     @Test
+    fun mailboxTakesAnImmutableSnapshotOfPublishedFrameBytes() {
+        val mailbox = CaptureFrameMailbox()
+        val reader = Any()
+        mailbox.setSource(reader)
+        val request = mailbox.begin(1, 72)
+        val encoded = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 1, 0xff.toByte(), 0xd9.toByte())
+        assertTrue(mailbox.complete(reader, request, encoded))
+        encoded[2] = 99
+        assertArrayEquals(
+            byteArrayOf(0xff.toByte(), 0xd8.toByte(), 1, 0xff.toByte(), 0xd9.toByte()),
+            checkNotNull(mailbox.frame(request)),
+        )
+        mailbox.end(request)
+    }
+
+    @Test
     fun slowOldEncodingCannotSatisfyNewRequestAfterTimeout() {
         val mailbox = CaptureFrameMailbox()
         val reader = Any()
