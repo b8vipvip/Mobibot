@@ -28,7 +28,7 @@ interface RecordingEventSource {
  */
 class AccessibilitySemanticEventSource(
     private val ensureReady: (String) -> Unit = { serial ->
-        require(serial.isNotBlank()) { "设备标识不能为空" }
+        require(isSupportedSemanticDeviceSerial(serial)) { "设备标识格式无效" }
         MobibotAccessibilityService.current()
     },
     private val screenSize: () -> IntArray = {
@@ -63,7 +63,7 @@ class AccessibilitySemanticEventSource(
 
     @Synchronized
     internal fun startOwned(deviceSerial: String): String {
-        require(deviceSerial.isNotBlank()) { "设备标识不能为空" }
+        require(isSupportedSemanticDeviceSerial(deviceSerial)) { "设备标识格式无效" }
         check(!buffer.isRecording()) { "当前语义录制会话尚未结束" }
         ensureReady(deviceSerial)
         val size = screenSize()

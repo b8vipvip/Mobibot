@@ -84,6 +84,22 @@ class AccessibilitySemanticEventSourceTest {
         assertTrue(!source.isRecording())
     }
 
+    @Test
+    fun rejectsMalformedDeviceIdentityBeforeRequestingAccessibilityAuthorization() {
+        var readinessChecks = 0
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = { readinessChecks++ },
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = {},
+            setServiceLifecycleListener = {},
+        )
+        listOf("device serial", "device\nserial", "A".repeat(257), "设备-01").forEach { serial ->
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { source.start(serial) }
+        }
+        assertEquals(0, readinessChecks)
+        assertFalse(source.isRecording())
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsBlankDeviceSerial() {
         val source = AccessibilitySemanticEventSource(
