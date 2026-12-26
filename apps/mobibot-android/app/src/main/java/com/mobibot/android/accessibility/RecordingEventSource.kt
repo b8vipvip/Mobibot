@@ -152,14 +152,14 @@ class AccessibilitySemanticEventSource(
         val serial = activeDeviceSerial ?: return
         val size = currentSize() ?: return
         val orientation = if (size[0] >= size[1]) "landscape" else "portrait"
-        buffer.append(
-            event.copy(
-                deviceSerial = serial,
-                screenWidth = size[0],
-                screenHeight = size[1],
-                orientation = orientation,
-            ),
-        )
+        val normalized = AndroidSemanticEventNormalizer.normalize(
+            event = event,
+            deviceSerial = serial,
+            screenWidth = size[0],
+            screenHeight = size[1],
+            orientation = orientation,
+        ) ?: return
+        buffer.append(normalized)
     }
 
     @Synchronized

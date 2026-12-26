@@ -376,6 +376,28 @@ class AccessibilitySemanticEventSourceTest {
     }
 
     @Test
+    fun nativeSourceDropsInvalidPackageAndDowngradesOutOfBoundsViewToSemanticOnly() {
+        var listener: ((AccessibilitySemanticEvent) -> Unit)? = null
+        val source = AccessibilitySemanticEventSource(
+            ensureReady = {},
+            screenSize = { intArrayOf(1080, 2400) },
+            setListener = { listener = it },
+            setServiceLifecycleListener = {},
+            setServiceInterruptionListener = {},
+        )
+        source.start("device-contract")
+        listener?.invoke(event().copy(packageName = null))
+        listener?.invoke(event().copy(packageName = "not a package"))
+        listener?.invoke(event().copy(viewBounds = AccessibilityViewBounds(0, 0, 1081, 20)))
+        val payload = JSONObject(source.stop())
+        val rows = payload.getJSONArray("events")
+        assertEquals(1, rows.length())
+        assertEquals("example.app", rows.getJSONObject(0).getString("package_name"))
+        assertEquals("none", rows.getJSONObject(0).getString("coordinate_kind"))
+        assertFalse(rows.getJSONObject(0).has("view_bounds"))
+    }
+
+    @Test
     fun explicitClearAndListenerDetachFailureStillCloseSharingObservers() {
         var failDetach = false
         val source = AccessibilitySemanticEventSource(
