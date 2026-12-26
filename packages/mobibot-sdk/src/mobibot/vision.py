@@ -164,16 +164,28 @@ def _decode_bgr(
         ) from exc
     if not isinstance(payload, bytes) or not payload:
         raise ValueError(f"{label}必须是非空图片字节")
+    if len(payload) > 64 * 1024 * 1024:
+        raise ValueError(f"{label}超过 64 MiB 图片字节上限")
     try:
         with Image.open(BytesIO(payload)) as source:
             _validate_image_dimensions(source.width, source.height, label)
+            declared_dimensions = source.size
             if payload.startswith(b"\x89PNG\r\n\x1a\n") and not validated_png:
                 validate_png_payload(payload)
     except (OSError, Image.DecompressionBombError) as exc:
         raise ValueError(f"无法读取{label}尺寸") from exc
-    image = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_COLOR)
+    # Pixel coordinates are those of the stored image, not a viewer's EXIF
+    # presentation orientation. OpenCV IMREAD_COLOR alone may rotate JPEGs.
+    flags = cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION
+    image = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), flags)
     if image is None:
         raise ValueError(f"无法解码{label}")
+    if image.ndim != 3 or image.shape[2] != 3:
+        raise ValueError(f"{label}实际解码颜色格式无效")
+    height, width = image.shape[:2]
+    _validate_image_dimensions(width, height, label)
+    if (width, height) != declared_dimensions:
+        raise ValueError(f"{label}实际解码尺寸与图片头不一致")
     return cv2, image
 
 
