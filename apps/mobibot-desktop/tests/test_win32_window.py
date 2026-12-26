@@ -75,6 +75,8 @@ def test_resize_uses_native_client_rect_pixels_not_qt_logical_size(
     host = Win32WindowHost(container, "Mobibot")
     resized_events: list[str] = []
     host.viewport_resized.connect(lambda: resized_events.append("ready"))
+    host._expected_pid = 321
+    monkeypatch.setattr(host, "_window_process_id", lambda hwnd: 321)
     host._hwnd = 123
     host._resize_child()
     assert fake.position == (0, 0, 1600, 1200)
@@ -125,6 +127,8 @@ def test_resize_reports_set_window_pos_failure(
     host = Win32WindowHost(container, "Mobibot")
     failures: list[str] = []
     host.failed.connect(failures.append)
+    host._expected_pid = 321
+    monkeypatch.setattr(host, "_window_process_id", lambda hwnd: 321)
     host._hwnd = 123
 
     host._resize_child()
@@ -157,10 +161,12 @@ def test_stale_window_handle_does_not_block_a_new_embed_attempt(
     app = QApplication.instance() or QApplication([])
     container = QWidget()
     host = Win32WindowHost(container, "Mobibot")
+    host._expected_pid = 321
+    monkeypatch.setattr(host, "_window_process_id", lambda hwnd: 321)
     host._hwnd = 123
     assert not host.is_embedded
     assert host._hwnd is None
-    host.start()
+    host.start(321)
     assert host._timer.isActive()
     host._timer.stop()
     container.close()
@@ -190,6 +196,8 @@ def test_resize_reports_destroyed_scrcpy_window_and_clears_handle(
     host = Win32WindowHost(container, "Mobibot")
     failures: list[str] = []
     host.failed.connect(failures.append)
+    host._expected_pid = 321
+    monkeypatch.setattr(host, "_window_process_id", lambda hwnd: 321)
     host._hwnd = 123
     host._resize_child()
     assert host._hwnd is None
@@ -224,7 +232,8 @@ def test_initial_resize_controls_embedded_signal(
     host.viewport_resized.connect(lambda: viewport_events.append("ready"))
     host.failed.connect(events.append)
 
-    host.start()
+    monkeypatch.setattr(host, "_window_process_id", lambda hwnd: 321)
+    host.start(321)
     host._try_embed()
 
     if resize_succeeds:
@@ -286,6 +295,8 @@ def test_focus_child_attaches_foreign_input_thread_and_sets_focus(
     app = QApplication.instance() or QApplication([])
     container = QWidget()
     host = Win32WindowHost(container, "Mobibot")
+    host._expected_pid = 321
+    monkeypatch.setattr(host, "_window_process_id", lambda hwnd: 321)
     host._hwnd = 123
 
     assert host.focus_child()
@@ -330,9 +341,102 @@ def test_focus_child_returns_false_when_input_thread_cannot_attach(
     app = QApplication.instance() or QApplication([])
     container = QWidget()
     host = Win32WindowHost(container, "Mobibot")
+    host._expected_pid = 321
+    monkeypatch.setattr(host, "_window_process_id", lambda hwnd: 321)
     host._hwnd = 123
 
     assert not host.focus_child()
     host._hwnd = None
+    container.close()
+    app.quit()
+
+
+def test_matching_title_from_wrong_pid_is_never_embedded(monkeypatch):
+    import ctypes
+    from ctypes import wintypes
+    from unittest.mock import Mock
+
+    user32 = Mock()
+    user32.FindWindowW.return_value = 123
+    user32.IsWindow.return_value = 1
+
+    def wrong_pid(hwnd, pointer):
+        ctypes.cast(pointer, ctypes.POINTER(wintypes.DWORD)).contents.value = 456
+        return 20
+
+    user32.GetWindowThreadProcessId.side_effect = wrong_pid
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: user32, raising=False)
+    app = QApplication.instance() or QApplication([])
+    container = QWidget()
+    host = Win32WindowHost(container, "same title")
+    attach = Mock(return_value=True)
+    monkeypatch.setattr(host, "_set_parent", attach)
+    host.start(321)
+    try:
+        host._try_embed()
+        attach.assert_not_called()
+        assert not host.is_embedded
+        assert host._timer.isActive()
+    finally:
+        host.detach()
+        container.close()
+        app.quit()
+
+
+def test_reused_hwnd_cannot_resize_focus_or_detach_other_pid(monkeypatch):
+    import ctypes
+    from ctypes import wintypes
+    from unittest.mock import Mock
+
+    user32 = Mock()
+    user32.IsWindow.return_value = 1
+
+    def replaced_pid(hwnd, pointer):
+        ctypes.cast(pointer, ctypes.POINTER(wintypes.DWORD)).contents.value = 456
+        return 20
+
+    user32.GetWindowThreadProcessId.side_effect = replaced_pid
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: user32, raising=False)
+    app = QApplication.instance() or QApplication([])
+    container = QWidget()
+    host = Win32WindowHost(container, "Mobibot")
+    host.start(321)
+    try:
+        host._hwnd = 123
+        assert not host.focus_child()
+        host._hwnd = 123
+        assert not host._resize_child()
+        host._hwnd = 123
+        host.detach()
+        user32.SetFocus.assert_not_called()
+        user32.SetWindowPos.assert_not_called()
+        user32.SetParent.assert_not_called()
+    finally:
+        host.detach()
+        container.close()
+        app.quit()
+
+
+def test_old_resize_ready_signal_cannot_authorize_replacement(monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    app = QApplication.instance() or QApplication([])
+    container = QWidget()
+    host = Win32WindowHost(container, "Mobibot")
+    host.start(321)
+    host._hwnd = 123
+    monkeypatch.setattr(host, "_owns_window", lambda hwnd: True)
+    ready = Mock()
+    host.viewport_resized.connect(ready)
+    old_generation = host._generation
+    host._generation += 1
+    host._hwnd = 456
+    host._publish_viewport_ready(old_generation, 123)
+    ready.assert_not_called()
+    host._hwnd = None
+    host.detach()
     container.close()
     app.quit()

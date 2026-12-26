@@ -12,6 +12,7 @@ from importlib import import_module
 from itertools import islice
 from typing import Any, Protocol, cast
 
+from .android_template_format import validate_android_template
 from .errors import ScreenSizeChangedError, ScriptCancelledError
 from .models import ScreenSize, validate_png_payload
 from .ocr import TextMatch
@@ -442,6 +443,11 @@ class AndroidRuntimeBackend:
             or payload["count"] > max_results
         ):
             raise ValueError("Android OCR 返回了无效识别结果")
+        if "truncated" in payload and (
+            type(payload["truncated"]) is not bool
+            or (payload["truncated"] and payload["count"] != max_results)
+        ):
+            raise ValueError("Android OCR 原生截断标记无效")
         fingerprint = payload.get("image_sha256")
         if (
             not isinstance(fingerprint, str)
@@ -494,6 +500,8 @@ class AndroidRuntimeBackend:
             )
             if len(output) >= max_results:
                 break
+        if payload.get("truncated") and len(output) != payload["count"]:
+            raise ValueError("Android OCR 截断结果与请求区域不一致，无法确认完整性")
         return output
 
     def _region_args(
@@ -590,10 +598,9 @@ class AndroidRuntimeBackend:
         scales: tuple[float, ...] = (1.0,),
     ) -> list[ImageMatch]:
         try:
-            template_width, template_height = validate_png_payload(template)
-            _validate_image_dimensions(template_width, template_height, "找图模板")
+            validate_android_template(template)
         except (TypeError, ValueError) as error:
-            raise ValueError("找图模板必须是完整有效的 PNG 图片") from error
+            raise ValueError("找图模板必须是完整有效的 PNG、JPEG、BMP 或静态 WebP 图片") from error
         if (
             isinstance(threshold, bool)
             or not isinstance(threshold, (int, float))
