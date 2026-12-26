@@ -45,7 +45,6 @@ class AndroidLatestPreviewFrameTest {
         assertFalse(mailbox.isActive(current))
         assertEquals(listOf("old", "queued"), discarded)
     }
-}
 
     @Test
     fun closeIsTerminalAndDisposesLateFramesExactlyOnce() {
@@ -61,3 +60,5 @@ class AndroidLatestPreviewFrameTest {
         assertEquals(listOf(1, 2), discarded)
         assertThrows(IllegalStateException::class.java) { mailbox.begin() }
     }
+
+}
