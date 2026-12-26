@@ -29,3 +29,8 @@ Android 缓冲区的累计 dropped_events 使用有符号 64 位计数，避免�
 ## Android 事件间隔与时钟域
 
 桌面接收端不比较 Android 与 Windows 的绝对单调时钟值。它保留 Android 原始 elapsed_realtime_ns，并在同一 Android 会话内按事件源时间戳的非负差值恢复观察事件之间的毫秒间隔；首次观察使用桌面录制器已有的时间基准。批次跨页继续计算，空页不重置基准；乱序/倒退的 Android 时间戳使整页原子拒绝。设备重启或重新授权应开启新会话。
+
+
+## 来源时间戳单调性
+
+Android 缓冲区只接受非负且不倒退的 elapsed_realtime_ns。若来源时间戳倒退，当前语义录制立即以 source_timestamp_regressed 停止，保留此前有效事件并拒绝异常事件；新录制会话重新建立时间基准。这样可在 Android 侧阻止异常页进入桌面接收端，避免整页被拒绝或跨页时间线污染。
