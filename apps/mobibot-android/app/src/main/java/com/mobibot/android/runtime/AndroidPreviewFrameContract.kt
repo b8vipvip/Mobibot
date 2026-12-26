@@ -22,11 +22,11 @@ internal object AndroidPreviewFrameContract {
         // Reject non-canonical pad bits so multiple malformed encodings cannot
         // represent the same payload or be interpreted differently by decoders.
         if (padding == 1) {
-            require(base64Value(value[value.length - 2]) and 0x03 == 0) {
+            require((base64Value(value[value.length - 2]) and 0x03) == 0) {
                 "实时预览帧 Base64 填充位无效"
             }
         } else if (padding == 2) {
-            require(base64Value(value[value.length - 3]) and 0x0f == 0) {
+            require((base64Value(value[value.length - 3]) and 0x0f) == 0) {
                 "实时预览帧 Base64 填充位无效"
             }
         }
