@@ -1218,3 +1218,65 @@ def test_run_and_debug_reject_same_normalized_text_replaced_during_confirmation(
                 panel._debug_session.command("stop")
             panel.close()
             app.processEvents()
+
+
+def test_log_export_confirms_final_suffix_path_before_overwrite(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from mobibot_desktop.widgets import python_editor
+
+    app = _app()
+    panel = PythonEditorPanel()
+    panel.output.setPlainText("new log")
+    target = tmp_path / "existing.txt"
+    target.write_text("old log", encoding="utf-8")
+    monkeypatch.setattr(
+        python_editor.QFileDialog, "getSaveFileName",
+        lambda *args: (str(target.with_suffix("")), ""),
+    )
+    confirmations = []
+
+    def deny(*args):
+        confirmations.append(args[2])
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(python_editor.QMessageBox, "question", deny)
+    try:
+        assert panel.save_log() is False
+        assert str(target) in confirmations[0]
+        assert target.read_text(encoding="utf-8") == "old log"
+        assert panel.output.toPlainText() == "new log"
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_log_export_approval_never_overwrites_replacement_during_dialog(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from mobibot_desktop.widgets import python_editor
+
+    app = _app()
+    panel = PythonEditorPanel()
+    panel.output.setPlainText("new log")
+    target = tmp_path / "existing.txt"
+    target.write_text("old log", encoding="utf-8")
+    monkeypatch.setattr(
+        python_editor.QFileDialog, "getSaveFileName", lambda *args: (str(target), ""),
+    )
+
+    def confirm(*args):
+        target.write_text("replacement", encoding="utf-8")
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(python_editor.QMessageBox, "question", confirm)
+    try:
+        assert panel.save_log() is False
+        assert target.read_text(encoding="utf-8") == "replacement"
+        assert panel.output.toPlainText() == "new log"
+        monkeypatch.setattr(
+            python_editor.QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes,
+        )
+        assert panel.save_log()
+        assert target.read_text(encoding="utf-8") == "new log\n"
+    finally:
+        panel.close()
+        app.processEvents()

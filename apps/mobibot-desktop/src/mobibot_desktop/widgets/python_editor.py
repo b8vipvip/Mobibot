@@ -858,7 +858,8 @@ class PythonEditorPanel(QWidget):
             return False
         path, _ = QFileDialog.getSaveFileName(
             self, "导出运行日志", "Mobibot-运行日志.txt",
-            "文本文件 (*.txt);;所有文件 (*)",
+            "文本文件 (*.txt);;所有文件 (*)", "",
+            QFileDialog.Option.DontConfirmOverwrite,
         )
         if not path:
             return False
@@ -866,8 +867,19 @@ class PythonEditorPanel(QWidget):
         if target.suffix.lower() != ".txt":
             target = target.with_suffix(".txt")
         try:
-            write_utf8_atomically(target, content + "\n")
-        except (OSError, UnicodeError) as exc:
+            expected = file_identity(target)
+            # Confirm the FINAL normalized path, not the dialog's pre-suffix name.
+            if expected is not None:
+                choice = QMessageBox.question(
+                    self, "确认覆盖日志",
+                    f"目标日志已存在，是否替换？\n{target}",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if choice != QMessageBox.StandardButton.Yes:
+                    return False
+            write_utf8_atomically(target, content + "\n", expected_identity=expected)
+        except (OSError, UnicodeError, RuntimeError) as exc:
             self.status_changed.emit(f"导出运行日志失败：{exc}")
             return False
         self.status_changed.emit(f"运行日志已导出：{target}")

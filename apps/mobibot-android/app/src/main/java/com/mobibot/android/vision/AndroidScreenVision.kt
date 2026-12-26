@@ -26,12 +26,17 @@ internal fun validateDecodedVisionDimensions(
     }
 }
 
-internal fun decodeVisionBitmap(bytes: ByteArray, label: String): android.graphics.Bitmap {
+internal fun decodeVisionBitmap(
+    bytes: ByteArray, label: String, acceptedMimeTypes: Set<String> = setOf("image/png"),
+): android.graphics.Bitmap {
     require(bytes.isNotEmpty() && bytes.size <= 64 * 1024 * 1024) {
         "图片数据为空或超过 64 MiB"
     }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    require(bounds.outMimeType?.lowercase() in acceptedMimeTypes) {
+        "$label 图片头格式与实际解码格式不一致"
+    }
     validateAndroidVisionImageDimensions(bounds.outWidth, bounds.outHeight)
     val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         ?: throw IllegalArgumentException("无法解码" + label)
@@ -168,16 +173,15 @@ object AndroidScreenVision {
             scales.all { it.isFinite() && it in 0.25..4.0 }) {
             "多尺度参数必须是 1～15 个 0.25～4.0 之间的有限数值"
         }
-        fun decode(bytes: ByteArray, label: String) = decodeVisionBitmap(bytes, label)
         require(screenshotPng.size >= 24 && screenshotPng.copyOfRange(0, 8).contentEquals(
             byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),
         )) { "找图截图必须是有效 PNG" }
-        require(templatePng.size >= 24 && templatePng.copyOfRange(0, 8).contentEquals(
-            byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),
-        )) { "找图模板必须是有效 PNG" }
+        // Preserve raw template bytes (including JPG/BMP/WebP from project archives);
+        // the decoder checks declared format and actual dimensions before use.
+        val templateFormat = AndroidVisionTemplateFormat.detect(templatePng)
         return withVisionPair(
-            { decode(screenshotPng, "找图截图") },
-            { decode(templatePng, "找图模板") },
+            { decodeVisionBitmap(screenshotPng, "找图截图") },
+            { decodeVisionBitmap(templatePng, "找图模板", templateFormat.mimeTypes) },
             { it.recycle() },
         ) { source, template ->
             val sourceWidth = source.width

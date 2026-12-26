@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from uuid import uuid4
 
 from PySide6.QtCore import QProcess, Qt, QTimer
 from PySide6.QtGui import QCloseEvent
@@ -190,7 +191,7 @@ class MainWindow(QMainWindow):
 
     def start_mirroring(self) -> None:
         self._reconnect_start_scheduled = False
-        if getattr(self, "_closing", False):
+        if getattr(self, "_closing", False) or self.scrcpy.is_running:
             return
         device = self.device_panel.selected_device
         if device is None:
@@ -200,7 +201,7 @@ class MainWindow(QMainWindow):
             # 每次新建/重建投屏都从锁定状态开始；只有原生窗口嵌入并完成
             # 客户区尺寸同步后，才允许触控覆盖层发送输入。
             self.touch_overlay.set_viewport_ready(False)
-            self._scrcpy_window_title = f"Mobibot 投屏 - {device.serial}"
+            self._scrcpy_window_title = f"Mobibot 投屏 - {device.serial} [{uuid4().hex}]"
             if self._window_host is not None:
                 self._window_host.window_title = self._scrcpy_window_title
             self._mirroring_serial = device.serial
@@ -225,7 +226,11 @@ class MainWindow(QMainWindow):
             return
         self.stop_mirroring_button.setEnabled(True)
         if self._window_host is not None:
-            self._window_host.start()
+            process_id = self.scrcpy.process_id
+            if process_id is None:
+                self._on_scrcpy_failed("无法核实当前 scrcpy 子进程身份，已拒绝嵌入窗口")
+                return
+            self._window_host.start(process_id)
             self.statusBar().showMessage("scrcpy 已启动，正在嵌入手机工作区……")
         else:
             self.statusBar().showMessage("scrcpy 已启动；当前平台暂不支持窗口内嵌。")
