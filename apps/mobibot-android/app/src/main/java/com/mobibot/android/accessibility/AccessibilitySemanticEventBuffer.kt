@@ -20,6 +20,7 @@ class AccessibilitySemanticEventBuffer(
     private var droppedEvents = 0L
     private var sessionId: String? = null
     private var stopReason: String? = null
+    private var lastEventTimestampNs: Long? = null
 
     init {
         require(maxEvents > 0) { "事件缓冲区容量必须大于零" }
@@ -31,6 +32,7 @@ class AccessibilitySemanticEventBuffer(
         events.clear()
         droppedEvents = 0
         stopReason = null
+        lastEventTimestampNs = null
         sessionId = UUID.randomUUID().toString()
         recording = true
         return sessionId!!
@@ -39,11 +41,19 @@ class AccessibilitySemanticEventBuffer(
     @Synchronized
     fun append(event: AccessibilitySemanticEvent): Boolean {
         if (!recording) return false
+        val timestamp = event.elapsedRealtimeNanos
+        val previousTimestamp = lastEventTimestampNs
+        if (timestamp < 0L || (previousTimestamp != null && timestamp < previousTimestamp)) {
+            recording = false
+            stopReason = "source_timestamp_regressed"
+            return false
+        }
         if (events.size >= maxEvents) {
             events.removeFirst()
             droppedEvents += 1L
         }
         events.addLast(event)
+        lastEventTimestampNs = timestamp
         return true
     }
 
@@ -82,6 +92,7 @@ class AccessibilitySemanticEventBuffer(
         droppedEvents = 0
         sessionId = null
         stopReason = null
+        lastEventTimestampNs = null
     }
 
     @Synchronized
