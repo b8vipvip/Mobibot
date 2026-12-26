@@ -52,8 +52,6 @@ class AndroidNotificationProgressGateTest {
         assertTrue(failed.isFailure)
         assertTrue(gate.publish("running", 2) { _, _ -> })
     }
-}
-
 
     @Test
     fun clockRollbackCannotBypassNotificationRateLimit() {
@@ -95,3 +93,4 @@ class AndroidNotificationProgressGateTest {
             throw AssertionError("stopped owner must not receive another notification")
         })
     }
+}
