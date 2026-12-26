@@ -640,3 +640,60 @@ def test_detail_query_rejects_transport_replacement_before_any_later_shell_dispa
         with pytest.raises(DeviceNotFoundError, match="连接失效"):
             client().get_device_info("serial-1")
     assert [args[1:3] for args in commands if "shell" in args] == [["-t", "7"]]
+
+
+@pytest.mark.parametrize(("wait_time", "discover_time", "expected"), [
+    (0.6, 0.2, "ready"),
+    (1.0, 0.0, "timeout"),
+    (0.6, 0.5, "timeout"),
+])
+def test_wait_for_device_uses_one_deadline_including_final_discovery(
+    monkeypatch, wait_time, discover_time, expected,
+):
+    from types import SimpleNamespace
+
+    import mobibot.adb as adb_module
+
+    clock = [0.0]
+    calls = []
+    monkeypatch.setattr(adb_module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    def fake_run(args, **kwargs):
+        calls.append(kwargs["timeout"])
+        if args == ["wait-for-device"]:
+            clock[0] += wait_time
+            return ""
+        clock[0] += discover_time
+        return "List of devices attached\nserial-1 device\n"
+    with patch.object(AdbClient, "_run", side_effect=fake_run):
+        if expected == "ready":
+            assert client().wait_for_device("serial-1", timeout=1).is_ready
+        else:
+            with pytest.raises(AdbCommandError, match="超时"):
+                client().wait_for_device("serial-1", timeout=1)
+    assert calls[0] == 1
+    if wait_time >= 1:
+        assert len(calls) == 1
+    else:
+        assert calls[1] == pytest.approx(1 - wait_time)
+
+
+def test_bound_command_never_dispatches_after_preflight_deadline(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    import mobibot.adb as adb_module
+    from mobibot.models import DeviceInfo
+
+    clock = [0.0]
+    monkeypatch.setattr(adb_module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    adb = client().bound_to(DeviceInfo("serial-1", DeviceState.DEVICE, transport_id="7"))
+    def fake_subprocess(args, **kwargs):
+        clock[0] = 1.0
+        listing = b"List of devices attached\nserial-1 device transport_id:7\n"
+        return subprocess.CompletedProcess(args, 0, listing, b"")
+    with patch("mobibot.adb.subprocess.run", side_effect=fake_subprocess) as run:
+        with pytest.raises(AdbCommandError, match="核验超时"):
+            adb.shell("serial-1", "input", "tap", "1", "2", timeout=1)
+        run.assert_called_once()
+        assert run.call_args.args[0][-2:] == ["devices", "-l"]
+        assert run.call_args.kwargs["timeout"] == 1

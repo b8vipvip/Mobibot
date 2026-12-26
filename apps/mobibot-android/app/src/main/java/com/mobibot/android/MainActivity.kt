@@ -1416,7 +1416,7 @@ class MainActivity : Activity() {
                     return@setOnClickListener
                 }
                 val appContext = applicationContext
-                val assetsJson = try {
+                val prepared = try {
                     AndroidScriptForegroundGuard.prepare(
                         hasActiveTask = coordinator::hasActiveTask,
                         readAssets = this@MainActivity::currentProjectAssetsJson,
@@ -1437,7 +1437,7 @@ class MainActivity : Activity() {
                 try {
                     coordinator.runScript(
                         scriptJson = source,
-                        projectAssetsJson = assetsJson,
+                        projectAssetsJson = prepared.assets,
                         scriptName = scriptNameInput.text.toString().trim(),
                         onProgress = { event ->
                             PythonTaskForegroundService.updateProgress(appContext, event)
@@ -1462,7 +1462,7 @@ class MainActivity : Activity() {
                             }
                         },
                         onCompleted = { outcome ->
-                            val notice = AndroidScriptForegroundGuard.finish {
+                            val notice = AndroidScriptForegroundGuard.finish(prepared) {
                                 PythonTaskForegroundService.stop(appContext)
                             }
                             activityReference.get()?.let { activity ->
@@ -1478,7 +1478,7 @@ class MainActivity : Activity() {
                             }
                         },
                         onError = { error ->
-                            val notice = AndroidScriptForegroundGuard.finish {
+                            val notice = AndroidScriptForegroundGuard.finish(prepared) {
                                 PythonTaskForegroundService.stop(appContext)
                             }
                             activityReference.get()?.let { activity ->
@@ -1495,7 +1495,7 @@ class MainActivity : Activity() {
                         },
                     )
                 } catch (error: Throwable) {
-                    val notice = AndroidScriptForegroundGuard.finish {
+                    val notice = AndroidScriptForegroundGuard.finish(prepared) {
                         PythonTaskForegroundService.stop(appContext)
                     }
                     status.text = "无法启动脚本：${error.message}" + notice
@@ -2635,8 +2635,8 @@ class MainActivity : Activity() {
             coordinator.shutdown()
             // Keep the visible foreground notification until the active script
             // actually reaches its terminal callback, not merely a stop request.
-            if (!coordinator.hasAnyScriptTask()) {
-                AndroidScriptForegroundGuard.finish { PythonTaskForegroundService.stop(this) }
+            AndroidScriptForegroundGuard.cleanupUnowned(coordinator::hasAnyScriptTask) {
+                PythonTaskForegroundService.stop(this)
             }
         }
         super.onDestroy()

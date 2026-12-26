@@ -6,6 +6,7 @@ import math
 import re
 import shutil
 import subprocess
+import time
 from collections.abc import Sequence
 
 from . import errors, models
@@ -124,9 +125,19 @@ class AdbClient:
             else:
                 if serial != bound.serial:
                     raise ValueError("ADB 连接绑定与请求设备不一致")
+                # The verification query consumes the same command budget.
+                # Do not begin a device operation when that budget has expired.
+                deadline = time.monotonic() + actual_timeout
                 current = next(
-                    (item for item in self.list_devices() if item.serial == serial), None
+                    (item for item in self.list_devices(timeout=actual_timeout)
+                     if item.serial == serial), None
                 )
+                actual_timeout = deadline - time.monotonic()
+                if actual_timeout <= 0:
+                    raise errors.AdbCommandError(
+                        [self.executable, "-t", str(bound.transport_id)], -1,
+                        "ADB 连接核验超时，未发送设备命令",
+                    )
                 if (
                     current is None or not current.is_ready
                     or current.discovery_identity != bound.discovery_identity
@@ -180,8 +191,11 @@ class AdbClient:
                 raise errors.DeviceInfoError("ADB 设备发现返回无效 UTF-8") from exc
         return result.stdout.decode("utf-8", errors="replace")
 
-    def list_devices(self) -> list[models.DeviceInfo]:
-        output = self._run(["devices", "-l"])
+    def list_devices(self, *, timeout: float | None = None) -> list[models.DeviceInfo]:
+        output = (
+            self._run(["devices", "-l"]) if timeout is None
+            else self._run(["devices", "-l"], timeout=timeout)
+        )
         assert isinstance(output, str)
         lines = output.splitlines()
         header = next(
@@ -316,17 +330,27 @@ class AdbClient:
     def wait_for_device(self, serial: str, *, timeout: float = 60.0) -> models.DeviceInfo:
         """等待指定设备恢复为可操作状态，并返回最新设备信息。
 
-        timeout 由 ADB wait-for-device 命令强制执行；超时会抛出 errors.AdbCommandError。
-        命令返回后再次检查设备授权状态，避免把 unauthorized 当作已连接。
+        timeout 覆盖等待命令和最终授权状态检查；超时抛出 errors.AdbCommandError。
+        命令返回后再次检查设备授权状态，避免把 unauthorized 或迟到结果当作已连接。
         """
         require_device_serial(serial)
         _require_timeout(timeout)
 
+        deadline = time.monotonic() + timeout
         self._run(["wait-for-device"], serial=serial, timeout=timeout)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise errors.AdbCommandError(
+                [self.executable, "wait-for-device"], -1, "ADB 等待设备及授权核验超时",
+            )
         device = next(
-            (item for item in self.list_devices() if item.serial == serial),
+            (item for item in self.list_devices(timeout=remaining) if item.serial == serial),
             None,
         )
+        if time.monotonic() >= deadline:
+            raise errors.AdbCommandError(
+                [self.executable, "wait-for-device"], -1, "ADB 等待设备及授权核验超时",
+            )
         if device is None or not device.is_ready:
             state = device.state.value if device else "未发现"
             raise errors.DeviceNotFoundError(
