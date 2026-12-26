@@ -22,17 +22,29 @@ def parse_current_display_size(output: str) -> models.ScreenSize | None:
     candidates: set[models.ScreenSize] = set()
     for match in _DISPLAY_VIEWPORT_BLOCK.finditer(output):
         fields = match.group(1)
-        display_id = re.search(r"(?:^|,\s*)displayId=(-?\d+)(?=\s*(?:,|$))", fields)
-        if display_id is None or display_id.group(1) != "0":
+        # Treat viewport identity fields as exact comma-delimited values.
+        # Prefix matches and duplicate/conflicting fields cannot select a
+        # potentially different coordinate space.
+        def field_values(name: str) -> list[str]:
+            return re.findall(rf"(?:^|,\\s*){re.escape(name)}=([^,\\s]+)", fields)
+
+        display_ids = field_values("displayId")
+        if len(display_ids) != 1 or display_ids[0] != "0":
             continue
-        # Android 可能保留上一帧的区域；明确标为无效时不采用其尺寸。
-        if re.search(r"(?:^|,\s*)valid=false(?=\s*(?:,|$))", fields, re.IGNORECASE):
+        valid_values = field_values("valid")
+        if len(valid_values) > 1 or (
+            valid_values and valid_values[0].lower() != "true"
+        ):
             continue
-        active = re.search(r"\bisActive=(true|false)", fields, re.IGNORECASE)
-        if active is not None and active.group(1).lower() != "true":
+        active_values = field_values("isActive")
+        if len(active_values) > 1 or (
+            active_values and active_values[0].lower() != "true"
+        ):
             continue
-        display_type = re.search(r"\btype=([A-Z_]+)", fields)
-        if display_type is not None and display_type.group(1) != "INTERNAL":
+        display_types = field_values("type")
+        if len(display_types) > 1 or (
+            display_types and display_types[0] != "INTERNAL"
+        ):
             continue
         frame = _LOGICAL_FRAME.search(fields)
         if frame is None:
