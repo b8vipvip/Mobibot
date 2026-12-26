@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class AndroidLatestPreviewFrameTest {
@@ -45,3 +46,18 @@ class AndroidLatestPreviewFrameTest {
         assertEquals(listOf("old", "queued"), discarded)
     }
 }
+
+    @Test
+    fun closeIsTerminalAndDisposesLateFramesExactlyOnce() {
+        val discarded = mutableListOf<Int>()
+        val mailbox = AndroidLatestPreviewFrame<Int> { discarded += it }
+        val session = mailbox.begin()
+        assertTrue(mailbox.offer(session, 1))
+        mailbox.close()
+        mailbox.close()
+        assertEquals(listOf(1), discarded)
+        assertFalse(mailbox.isActive(session))
+        assertFalse(mailbox.offer(session, 2))
+        assertEquals(listOf(1, 2), discarded)
+        assertThrows(IllegalStateException::class.java) { mailbox.begin() }
+    }
