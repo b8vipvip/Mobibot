@@ -41,3 +41,11 @@ Android 缓冲区只接受非负且不倒退的 elapsed_realtime_ns。若来源�
 - `readBatch()` 的在线增量响应严格匹配 Python `SemanticReceiver` 的版本 1 header：`version`、`source`、`session_id`、`coordinate_precision`、`replayable`、`events`、`dropped_events`、`lost_since_cursor`、`next_cursor`、`has_more`。
 - `stop_reason` 仅属于录制结束后的最终快照，不属于活动会话的增量页；增量页不得附加该字段，否则 Python 接收端的精确字段白名单会拒绝整页。
 - Android 单测逐字段核对非空页与空页 envelope；最终停止快照仍单独验证停止原因字段。
+
+
+## 来源时钟倒退时的会话所有者清理
+
+- 若缓冲区检测到 Android 来源时间戳倒退，会立即停止并保留此前有效事件。
+- 事件源所有者必须同步感知缓冲区的自发停止：清空活动 session 身份、关闭该 session 的 ADB 共享观察者，并解绑无障碍回调；不能只依赖下一次轮询发现读取失败。
+- 新会话可在清理后重新授权；旧回调不得写入新会话，旧共享通道不得延迟到新会话停止时才被关闭。
+- Android 单测覆盖回退事件、观察者恰好通知一次、回调解绑、终止原因保留及旧回调拒绝。
