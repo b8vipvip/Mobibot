@@ -60,7 +60,6 @@ class AndroidTextRecognitionTest {
             }
         }
     }
-}
 
 
     @Test
@@ -90,3 +89,4 @@ class AndroidTextRecognitionTest {
             AndroidVisionResultBudget.requireResultWithinBudget("中".repeat(174_763))
         }
     }
+}
