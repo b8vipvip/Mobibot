@@ -93,7 +93,7 @@ class AccessibilitySemanticEventSourceTest {
             setListener = {},
             setServiceLifecycleListener = {},
         )
-        listOf("device serial", "device\\nserial", "A".repeat(257), "设备-01").forEach { serial ->
+        listOf("device serial", "device\nserial", "A".repeat(257), "设备-01").forEach { serial ->
             org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { source.start(serial) }
         }
         assertEquals(0, readinessChecks)
