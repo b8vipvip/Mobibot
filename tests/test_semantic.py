@@ -46,6 +46,43 @@ class SemanticTest(unittest.TestCase):
             self.assertEqual(self.rec.snapshot().events, ())
             self.assertEqual(self.rx.cursor, 0)
 
+    def test_view_bounds_require_exact_integer_screen_coordinates_atomically(self):
+        invalid_bounds = (
+            {"left": 1, "top": 2, "right": 30},  # missing bottom
+            {"left": 1, "top": 2, "right": 30, "bottom": 40, "text": "private"},
+            {"left": True, "top": 2, "right": 30, "bottom": 40},
+            {"left": -1, "top": 2, "right": 30, "bottom": 40},
+            {"left": 31, "top": 2, "right": 30, "bottom": 40},
+            {"left": 1, "top": 2, "right": 101, "bottom": 40},
+            {"left": 1, "top": 2, "right": 30, "bottom": 201},
+        )
+        for bounds in invalid_bounds:
+            with self.subTest(bounds=bounds):
+                self.setUp()
+                row = self.page["events"][0]
+                row["view_bounds"] = bounds
+                row["coordinate_kind"] = "view_bounds"
+                row["confidence"] = "estimated"
+                with self.assertRaises(ValueError):
+                    self.receive()
+                self.assertEqual(self.rec.snapshot().events, ())
+                self.assertEqual((self.rx.cursor, self.rx.lost), (0, 0))
+                self.assertIsNone(self.rx._last_source_timestamp_ns)
+
+    def test_valid_view_bounds_are_preserved_as_immutable_observation(self):
+        self.page["events"] = [self.page["events"][0]]
+        self.page["next_cursor"] = 2
+        row = self.page["events"][0]
+        row["view_bounds"] = {"left": 1, "top": 2, "right": 30, "bottom": 40}
+        row["coordinate_kind"] = "view_bounds"
+        row["confidence"] = "estimated"
+        event, = self.receive()
+        bounds = event.params["view_bounds"]
+        self.assertEqual(dict(bounds), {"left": 1, "top": 2, "right": 30, "bottom": 40})
+        with self.assertRaises(TypeError):
+            bounds["left"] = 99
+        self.assertEqual(self.rx.cursor, 2)
+
     def test_sessions(self):
         with self.assertRaises(ValueError):
             self.rx.accept(self.page, desktop_session="old")

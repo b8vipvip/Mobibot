@@ -57,3 +57,12 @@ Android 缓冲区只接受非负且不倒退的 elapsed_realtime_ns。若来源�
 - 空页仍是有效心跳，可刷新 Python `SemanticReceiver` 的十秒活动期限，但不能改变事件时间基准、丢失计数或游标。
 - 空页若声明 `has_more=true` 属于不一致协议，必须整页拒绝且不提交任何状态。
 - Android 与 Python 单测分别覆盖初始空页、追平空页、有效空心跳和错误 has_more 标志。
+
+
+## 语义坐标证据的边界校验
+
+- 含 `view_bounds` 的行必须精确提供 `left/top/right/bottom` 四个整数，不允许布尔值、额外文本字段、负坐标、反向矩形或超出本次录制屏幕尺寸的坐标。
+- 不含坐标的行必须显式使用 `coordinate_kind=none` 和 `confidence=semantic_only`；有边界证据时必须使用 `view_bounds` 与 `estimated`。
+- 桌面接收端先在独立 recorder 副本中验证整页，只有全部行有效才提交事件、游标、丢失计数和时间基准。任何一行坐标异常都不能留下部分记录。
+- ADB 传输层只接受 Android 端固定的 `android-local` 设备标识，再映射到用户本次明确选择的设备；传输层不得自行接受或覆盖其它设备身份。
+- 回归覆盖缺失/额外边界字段、bool 坐标、负值、反向矩形、屏幕外坐标、不可变坐标快照及 ADB 设备身份异常。
