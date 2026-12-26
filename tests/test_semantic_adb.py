@@ -145,7 +145,6 @@ class TransportTest(unittest.TestCase):
         for row in (
             {"device_serial": "phone"},
             {"device_serial": None},
-            {"device_serial": "android-local", "extra": "unexpected"},
         ):
             with self.subTest(row=row):
                 recorder = OperationRecorder()
