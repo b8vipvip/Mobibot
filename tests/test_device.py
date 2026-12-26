@@ -826,3 +826,51 @@ def test_public_phone_refuses_to_rebind_previously_confirmed_client():
     with patch("mobibot.adb.subprocess.run", return_value=listing_result):
         with pytest.raises(DeviceNotFoundError, match="连接失效"):
             Phone(source, "phone-1")
+
+
+@pytest.mark.parametrize("fps", [5e-324, 1e-30, 10**1000])
+def test_iter_screenshots_rejects_unrepresentable_rate_before_any_capture(fps):
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
+    with pytest.raises(ValueError, match="采集帧率"):
+        next(phone.iter_screenshots(fps=fps))
+    adb.screenshot.assert_not_called()
+
+
+def test_iter_screenshots_cancellation_before_or_during_capture_never_publishes_late_frame():
+    adb = ready_adb()
+    phone = Phone(adb, "phone-1")
+    assert list(phone.iter_screenshots(should_cancel=lambda: True)) == []
+    adb.screenshot.assert_not_called()
+    cancelled = False
+    def capture(_serial):
+        nonlocal cancelled
+        cancelled = True
+        return png_header(1080, 2400)
+    adb.screenshot.side_effect = capture
+    assert list(phone.iter_screenshots(should_cancel=lambda: cancelled)) == []
+    adb.screenshot.assert_called_once()
+    adb.get_screen_size.assert_not_called()
+
+
+def test_iter_screenshots_cooperative_cancel_during_frame_delay(monkeypatch):
+    from types import SimpleNamespace
+
+    import mobibot.device as device_module
+
+    adb = ready_adb()
+    adb.screenshot.return_value = png_header(1080, 2400)
+    phone = Phone(adb, "phone-1")
+    clock = [0.0]
+    sleeps = []
+    def sleep(delay):
+        sleeps.append(delay)
+        clock[0] += delay
+    monkeypatch.setattr(device_module, "time", SimpleNamespace(
+        monotonic=lambda: clock[0], time=lambda: clock[0], sleep=sleep,
+    ))
+    frames = phone.iter_screenshots(fps=1, should_cancel=lambda: clock[0] >= 0.05)
+    assert next(frames).sequence == 1
+    assert list(frames) == []
+    assert sleeps == [0.05]
+    adb.screenshot.assert_called_once()

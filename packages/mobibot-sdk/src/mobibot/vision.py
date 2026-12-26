@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
 
-from .models import ScreenFrame
+from .models import ScreenFrame, validate_png_payload
 
 _MAX_VISION_PIXELS = 16_777_216
 
@@ -43,6 +43,8 @@ def _load_rgb(image: bytes | ScreenFrame) -> Any:
     try:
         with Image.open(BytesIO(payload)) as source:
             _validate_image_dimensions(source.width, source.height, "找色截图")
+            if not isinstance(image, ScreenFrame):
+                validate_png_payload(payload)
             source.load()
             return source.convert("RGB")
     except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
@@ -149,7 +151,9 @@ class ImageMatch:
     frame_sha256: str | None = None
 
 
-def _decode_bgr(payload: bytes, *, label: str) -> tuple[Any, Any]:
+def _decode_bgr(
+    payload: bytes, *, label: str, validated_png: bool = False,
+) -> tuple[Any, Any]:
     try:
         import cv2
         import numpy as np
@@ -163,6 +167,8 @@ def _decode_bgr(payload: bytes, *, label: str) -> tuple[Any, Any]:
     try:
         with Image.open(BytesIO(payload)) as source:
             _validate_image_dimensions(source.width, source.height, label)
+            if payload.startswith(b"\x89PNG\r\n\x1a\n") and not validated_png:
+                validate_png_payload(payload)
     except (OSError, Image.DecompressionBombError) as exc:
         raise ValueError(f"无法读取{label}尺寸") from exc
     image = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -218,7 +224,9 @@ def find_image(
     normalized_scales = tuple(dict.fromkeys(float(scale) for scale in scales))
 
     payload = image.png if isinstance(image, ScreenFrame) else image
-    cv2, source = _decode_bgr(payload, label="截图")
+    cv2, source = _decode_bgr(
+        payload, label="截图", validated_png=isinstance(image, ScreenFrame),
+    )
     _, original_target = _decode_bgr(template, label="模板图片")
     source_height, source_width = source.shape[:2]
     original_height, original_width = original_target.shape[:2]

@@ -3,6 +3,7 @@ import base64
 import json
 import runpy
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -37,6 +38,17 @@ _OVERSIZED_DIMENSION_JPEG = base64.b64decode(
     "AAAAAAP/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCXgKpgAAAAAAAAAAAAAAAAAAAA"
     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/Z"
 )
+
+
+@contextmanager
+def preview_clock():
+    clock = [0.0]
+
+    def sleep(delay):
+        clock[0] += delay
+
+    with patch.object(time, "monotonic", lambda: clock[0]), patch.object(time, "sleep", sleep):
+        yield clock
 
 
 class FakeBridge:
@@ -74,7 +86,7 @@ def test_stream_screen_emits_jpeg_frames_and_stops_cooperatively():
     progress = FakeProgress()
     cancellation = FakeCancellation(progress)
 
-    with patch.object(time, "sleep", lambda _delay: None):
+    with preview_clock():
         result = ANDROID_ENTRY["stream_screen"](
             bridge,
             cancellation,
@@ -150,7 +162,7 @@ def test_stream_screen_discards_frame_when_cancelled_during_capture():
             return self.frame
 
     progress = FakeProgress()
-    with patch.object(time, "sleep", lambda _delay: None):
+    with preview_clock():
         result = ANDROID_ENTRY["stream_screen"](
             CancellingBridge(frame=_VALID_JPEG),
             cancellation,
@@ -179,7 +191,7 @@ def test_stream_screen_retries_temporary_frame_timeouts_until_frame_arrives():
     progress = FakeProgress()
     cancellation = FakeCancellation(progress)
 
-    with patch.object(time, "sleep", lambda _delay: None):
+    with preview_clock():
         result = ANDROID_ENTRY["stream_screen"](
             bridge, cancellation, progress, fps=5, jpeg_quality=65
         )
@@ -204,7 +216,7 @@ def test_stream_screen_stops_after_cancellation_during_native_frame_timeout():
             raise RuntimeError("等待屏幕帧超时，请确认设备屏幕处于唤醒状态")
 
     progress = FakeProgress()
-    with patch.object(time, "sleep", lambda _delay: None):
+    with preview_clock():
         result = ANDROID_ENTRY["stream_screen"](
             CancellingTimeoutBridge(),
             cancellation,
@@ -215,3 +227,38 @@ def test_stream_screen_stops_after_cancellation_during_native_frame_timeout():
 
     assert json.loads(result) == {"status": "cancelled", "frames": 0, "fps_limit": 5}
     assert progress.frames == []
+
+
+def test_stream_screen_cancellation_before_start_does_not_access_bridge():
+    class Stopped:
+        def isCancelled(self):
+            return True
+
+    progress = FakeProgress()
+    bridge = FakeBridge()
+    result = ANDROID_ENTRY["stream_screen"](bridge, Stopped(), progress)
+    assert json.loads(result) == {"status": "cancelled", "frames": 0, "fps_limit": 3}
+    assert bridge.serials == []
+
+
+def test_stream_screen_cancellation_during_pacing_does_not_wait_full_frame_interval():
+    class ManualCancellation:
+        stopped = False
+
+        def isCancelled(self):
+            return self.stopped
+
+    cancellation = ManualCancellation()
+    progress = FakeProgress()
+    bridge = FakeBridge()
+    clock = [0.0]
+    sleeps = []
+    def sleep(delay):
+        sleeps.append(delay)
+        clock[0] += delay
+        cancellation.stopped = True
+    with patch.object(time, "monotonic", lambda: clock[0]), patch.object(time, "sleep", sleep):
+        result = ANDROID_ENTRY["stream_screen"](bridge, cancellation, progress, fps=1)
+    assert json.loads(result) == {"status": "cancelled", "frames": 1, "fps_limit": 1}
+    assert sleeps == [0.05]
+    assert len(bridge.serials) == 2  # ready and one capture

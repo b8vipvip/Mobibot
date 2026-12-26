@@ -36,6 +36,7 @@ import com.mobibot.android.runtime.AndroidProjectAssetEditScope
 import com.mobibot.android.runtime.AndroidDocumentImportGuard
 import com.mobibot.android.runtime.AndroidPendingTaskQueue
 import com.mobibot.android.runtime.AndroidLatestPreviewFrame
+import com.mobibot.android.runtime.AndroidPreviewFrameContract
 import com.mobibot.android.runtime.AndroidProjectBundle
 import com.mobibot.android.runtime.AndroidProjectStore
 import com.mobibot.android.runtime.AndroidProjectSnapshot
@@ -565,18 +566,17 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun decodePreviewFrame(bytes: ByteArray): Bitmap? {
+    private fun decodePreviewFrame(bytes: ByteArray): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth !in 1..8192 || bounds.outHeight !in 1..8192 ||
-            bounds.outWidth.toLong() * bounds.outHeight > 40_000_000L
-        ) return null
-        var sampleSize = 1
-        while (bounds.outWidth / sampleSize > 720 || bounds.outHeight / sampleSize > 720) {
-            sampleSize *= 2
+        AndroidPreviewFrameContract.requireDimensions(bounds.outWidth, bounds.outHeight, bounds.outMimeType)
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: throw IllegalArgumentException("实时预览 JPEG 实际解码失败")
+        if (bitmap.width != bounds.outWidth || bitmap.height != bounds.outHeight) {
+            bitmap.recycle()
+            throw IllegalArgumentException("实时预览 JPEG 实际尺寸与元数据不一致")
         }
-        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        return bitmap
     }
 
     private fun stopPreviewSession(clearImage: Boolean) {
@@ -817,9 +817,10 @@ class MainActivity : Activity() {
                         fps = 3,
                         onFrame = frameCallback@{ encoded ->
                             if (!previewFrames.isActive(session)) return@frameCallback
-                            require(encoded.length <= 16 * 1024 * 1024) { "实时预览帧超过大小限制" }
-                            val bytes = Base64.decode(encoded, Base64.DEFAULT)
-                            val bitmap = decodePreviewFrame(bytes) ?: return@frameCallback
+                            val expected = AndroidPreviewFrameContract.decodedLength(encoded)
+                            val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+                            AndroidPreviewFrameContract.requireJpeg(bytes, expected)
+                            val bitmap = decodePreviewFrame(bytes)
                             if (previewFrames.offer(session, bitmap)) {
                                 postUi {
                                     val latest = previewFrames.take(session) ?: return@postUi

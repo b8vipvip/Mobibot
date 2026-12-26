@@ -119,3 +119,11 @@ def test_find_color_rejects_oversized_png_before_loading_pixel_data() -> None:
 
     with pytest.raises(ValueError, match="像素上限"):
         find_color(oversized.getvalue(), (0, 0, 0))
+
+
+def test_raw_color_png_rejects_trailing_data_and_preserves_valid_screen_frame():
+    png = _png()
+    with pytest.raises(ValueError, match="PNG"):
+        find_color(png + b"trailing", (255, 0, 0))
+    frame = ScreenFrame(1, 0.0, 4, 3, png)
+    assert find_color(frame, (255, 0, 0))

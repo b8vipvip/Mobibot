@@ -370,6 +370,16 @@ def _validate_preview_jpeg(frame: bytes) -> None:
     invalid()
 
 
+def _wait_preview_deadline(deadline: float, cancellation: Any) -> bool:
+    """Wait cooperatively; a native capture already in progress is not interrupted."""
+    while not cancellation.isCancelled():
+        delay = deadline - time.monotonic()
+        if delay <= 0:
+            return True
+        time.sleep(min(0.05, delay))
+    return False
+
+
 def stream_screen(
     bridge: Any,
     cancellation: Any,
@@ -386,6 +396,8 @@ def stream_screen(
         or not 30 <= jpeg_quality <= 85
     ):
         raise ValueError("实时预览 JPEG 质量必须在 30 到 85 之间")
+    if cancellation.isCancelled():
+        return json.dumps({"status": "cancelled", "frames": 0, "fps_limit": fps}, ensure_ascii=False)
     phone = create_phone(bridge)
     capture = getattr(bridge, "screenshot_jpeg", None)
     if not callable(capture):
@@ -405,26 +417,25 @@ def stream_screen(
                 break
             if "等待屏幕帧超时" not in str(error):
                 raise
-            next_frame_at += interval
-            delay = next_frame_at - time.monotonic()
-            if delay > 0:
-                time.sleep(delay)
-            else:
-                next_frame_at = time.monotonic()
+            next_frame_at = max(next_frame_at + interval, time.monotonic())
+            if not _wait_preview_deadline(next_frame_at, cancellation):
+                break
             continue
         # Cancellation may arrive while the native capture call is waiting for
         # the next ImageReader frame. Do not publish a late frame after stop.
         if cancellation.isCancelled():
             break
         _validate_preview_jpeg(frame)
-        progress.onFrame(base64.b64encode(frame).decode("ascii"))
+        if cancellation.isCancelled():
+            break
+        encoded = base64.b64encode(frame).decode("ascii")
+        if cancellation.isCancelled():
+            break
+        progress.onFrame(encoded)
         frames += 1
-        next_frame_at += interval
-        delay = next_frame_at - time.monotonic()
-        if delay > 0:
-            time.sleep(delay)
-        else:
-            next_frame_at = time.monotonic()
+        next_frame_at = max(next_frame_at + interval, time.monotonic())
+        if not _wait_preview_deadline(next_frame_at, cancellation):
+            break
     return json.dumps(
         {"status": "cancelled", "frames": frames, "fps_limit": fps},
         ensure_ascii=False,

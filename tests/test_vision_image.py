@@ -153,3 +153,11 @@ def test_find_image_rejects_oversized_screenshot_and_template_before_opencv_deco
 
     with pytest.raises(ValueError, match="像素上限"):
         find_image(source, oversized)
+
+
+def test_find_image_rejects_trailing_png_data_in_either_image():
+    source, template = _sample()
+    with pytest.raises(ValueError, match="PNG"):
+        find_image(source + b"trailing", template)
+    with pytest.raises(ValueError, match="PNG"):
+        find_image(source, template + b"trailing")
