@@ -727,3 +727,49 @@ def test_bound_wait_for_device_rejects_same_serial_replacement_after_command(rep
         assert [call.args[0][1:] for call in run.call_args_list] == [
             ["devices", "-l"], ["-t", "7", "wait-for-device"], ["devices", "-l"],
         ]
+
+
+
+@pytest.mark.parametrize("fields", [
+    "type=INTERNAL2, valid=true, isActive=true, displayId=0",
+    "type=INTERNAL, valid=true, isActive=trueish, displayId=0",
+    "type=INTERNAL, valid=unknown, isActive=true, displayId=0",
+    "type=INTERNAL, valid=true, isActive=true, isActive=false, displayId=0",
+    "type=INTERNAL, valid=true, isActive=true, displayId=0, displayId=2",
+    "type=INTERNAL, valid=true, isActive=true, displayId=0, type=EXTERNAL",
+])
+def test_parse_current_display_size_rejects_ambiguous_viewport_identity(fields):
+    from mobibot.adb import parse_current_display_size
+
+    output = (
+        "mViewports=[DisplayViewport{" + fields +
+        ", logicalFrame=Rect(0, 0 - 1080, 2400)}]"
+    )
+    assert parse_current_display_size(output) is None
+
+
+def test_parse_current_display_size_accepts_exact_identity_fields_with_whitespace():
+    from mobibot.adb import parse_current_display_size
+
+    output = (
+        "DisplayViewport{ type=INTERNAL , valid=true , isActive=true , "
+        "displayId=0 , logicalFrame=Rect(0, 0 - 1080, 2400) }"
+    )
+    size = parse_current_display_size(output)
+    assert size is not None
+    assert (size.width, size.height) == (1080, 2400)
+
+
+
+@pytest.mark.parametrize("frame_fields", [
+    "logicalFrame=Rect(0, 0 - 1080, 2400)trailing",
+    "logicalFrame=Rect(0, 0 - 1080, 2400), logicalFrame=Rect(0, 0 - 2400, 1080)",
+])
+def test_parse_current_display_size_rejects_ambiguous_logical_frame(frame_fields):
+    from mobibot.adb import parse_current_display_size
+
+    output = (
+        "DisplayViewport{type=INTERNAL, valid=true, isActive=true, "
+        "displayId=0, " + frame_fields + "}"
+    )
+    assert parse_current_display_size(output) is None
