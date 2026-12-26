@@ -33,6 +33,17 @@ class AndroidSemanticEventNormalizerTest {
         )
 
     @Test
+    fun acceptsBoundedPrintableAdbSerialsAndRejectsWhitespaceControlsOrOversize() {
+        assertTrue(isSupportedSemanticDeviceSerial("emulator-5554"))
+        assertTrue(isSupportedSemanticDeviceSerial("192.168.1.20:5555"))
+        assertTrue(isSupportedSemanticDeviceSerial("A".repeat(256)))
+        listOf("", " ", "device serial", "device\\tserial", "device\\nserial", "device\\u0000serial", "A".repeat(257), "设备-01").forEach { serial ->
+            assertEquals(false, isSupportedSemanticDeviceSerial(serial))
+            assertNull(AndroidSemanticEventNormalizer.normalize(event(), serial, 1080, 2400, "portrait"))
+        }
+    }
+
+    @Test
     fun bindsValidatedPackageAndCurrentScreenIdentity() {
         val normalized = normalize(event())!!
         assertEquals("example.app", normalized.packageName)
