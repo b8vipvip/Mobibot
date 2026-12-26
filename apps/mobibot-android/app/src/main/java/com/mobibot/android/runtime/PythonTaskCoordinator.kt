@@ -122,11 +122,8 @@ class PythonTaskCoordinator(context: Context) {
         }
         try {
             executor.executeIfOpen {
-                try {
-                    deliverCallback { onResult(runtime.runtimeInfo()) }
-                } catch (error: Throwable) {
-                    deliverCallback { onError(error) }
-                }
+                val result = runCatching { runtime.runtimeInfo() }
+                deliverCallback { result.fold(onSuccess = onResult, onFailure = onError) }
             }
         } catch (error: RejectedExecutionException) {
             onError(error)
@@ -144,11 +141,8 @@ class PythonTaskCoordinator(context: Context) {
         }
         try {
             executor.executeIfOpen {
-                try {
-                    deliverCallback { onResult(runtime.inspectAndroidDevice()) }
-                } catch (error: Throwable) {
-                    deliverCallback { onError(error) }
-                }
+                val result = runCatching { runtime.inspectAndroidDevice() }
+                deliverCallback { result.fold(onSuccess = onResult, onFailure = onError) }
             }
         } catch (error: RejectedExecutionException) {
             onError(error)
@@ -366,11 +360,8 @@ class PythonTaskCoordinator(context: Context) {
             // Read-only, ordered after earlier recording or device operations,
             // even across Activity reconstruction; never start/stop a recorder.
             executor.executeIfOpen {
-                try {
-                    deliverCallback { onResult(runtime.recordingStatus()) }
-                } catch (error: Throwable) {
-                    deliverCallback { onError(error) }
-                }
+                val result = runCatching { runtime.recordingStatus() }
+                deliverCallback { result.fold(onSuccess = onResult, onFailure = onError) }
             }
         } catch (error: RejectedExecutionException) {
             onError(error)
@@ -442,11 +433,8 @@ class PythonTaskCoordinator(context: Context) {
         }
         try {
             executor.executeIfOpen {
-                try {
-                    deliverCallback { onResult(command()) }
-                } catch (error: Throwable) {
-                    deliverCallback { onError(error) }
-                }
+                val result = runCatching(command)
+                deliverCallback { result.fold(onSuccess = onResult, onFailure = onError) }
             }
         } catch (error: RejectedExecutionException) {
             onError(error)
