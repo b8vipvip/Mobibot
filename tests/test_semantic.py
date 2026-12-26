@@ -58,6 +58,19 @@ class SemanticTest(unittest.TestCase):
                 self.receive()
 
 
+    def test_large_android_drop_counter_uses_64_bit_cursor_accounting(self):
+        dropped = 2**31 + 17
+        self.page["dropped_events"] = dropped
+        self.page["lost_since_cursor"] = dropped
+        self.page["next_cursor"] = dropped + 2
+        self.page["events"] = [
+            dict(self.page["events"][0], sequence=dropped + 1),
+            dict(self.page["events"][1], sequence=dropped + 2),
+        ]
+        accepted = self.receive()
+        self.assertEqual(len(accepted), 2)
+        self.assertEqual((self.rx.cursor, self.rx.lost), (dropped + 2, dropped))
+
     def test_capacity_rejects_whole_page_without_advancing_cursor(self):
         with patch.object(OperationRecorder, "MAX_EVENTS", 2):
             self.rec.record_observation(
