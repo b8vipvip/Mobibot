@@ -80,10 +80,6 @@ class AndroidTaskJournal(private val directory: File) {
         if (!directory.isDirectory) {
             throw IOException("任务记录路径不是目录")
         }
-        val absoluteDirectory = directory.absoluteFile
-        if (absoluteDirectory.canonicalFile != absoluteDirectory) {
-            throw IOException("任务记录目录不能使用符号链接或非规范路径")
-        }
         requireCanonicalManagedDirectory(directory, "任务记录目录")
     }
 
