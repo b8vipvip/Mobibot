@@ -84,6 +84,35 @@ class AccessibilitySemanticEventBufferTest {
 
 
     @Test
+    fun emptyBatchesKeepTheExactVersionOneHeaderAtStartAndCaughtUpCursor() {
+        val buffer = AccessibilitySemanticEventBuffer()
+        val session = buffer.start()
+        val expectedHeader = setOf(
+            "version", "source", "session_id", "coordinate_precision", "replayable",
+            "events", "dropped_events", "lost_since_cursor", "next_cursor", "has_more",
+        )
+
+        val initial = JSONObject(buffer.readBatch(session, 0L, 64))
+        assertEquals(expectedHeader, initial.keys().asSequence().toSet())
+        assertEquals(1, initial.getInt("version"))
+        assertEquals(session, initial.getString("session_id"))
+        assertEquals(0, initial.getJSONArray("events").length())
+        assertEquals(0L, initial.getLong("dropped_events"))
+        assertEquals(0L, initial.getLong("lost_since_cursor"))
+        assertEquals(0L, initial.getLong("next_cursor"))
+        assertFalse(initial.getBoolean("has_more"))
+
+        assertTrue(buffer.append(event(1)))
+        val caughtUp = JSONObject(buffer.readBatch(session, 1L, 64))
+        assertEquals(expectedHeader, caughtUp.keys().asSequence().toSet())
+        assertEquals(0, caughtUp.getJSONArray("events").length())
+        assertEquals(0L, caughtUp.getLong("lost_since_cursor"))
+        assertEquals(1L, caughtUp.getLong("next_cursor"))
+        assertFalse(caughtUp.getBoolean("has_more"))
+        assertFalse(caughtUp.has("stop_reason"))
+    }
+
+    @Test
     fun timestampRegressionStopsSessionWithoutPublishingInvalidEvent() {
         val buffer = AccessibilitySemanticEventBuffer()
         val session = buffer.start()

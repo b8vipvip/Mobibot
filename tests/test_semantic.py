@@ -61,6 +61,23 @@ class SemanticTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.receive()
 
+    def test_empty_heartbeat_page_keeps_cursor_and_rejects_false_more_flag(self):
+        self.page["dropped_events"] = 0
+        self.page["lost_since_cursor"] = 0
+        self.page["next_cursor"] = 0
+        self.page["events"] = []
+        self.page["has_more"] = True
+        with self.assertRaises(ValueError):
+            self.receive()
+        self.assertEqual((self.rx.cursor, self.rx.lost), (0, 0))
+        self.assertEqual(self.rec.snapshot().events, ())
+
+        self.page["has_more"] = False
+        self.assertEqual(self.receive(), ())
+        self.assertEqual((self.rx.cursor, self.rx.lost), (0, 0))
+        self.assertEqual(self.rec.snapshot().events, ())
+        self.assertIsNone(self.rx._last_source_timestamp_ns)
+
 
     def test_source_intervals_are_preserved_within_and_across_pages(self):
         self.page["events"][0]["elapsed_realtime_ns"] = 100_000_000
