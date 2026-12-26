@@ -13,7 +13,7 @@ from . import errors, models
 
 _DISPLAY_VIEWPORT_BLOCK = re.compile(r"DisplayViewport\{([^}]*)\}")
 _LOGICAL_FRAME = re.compile(
-    r"logicalFrame=Rect\(\s*(-?\d+)\s*,\s*(-?\d+)\s*-\s*(-?\d+)\s*,\s*(-?\d+)\s*\)"
+    r"\\blogicalFrame=Rect\\(\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*-\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\)\\s*(?=,|$)"
 )
 
 
@@ -46,10 +46,10 @@ def parse_current_display_size(output: str) -> models.ScreenSize | None:
             display_types and display_types[0] != "INTERNAL"
         ):
             continue
-        frame = _LOGICAL_FRAME.search(fields)
-        if frame is None:
+        frames = list(_LOGICAL_FRAME.finditer(fields))
+        if len(frames) != 1:
             continue
-        values = frame.groups()
+        values = frames[0].groups()
         if any(not re.fullmatch(r"-?[0-9]{1,10}", value) for value in values):
             raise errors.DeviceInfoError("默认显示逻辑坐标不是有效的 Android 整数")
         left, top, right, bottom = (int(value) for value in values)
