@@ -8,9 +8,11 @@ internal class AndroidNotificationProgressGate<T : Any>(
     private var owner: T? = null
     private var lastStatus: String? = null
     private var lastPublishedAt: Long? = null
+    private var generation: Long = 0L
 
     @Synchronized
     fun activate(service: T) {
+        generation++
         owner = service
         lastStatus = null
         lastPublishedAt = null
@@ -23,6 +25,7 @@ internal class AndroidNotificationProgressGate<T : Any>(
 
     @Synchronized
     fun clear() {
+        generation++
         owner = null
         lastStatus = null
         lastPublishedAt = null
@@ -30,20 +33,29 @@ internal class AndroidNotificationProgressGate<T : Any>(
 
     @Synchronized
     fun publish(status: String, nowMillis: Long, emit: (T, String) -> Unit): Boolean {
+        require(nowMillis >= 0L) { "通知单调时钟时间无效" }
+        require(status.isNotBlank() && status.length <= 256 && status.none(Char::isISOControl)) {
+            "通知状态必须是 1～256 个无控制字符的安全文本"
+        }
         val active = owner ?: return false
+        val activeGeneration = generation
         val previous = lastStatus
         if (status == previous) return false
         val last = lastPublishedAt
         val paused = status.startsWith("脚本已暂停：")
         val wasPaused = previous?.startsWith("脚本已暂停：") == true
         val stateChanged = previous != null && paused != wasPaused
-        if (!stateChanged && last != null && nowMillis >= last &&
-            nowMillis - last < minimumIntervalMs) return false
+        if (!stateChanged && last != null &&
+            (nowMillis < last || nowMillis - last < minimumIntervalMs)) return false
         // Hold the same lock across dispatch, so clear/deactivate cannot race a
         // late notify into creating a standalone running-task notification.
         emit(active, status)
-        lastStatus = status
-        lastPublishedAt = nowMillis
+        // A reentrant callback may stop or replace the service while dispatching.
+        // Do not resurrect rate-limit state belonging to the previous owner.
+        if (owner === active && generation == activeGeneration) {
+            lastStatus = status
+            lastPublishedAt = nowMillis
+        }
         return true
     }
 }
