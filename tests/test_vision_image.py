@@ -183,3 +183,14 @@ def test_image_decoder_rejects_decoded_dimension_identity_mismatch(monkeypatch):
     )
     with pytest.raises(ValueError, match="实际解码尺寸"):
         _decode_bgr(source, label="截图")
+
+
+def test_find_image_rejects_animated_webp_before_native_decode():
+    source, _ = _sample()
+    buffer = BytesIO()
+    Image.new("RGB", (4, 3), "red").save(
+        buffer, "WEBP", save_all=True,
+        append_images=[Image.new("RGB", (4, 3), "blue")], duration=100, loop=0,
+    )
+    with pytest.raises(ValueError, match="静态单帧"):
+        find_image(source, buffer.getvalue())

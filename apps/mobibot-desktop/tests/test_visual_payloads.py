@@ -38,3 +38,13 @@ def test_template_checks_pixel_budget_before_decoding():
     payload = _image(size=(4097, 4096))
     with pytest.raises(ValueError, match="像素上限"):
         validate_template_image(payload, ".png")
+
+
+def test_template_rejects_animated_webp_instead_of_selecting_first_frame():
+    buffer = BytesIO()
+    Image.new("RGB", (4, 3), "red").save(
+        buffer, "WEBP", save_all=True,
+        append_images=[Image.new("RGB", (4, 3), "blue")], duration=100, loop=0,
+    )
+    with pytest.raises(ValueError, match="静态单帧"):
+        validate_template_image(buffer.getvalue(), ".webp")
