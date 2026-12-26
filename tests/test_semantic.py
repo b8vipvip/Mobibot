@@ -153,6 +153,17 @@ class SemanticTest(unittest.TestCase):
         self.assertEqual(len(accepted), 2)
         self.assertEqual((self.rx.cursor, self.rx.lost), (dropped + 2, dropped))
 
+
+    def test_unknown_semantic_actions_reject_entire_page(self):
+        for action in ("tap", "VIEW_CLICKED", 7, None, ["view_clicked"]):
+            self.setUp()
+            self.page["events"][0]["action"] = action
+            with self.assertRaises(ValueError):
+                self.receive()
+            self.assertEqual(self.rec.snapshot().events, ())
+            self.assertEqual((self.rx.cursor, self.rx.lost), (0, 0))
+            self.assertIsNone(self.rx._last_source_timestamp_ns)
+
     def test_capacity_rejects_whole_page_without_advancing_cursor(self):
         with patch.object(OperationRecorder, "MAX_EVENTS", 2):
             self.rec.record_observation(
