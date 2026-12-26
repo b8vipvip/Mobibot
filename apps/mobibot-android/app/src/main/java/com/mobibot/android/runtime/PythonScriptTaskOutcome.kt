@@ -81,8 +81,12 @@ data class PythonScriptTaskOutcome(
             return PythonScriptTaskOutcome(status, normalized.toString(), partial)
         }
 
-        fun failed(error: Throwable): PythonScriptTaskOutcome =
-            PythonScriptTaskOutcome(PythonScriptTerminalStatus.FAILED, error.message ?: error.javaClass.simpleName)
+        fun failed(error: Throwable): PythonScriptTaskOutcome {
+            val raw = error.message ?: error.javaClass.simpleName
+            val bounded = if (raw.length <= 5_000) boundedDisplayText(raw, 5_000)
+                else boundedDisplayText(raw, 4_999) + "…"
+            return PythonScriptTaskOutcome(PythonScriptTerminalStatus.FAILED, bounded)
+        }
 
         /** The task owner knows no Python invocation was made when cancellation precedes dispatch. */
         fun persistCancelledBeforeRuntime(journal: AndroidTaskJournal, taskId: String): PythonScriptTaskOutcome {

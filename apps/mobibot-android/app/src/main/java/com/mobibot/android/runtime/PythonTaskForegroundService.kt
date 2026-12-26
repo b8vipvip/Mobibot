@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 
 /**
  * Python 脚本执行期间展示持续通知，避免用户切到其他应用后误以为任务已停止。
@@ -23,6 +24,7 @@ class PythonTaskForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            progressGate.deactivate(this)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
             return START_NOT_STICKY
@@ -39,7 +41,13 @@ class PythonTaskForegroundService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        progressGate.activate(this)
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        progressGate.deactivate(this)
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -49,6 +57,7 @@ class PythonTaskForegroundService : Service() {
         private const val NOTIFICATION_ID = 7302
         private const val ACTION_START = "com.mobibot.android.action.START_PYTHON_TASK"
         private const val ACTION_STOP = "com.mobibot.android.action.STOP_PYTHON_TASK"
+        private val progressGate = AndroidNotificationProgressGate<PythonTaskForegroundService>()
         fun start(context: Context) {
             val intent = Intent(context, PythonTaskForegroundService::class.java)
                 .setAction(ACTION_START)
@@ -60,12 +69,24 @@ class PythonTaskForegroundService : Service() {
         }
 
         fun updateProgress(context: Context, event: String) {
-            ensureNotificationChannel(context)
-            val manager = context.getSystemService(NotificationManager::class.java)
-            manager.notify(NOTIFICATION_ID, buildNotification(context, AndroidScriptNotificationText.summarize(event)))
+            val status = AndroidScriptNotificationText.summarize(event)
+            // Notification refresh is ancillary to the durable task receipt.
+            // Never resurrect a standalone running-task notification after stop,
+            // and never abort an executing script solely due to a refresh failure.
+            runCatching {
+                progressGate.publish(status, SystemClock.elapsedRealtime()) { service, summary ->
+                    val manager = service.getSystemService(NotificationManager::class.java)
+                    manager.notify(NOTIFICATION_ID, buildNotification(service, summary))
+                }
+            }.onFailure {
+                android.util.Log.w("Mobibot", "脚本任务通知刷新失败，保留既有前台通知")
+            }
         }
 
         fun stop(context: Context) {
+            // Prevent a progress callback from notifying between stopService and
+            // the actual lifecycle callback. A new start reserves a fresh gate.
+            progressGate.clear()
             context.stopService(Intent(context, PythonTaskForegroundService::class.java))
         }
 

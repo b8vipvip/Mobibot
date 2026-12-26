@@ -1179,3 +1179,42 @@ def test_visual_script_wait_does_not_accept_late_match_or_run_next_action(
         with pytest.raises(ScriptExecutionError, match="超时"):
             runner.run(script, asset_loader=lambda name: b"template")
         assert phone.calls == []
+
+
+def test_runner_streaming_receipts_does_not_retain_result_objects(monkeypatch):
+    import weakref
+
+    class Result:
+        pass
+
+    runner = ScriptRunner(FakePhone())
+    plan = AutomationScript("stream", [
+        ScriptStep("repeat", {"count": 100}),
+        ScriptStep("wait", {"seconds": 0}),
+        ScriptStep("end_repeat"),
+    ])
+    live = weakref.WeakSet()
+    events = []
+
+    def make_result(*args, **kwargs):
+        result = Result()
+        live.add(result)
+        return result
+
+    def receive(index, step, result, duration, error):
+        events.append(index)
+        assert error is None
+        assert len(live) <= 1
+
+    monkeypatch.setattr(runner, "_execute_step", make_result)
+    assert runner.run(plan, collect_results=False, on_step_result=receive) == []
+    assert len(events) == 201
+    assert len(live) == 0
+    with pytest.raises(TypeError, match="collect_results"):
+        runner.run(plan, collect_results=1)
+
+
+def test_runner_default_still_returns_results():
+    runner = ScriptRunner(FakePhone())
+    plan = AutomationScript("default", [ScriptStep("wait", {"seconds": 0})])
+    assert runner.run(plan) == [None]

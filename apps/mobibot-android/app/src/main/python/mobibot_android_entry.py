@@ -1055,7 +1055,7 @@ def run_script(
         )
 
     try:
-        results = mobibot.ScriptRunner(phone).run(
+        mobibot.ScriptRunner(phone).run(
             script,
             asset_loader=asset_loader,
             should_cancel=cancellation.isCancelled,
@@ -1063,6 +1063,7 @@ def run_script(
             on_step_result=report_step_result,
             execution_control=control,
             on_breakpoint=report_breakpoint,
+            collect_results=False,
         )
     except ScriptCancelledError as exc:
         terminal: dict[str, Any] = {"status": "cancelled", "name": script.name, "executed_steps": executed}
@@ -1084,7 +1085,9 @@ def run_script(
             "name": script.name,
             "steps": len(script.steps),
             "executed_steps": executed,
-            "results": len(results),
+            # Each successful step receipt already updates executed; the Android
+            # host does not retain the result objects for the entire run.
+            "results": executed,
         },
         ensure_ascii=False,
     )

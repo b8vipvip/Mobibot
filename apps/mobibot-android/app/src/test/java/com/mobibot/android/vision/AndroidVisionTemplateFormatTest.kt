@@ -55,4 +55,10 @@ class AndroidVisionTemplateFormatTest {
             AndroidVisionTemplateFormat.detect(animated)
         }
     }
+
+    @Test
+    fun rejectsRealAnimatedPngInsteadOfUsingAnUnverifiedFirstFrame() {
+        val payload = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAAEAAAAAwAAAAAAAAAAAAEACgAAzHMM+wAAABBJREFUeJxj/M+AAEwMuDgAJnYBBeTzuNUAAAAaZmNUTAAAAAEAAAAEAAAAAwAAAAAAAAAAAAEACgAAVwDmLwAAABhmZEFUAAAAAnicY2Rg+M8AA0wMSACFAwAkeAEF9i6KUwAAAABJRU5ErkJggg==")
+        assertThrows(IllegalArgumentException::class.java) { AndroidVisionTemplateFormat.detect(payload) }
+    }
 }

@@ -178,6 +178,8 @@ def _validate_png_chunk_stream(
             seen_idat = True
             if length:
                 segments.append((data_start, data_end))
+        elif chunk_type in {b"acTL", b"fcTL", b"fdAT"}:
+            raise ValueError("PNG 必须是静态单帧图片，不支持 APNG 动画")
         elif chunk_type == b"IEND":
             if length != 0 or not seen_idat:
                 raise ValueError("PNG IEND chunk 无效或缺少 IDAT")

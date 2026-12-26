@@ -294,4 +294,14 @@ class PythonScriptTaskOutcomeTest {
         }
     }
 
+
+    @Test
+    fun failureDisplayMessageIsBoundedWithoutSplittingUnicode() {
+        val raw = "错误" + "📱".repeat(10_000)
+        val outcome = PythonScriptTaskOutcome.failed(IllegalStateException(raw))
+        assertEquals(PythonScriptTerminalStatus.FAILED, outcome.status)
+        assertTrue(outcome.message.length <= 5_000)
+        assertTrue(outcome.message.endsWith("…"))
+        AndroidScriptTransfer.encodeUtf8(outcome.message, 4 * 5_000)
+    }
 }

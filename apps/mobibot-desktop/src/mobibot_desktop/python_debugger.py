@@ -188,6 +188,12 @@ def safe_evaluate_expression(
     return result
 
 
+# bdb.Breakpoint registries and linecache.cache are process-global, even
+# though tracing and commands run in a separate worker thread.
+_DEBUG_PROCESS_LOCK = threading.Lock()
+_MAX_PENDING_EVALUATIONS = 128
+
+
 class PythonDebugSession:
     """在独立调试线程执行脚本；控制命令由 UI 线程安全投递。"""
 
@@ -208,7 +214,11 @@ class PythonDebugSession:
             if int(line) in self.breakpoints and condition.strip()
         }
         self.on_event = on_event
-        self._commands: queue.Queue[tuple[str, str]] = queue.Queue()
+        # One reserved slot for a control command even with a full evaluation queue.
+        self._commands: queue.Queue[tuple[str, str]] = queue.Queue(
+            maxsize=_MAX_PENDING_EVALUATIONS + 1
+        )
+        self._owns_process_debugger = False
         self._thread: threading.Thread | None = None
         self._debugger: bdb.Bdb | None = None
         self._finished = threading.Event()
@@ -227,35 +237,59 @@ class PythonDebugSession:
         return self._finished.is_set()
 
     def start(self) -> None:
-        if self._thread is not None:
-            raise RuntimeError("调试会话不能重复启动")
-        self._thread = threading.Thread(target=self._run, name="MobibotPythonDebugger", daemon=True)
-        self._thread.start()
+        with self._command_lock:
+            if self._thread is not None:
+                raise RuntimeError("调试会话不能重复启动")
+            if not _DEBUG_PROCESS_LOCK.acquire(blocking=False):
+                raise RuntimeError("另一个 Python 调试会话仍在运行或清理，请先等待结束")
+            self._owns_process_debugger = True
+            try:
+                self._thread = threading.Thread(
+                    target=self._run, name="MobibotPythonDebugger", daemon=True,
+                )
+                self._thread.start()
+            except BaseException:
+                self._thread = None
+                self._owns_process_debugger = False
+                _DEBUG_PROCESS_LOCK.release()
+                raise
 
     def command(self, action: str) -> bool:
         if action not in {"continue", "step", "next", "stop"}:
             raise ValueError(f"不支持的调试命令：{action}")
-        if self.is_finished:
-            return False
-        if action == "stop":
-            self._stop_requested.set()
-            self._commands.put((action, ""))
-            return True
         with self._command_lock:
+            if self.is_finished or self._stop_requested.is_set():
+                return False
+            if action == "stop":
+                self._stop_requested.set()
+                # A pending command already wakes a paused worker when the queue
+                # is full. The stop flag takes precedence over every queued eval.
+                try:
+                    self._commands.put_nowait((action, ""))
+                except queue.Full:
+                    pass
+                return True
             if not self._paused.is_set() or self._resume_command_pending:
+                return False
+            try:
+                self._commands.put_nowait((action, ""))
+            except queue.Full:
                 return False
             self._resume_command_pending = True
-        self._commands.put((action, ""))
-        return True
+            return True
 
     def evaluate_expression(self, expression: str) -> bool:
-        if self.is_finished:
-            return False
+        if not isinstance(expression, str) or not 0 < len(expression) <= 256:
+            raise DebugExpressionError("表达式不能为空且长度不能超过 256 个字符")
         with self._command_lock:
-            if not self._paused.is_set() or self._resume_command_pending:
+            if (
+                self.is_finished or self._stop_requested.is_set()
+                or not self._paused.is_set() or self._resume_command_pending
+                or self._commands.qsize() >= _MAX_PENDING_EVALUATIONS
+            ):
                 return False
-            self._commands.put(("evaluate", expression))
-        return True
+            self._commands.put_nowait(("evaluate", expression))
+            return True
 
     def wait(self, timeout: float | None = None) -> bool:
         return self._finished.wait(timeout)
@@ -391,6 +425,12 @@ class PythonDebugSession:
                 })
                 while True:
                     action, payload = session._commands.get()
+                    if session._stop_requested.is_set():
+                        session._paused.clear()
+                        with session._command_lock:
+                            session._resume_command_pending = False
+                        self.set_quit()
+                        return
                     if action == "evaluate":
                         try:
                             value = safe_evaluate_expression(
@@ -400,17 +440,19 @@ class PythonDebugSession:
                                 rendered = repr(value)
                             except Exception:
                                 rendered = f"<{type(value).__name__}>"
-                            session._emit({
-                                "type": "expression_result",
-                                "expression": payload,
-                                "result": rendered[:1000],
-                            })
+                            if not session._stop_requested.is_set():
+                                session._emit({
+                                    "type": "expression_result",
+                                    "expression": payload,
+                                    "result": rendered[:1000],
+                                })
                         except DebugExpressionError as exc:
-                            session._emit({
-                                "type": "expression_error",
-                                "expression": payload,
-                                "message": str(exc),
-                            })
+                            if not session._stop_requested.is_set():
+                                session._emit({
+                                    "type": "expression_error",
+                                    "expression": payload,
+                                    "message": str(exc),
+                                })
                         continue
                     if action in {"continue", "step", "next", "stop"}:
                         session._paused.clear()
@@ -475,6 +517,9 @@ class PythonDebugSession:
                     }
             finally:
                 self._paused.clear()
+                if self._owns_process_debugger:
+                    self._owns_process_debugger = False
+                    _DEBUG_PROCESS_LOCK.release()
                 self._finished.set()
         # Do not enable a replacement debugger until this worker has released
         # linecache and breakpoint state. The terminal callback runs last.

@@ -68,14 +68,8 @@ class AndroidTaskJournal(private val directory: File) {
         }
 
         /** 保留本地任务失败的完整调用栈，但严格遵守单条记录大小上限。 */
-        fun formatFailure(error: Throwable): String {
-            val rendered = error.stackTraceToString()
-            return if (rendered.length <= MAX_MESSAGE_CHARS) {
-                boundedDisplayText(rendered, MAX_MESSAGE_CHARS)
-            } else {
-                boundedDisplayText(rendered, MAX_MESSAGE_CHARS - 1) + "…"
-            }
-        }
+        fun formatFailure(error: Throwable): String =
+            boundedTaskFailure(error, MAX_MESSAGE_CHARS)
     }
 
     init {

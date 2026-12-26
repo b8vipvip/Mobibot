@@ -953,4 +953,36 @@ class AndroidTaskJournalTest {
         }
     }
 
+
+    @Test
+    fun failureFormattingDoesNotRenderAnUnboundedStackTraceFirst() {
+        val error = object : IllegalStateException("原因".repeat(100_000)) {
+            override fun printStackTrace(writer: java.io.PrintWriter?) {
+                throw AssertionError("不得调用先完整渲染的堆栈方法")
+            }
+        }
+        val rendered = AndroidTaskJournal.formatFailure(error)
+        assertEquals(5_000, rendered.length)
+        assertTrue(rendered.endsWith("…"))
+        assertTrue(rendered.contains("原因"))
+    }
+
+    @Test
+    fun failureFormattingKeepsCausesAndSuppressedWithinCycleSafeBudget() {
+        val first = IllegalStateException("first")
+        val second = IllegalArgumentException("second")
+        first.initCause(second)
+        second.initCause(first)
+        val suppressed = IllegalStateException("suppressed")
+        val frame = StackTraceElement("Fixture", "run", "Fixture.kt", 1)
+        first.stackTrace = arrayOf(frame)
+        second.stackTrace = arrayOf(frame)
+        suppressed.stackTrace = arrayOf(frame)
+        first.addSuppressed(suppressed)
+        val rendered = AndroidTaskJournal.formatFailure(first)
+        assertTrue(rendered.contains("Suppressed: java.lang.IllegalStateException: suppressed"))
+        assertTrue(rendered.contains("Caused by: java.lang.IllegalArgumentException: second"))
+        assertTrue(rendered.contains("循环异常引用") || rendered.endsWith("…"))
+        assertTrue(rendered.length <= 5_000)
+    }
 }

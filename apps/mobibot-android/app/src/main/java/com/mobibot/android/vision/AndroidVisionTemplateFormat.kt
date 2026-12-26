@@ -26,6 +26,35 @@ internal enum class AndroidVisionTemplateFormat(val mimeTypes: Set<String>) {
                 acc or ((bytes[offset + index].toLong() and 0xffL) shl (8 * index))
             }
 
+        private fun requireStaticPng(bytes: ByteArray) {
+            var offset = 8
+            var count = 0
+            var seenIdat = false
+            while (offset <= bytes.size - 12) {
+                require(count < 65_536) { "模板 PNG chunk 数量超过限制" }
+                count++
+                val length = (0..3).fold(0L) { acc, index ->
+                    (acc shl 8) or (bytes[offset + index].toLong() and 0xffL)
+                }
+                val end = offset.toLong() + length + 12L
+                require(end <= bytes.size.toLong()) { "模板 PNG chunk 长度无效" }
+                val kind = bytes.copyOfRange(offset + 4, offset + 8).toString(Charsets.US_ASCII)
+                require(kind != "acTL" && kind != "fcTL" && kind != "fdAT") {
+                    "找图模板必须是静态单帧 PNG"
+                }
+                if (offset == 8) require(kind == "IHDR" && length == 13L) { "模板 PNG IHDR 无效" }
+                if (kind == "IDAT") seenIdat = true
+                if (kind == "IEND") {
+                    require(length == 0L && end == bytes.size.toLong() && seenIdat) {
+                        "模板 PNG IEND 或 IDAT 无效"
+                    }
+                    return
+                }
+                offset = end.toInt()
+            }
+            throw IllegalArgumentException("模板 PNG 图片容器不完整")
+        }
+
         /**
          * Check bounded container identity before native decode. PNG also receives
          * the complete container/scanline check at the SDK boundary; non-PNG
@@ -36,6 +65,7 @@ internal enum class AndroidVisionTemplateFormat(val mimeTypes: Set<String>) {
             if (has(bytes, 0, pngMagic)) {
                 require(bytes.size >= 45 && has(bytes, 12, "IHDR".toByteArray()) &&
                     has(bytes, bytes.size - pngEnd.size, pngEnd)) { "模板 PNG 图片容器不完整" }
+                requireStaticPng(bytes)
                 return PNG
             }
             if (bytes.size >= 3 && has(bytes, 0, byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte()))) {

@@ -187,3 +187,21 @@ def test_rejects_scanline_budget_before_expanding_compressed_data():
     huge = _png_with_idat([zlib.compress(b"")], width=32768, height=32768)
     with pytest.raises(ValueError, match="256 MiB"):
         validate_png_payload(huge)
+
+
+def test_static_png_validator_rejects_real_animated_png():
+    from io import BytesIO
+
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", (4, 3), "red").save(
+        buffer, "PNG", save_all=True,
+        append_images=[Image.new("RGB", (4, 3), "blue")], duration=100, loop=0,
+    )
+    payload = buffer.getvalue()
+    assert Image.open(BytesIO(payload)).is_animated
+    with pytest.raises(ValueError, match="静态单帧"):
+        validate_png_payload(payload)
+    with pytest.raises(ValueError, match="静态单帧"):
+        ScreenFrame(1, 0, 4, 3, payload)
