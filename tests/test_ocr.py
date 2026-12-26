@@ -273,3 +273,10 @@ def test_ocr_accepts_exact_decimal_tsv_pixels(monkeypatch):
     assert find_text(png) == [
         TextMatch("继续", 1, 2, 4, 5, 90.5, hashlib.sha256(png).hexdigest())
     ]
+
+
+def test_raw_ocr_png_rejects_trailing_data_before_engine(monkeypatch):
+    engine = _fake_engine(monkeypatch, {})
+    engine.image_to_data = lambda image, **kwargs: pytest.fail("无效 PNG 不应进入 OCR")
+    with pytest.raises(ValueError, match="PNG"):
+        find_text(_png() + b"trailing")
