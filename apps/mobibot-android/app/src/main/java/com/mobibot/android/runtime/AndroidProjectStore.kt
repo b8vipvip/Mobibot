@@ -36,12 +36,14 @@ class AndroidProjectStore(private val directory: File) {
     }
 
     init {
+        requireCanonicalManagedDirectory(directory, "项目存储目录")
         if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory) {
             throw IOException("无法创建项目目录")
         }
         if (!directory.isDirectory) {
             throw IOException("项目存储路径不是目录")
         }
+        requireCanonicalManagedDirectory(directory, "项目存储目录")
     }
 
     fun save(project: AndroidProjectBundle): StoredAndroidProject =

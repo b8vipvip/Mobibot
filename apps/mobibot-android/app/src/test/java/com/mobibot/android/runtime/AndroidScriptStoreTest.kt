@@ -30,6 +30,23 @@ class AndroidScriptStoreTest {
     }
 
     @Test
+    fun rejectsSymbolicLinkAndDanglingLinkAsStorageRootBeforeCreatingFiles() {
+        val target = File(root, "real-scripts")
+        assertTrue(target.mkdir())
+        val alias = File(root, "scripts-alias")
+        Files.createSymbolicLink(alias.toPath(), target.toPath())
+        assertThrows(IOException::class.java) { AndroidScriptStore(alias) }
+        assertTrue(Files.isSymbolicLink(alias.toPath()))
+        assertTrue(target.list().orEmpty().isEmpty())
+
+        val dangling = File(root, "dangling-scripts")
+        Files.createSymbolicLink(dangling.toPath(), File(root, "not-created").toPath())
+        assertThrows(IOException::class.java) { AndroidScriptStore(dangling) }
+        assertTrue(Files.isSymbolicLink(dangling.toPath()))
+        assertFalse(File(root, "not-created").exists())
+    }
+
+    @Test
     fun savesListsLoadsAndDeletesScript() {
         val source = """{"version":1,"name":"登录流程","steps":[]}"""
         val saved = store.save("登录流程", source)

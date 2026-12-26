@@ -34,6 +34,23 @@ class AndroidProjectStoreTest {
     }
 
     @Test
+    fun rejectsSymbolicLinkAndDanglingLinkAsStorageRootBeforeCreatingFiles() {
+        val target = File(root, "real-projects")
+        assertTrue(target.mkdir())
+        val alias = File(root, "projects-alias")
+        Files.createSymbolicLink(alias.toPath(), target.toPath())
+        assertThrows(IOException::class.java) { AndroidProjectStore(alias) }
+        assertTrue(Files.isSymbolicLink(alias.toPath()))
+        assertTrue(target.list().orEmpty().isEmpty())
+
+        val dangling = File(root, "dangling-projects")
+        Files.createSymbolicLink(dangling.toPath(), File(root, "not-created").toPath())
+        assertThrows(IOException::class.java) { AndroidProjectStore(dangling) }
+        assertTrue(Files.isSymbolicLink(dangling.toPath()))
+        assertFalse(File(root, "not-created").exists())
+    }
+
+    @Test
     fun savesListsLoadsAndDeletesCompleteProject() {
         val project = AndroidProjectBundle(
             "自动登录",

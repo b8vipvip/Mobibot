@@ -1,6 +1,7 @@
 package com.mobibot.android.runtime
 
 import java.io.File
+import java.io.IOException
 
 /**
  * File.exists() follows aliases and returns false for dangling links and
@@ -10,3 +11,11 @@ import java.io.File
  */
 internal fun hasUnreadableManagedEntry(expected: File): Boolean =
     !expected.exists() && expected.parentFile?.list()?.contains(expected.name) != false
+
+/** Reject a storage root that resolves through a symlink or a non-canonical path. */
+internal fun requireCanonicalManagedDirectory(directory: File, description: String) {
+    val absolute = directory.absoluteFile
+    if (absolute.canonicalFile != absolute) {
+        throw IOException("${description}不能使用符号链接或非规范路径")
+    }
+}
