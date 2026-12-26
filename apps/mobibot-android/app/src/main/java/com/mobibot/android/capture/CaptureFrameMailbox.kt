@@ -23,6 +23,8 @@ internal class CaptureFrameMailbox {
     }
 
     fun begin(format: Int, quality: Int): Request {
+        require(format == FORMAT_PNG || format == FORMAT_JPEG) { "屏幕帧格式不受支持" }
+        require(quality in 30..95) { "屏幕帧质量必须在 30 到 95 之间" }
         check(source != null) { "屏幕采集表面尚未就绪" }
         check(active == null) { "已有屏幕帧请求" }
         received = null
@@ -34,6 +36,7 @@ internal class CaptureFrameMailbox {
 
     fun complete(candidate: Any, request: Request, bytes: ByteArray): Boolean {
         if (!isCurrentSource(candidate) || active !== request || received != null) return false
+        require(bytes.isNotEmpty()) { "屏幕帧编码结果不能为空" }
         received = bytes
         return true
     }
@@ -58,5 +61,10 @@ internal class CaptureFrameMailbox {
         source = null
         active = null
         received = null
+    }
+
+    private companion object {
+        const val FORMAT_PNG = 0
+        const val FORMAT_JPEG = 1
     }
 }
