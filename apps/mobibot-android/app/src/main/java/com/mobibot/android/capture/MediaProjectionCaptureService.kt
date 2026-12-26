@@ -168,7 +168,9 @@ internal class CaptureRequestGate(
             throw IllegalStateException("等待屏幕帧超时：采集器仍在处理上一请求")
         }
         try {
-            check(monotonicMs() < deadline) { "等待屏幕帧超时：采集器仍在处理上一请求" }
+            val acquiredAt = monotonicMs()
+            check(acquiredAt >= now) { "屏幕采集单调时钟不能回退" }
+            check(acquiredAt < deadline) { "等待屏幕帧超时：采集器仍在处理上一请求" }
             return block(deadline)
         } finally {
             lock.unlock()

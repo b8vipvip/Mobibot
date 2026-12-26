@@ -387,6 +387,29 @@ class MediaProjectionCaptureServiceTest {
     }
 
     @Test
+    fun captureGateRejectsMonotonicClockRegressionAfterLockAcquisition() {
+        var calls = 0
+        val gate = CaptureRequestGate {
+            calls++
+            when (calls) {
+                1 -> 100L
+                2 -> 101L
+                3 -> 99L
+                4 -> 200L
+                5 -> 201L
+                else -> 202L
+            }
+        }
+        var blockRan = false
+        val error = assertThrows(IllegalStateException::class.java) {
+            gate.withDeadline(100L) { blockRan = true }
+        }
+        assertEquals("屏幕采集单调时钟不能回退", error.message)
+        assertFalse(blockRan)
+        assertTrue(gate.withDeadline(100L) { true })
+    }
+
+    @Test
     fun captureGateSaturatesDeadlineInsteadOfOverflowing() {
         val gate = CaptureRequestGate { Long.MAX_VALUE - 5L }
         assertEquals(Long.MAX_VALUE, gate.withDeadline(10L) { it })
