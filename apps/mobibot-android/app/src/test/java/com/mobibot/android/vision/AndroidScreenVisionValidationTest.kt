@@ -127,7 +127,6 @@ class AndroidScreenVisionValidationTest {
             validateDecodedVisionDimensions(4097, 4096, 4097, 4096)
         }.isFailure)
     }
-}
 
 
     @Test
@@ -139,3 +138,4 @@ class AndroidScreenVisionValidationTest {
             AndroidVisionResultBudget.requireResultWithinBudget(beyond)
         }
     }
+}
