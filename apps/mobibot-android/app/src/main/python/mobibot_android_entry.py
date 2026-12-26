@@ -423,6 +423,19 @@ def _wait_preview_deadline(deadline: float, cancellation: Any) -> bool:
     return False
 
 
+def _is_preview_frame_timeout(error: BaseException) -> bool:
+    """Recognize only the native capture service's documented timeout messages.
+
+    Other errors that merely mention a frame timeout must fail closed rather
+    than being retried indefinitely as if the capture surface were idle.
+    """
+    return str(error) in {
+        "等待屏幕帧超时",
+        "等待屏幕帧超时：采集器仍在处理上一请求",
+        "等待屏幕帧超时，请确认设备屏幕处于唤醒状态",
+    }
+
+
 def stream_screen(
     bridge: Any,
     cancellation: Any,
@@ -458,7 +471,7 @@ def stream_screen(
             # each short native wait.
             if cancellation.isCancelled():
                 break
-            if "等待屏幕帧超时" not in str(error):
+            if not _is_preview_frame_timeout(error):
                 raise
             next_frame_at = max(next_frame_at + interval, time.monotonic())
             if not _wait_preview_deadline(next_frame_at, cancellation):
@@ -484,6 +497,10 @@ def stream_screen(
             break
         progress.onFrame(encoded)
         frames += 1
+        # The frame callback may synchronously request stop. Avoid adding one
+        # more frame interval to an already-cancelled preview session.
+        if cancellation.isCancelled():
+            break
         next_frame_at = max(next_frame_at + interval, time.monotonic())
         if not _wait_preview_deadline(next_frame_at, cancellation):
             break
