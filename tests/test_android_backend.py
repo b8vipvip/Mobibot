@@ -897,3 +897,46 @@ def test_native_ocr_rejects_invalid_unicode_before_returning_text():
     })
     with pytest.raises(ValueError, match="文字记录无效"):
         AndroidRuntimeBackend(bridge).recognize_text()
+
+
+def test_android_native_java_byte_array_screenshot_preserves_signed_bytes(monkeypatch):
+    from array import array
+    import sys
+    from types import SimpleNamespace
+
+    class JavaByteArray(array):
+        pass
+
+    java_byte = object()
+    monkeypatch.setitem(sys.modules, "java", SimpleNamespace(
+        jbyte=java_byte, jarray=lambda kind: JavaByteArray if kind is java_byte else None,
+    ))
+    payload = png_fixture()
+    native = JavaByteArray("b", [x if x < 128 else x - 256 for x in payload])
+    assert not isinstance(native, bytes)
+    bridge = ready_bridge()
+    bridge.screenshot.return_value = native
+    assert AndroidRuntimeBackend(bridge).screenshot() == payload
+    bridge.screenshot.return_value = list(native)
+    with pytest.raises(TypeError):
+        AndroidRuntimeBackend(bridge).screenshot()
+
+
+def test_android_native_bridge_rejects_oversized_java_bytes_before_snapshot(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from mobibot.android_backend import _android_bridge_bytes
+
+    class JavaByteArray:
+        def __len__(self):
+            return 5
+
+        def __bytes__(self):
+            raise AssertionError("must not copy an oversized Java array")
+
+    monkeypatch.setitem(sys.modules, "java", SimpleNamespace(
+        jbyte=object(), jarray=lambda kind: JavaByteArray,
+    ))
+    with pytest.raises(ValueError, match="字节上限"):
+        _android_bridge_bytes(JavaByteArray(), max_bytes=4, label="测试")

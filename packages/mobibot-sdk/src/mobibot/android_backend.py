@@ -8,6 +8,7 @@ import re
 import time
 from collections.abc import Callable, Iterable, Mapping, Set
 from dataclasses import dataclass
+from importlib import import_module
 from itertools import islice
 from typing import Any, Protocol, cast
 
@@ -18,6 +19,29 @@ from .recording import OperationRecorder, RecordedAction, RecordingSnapshot
 from .vision import ColorMatch, ImageMatch, _validate_image_dimensions
 
 _MAX_NATIVE_VISION_JSON_BYTES = 4 * 1024 * 1024
+
+
+def _android_bridge_bytes(value: object, *, max_bytes: int, label: str) -> bytes:
+    """Snapshot native Chaquopy byte[] without accepting arbitrary iterable values.
+
+    Chaquopy 17.2 represents Java arrays as jarray objects. Its byte[]
+    conversion preserves the original unsigned bytes (e.g. PNG magic 0x89).
+    """
+    if isinstance(value, bytes):
+        if len(value) > max_bytes:
+            raise ValueError(f"{label}超过字节上限")
+        return value
+    try:
+        java = import_module("java")
+    except ImportError:
+        raise TypeError(f"{label}必须返回图片字节或原生 byte[]") from None
+    java_bytes = java.jarray(java.jbyte)
+    if not isinstance(value, java_bytes):
+        raise TypeError(f"{label}必须返回原生图片字节或 byte[]")
+    # Reject oversized Java arrays before creating a second allocation.
+    if len(cast(Any, value)) > max_bytes:
+        raise ValueError(f"{label}超过字节上限")
+    return bytes(cast(Any, value))
 
 
 def _decode_native_vision(result: str, label: str) -> dict[str, Any]:
@@ -363,9 +387,10 @@ class AndroidRuntimeBackend:
             self._export_pending = True
 
     def screenshot(self) -> bytes:
-        image = self.bridge.screenshot(self.serial)
-        if not isinstance(image, bytes):
-            raise TypeError("Android 屏幕桥接必须返回 PNG 字节")
+        image = _android_bridge_bytes(
+            self.bridge.screenshot(self.serial),
+            max_bytes=64 * 1024 * 1024, label="Android 屏幕桥接 PNG 字节",
+        )
         try:
             width, height = validate_png_payload(image)
             _validate_image_dimensions(width, height, "Android 屏幕截图")
