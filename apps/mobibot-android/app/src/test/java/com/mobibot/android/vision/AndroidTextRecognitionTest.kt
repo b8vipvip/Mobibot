@@ -60,3 +60,32 @@ class AndroidTextRecognitionTest {
         }
     }
 }
+
+
+    @Test
+    fun ocrTextBudgetCountsUtf8BytesAndRejectsOversizedLines() {
+        assertEquals(6, AndroidVisionResultBudget.addOcrText("中文", 0))
+        assertEquals(12, AndroidVisionResultBudget.addOcrText("中文", 6))
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidVisionResultBudget.addOcrText("x".repeat(4_097), 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidVisionResultBudget.addOcrText("中".repeat(10_923), 0)
+        }
+        assertEquals(
+            65_536,
+            AndroidVisionResultBudget.addOcrText("x".repeat(4_096), 61_440),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidVisionResultBudget.addOcrText("x", 65_536)
+        }
+    }
+
+    @Test
+    fun visionJsonPayloadMustFitBridgeByteBudget() {
+        val payload = "{\"text\":\"中文\"}"
+        assertEquals(payload, AndroidVisionResultBudget.requireResultWithinBudget(payload))
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidVisionResultBudget.requireResultWithinBudget("中".repeat(170_667))
+        }
+    }
