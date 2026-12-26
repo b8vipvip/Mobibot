@@ -487,6 +487,24 @@ class AndroidTaskJournalTest {
         }
     }
     @Test
+    fun rejectsJournalDirectorySymbolicLinkBeforeCreatingOrReadingRecords() {
+        val parent = Files.createTempDirectory("mobibot-task-directory-alias").toFile()
+        val target = File(parent, "private")
+        val alias = File(parent, "alias")
+        try {
+            assertTrue(target.mkdir())
+            Files.createSymbolicLink(alias.toPath(), target.toPath())
+            assertThrows(IOException::class.java) {
+                AndroidTaskJournal(alias)
+            }
+            assertTrue(Files.isSymbolicLink(alias.toPath()))
+            assertEquals(emptyList<String>(), target.list()?.toList())
+        } finally {
+            parent.deleteRecursively()
+        }
+    }
+
+    @Test
     fun activeJournalAliasCannotReadOrReplaceAnotherRecord() {
         val directory = Files.createTempDirectory("mobibot-task-active-alias").toFile()
         try {
