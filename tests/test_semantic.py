@@ -34,7 +34,11 @@ class SemanticTest(unittest.TestCase):
         self.assertEqual(len(self.rec.snapshot().events), 2)
 
     def test_atomic(self):
-        for change in (dict(text="x"), dict(sequence=2), dict(device_serial="b"), dict(elapsed_realtime_ns=998)):
+        changes = (
+            dict(text="x"), dict(sequence=2), dict(device_serial="b"),
+            dict(elapsed_realtime_ns=998),
+        )
+        for change in changes:
             self.setUp()
             self.page["events"][1].update(change)
             with self.assertRaises(ValueError):
