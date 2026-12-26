@@ -1,10 +1,19 @@
 """抓抓工具与模板资源库的桌面界面集成测试。"""
 
+from io import BytesIO
+
+from PIL import Image
 from PySide6.QtWidgets import QApplication
 
 from mobibot_desktop.widgets import screen_inspector
 from mobibot_desktop.widgets.screen_inspector import ScreenInspectorPanel
 from mobibot_desktop.template_library import TemplateLibrary
+
+
+def _png(color="red") -> bytes:
+    buffer = BytesIO()
+    Image.new("RGB", (3, 2), color).save(buffer, format="PNG")
+    return buffer.getvalue()
 
 
 def _app() -> QApplication:
@@ -15,12 +24,12 @@ def test_screen_inspector_loads_template_from_local_library(tmp_path) -> None:
     app = _app()
     panel = ScreenInspectorPanel()
     panel._template_library = TemplateLibrary(tmp_path / "templates")
-    asset = panel._template_library.add("登录按钮", b"template-bytes")
+    asset = panel._template_library.add("登录按钮", _png())
     panel._refresh_template_library(asset.sha256)
 
     panel._load_template_from_library()
 
-    assert panel._template_payload == b"template-bytes"
+    assert panel._template_payload == _png()
     assert panel._template_path == str(panel._template_library.file_path(asset.sha256))
     assert panel.template_path_label.text() == "资源库：登录按钮"
     panel.close()
@@ -59,7 +68,7 @@ def test_deleting_active_library_template_clears_stale_generated_path(
     app = _app()
     panel = ScreenInspectorPanel()
     panel._template_library = TemplateLibrary(tmp_path / "templates")
-    asset = panel._template_library.add("活动模板", b"active-template")
+    asset = panel._template_library.add("活动模板", _png())
     panel._refresh_template_library(asset.sha256)
     panel._load_template_from_library()
     monkeypatch.setattr(
@@ -103,11 +112,11 @@ def test_failed_replacement_template_load_clears_previous_template(tmp_path) -> 
     app = _app()
     panel = ScreenInspectorPanel()
     panel._template_library = TemplateLibrary(tmp_path / "templates")
-    old = panel._template_library.add("原模板", b"original")
-    bad = panel._template_library.add("损坏模板", b"expected")
+    old = panel._template_library.add("原模板", _png())
+    bad = panel._template_library.add("损坏模板", _png("blue"))
     panel._refresh_template_library(old.sha256)
     panel._load_template_from_library()
-    assert panel._template_payload == b"original"
+    assert panel._template_payload == _png()
     panel._template_library.file_path(bad.sha256).write_bytes(b"modified")
     panel._refresh_template_library(bad.sha256)
     panel._load_template_from_library()
@@ -126,7 +135,7 @@ def test_explicit_delete_of_corrupted_active_template_checks_current_snapshot(
     app = _app()
     panel = ScreenInspectorPanel()
     panel._template_library = TemplateLibrary(tmp_path / "templates")
-    asset = panel._template_library.add("损坏模板", b"original")
+    asset = panel._template_library.add("损坏模板", _png())
     panel._refresh_template_library(asset.sha256)
     panel._load_template_from_library()
     panel._template_library.file_path(asset.sha256).write_bytes(b"modified")
@@ -150,7 +159,7 @@ def test_rename_of_corrupted_active_template_invalidates_current_selection(tmp_p
     app = _app()
     panel = ScreenInspectorPanel()
     panel._template_library = TemplateLibrary(tmp_path / "templates")
-    asset = panel._template_library.add("原名", b"original")
+    asset = panel._template_library.add("原名", _png())
     panel._refresh_template_library(asset.sha256)
     panel._load_template_from_library()
     panel._template_library.file_path(asset.sha256).write_bytes(b"modified")
@@ -172,7 +181,7 @@ def test_confirmed_damaged_cleanup_rejects_replacement_during_dialog(tmp_path, m
     app = _app()
     panel = ScreenInspectorPanel()
     panel._template_library = TemplateLibrary(tmp_path / "templates")
-    asset = panel._template_library.add("损坏模板", b"original")
+    asset = panel._template_library.add("损坏模板", _png())
     panel._refresh_template_library(asset.sha256)
     panel._load_template_from_library()
     path = panel._template_library.directory / asset.file_name
@@ -189,6 +198,21 @@ def test_confirmed_damaged_cleanup_rejects_replacement_during_dialog(tmp_path, m
         assert path.read_bytes() == b"replaced"
         assert panel._template_library.list()[0].name == "损坏模板"
         assert panel._template_payload is None
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_load_integrity_valid_but_invalid_image_from_library(tmp_path):
+    app = _app()
+    panel = ScreenInspectorPanel()
+    panel._template_library = TemplateLibrary(tmp_path / "templates")
+    asset = panel._template_library.add("非图片", b"not an image")
+    panel._refresh_template_library(asset.sha256)
+    try:
+        panel._load_template_from_library()
+        assert panel._template_payload is None
+        assert not panel.import_template_button.isEnabled()
     finally:
         panel.close()
         app.processEvents()
