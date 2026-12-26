@@ -29,6 +29,8 @@ class ScreenSize:
                 raise TypeError(f"屏幕{label}必须是整数")
             if value <= 0:
                 raise ValueError(f"屏幕{label}必须大于 0")
+            if value > 0x7FFFFFFF:
+                raise ValueError(f"屏幕{label}超出 Android 有符号整数范围")
 
     @property
     def is_landscape(self) -> bool:
@@ -51,6 +53,39 @@ class DeviceInfo:
     screen_size: ScreenSize | None = None
     # ADB daemon-local connection identity; not a hardware or account identity.
     transport_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.serial, str) or not self.serial
+            or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in self.serial)
+            or "\\ufffd" in self.serial
+        ):
+            raise ValueError("设备序列号必须是明确的非空标识，不能包含空白或控制字符")
+        if not isinstance(self.state, DeviceState):
+            raise TypeError("设备状态必须是 DeviceState")
+        for label, value in (
+            ("型号", self.model), ("产品", self.product), ("设备代号", self.device),
+            ("Android 版本", self.android_version),
+        ):
+            if value is not None and (
+                not isinstance(value, str)
+                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+            ):
+                raise ValueError(f"设备{label}必须是无控制字符的文本")
+        if self.android_api_level is not None and (
+            isinstance(self.android_api_level, bool)
+            or not isinstance(self.android_api_level, int)
+            or not 1 <= self.android_api_level <= 0x7FFFFFFF
+        ):
+            raise ValueError("Android API 级别必须是有效的正整数")
+        if self.screen_size is not None and not isinstance(self.screen_size, ScreenSize):
+            raise TypeError("设备屏幕尺寸必须是 ScreenSize")
+        if self.transport_id is not None and (
+            not isinstance(self.transport_id, str)
+            or not re.fullmatch(r"[1-9][0-9]{0,19}", self.transport_id)
+            or int(self.transport_id) > 0xFFFFFFFFFFFFFFFF
+        ):
+            raise ValueError("ADB 传输标识必须是有效的 64 位正整数文本")
 
     @property
     def discovery_identity(self) -> tuple[str, str | None, str | None, str | None, str | None]:
@@ -242,12 +277,15 @@ class ScreenFrame:
             raise TypeError("屏幕帧序号必须是整数")
         if self.sequence < 1:
             raise ValueError("屏幕帧序号必须大于 0")
-        if (
-            isinstance(self.captured_at, bool)
-            or not isinstance(self.captured_at, (int, float))
-            or not math.isfinite(self.captured_at)
-            or self.captured_at < 0
-        ):
+        try:
+            finite_timestamp = (
+                not isinstance(self.captured_at, bool)
+                and isinstance(self.captured_at, (int, float))
+                and math.isfinite(self.captured_at)
+            )
+        except OverflowError:
+            finite_timestamp = False
+        if not finite_timestamp or self.captured_at < 0:
             raise ValueError("屏幕帧采集时间必须是有限的非负时间戳")
         for label, value in (("宽度", self.width), ("高度", self.height)):
             if isinstance(value, bool) or not isinstance(value, int):
