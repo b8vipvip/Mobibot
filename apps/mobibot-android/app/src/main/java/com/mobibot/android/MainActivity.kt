@@ -32,6 +32,7 @@ import com.mobibot.android.runtime.AndroidProjectDraftGuard
 import com.mobibot.android.runtime.AndroidProjectDraftStore
 import com.mobibot.android.runtime.AndroidProjectAsset
 import com.mobibot.android.runtime.AndroidProjectAssetPayload
+import com.mobibot.android.runtime.AndroidProjectImageContract
 import com.mobibot.android.runtime.AndroidProjectAssetEditScope
 import com.mobibot.android.runtime.AndroidDocumentImportGuard
 import com.mobibot.android.runtime.AndroidPendingTaskQueue
@@ -2092,33 +2093,29 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun validateProjectImage(content: ByteArray, extension: String, requireDecoded: Boolean = false) {
+    private fun validateProjectImage(
+        content: ByteArray, extension: String, requireDecoded: Boolean = false,
+    ): AndroidProjectImageContract.Bounds {
+        require(content.isNotEmpty() && content.size <= AndroidProjectArchive.MAX_ASSET_BYTES) {
+            "单项项目资源为空或超过 5 MiB"
+        }
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(content, 0, content.size, options)
-        require(
-            options.outWidth in 1..8192 &&
-                options.outHeight in 1..8192 &&
-                options.outWidth.toLong() * options.outHeight <= 40_000_000L
-        ) { "图片尺寸无效或超过 8192×8192 / 4000 万像素限制" }
-
-        val acceptedMimeTypes = when (extension.lowercase()) {
-            ".png" -> setOf("image/png")
-            ".jpg", ".jpeg" -> setOf("image/jpeg")
-            ".bmp" -> setOf("image/bmp", "image/x-ms-bmp")
-            ".webp" -> setOf("image/webp")
-            else -> emptySet()
-        }
-        require(options.outMimeType?.lowercase() in acceptedMimeTypes) {
-            "图片内容与文件扩展名不匹配，或图片格式无法识别"
-        }
+        val bounds = AndroidProjectImageContract.validate(
+            options.outWidth, options.outHeight, options.outMimeType, extension,
+            forNewImport = requireDecoded,
+        )
         if (requireDecoded) {
-            var sample = 1
-            while (options.outWidth / sample > 1200 || options.outHeight / sample > 1200) sample *= 2
             val decoded = BitmapFactory.decodeByteArray(content, 0, content.size,
-                BitmapFactory.Options().apply { inSampleSize = sample })
+                BitmapFactory.Options().apply { inSampleSize = bounds.sampleSize })
                 ?: throw IllegalArgumentException("图片实际解码失败")
-            decoded.recycle()
+            try {
+                bounds.requireDecoded(decoded.width, decoded.height)
+            } finally {
+                decoded.recycle()
+            }
         }
+        return bounds
     }
 
     private fun readProjectAsset(uri: Uri): ByteArray {
@@ -2196,24 +2193,13 @@ class MainActivity : Activity() {
     }
 
     private fun showProjectAssetPreview(asset: AndroidProjectAsset, approvedScope: String) {
-        try {
+        val bounds = try {
             validateProjectImage(asset.content, asset.extension)
         } catch (error: Throwable) {
             status.text = "图片资源尺寸或格式无效：${error.message}"
             return
         }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(asset.content, 0, asset.content.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-            status.text = "图片资源解码失败：${asset.name}${asset.extension}"
-            return
-        }
-        val sampleOptions = BitmapFactory.Options()
-        var sampleSize = 1
-        while (bounds.outWidth / sampleSize > 1200 || bounds.outHeight / sampleSize > 1200) {
-            sampleSize *= 2
-        }
-        sampleOptions.inSampleSize = sampleSize
+        val sampleOptions = BitmapFactory.Options().apply { inSampleSize = bounds.sampleSize }
         val bitmap = BitmapFactory.decodeByteArray(
             asset.content, 0, asset.content.size, sampleOptions
         )
@@ -2221,8 +2207,15 @@ class MainActivity : Activity() {
             status.text = "图片资源预览失败：${asset.name}${asset.extension}"
             return
         }
+        try {
+            bounds.requireDecoded(bitmap.width, bitmap.height)
+        } catch (error: IllegalArgumentException) {
+            bitmap.recycle()
+            status.text = "图片资源预览失败：${error.message}"
+            return
+        }
         val details = TextView(this).apply {
-            text = "${asset.name}${asset.extension} · ${bounds.outWidth}×${bounds.outHeight} · ${asset.content.size / 1024} KB"
+            text = "${asset.name}${asset.extension} · ${bounds.width}×${bounds.height} · ${asset.content.size / 1024} KB"
             setPadding(16, 12, 16, 12)
         }
         val preview = ImageView(this).apply {
