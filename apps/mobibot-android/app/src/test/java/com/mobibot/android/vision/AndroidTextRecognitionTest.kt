@@ -71,7 +71,7 @@ class AndroidTextRecognitionTest {
             AndroidVisionResultBudget.addOcrText("x".repeat(4_097), 0)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            AndroidVisionResultBudget.addOcrText("中".repeat(10_923), 0)
+            AndroidVisionResultBudget.addOcrText("中".repeat(4_096), 61_440)
         }
         assertEquals(
             65_536,
@@ -87,6 +87,6 @@ class AndroidTextRecognitionTest {
         val payload = "{\"text\":\"中文\"}"
         assertEquals(payload, AndroidVisionResultBudget.requireResultWithinBudget(payload))
         assertThrows(IllegalArgumentException::class.java) {
-            AndroidVisionResultBudget.requireResultWithinBudget("中".repeat(170_667))
+            AndroidVisionResultBudget.requireResultWithinBudget("中".repeat(174_763))
         }
     }
