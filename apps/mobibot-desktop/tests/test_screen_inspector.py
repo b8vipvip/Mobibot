@@ -1636,3 +1636,98 @@ def test_external_template_rejects_decodable_wrong_format(tmp_path, monkeypatch)
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_queued_old_capture_callbacks_cannot_publish_or_release_new_capture(monkeypatch):
+    from mobibot import DeviceInfo, DeviceState
+    from mobibot_desktop.widgets import screen_inspector
+    from PySide6.QtCore import QObject, Signal
+    from PySide6.QtWidgets import QApplication
+
+    class FakeCapture(QObject):
+        completed = Signal(bytes, str)
+        finished = Signal()
+
+        def __init__(self, serial, parent, **kwargs):
+            super().__init__(parent)
+
+        def start(self):
+            pass
+
+        def cancel_pending(self):
+            pass
+
+        def isRunning(self):
+            return False
+
+    monkeypatch.setattr(screen_inspector, "_ScreenshotThread", FakeCapture)
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    panel.set_device(DeviceInfo("fixture", DeviceState.DEVICE, transport_id="7"))
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    panel.capture()
+    old = panel._thread
+    old.finished.emit()
+    panel.capture()
+    new = panel._thread
+    try:
+        assert new is not old
+        statuses.clear()
+        old.completed.emit(b"late", "stale capture")
+        old.finished.emit()
+        assert panel._thread is new
+        assert not statuses
+        assert not panel.capture_button.isEnabled()
+        new.completed.emit(b"", "actual capture failure")
+        assert "actual capture failure" in statuses[-1]
+    finally:
+        new.finished.emit()
+        panel.close()
+        app.processEvents()
+
+
+def test_queued_old_search_callbacks_cannot_publish_or_release_new_search(monkeypatch):
+    from mobibot_desktop.widgets import screen_inspector
+    from PySide6.QtCore import QObject, Signal
+    from PySide6.QtWidgets import QApplication
+
+    class FakeSearch(QObject):
+        completed = Signal(object, str)
+        finished = Signal()
+
+        def __init__(self, *args):
+            super().__init__(args[-1])
+
+        def start(self):
+            pass
+
+        def isRunning(self):
+            return False
+
+    monkeypatch.setattr(screen_inspector, "_ColorSearchThread", FakeSearch)
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    panel._png_payload = b"test-frame"
+    panel.target_color_input.setText("#ffffff")
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    panel._start_color_search()
+    old = panel._color_thread
+    old.finished.emit()
+    panel._start_color_search()
+    new = panel._color_thread
+    try:
+        assert new is not old
+        statuses.clear()
+        old.completed.emit([], "stale search")
+        old.finished.emit()
+        assert panel._color_thread is new
+        assert not statuses
+        assert not panel.find_color_button.isEnabled()
+        new.completed.emit([], "actual search failure")
+        assert "actual search failure" in statuses[-1]
+    finally:
+        new.finished.emit()
+        panel.close()
+        app.processEvents()
