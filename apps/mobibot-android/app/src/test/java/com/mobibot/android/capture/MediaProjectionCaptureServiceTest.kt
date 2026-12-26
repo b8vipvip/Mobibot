@@ -394,7 +394,10 @@ class MediaProjectionCaptureServiceTest {
             when (calls) {
                 1 -> 100L
                 2 -> 101L
-                else -> 99L
+                3 -> 99L
+                4 -> 200L
+                5 -> 201L
+                else -> 202L
             }
         }
         var blockRan = false
