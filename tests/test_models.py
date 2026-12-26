@@ -2,7 +2,7 @@ import struct
 import zlib
 
 import pytest
-from mobibot.models import ScreenFrame, validate_png_payload
+from mobibot.models import DeviceInfo, DeviceState, ScreenFrame, ScreenSize, validate_png_payload
 
 
 def png_header(width: int, height: int) -> bytes:
@@ -205,3 +205,52 @@ def test_static_png_validator_rejects_real_animated_png():
         validate_png_payload(payload)
     with pytest.raises(ValueError, match="静态单帧"):
         ScreenFrame(1, 0, 4, 3, payload)
+
+
+
+@pytest.mark.parametrize("dimension", [0x80000000, 10**100])
+def test_screen_size_rejects_android_integer_overflow(dimension):
+    with pytest.raises(ValueError, match="Android 有符号整数范围"):
+        ScreenSize(dimension, 100)
+
+
+@pytest.mark.parametrize("serial", ["", "phone 1", "phone\n1", "phone\x00", "phone\ufffd"])
+def test_device_info_rejects_ambiguous_serial(serial):
+    with pytest.raises(ValueError, match="序列号"):
+        DeviceInfo(serial, DeviceState.DEVICE)
+
+
+@pytest.mark.parametrize("state", ["device", None, 1])
+def test_device_info_requires_canonical_state_enum(state):
+    with pytest.raises(TypeError, match="DeviceState"):
+        DeviceInfo("phone-1", state)
+
+
+@pytest.mark.parametrize("transport_id", ["0", "-1", "01", "18446744073709551616", 7])
+def test_device_info_rejects_invalid_transport_identity(transport_id):
+    with pytest.raises(ValueError, match="传输标识"):
+        DeviceInfo("phone-1", DeviceState.DEVICE, transport_id=transport_id)
+
+
+@pytest.mark.parametrize("api_level", [True, 0, -1, 1.5, "35", 0x80000000])
+def test_device_info_rejects_invalid_android_api_level(api_level):
+    with pytest.raises(ValueError, match="API 级别"):
+        DeviceInfo("phone-1", DeviceState.DEVICE, android_api_level=api_level)
+
+
+def test_device_info_accepts_valid_discovery_identity():
+    info = DeviceInfo(
+        "192.0.2.10:5555", DeviceState.DEVICE,
+        model="Pixel_8", product="demo", device="shiba",
+        android_version="15", android_api_level=35,
+        screen_size=ScreenSize(1080, 2400), transport_id="18446744073709551615",
+    )
+    assert info.is_ready
+    assert info.discovery_identity == (
+        "192.0.2.10:5555", "Pixel_8", "demo", "shiba", "18446744073709551615",
+    )
+
+
+def test_screen_frame_rejects_unrepresentably_large_integer_timestamp():
+    with pytest.raises(ValueError, match="有限的非负时间戳"):
+        ScreenFrame(1, 10**500, 10, 20, png_header(10, 20))
