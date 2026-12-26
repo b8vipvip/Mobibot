@@ -446,3 +446,18 @@ def test_explicit_snapshot_cannot_mutate_new_replacement_after_dialog(tmp_path, 
             library.delete(asset.sha256, expected=snapshot)
     assert image.read_bytes() == b"replaced"
     assert library.list()[0].name == "原图"
+
+
+def test_damaged_size_mismatch_remains_available_only_for_explicit_cleanup(tmp_path):
+    library = TemplateLibrary(tmp_path)
+    asset = library.add("原图", b"original")
+    path = library.file_path(asset.sha256)
+    path.write_bytes(b"x")
+    assert library.list() == []
+    assert library.list(include_damaged=True) == [asset]
+    with pytest.raises(ValueError):
+        library.read(asset.sha256)
+    snapshot = library.prepare_mutation(asset.sha256)
+    assert snapshot.damaged
+    assert library.delete(asset.sha256, expected=snapshot)
+    assert library.list(include_damaged=True) == []

@@ -269,11 +269,12 @@ def test_template_reload_drops_only_results_for_a_replaced_template(
     app = QApplication.instance() or QApplication([])
     panel = ScreenInspectorPanel()
     old_path = tmp_path / "before.png"
-    old_path.write_bytes(b"old")
+    from PIL import Image
+    Image.new("RGB", (5, 5), "red").save(old_path)
     new_path = tmp_path / "after.png"
-    new_path.write_bytes(b"new")
+    Image.new("RGB", (5, 5), "blue").save(new_path)
     panel._template_path = str(old_path)
-    panel._template_payload = b"old"
+    panel._template_payload = old_path.read_bytes()
     old_match = SimpleNamespace(x=1, y=2, width=3, height=4, score=0.99)
     panel._apply_image_results([old_match], "")
     assert panel.copy_image_result_button.isEnabled()
@@ -1591,3 +1592,47 @@ def test_generated_template_code_refuses_fifo_without_waiting_for_writer(tmp_pat
     )
     assert result.returncode != 0
     assert "模板图片已变化" in result.stderr.decode("utf-8")
+
+
+def test_invalid_capture_does_not_publish_or_replace_previous_frame():
+    from io import BytesIO
+    from PIL import Image
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    buffer = BytesIO()
+    Image.new("RGB", (3, 2), "red").save(buffer, format="PNG")
+    good = buffer.getvalue()
+    statuses = []
+    panel.status_changed.connect(statuses.append)
+    try:
+        panel._apply_capture(good, "")
+        revision = panel._screenshot_revision
+        panel._apply_capture(good + b"trailing bytes", "")
+        assert panel._png_payload == good
+        assert panel._screenshot_revision == revision
+        assert "截图失败" in statuses[-1]
+        assert panel.image_view.image.width() == 3
+    finally:
+        panel.close()
+        app.processEvents()
+
+
+def test_external_template_rejects_decodable_wrong_format(tmp_path, monkeypatch):
+    from PIL import Image
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    app = QApplication.instance() or QApplication([])
+    panel = ScreenInspectorPanel()
+    bad = tmp_path / "wrong.png"
+    Image.new("RGB", (3, 2)).save(bad, format="JPEG")
+    panel._set_template(b"old", "old.png")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(bad), ""))
+    try:
+        panel._load_template()
+        assert panel._template_payload is None
+        assert not panel.import_template_button.isEnabled()
+    finally:
+        panel.close()
+        app.processEvents()

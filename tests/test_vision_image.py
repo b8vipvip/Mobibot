@@ -4,7 +4,7 @@ from io import BytesIO
 
 import pytest
 from mobibot.models import ScreenFrame
-from mobibot.vision import _validate_image_dimensions, find_image
+from mobibot.vision import _decode_bgr, _validate_image_dimensions, find_image
 from PIL import Image, ImageDraw
 
 
@@ -161,3 +161,25 @@ def test_find_image_rejects_trailing_png_data_in_either_image():
         find_image(source + b"trailing", template)
     with pytest.raises(ValueError, match="PNG"):
         find_image(source, template + b"trailing")
+
+
+def test_find_image_uses_stored_jpeg_pixels_despite_exif_orientation():
+    image = Image.new("RGB", (9, 5), (120, 30, 80))
+    exif = Image.Exif()
+    exif[274] = 6  # display orientation is rotated 90 degrees
+    payload = BytesIO()
+    image.save(payload, "JPEG", exif=exif)
+    _, decoded = _decode_bgr(payload.getvalue(), label="模板")
+    assert decoded.shape == (5, 9, 3)
+
+
+def test_image_decoder_rejects_decoded_dimension_identity_mismatch(monkeypatch):
+    import cv2
+    import numpy as np
+
+    source, _ = _sample()
+    monkeypatch.setattr(
+        cv2, "imdecode", lambda payload, flags: np.zeros((40, 30, 3), dtype=np.uint8)
+    )
+    with pytest.raises(ValueError, match="实际解码尺寸"):
+        _decode_bgr(source, label="截图")
