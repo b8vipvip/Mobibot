@@ -16,6 +16,7 @@ from mobibot.errors import MobibotError
 from mobibot.project_assets import load_relative_template
 from mobibot.vision import ColorMatch, ImageMatch, find_color, find_image
 from mobibot_desktop.template_library import TemplateLibrary
+from mobibot_desktop.visual_payloads import validate_screenshot_png, validate_template_image
 from PySide6.QtCore import (
     QBuffer, QIODevice, QPointF, QRectF, QSaveFile, QStandardPaths, QThread, Signal, Qt,
 )
@@ -1185,9 +1186,13 @@ class ScreenInspectorPanel(QGroupBox):
         if error:
             self.status_changed.emit(f"截图失败：{error}")
             return
-        image = QImage.fromData(payload, "PNG")
-        if image.isNull():
-            self.status_changed.emit("截图失败：设备返回的 PNG 无法解码。")
+        try:
+            dimensions = validate_screenshot_png(payload)
+            image = QImage.fromData(payload, "PNG")
+            if image.isNull() or (image.width(), image.height()) != dimensions:
+                raise ValueError("设备返回的 PNG 无法解码或解码尺寸不一致")
+        except (ValueError, TypeError, OSError) as exc:
+            self.status_changed.emit(f"截图失败：{exc}")
             return
         self._png_payload = payload
         self._screenshot_revision += 1
@@ -1649,6 +1654,7 @@ class ScreenInspectorPanel(QGroupBox):
         try:
             selected = Path(path)
             payload = load_relative_template(selected.parent, selected.name)
+            validate_template_image(payload, selected.suffix)
         except (OSError, ValueError) as exc:
             self._clear_current_template()
             self.status_changed.emit(f"读取模板失败：{exc}")
@@ -1681,7 +1687,7 @@ class ScreenInspectorPanel(QGroupBox):
         self.template_library_combo.blockSignals(True)
         self.template_library_combo.clear()
         selected_index = -1
-        for asset in self._template_library.list():
+        for asset in self._template_library.list(include_damaged=True):
             self.template_library_combo.addItem(
                 f"{asset.name}（{asset.size_bytes // 1024} KB）", asset.sha256
             )
@@ -1689,6 +1695,9 @@ class ScreenInspectorPanel(QGroupBox):
                 selected_index = self.template_library_combo.count() - 1
         self.template_library_combo.setCurrentIndex(selected_index)
         self.template_library_combo.blockSignals(False)
+        if selected_sha256 is not None and selected_index < 0:
+            # A requested replacement disappeared or grew beyond the safe inspection limit.
+            self._clear_current_template()
         self._update_template_library_actions()
 
     def _update_template_library_actions(self, _index: int | None = None) -> None:
@@ -1729,6 +1738,7 @@ class ScreenInspectorPanel(QGroupBox):
                 if item.sha256 == sha256
             )
             path = str(self._template_library.file_path(sha256))
+            validate_template_image(payload, Path(path).suffix)
         except (OSError, ValueError, StopIteration) as exc:
             # Never leave a prior template executable after a replacement failed to load.
             self._clear_current_template()

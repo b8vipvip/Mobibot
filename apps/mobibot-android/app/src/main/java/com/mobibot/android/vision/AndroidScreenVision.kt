@@ -17,12 +17,48 @@ internal fun validateAndroidVisionImageDimensions(width: Int, height: Int) {
     }
 }
 
+internal fun validateDecodedVisionDimensions(
+    declaredWidth: Int, declaredHeight: Int, decodedWidth: Int, decodedHeight: Int,
+) {
+    validateAndroidVisionImageDimensions(decodedWidth, decodedHeight)
+    require(declaredWidth == decodedWidth && declaredHeight == decodedHeight) {
+        "图片实际解码尺寸与图片头不一致"
+    }
+}
+
 internal fun decodeVisionBitmap(bytes: ByteArray, label: String): android.graphics.Bitmap {
+    require(bytes.isNotEmpty() && bytes.size <= 64 * 1024 * 1024) {
+        "图片数据为空或超过 64 MiB"
+    }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     validateAndroidVisionImageDimensions(bounds.outWidth, bounds.outHeight)
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         ?: throw IllegalArgumentException("无法解码" + label)
+    try {
+        validateDecodedVisionDimensions(bounds.outWidth, bounds.outHeight, bitmap.width, bitmap.height)
+        return bitmap
+    } catch (error: Throwable) {
+        bitmap.recycle()
+        throw error
+    }
+}
+
+/** Acquire independently; the first allocation must be closed even if the second fails. */
+internal inline fun <T, R> withVisionPair(
+    first: () -> T, second: () -> T, release: (T) -> Unit, work: (T, T) -> R,
+): R {
+    val source = first()
+    try {
+        val template = second()
+        try {
+            return work(source, template)
+        } finally {
+            release(template)
+        }
+    } finally {
+        release(source)
+    }
 }
 
 /** Pixel-based screen color search. Coordinates are in original screenshot pixels. */
@@ -139,9 +175,11 @@ object AndroidScreenVision {
         require(templatePng.size >= 24 && templatePng.copyOfRange(0, 8).contentEquals(
             byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),
         )) { "找图模板必须是有效 PNG" }
-        val source = decode(screenshotPng, "找图截图")
-        val template = decode(templatePng, "找图模板")
-        try {
+        return withVisionPair(
+            { decode(screenshotPng, "找图截图") },
+            { decode(templatePng, "找图模板") },
+            { it.recycle() },
+        ) { source, template ->
             val sourceWidth = source.width
             val sourceHeight = source.height
             val originalTemplateWidth = template.width
@@ -283,7 +321,7 @@ object AndroidScreenVision {
                         .put("score", it.score),
                 )
             }
-            return JSONObject()
+            JSONObject()
                 .put("status", "completed")
                 .put("width", sourceWidth)
                 .put("height", sourceHeight)
@@ -291,9 +329,6 @@ object AndroidScreenVision {
                 .put("image_sha256", sha256(screenshotPng))
                 .put("matches", matches)
                 .toString()
-        } finally {
-            source.recycle()
-            template.recycle()
         }
     }
 

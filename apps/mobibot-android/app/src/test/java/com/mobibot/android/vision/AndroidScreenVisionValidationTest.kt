@@ -1,5 +1,6 @@
 package com.mobibot.android.vision
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -83,4 +84,46 @@ class AndroidScreenVisionValidationTest {
         }
     }
 
+
+    @Test
+    fun bitmapPairRecyclesFirstWhenSecondDecodeThrows() {
+        val released = mutableListOf<String>()
+        val failure = IllegalArgumentException("bad template")
+        val result = runCatching {
+            withVisionPair({ "source" }, { throw failure }, { released.add(it) }) { _, _ ->
+                throw AssertionError("不得进入匹配")
+            }
+        }
+        assertTrue(result.exceptionOrNull() === failure)
+        assertEquals(listOf("source"), released)
+    }
+
+    @Test
+    fun bitmapPairRecyclesBothOnMatchingFailureAndSuccess() {
+        val released = mutableListOf<String>()
+        val failure = IllegalStateException("matching failed")
+        val result = runCatching {
+            withVisionPair({ "source" }, { "target" }, { released.add(it) }) { _, _ ->
+                throw failure
+            }
+        }
+        assertTrue(result.exceptionOrNull() === failure)
+        assertEquals(listOf("target", "source"), released)
+        released.clear()
+        assertEquals("source:target", withVisionPair(
+            { "source" }, { "target" }, { released.add(it) },
+        ) { a, b -> "$a:$b" })
+        assertEquals(listOf("target", "source"), released)
+    }
+
+    @Test
+    fun decodedDimensionsMustMatchHeaderAndPixelBudget() {
+        validateDecodedVisionDimensions(4096, 4096, 4096, 4096)
+        assertTrue(runCatching {
+            validateDecodedVisionDimensions(3, 2, 2, 3)
+        }.isFailure)
+        assertTrue(runCatching {
+            validateDecodedVisionDimensions(4097, 4096, 4097, 4096)
+        }.isFailure)
+    }
 }

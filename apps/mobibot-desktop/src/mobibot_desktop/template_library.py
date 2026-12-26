@@ -316,13 +316,18 @@ class TemplateLibrary:
         except (OSError, UnicodeError, json.JSONDecodeError, RecursionError) as exc:
             raise ValueError(f"读取模板资源元数据失败：{exc}") from exc
 
-    def list(self) -> list[TemplateAsset]:
+    def list(self, *, include_damaged: bool = False) -> list[TemplateAsset]:
+        """List managed resources; optionally include bounded damaged files for explicit cleanup."""
         assets: list[TemplateAsset] = []
         for metadata_path in self.directory.glob("*.json"):
             try:
                 asset = self._read_metadata(metadata_path)
                 image_path = self._asset_path(asset.sha256, Path(asset.file_name).suffix)
-                if image_path.is_file() and image_path.stat().st_size == asset.size_bytes:
+                info = image_path.lstat()
+                if stat.S_ISREG(info.st_mode) and (
+                    info.st_size == asset.size_bytes
+                    or (include_damaged and 0 < info.st_size <= self.MAX_TEMPLATE_BYTES)
+                ):
                     assets.append(asset)
             except (OSError, ValueError):
                 continue
