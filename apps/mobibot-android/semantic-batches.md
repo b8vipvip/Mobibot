@@ -24,3 +24,8 @@ version 为 1。序号从 1 开始。dropped_events 是累计淘汰数，lost_si
 ## 64 位丢失计数与游标
 
 Android 缓冲区的累计 dropped_events 使用有符号 64 位计数，避免长时间录制时 32 位计数回绕并破坏序号、lost_since_cursor 和 next_cursor。批次序号与 Python SDK 接收端均按 64 位非负整数校验；事件行数仍受每页 128 条和缓冲容量限制。回归覆盖淘汰后首批丢失计数、跨页序号连续性，以及超过 2^31 的 SDK 接收计数。
+
+
+## Android 事件间隔与时钟域
+
+桌面接收端不比较 Android 与 Windows 的绝对单调时钟值。它保留 Android 原始 elapsed_realtime_ns，并在同一 Android 会话内按事件源时间戳的非负差值恢复观察事件之间的毫秒间隔；首次观察使用桌面录制器已有的时间基准。批次跨页继续计算，空页不重置基准；乱序/倒退的 Android 时间戳使整页原子拒绝。设备重启或重新授权应开启新会话。

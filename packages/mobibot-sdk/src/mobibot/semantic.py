@@ -1,6 +1,7 @@
 """已授权通道的语义事件接收端。仅在录制器所属线程调用。"""
 
 from copy import copy
+from dataclasses import replace
 from time import monotonic_ns
 from typing import Any
 
@@ -39,6 +40,7 @@ class SemanticReceiver:
         self.cursor = 0
         self.lost = 0
         self._dropped = 0
+        self._last_source_timestamp_ns: int | None = None
 
     def close(self) -> None:
         self._deadline = 0
@@ -70,6 +72,7 @@ class SemanticReceiver:
         staged = copy(recorder)
         staged._events = []
         received = recorder._clock()
+        last_source_timestamp = self._last_source_timestamp_ns
         for index, row in enumerate(rows, base + 1):
             _check(isinstance(row, dict) and _FIELDS <= row.keys() <= _FIELDS | _OPTIONAL)
             _check(_number(row["sequence"]) == index and row["source"] == page["source"])
@@ -80,18 +83,28 @@ class SemanticReceiver:
             _check(row["confidence"] == ("estimated" if bounded else "semantic_only"))
             metadata = {key: row[key] for key in _OPTIONAL & row.keys()}
             metadata["package_name"] = row["package_name"]
-            metadata["source_elapsed_realtime_ns"] = _number(row["elapsed_realtime_ns"])
-            staged.record_observation(
+            source_timestamp = _number(row["elapsed_realtime_ns"])
+            if last_source_timestamp is not None:
+                _check(source_timestamp >= last_source_timestamp)
+            metadata["source_elapsed_realtime_ns"] = source_timestamp
+            event = staged.record_observation(
                 row["action"], metadata, device_serial=row["device_serial"],
                 screen_width=_number(row["screen_width"]),
                 screen_height=_number(row["screen_height"]),
                 orientation=row["orientation"], timestamp_ns=received,
             )
+            if last_source_timestamp is not None:
+                # Absolute Android and desktop clocks are unrelated. Preserve only
+                # the monotonic interval between observations from this phone.
+                elapsed_ms = (source_timestamp - last_source_timestamp) // 1_000_000
+                staged._events[-1] = replace(event, elapsed_ms=int(elapsed_ms))
+            last_source_timestamp = source_timestamp
         recorder._events.extend(staged._events)
         recorder._last_timestamp_ns = staged._last_timestamp_ns
         recorder._paused_total_ns = staged._paused_total_ns
         self.lost += base - self.cursor
         self.cursor = base + len(rows)
         self._dropped = dropped
+        self._last_source_timestamp_ns = last_source_timestamp
         self._deadline = now + 10_000_000_000
         return tuple(staged._events)

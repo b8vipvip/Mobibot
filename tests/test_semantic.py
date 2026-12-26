@@ -34,7 +34,11 @@ class SemanticTest(unittest.TestCase):
         self.assertEqual(len(self.rec.snapshot().events), 2)
 
     def test_atomic(self):
-        for change in (dict(text="x"), dict(sequence=2), dict(device_serial="b")):
+        changes = (
+            dict(text="x"), dict(sequence=2), dict(device_serial="b"),
+            dict(elapsed_realtime_ns=998),
+        )
+        for change in changes:
             self.setUp()
             self.page["events"][1].update(change)
             with self.assertRaises(ValueError):
@@ -57,6 +61,44 @@ class SemanticTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.receive()
 
+
+    def test_source_intervals_are_preserved_within_and_across_pages(self):
+        self.page["events"][0]["elapsed_realtime_ns"] = 100_000_000
+        self.page["events"][1]["elapsed_realtime_ns"] = 102_500_000
+        first_page = self.receive()
+        self.assertEqual(first_page[0].elapsed_ms, 0)
+        self.assertEqual(first_page[1].elapsed_ms, 2)
+
+        self.page["dropped_events"] = 1
+        self.page["lost_since_cursor"] = 0
+        self.page["next_cursor"] = 4
+        self.page["events"] = [
+            dict(self.page["events"][1], sequence=4, elapsed_realtime_ns=108_000_000),
+        ]
+        second_page = self.receive()
+        self.assertEqual(second_page[0].elapsed_ms, 5)
+        self.assertEqual(self.rx.cursor, 4)
+
+        self.rec.record(
+            "tap", {"x": 10, "y": 20}, device_serial="a",
+            screen_width=100, screen_height=200, orientation="portrait",
+            timestamp_ns=123,
+        )
+        self.rec.stop()
+        from mobibot.script import AutomationScript
+        script = AutomationScript.from_json(self.rec.to_script_json())
+        self.assertEqual(script.steps[0].action, "wait")
+        self.assertEqual(script.steps[0].params["seconds"], 0.007)
+        self.assertEqual(script.steps[1].action, "tap")
+
+    def test_out_of_order_android_source_timestamps_reject_entire_page(self):
+        self.page["events"][0]["elapsed_realtime_ns"] = 200
+        self.page["events"][1]["elapsed_realtime_ns"] = 199
+        with self.assertRaises(ValueError):
+            self.receive()
+        self.assertEqual(self.rec.snapshot().events, ())
+        self.assertEqual(self.rx.cursor, 0)
+        self.assertIsNone(self.rx._last_source_timestamp_ns)
 
     def test_large_android_drop_counter_uses_64_bit_cursor_accounting(self):
         dropped = 2**31 + 17
