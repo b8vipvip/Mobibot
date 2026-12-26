@@ -79,7 +79,7 @@ class AndroidNotificationProgressGateTest {
             gate.publish("x".repeat(257), 1L) { _, _ -> }
         }
         assertThrows(IllegalArgumentException::class.java) {
-            gate.publish("unsafe\\nstatus", 1L) { _, _ -> }
+            gate.publish("unsafe\nstatus", 1L) { _, _ -> }
         }
         assertTrue(gate.publish("valid", 1L) { _, _ -> })
     }
