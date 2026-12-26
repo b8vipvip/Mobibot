@@ -349,12 +349,79 @@ class MediaProjectionCaptureServiceTest {
     }
 
     @Test
+    fun interruptedCaptureWaitRestoresTheThreadInterruptFlag() {
+        val interrupted = InterruptedException("fixture")
+        Thread.interrupted() // Ensure the test starts with a clear interrupt flag.
+        try {
+            val error = assertThrows(IllegalStateException::class.java) {
+                throwCaptureWaitInterrupted(interrupted)
+            }
+            assertEquals("等待屏幕帧被中断", error.message)
+            assertSame(interrupted, error.cause)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted() // Do not leak the test's interrupt state to JUnit.
+        }
+    }
+
+    @Test
+    fun captureGateSaturatesDeadlineInsteadOfOverflowing() {
+        val gate = CaptureRequestGate { Long.MAX_VALUE - 5L }
+        assertEquals(Long.MAX_VALUE, gate.withDeadline(10L) { it })
+    }
+
+    @Test
+    fun captureGateRestoresInterruptAfterContendedAcquisition() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val waiterStarted = CountDownLatch(1)
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        val waiterInterrupted = AtomicBoolean(false)
+        val gate = CaptureRequestGate { System.nanoTime() / 1_000_000L }
+        val holder = Thread {
+            gate.withDeadline(5_000L) {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+        }.apply { start() }
+        val waiter = Thread {
+            waiterStarted.countDown()
+            try {
+                gate.withDeadline(5_000L) { Unit }
+            } catch (error: Throwable) {
+                failure.set(error)
+                waiterInterrupted.set(Thread.currentThread().isInterrupted)
+            }
+        }
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            waiter.start()
+            assertTrue(waiterStarted.await(2, TimeUnit.SECONDS))
+            Thread.sleep(30)
+            waiter.interrupt()
+            waiter.join(2_000)
+            assertFalse(waiter.isAlive)
+            assertTrue(failure.get() is IllegalStateException)
+            assertTrue(failure.get()?.message.orEmpty().contains("被中断"))
+            assertTrue(waiterInterrupted.get())
+        } finally {
+            release.countDown()
+            holder.join(2_000)
+            if (waiter.isAlive) {
+                waiter.interrupt()
+                waiter.join(2_000)
+            }
+        }
+        assertTrue(gate.withDeadline(2_000L) { true })
+    }
+
+    @Test
     fun captureGateDoesNotCreateFreshTimeoutAfterAcquiringLock() {
         var now = 100L
         var calls = 0
         val gate = CaptureRequestGate {
             calls++
-            if (calls == 2) now += 100
+            if (calls == 3) now += 100
             now
         }
         assertThrows(IllegalStateException::class.java) {

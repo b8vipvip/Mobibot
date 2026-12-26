@@ -132,6 +132,11 @@ internal class CaptureServiceOwner<T : Any> {
     fun clear(owner: T): Boolean = current.compareAndSet(owner, null)
 }
 
+internal fun throwCaptureWaitInterrupted(interrupted: InterruptedException): Nothing {
+    Thread.currentThread().interrupt()
+    throw IllegalStateException("等待屏幕帧被中断", interrupted)
+}
+
 /** One total wait budget covers contention and the subsequent frame request. */
 internal class CaptureRequestGate(
     private val monotonicMs: () -> Long,
@@ -140,8 +145,26 @@ internal class CaptureRequestGate(
 
     fun <T> withDeadline(timeoutMs: Long, block: (Long) -> T): T {
         require(isSupportedCaptureTimeout(timeoutMs)) { "屏幕帧等待超时必须在 1 到 10000 毫秒之间" }
-        val deadline = monotonicMs() + timeoutMs
-        if (!lock.tryLock(timeoutMs, TimeUnit.MILLISECONDS)) {
+        val startedAt = monotonicMs()
+        check(startedAt >= 0L) { "屏幕采集单调时钟无效" }
+        // Saturate rather than wrap when a monotonic clock approaches Long.MAX_VALUE.
+        val deadline = if (startedAt > Long.MAX_VALUE - timeoutMs) {
+            Long.MAX_VALUE
+        } else {
+            startedAt + timeoutMs
+        }
+        val now = monotonicMs()
+        check(now >= startedAt) { "屏幕采集单调时钟不能回退" }
+        val remainingMs = deadline - now
+        if (remainingMs <= 0L) {
+            throw IllegalStateException("等待屏幕帧超时：采集器仍在处理上一请求")
+        }
+        val acquired = try {
+            lock.tryLock(remainingMs, TimeUnit.MILLISECONDS)
+        } catch (interrupted: InterruptedException) {
+            throwCaptureWaitInterrupted(interrupted)
+        }
+        if (!acquired) {
             throw IllegalStateException("等待屏幕帧超时：采集器仍在处理上一请求")
         }
         try {
@@ -494,7 +517,11 @@ class MediaProjectionCaptureService : Service() {
                 while (mailbox.frame(request) == null && !stopped.get()) {
                     val remaining = deadline - SystemClock.elapsedRealtime()
                     if (remaining <= 0) break
-                    frameLock.wait(remaining)
+                    try {
+                        frameLock.wait(remaining)
+                    } catch (interrupted: InterruptedException) {
+                        throwCaptureWaitInterrupted(interrupted)
+                    }
                 }
                 check(!stopped.get()) { "屏幕采集已停止或授权已撤销" }
                 check(SystemClock.elapsedRealtime() < deadline) {
