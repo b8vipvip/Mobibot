@@ -91,6 +91,46 @@ class SemanticTest(unittest.TestCase):
         self.assertEqual(script.steps[0].params["seconds"], 0.007)
         self.assertEqual(script.steps[1].action, "tap")
 
+
+    def test_submillisecond_intervals_keep_fractional_time_across_pages(self):
+        self.page["events"][0]["elapsed_realtime_ns"] = 100_000_000
+        self.page["events"][1]["elapsed_realtime_ns"] = 100_600_000
+        first_page = self.receive()
+        self.assertEqual([event.elapsed_ms for event in first_page], [0, 0])
+        self.assertEqual(self.rx._source_elapsed_remainder_ns, 600_000)
+
+        # Empty pages must not discard the fractional source-clock remainder.
+        self.page["dropped_events"] = 1
+        self.page["lost_since_cursor"] = 0
+        self.page["next_cursor"] = 3
+        self.page["events"] = []
+        self.page["has_more"] = False
+        self.receive()
+        self.assertEqual(self.rx._source_elapsed_remainder_ns, 600_000)
+
+        self.page["next_cursor"] = 4
+        self.page["events"] = [
+            dict(self.page["events"][-1] if self.page["events"] else
+                 dict(source="accessibility_semantic", action="view_clicked",
+                      package_name="app", device_serial="a", screen_width=100,
+                      screen_height=200, orientation="portrait",
+                      coordinate_kind="none", confidence="semantic_only"),
+                 sequence=4, elapsed_realtime_ns=101_200_000),
+        ]
+        third_page = self.receive()
+        self.assertEqual(third_page[0].elapsed_ms, 1)
+        self.assertEqual(self.rx._source_elapsed_remainder_ns, 200_000)
+
+    def test_rejected_page_does_not_commit_fractional_remainder(self):
+        self.page["events"][0]["elapsed_realtime_ns"] = 100_000_000
+        self.page["events"][1]["elapsed_realtime_ns"] = 100_600_000
+        self.page["events"][1]["device_serial"] = "other"
+        with self.assertRaises(ValueError):
+            self.receive()
+        self.assertEqual(self.rx._source_elapsed_remainder_ns, 0)
+        self.assertIsNone(self.rx._last_source_timestamp_ns)
+        self.assertEqual(self.rx.cursor, 0)
+
     def test_out_of_order_android_source_timestamps_reject_entire_page(self):
         self.page["events"][0]["elapsed_realtime_ns"] = 200
         self.page["events"][1]["elapsed_realtime_ns"] = 199
