@@ -13,8 +13,13 @@ from . import errors, models
 
 _DISPLAY_VIEWPORT_BLOCK = re.compile(r"DisplayViewport\{([^}]*)\}")
 _LOGICAL_FRAME = re.compile(
-    r"logicalFrame=Rect\(\s*(-?\d+)\s*,\s*(-?\d+)\s*-\s*(-?\d+)\s*,\s*(-?\d+)\s*\)"
+    r"\blogicalFrame=Rect\(\s*(-?\d+)\s*,\s*(-?\d+)\s*-\s*(-?\d+)\s*,\s*(-?\d+)\s*\)\s*(?=,|$)"
 )
+
+
+def _viewport_field_values(fields: str, name: str) -> list[str]:
+    """Return exact comma-delimited field values without prefix or duplicate folding."""
+    return re.findall(rf"(?:^\s*|,\s*){re.escape(name)}=([^,\s]+)", fields)
 
 
 def parse_current_display_size(output: str) -> models.ScreenSize | None:
@@ -22,22 +27,31 @@ def parse_current_display_size(output: str) -> models.ScreenSize | None:
     candidates: set[models.ScreenSize] = set()
     for match in _DISPLAY_VIEWPORT_BLOCK.finditer(output):
         fields = match.group(1)
-        display_id = re.search(r"(?:^|,\s*)displayId=(-?\d+)(?=\s*(?:,|$))", fields)
-        if display_id is None or display_id.group(1) != "0":
+        # Treat viewport identity fields as exact comma-delimited values.
+        # Prefix matches and duplicate/conflicting fields cannot select a
+        # potentially different coordinate space.
+        display_ids = _viewport_field_values(fields, "displayId")
+        if len(display_ids) != 1 or display_ids[0] != "0":
             continue
-        # Android 可能保留上一帧的区域；明确标为无效时不采用其尺寸。
-        if re.search(r"(?:^|,\s*)valid=false(?=\s*(?:,|$))", fields, re.IGNORECASE):
+        valid_values = _viewport_field_values(fields, "valid")
+        if len(valid_values) > 1 or (
+            valid_values and valid_values[0].lower() != "true"
+        ):
             continue
-        active = re.search(r"\bisActive=(true|false)", fields, re.IGNORECASE)
-        if active is not None and active.group(1).lower() != "true":
+        active_values = _viewport_field_values(fields, "isActive")
+        if len(active_values) > 1 or (
+            active_values and active_values[0].lower() != "true"
+        ):
             continue
-        display_type = re.search(r"\btype=([A-Z_]+)", fields)
-        if display_type is not None and display_type.group(1) != "INTERNAL":
+        display_types = _viewport_field_values(fields, "type")
+        if len(display_types) > 1 or (
+            display_types and display_types[0] != "INTERNAL"
+        ):
             continue
-        frame = _LOGICAL_FRAME.search(fields)
-        if frame is None:
+        frames = list(_LOGICAL_FRAME.finditer(fields))
+        if len(frames) != 1:
             continue
-        values = frame.groups()
+        values = frames[0].groups()
         if any(not re.fullmatch(r"-?[0-9]{1,10}", value) for value in values):
             raise errors.DeviceInfoError("默认显示逻辑坐标不是有效的 Android 整数")
         left, top, right, bottom = (int(value) for value in values)
