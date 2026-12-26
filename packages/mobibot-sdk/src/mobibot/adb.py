@@ -17,6 +17,11 @@ _LOGICAL_FRAME = re.compile(
 )
 
 
+def _viewport_field_values(fields: str, name: str) -> list[str]:
+    """Return exact comma-delimited field values without prefix or duplicate folding."""
+    return re.findall(rf"(?:^\s*|,\s*){re.escape(name)}=([^,\s]+)", fields)
+
+
 def parse_current_display_size(output: str) -> models.ScreenSize | None:
     """从 dumpsys display 的默认活动显示 viewport 读取当前方向逻辑尺寸。"""
     candidates: set[models.ScreenSize] = set()
@@ -25,23 +30,20 @@ def parse_current_display_size(output: str) -> models.ScreenSize | None:
         # Treat viewport identity fields as exact comma-delimited values.
         # Prefix matches and duplicate/conflicting fields cannot select a
         # potentially different coordinate space.
-        def field_values(name: str) -> list[str]:
-            return re.findall(rf"(?:^\s*|,\s*){re.escape(name)}=([^,\s]+)", fields)
-
-        display_ids = field_values("displayId")
+        display_ids = _viewport_field_values(fields, "displayId")
         if len(display_ids) != 1 or display_ids[0] != "0":
             continue
-        valid_values = field_values("valid")
+        valid_values = _viewport_field_values(fields, "valid")
         if len(valid_values) > 1 or (
             valid_values and valid_values[0].lower() != "true"
         ):
             continue
-        active_values = field_values("isActive")
+        active_values = _viewport_field_values(fields, "isActive")
         if len(active_values) > 1 or (
             active_values and active_values[0].lower() != "true"
         ):
             continue
-        display_types = field_values("type")
+        display_types = _viewport_field_values(fields, "type")
         if len(display_types) > 1 or (
             display_types and display_types[0] != "INTERNAL"
         ):
