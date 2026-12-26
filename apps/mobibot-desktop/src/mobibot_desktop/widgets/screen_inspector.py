@@ -18,7 +18,7 @@ from mobibot.vision import ColorMatch, ImageMatch, find_color, find_image
 from mobibot_desktop.template_library import TemplateLibrary
 from mobibot_desktop.visual_payloads import validate_screenshot_png, validate_template_image
 from PySide6.QtCore import (
-    QBuffer, QIODevice, QPointF, QRectF, QSaveFile, QStandardPaths, QThread, Signal, Qt,
+    QBuffer, QIODevice, QObject, QPointF, QRectF, QSaveFile, QStandardPaths, QThread, Signal, Slot, Qt,
 )
 from PySide6.QtGui import QFont, QImage, QMouseEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
@@ -693,6 +693,41 @@ class ScreenImageView(QLabel):
         painter.end()
 
 
+class _VisualWorkerRelay(QObject):
+    """Deliver queued GUI callbacks only while the exact visual worker owns its slot."""
+
+    def __init__(self, panel, owner, attribute, on_result, on_finished):
+        super().__init__(panel)
+        self._panel = panel
+        self._owner = owner
+        self._attribute = attribute
+        self._on_result = on_result
+        self._on_finished = on_finished
+
+    def _is_current(self):
+        return getattr(self._panel, self._attribute) is self._owner
+
+    @Slot(bytes, str)
+    def capture_result(self, payload, error):
+        if self._is_current():
+            self._on_result(payload, error)
+
+    @Slot(object, str)
+    def search_result(self, matches, error):
+        if self._is_current():
+            self._on_result(matches, error)
+
+    @Slot()
+    def finished(self):
+        try:
+            if self._is_current():
+                self._on_finished()
+        finally:
+            if self._panel._visual_worker_relays.get(self._attribute) is self:
+                self._panel._visual_worker_relays.pop(self._attribute, None)
+            self.deleteLater()
+
+
 class ScreenInspectorPanel(QGroupBox):
     """从已连接设备获取截图，拾取像素坐标与颜色并框选区域。"""
 
@@ -703,6 +738,7 @@ class ScreenInspectorPanel(QGroupBox):
         super().__init__("抓抓工具", parent)
         self._device: DeviceInfo | None = None
         self._thread: _ScreenshotThread | None = None
+        self._visual_worker_relays: dict[str, _VisualWorkerRelay] = {}
         self._capture_invalidated = False
         self._last_selection = ""
         self._last_region = ""
@@ -1154,6 +1190,13 @@ class ScreenInspectorPanel(QGroupBox):
         self.find_text_button.setEnabled(False)
         self.status_changed.emit("设备已变化，旧截图和视觉识别结果已清除，请重新获取截图。")
 
+    def _bind_visual_worker(self, thread, attribute, on_result, on_finished, *, capture=False):
+        relay = _VisualWorkerRelay(self, thread, attribute, on_result, on_finished)
+        self._visual_worker_relays[attribute] = relay
+        thread.completed.connect(relay.capture_result if capture else relay.search_result)
+        thread.finished.connect(relay.finished)
+        thread.finished.connect(thread.deleteLater)
+
     def capture(self) -> None:
         if self._device is None or not self._device.is_ready:
             self.status_changed.emit("请先选择已连接并授权的手机。")
@@ -1169,9 +1212,9 @@ class ScreenInspectorPanel(QGroupBox):
         self.status_changed.emit(
             f"正在获取设备 {approved.serial} 的屏幕截图……"
         )
-        thread.completed.connect(self._apply_capture)
-        thread.finished.connect(self._capture_finished)
-        thread.finished.connect(thread.deleteLater)
+        self._bind_visual_worker(
+            thread, "_thread", self._apply_capture, self._capture_finished, capture=True,
+        )
         thread.start()
 
     def _capture_finished(self) -> None:
@@ -1573,9 +1616,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._color_search_options = (
             target_rgb, self.tolerance_input.value(), mode, self._region_bounds
         )
-        thread.completed.connect(self._apply_color_results)
-        thread.finished.connect(self._color_search_finished)
-        thread.finished.connect(thread.deleteLater)
+        self._bind_visual_worker(thread, "_color_thread", self._apply_color_results, self._color_search_finished)
         thread.start()
 
     def _select_color_result(self, row: int) -> None:
@@ -1953,9 +1994,7 @@ class ScreenInspectorPanel(QGroupBox):
             self._template_path, self.image_threshold_input.value(), self._region_bounds,
             hashlib.sha256(self._template_payload).hexdigest(), len(self._template_payload),
         )
-        thread.completed.connect(self._apply_image_results)
-        thread.finished.connect(self._image_search_finished)
-        thread.finished.connect(thread.deleteLater)
+        self._bind_visual_worker(thread, "_image_thread", self._apply_image_results, self._image_search_finished)
         thread.start()
 
     def _start_text_search(self) -> None:
@@ -1989,9 +2028,7 @@ class ScreenInspectorPanel(QGroupBox):
         self._ocr_search_options = (
             language, self.ocr_confidence_input.value(), self._region_bounds
         )
-        thread.completed.connect(self._apply_text_results)
-        thread.finished.connect(self._text_search_finished)
-        thread.finished.connect(thread.deleteLater)
+        self._bind_visual_worker(thread, "_ocr_thread", self._apply_text_results, self._text_search_finished)
         thread.start()
 
     def _text_search_finished(self) -> None:

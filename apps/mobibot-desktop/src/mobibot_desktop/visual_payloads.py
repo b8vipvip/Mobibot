@@ -36,6 +36,8 @@ def validate_template_image(payload: bytes, extension: str) -> tuple[int, int]:
             if image.format != expected:
                 raise ValueError("模板图片格式与扩展名不一致")
             _validate_image_dimensions(image.width, image.height, "模板")
+            if getattr(image, "is_animated", False):
+                raise ValueError("模板必须是静态单帧图片")
             dimensions = image.size
             if expected == "PNG" and validate_screenshot_png(payload) != dimensions:
                 raise ValueError("模板 PNG 尺寸不一致")

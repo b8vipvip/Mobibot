@@ -821,7 +821,7 @@ def test_script_launch_and_edit_stay_locked_until_pending_finished_signal(monkey
         step_started = Signal(int, str)
         breakpoint_hit = Signal(int, str)
         variables_changed = Signal(dict)
-        step_result = Signal(int, str, bool, str)
+        step_result = Signal(int, str, str, float, str)
         completed = Signal(str, bool)
         failed = Signal(str)
         finished = Signal()
@@ -2137,3 +2137,61 @@ def test_script_run_thread_template_resource_uses_bounded_regular_file_read(tmp_
     finally:
         panel.close()
         app.quit()
+
+
+def test_old_structured_run_callbacks_cannot_mutate_replacement(monkeypatch):
+    from PySide6.QtCore import QObject, Signal
+    from mobibot_desktop.widgets import script_control_panel
+
+    class TestRun(QObject):
+        started = Signal()
+        step_started = Signal(int, str)
+        breakpoint_hit = Signal(int, str)
+        variables_changed = Signal(dict)
+        step_result = Signal(int, str, str, float, str)
+        completed = Signal(str, bool)
+        failed = Signal(str)
+        finished = Signal()
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(args[-1])
+
+        def start(self):
+            pass
+
+        def isRunning(self):
+            return False
+
+    monkeypatch.setattr(script_control_panel, "_ScriptRunThread", TestRun)
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel.set_device(_ready_phone())
+    panel._script = AutomationScript(
+        name="测试", steps=[ScriptStep(action="wait", params={"seconds": 0.1})],
+    )
+    panel._steps = list(panel._script.steps)
+    old_failures = []
+    monkeypatch.setattr(panel, "_on_run_failed", old_failures.append)
+    panel.run_script()
+    old = panel._run_thread
+    old.finished.emit()
+    panel.run_script()
+    new = panel._run_thread
+    assert new is not old
+    try:
+        old.step_started.emit(0, "stale")
+        old.variables_changed.emit({"stale": 1})
+        old.step_result.emit(0, "stale", "成功", 1.0, "late")
+        old.failed.emit("late error")
+        old.completed.emit("late done", True)
+        old.finished.emit()
+        assert panel._run_thread is new
+        assert panel.variable_table.rowCount() == 0
+        assert panel.execution_log_table.rowCount() == 0
+        assert old_failures == []
+        new.step_result.emit(0, "wait", "成功", 1.0, "actual")
+        assert panel.execution_log_table.rowCount() == 1
+    finally:
+        new.finished.emit()
+        panel.close()
+        app.processEvents()

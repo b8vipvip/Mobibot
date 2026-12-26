@@ -169,6 +169,8 @@ def _decode_bgr(
     try:
         with Image.open(BytesIO(payload)) as source:
             _validate_image_dimensions(source.width, source.height, label)
+            if getattr(source, "is_animated", False):
+                raise ValueError(f"{label}必须是静态单帧图片")
             declared_dimensions = source.size
             if payload.startswith(b"\x89PNG\r\n\x1a\n") and not validated_png:
                 validate_png_payload(payload)

@@ -61,16 +61,22 @@ def require_device_serial(serial: str) -> None:
         raise ValueError("设备序列号必须是明确的非空标识，不能包含空白或控制字符")
 
 
+# ADB's host subprocess/select timeout must also be representable on Windows.
+# A single command can wait at most a full day; reject instead of leaking an
+# OverflowError from the host wait implementation.
+_MAX_ADB_TIMEOUT_SECONDS = 86_400
+
+
 def _require_timeout(timeout: float) -> None:
     try:
         valid = (
             not isinstance(timeout, bool) and isinstance(timeout, (int, float))
-            and math.isfinite(timeout) and timeout > 0
+            and math.isfinite(timeout) and 0 < timeout <= _MAX_ADB_TIMEOUT_SECONDS
         )
     except OverflowError:
         valid = False
     if not valid:
-        raise ValueError("ADB 超时时间必须为大于零的有限数字")
+        raise ValueError("ADB 超时时间必须为大于零且不超过 86400 秒的有限数字")
 
 
 class AdbClient:
@@ -356,6 +362,12 @@ class AdbClient:
             raise errors.DeviceNotFoundError(
                 f"设备 {serial} 等待重连后仍不可操作，状态：{state}"
             )
+        if self._bound_device is not None and (
+            device.discovery_identity != self._bound_device.discovery_identity
+        ):
+            # wait-for-device was sent to the approved transport; a subsequent
+            # discovery with the same serial is not proof that transport survived.
+            raise errors.DeviceNotFoundError("设备等待期间已确认的连接发生变化，拒绝使用替换连接")
         return device
 
     def get_screen_size(self, serial: str) -> models.ScreenSize:
