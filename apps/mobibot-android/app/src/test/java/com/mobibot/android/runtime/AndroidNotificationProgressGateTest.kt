@@ -52,3 +52,44 @@ class AndroidNotificationProgressGateTest {
         assertTrue(gate.publish("running", 2) { _, _ -> })
     }
 }
+
+
+    @Test
+    fun clockRollbackCannotBypassNotificationRateLimit() {
+        val gate = AndroidNotificationProgressGate<Any>(250L)
+        gate.activate(Any())
+        val events = mutableListOf<String>()
+        val emit: (Any, String) -> Unit = { _, status -> events += status }
+        assertTrue(gate.publish("first", 1_000L, emit))
+        assertFalse(gate.publish("rollback", 900L, emit))
+        assertFalse(gate.publish("still throttled", 1_001L, emit))
+        assertTrue(gate.publish("interval elapsed", 1_250L, emit))
+        assertEquals(listOf("first", "interval elapsed"), events)
+    }
+
+    @Test
+    fun rejectsInvalidClockAndUnboundedOrControlBearingNotificationText() {
+        val gate = AndroidNotificationProgressGate<Any>()
+        gate.activate(Any())
+        assertThrows(IllegalArgumentException::class.java) {
+            gate.publish("status", -1L) { _, _ -> }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gate.publish("x".repeat(257), 1L) { _, _ -> }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gate.publish("unsafe\\nstatus", 1L) { _, _ -> }
+        }
+        assertTrue(gate.publish("valid", 1L) { _, _ -> })
+    }
+
+    @Test
+    fun reentrantServiceDeactivationDoesNotRestoreStaleRateLimitState() {
+        val gate = AndroidNotificationProgressGate<Any>()
+        val owner = Any()
+        gate.activate(owner)
+        assertTrue(gate.publish("first", 1L) { _, _ -> gate.clear() })
+        assertFalse(gate.publish("late", 1_000L) { _, _ ->
+            throw AssertionError("stopped owner must not receive another notification")
+        })
+    }
