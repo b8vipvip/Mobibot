@@ -66,16 +66,22 @@ class AccessibilitySemanticEventBuffer(
         val base = maxOf(after, dropped)
         val page = events.asSequence().drop((base - dropped).toInt()).take(limit).toList()
         val snapshot = AccessibilitySemanticRecordingSnapshot(session, page, droppedEvents, null)
-        val result = JSONObject(toJson(snapshot))
-        val rows = result.getJSONArray("events")
+        val serialized = JSONObject(toJson(snapshot))
+        val rows = serialized.getJSONArray("events")
         page.indices.forEach { index ->
             rows.getJSONObject(index).put("sequence", base + index + 1)
         }
-        // The incremental-read envelope is consumed by Python SemanticReceiver,
-        // whose strict header intentionally excludes the final-stop diagnostic.
-        // Keep stop_reason on stop() snapshots, but never on an active read page.
-        result.remove("stop_reason")
-        return result.put("version", 1)
+        // Build the incremental envelope from an explicit allowlist rather than
+        // reusing the terminal snapshot object. This keeps stop diagnostics out
+        // of active pages regardless of JSONObject's null-value behavior.
+        return JSONObject()
+            .put("version", 1)
+            .put("source", serialized.getString("source"))
+            .put("session_id", serialized.getString("session_id"))
+            .put("coordinate_precision", serialized.getString("coordinate_precision"))
+            .put("replayable", serialized.getBoolean("replayable"))
+            .put("events", rows)
+            .put("dropped_events", dropped)
             .put("lost_since_cursor", base - after)
             .put("next_cursor", base + page.size)
             .put("has_more", base + page.size < latest)
