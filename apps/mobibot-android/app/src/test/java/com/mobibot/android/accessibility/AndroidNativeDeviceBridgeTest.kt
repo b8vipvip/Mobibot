@@ -53,6 +53,7 @@ class AndroidNativeDeviceBridgeTest {
                 { bridge.screenshot(serial) },
                 { bridge.screenshot_jpeg(serial, 72) },
                 { bridge.recognize_text(serial, "zh", 1, -1, -1, -1, -1) },
+                { bridge.recognize_text(serial, "zh", 1) },
                 { bridge.find_color(serial, 0, 0, 0, 0, 1, -1, -1, -1, -1, "rgb") },
                 { bridge.find_image(serial, byteArrayOf(1), 0.9, 1, -1, -1, -1, -1, listOf(1.0)) },
                 { bridge.start_semantic_event_recording(serial) },

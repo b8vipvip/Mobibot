@@ -1,6 +1,9 @@
 package com.mobibot.android.capture
 
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -274,5 +277,46 @@ class MediaProjectionCaptureServiceTest {
         assertSame(replacement, owner.get())
         assertTrue(owner.clear(replacement))
         assertNull(owner.get())
+    }
+
+    @Test
+    fun captureGateTimesOutDuringContentionAndDoesNotStartASecondRequest() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val gate = CaptureRequestGate { System.nanoTime() / 1_000_000 }
+        val secondRan = AtomicBoolean(false)
+        val holder = Thread {
+            gate.withDeadline(5_000) {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+        }.apply { start() }
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val error = assertThrows(IllegalStateException::class.java) {
+                gate.withDeadline(10) { secondRan.set(true) }
+            }
+            assertTrue(error.message.orEmpty().contains("等待屏幕帧超时"))
+            assertFalse(secondRan.get())
+        } finally {
+            release.countDown()
+            holder.join(2_000)
+        }
+        assertTrue(gate.withDeadline(2_000) { true })
+    }
+
+    @Test
+    fun captureGateDoesNotCreateFreshTimeoutAfterAcquiringLock() {
+        var now = 100L
+        var calls = 0
+        val gate = CaptureRequestGate {
+            calls++
+            if (calls == 2) now += 100
+            now
+        }
+        assertThrows(IllegalStateException::class.java) {
+            gate.withDeadline(100) { throw AssertionError("expired request must not run") }
+        }
+        assertEquals(250L, gate.withDeadline(50) { it })
     }
 }

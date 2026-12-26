@@ -171,10 +171,17 @@ class AutomationSession:
         self._check_cancel(should_cancel)
         if not isinstance(target, str) or not target.strip():
             raise ValueError("目标文字不能为空")
+        # A unique click needs the broadest bounded result set, not the
+        # default 100-line display page. Reaching the hard limit cannot prove
+        # that another target does not occur later in the OCR output.
+        uniqueness_limit = 500
         matches = self.find_text(
-            language=language, region=region, min_confidence=min_confidence
+            language=language, region=region, min_confidence=min_confidence,
+            max_results=uniqueness_limit,
         )
         self._check_cancel(should_cancel)
+        if len(matches) >= uniqueness_limit:
+            raise RuntimeError("OCR 结果达到识别上限，无法确认目标唯一性；请缩小搜索区域")
         needle = target.strip()
         found = [
             item for item in matches

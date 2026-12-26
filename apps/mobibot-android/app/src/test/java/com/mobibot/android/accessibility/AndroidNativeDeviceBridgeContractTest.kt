@@ -35,6 +35,7 @@ class AndroidNativeDeviceBridgeContractTest {
         verify("stop_app", void, string, string)
         verify("screenshot", bytes, string)
         verify("recognize_text", string, string, string, int, int, int, int, int)
+        verify("recognize_text", string, string, string, int)
         verify("find_color", string, string, int, int, int, int, int, int, int, int, int, string)
         verify("find_image", string, string, bytes, double, int, int, int, int, int, list)
 

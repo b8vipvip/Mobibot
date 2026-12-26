@@ -262,3 +262,24 @@ def test_stream_screen_cancellation_during_pacing_does_not_wait_full_frame_inter
     assert json.loads(result) == {"status": "cancelled", "frames": 1, "fps_limit": 1}
     assert sleeps == [0.05]
     assert len(bridge.serials) == 2  # ready and one capture
+
+
+def test_stream_screen_accepts_native_signed_java_byte_array(monkeypatch):
+    from array import array
+    import sys
+    from types import SimpleNamespace
+
+    class JavaByteArray(array):
+        pass
+
+    monkeypatch.setitem(sys.modules, "java", SimpleNamespace(
+        jbyte=object(), jarray=lambda kind: JavaByteArray,
+    ))
+    native = JavaByteArray("b", [x if x < 128 else x - 256 for x in _VALID_JPEG])
+    progress = FakeProgress()
+    with preview_clock():
+        result = ANDROID_ENTRY["stream_screen"](
+            FakeBridge(frame=native), FakeCancellation(progress), progress, fps=5,
+        )
+    assert json.loads(result)["frames"] == 2
+    assert all(base64.b64decode(frame) == _VALID_JPEG for frame in progress.frames)

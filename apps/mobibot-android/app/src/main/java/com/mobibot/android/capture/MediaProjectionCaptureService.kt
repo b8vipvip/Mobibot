@@ -24,6 +24,8 @@ import android.view.WindowManager
 import android.view.Display
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -130,6 +132,27 @@ internal class CaptureServiceOwner<T : Any> {
     fun clear(owner: T): Boolean = current.compareAndSet(owner, null)
 }
 
+/** One total wait budget covers contention and the subsequent frame request. */
+internal class CaptureRequestGate(
+    private val monotonicMs: () -> Long,
+) {
+    private val lock = ReentrantLock(true)
+
+    fun <T> withDeadline(timeoutMs: Long, block: (Long) -> T): T {
+        require(isSupportedCaptureTimeout(timeoutMs)) { "屏幕帧等待超时必须在 1 到 10000 毫秒之间" }
+        val deadline = monotonicMs() + timeoutMs
+        if (!lock.tryLock(timeoutMs, TimeUnit.MILLISECONDS)) {
+            throw IllegalStateException("等待屏幕帧超时：采集器仍在处理上一请求")
+        }
+        try {
+            check(monotonicMs() < deadline) { "等待屏幕帧超时：采集器仍在处理上一请求" }
+            return block(deadline)
+        } finally {
+            lock.unlock()
+        }
+    }
+}
+
 /**
  * 用户在系统投屏授权界面明确同意后启动的屏幕采集前台服务。
  * 仅在授权有效期间采集屏幕，停止服务即释放投影、虚拟显示和图像读取器。
@@ -147,7 +170,7 @@ class MediaProjectionCaptureService : Service() {
     private val stopped = AtomicBoolean(false)
     private val ready = AtomicBoolean(false)
     private val lifecycleLock = Any()
-    private val captureMutex = Any()
+    private val captureGate = CaptureRequestGate { SystemClock.elapsedRealtime() }
     private val frameLock = java.lang.Object()
     private val mailbox = CaptureFrameMailbox()
 
@@ -462,19 +485,21 @@ class MediaProjectionCaptureService : Service() {
         format: Int,
         timeoutMs: Long,
         jpegQuality: Int = 72,
-    ): ByteArray = synchronized(captureMutex) {
-        require(isSupportedCaptureTimeout(timeoutMs)) { "屏幕帧等待超时必须在 1 到 10000 毫秒之间" }
+    ): ByteArray = captureGate.withDeadline(timeoutMs) { deadline ->
         check(isCaptureReady()) { "屏幕采集未启动或授权已撤销" }
         synchronized(frameLock) {
+            check(SystemClock.elapsedRealtime() < deadline) { "等待屏幕帧超时" }
             val request = mailbox.begin(format, jpegQuality)
             try {
-                val deadline = SystemClock.elapsedRealtime() + timeoutMs
                 while (mailbox.frame(request) == null && !stopped.get()) {
                     val remaining = deadline - SystemClock.elapsedRealtime()
                     if (remaining <= 0) break
                     frameLock.wait(remaining)
                 }
                 check(!stopped.get()) { "屏幕采集已停止或授权已撤销" }
+                check(SystemClock.elapsedRealtime() < deadline) {
+                    "等待屏幕帧超时，请确认设备屏幕处于唤醒状态"
+                }
                 return@synchronized mailbox.frame(request)?.copyOf()
                     ?: throw IllegalStateException("等待屏幕帧超时，请确认设备屏幕处于唤醒状态")
             } finally {
