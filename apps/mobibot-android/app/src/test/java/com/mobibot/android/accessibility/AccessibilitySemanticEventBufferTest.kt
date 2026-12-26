@@ -59,6 +59,12 @@ class AccessibilitySemanticEventBufferTest {
         buffer.append(event(3))
 
         val first = JSONObject(buffer.readBatch(session, 0L, 1))
+        val expectedBatchHeader = setOf(
+            "version", "source", "session_id", "coordinate_precision", "replayable",
+            "events", "dropped_events", "lost_since_cursor", "next_cursor", "has_more",
+        )
+        assertEquals(expectedBatchHeader, first.keys().asSequence().toSet())
+        assertFalse(first.has("stop_reason"))
         assertEquals(1L, first.getLong("dropped_events"))
         assertEquals(1L, first.getLong("lost_since_cursor"))
         assertEquals(2L, first.getLong("next_cursor"))
@@ -68,6 +74,8 @@ class AccessibilitySemanticEventBufferTest {
             .getJSONObject("view_bounds").getInt("left"))
 
         val second = JSONObject(buffer.readBatch(session, 2L, 1))
+        assertEquals(expectedBatchHeader, second.keys().asSequence().toSet())
+        assertFalse(second.has("stop_reason"))
         assertEquals(0L, second.getLong("lost_since_cursor"))
         assertEquals(3L, second.getLong("next_cursor"))
         assertFalse(second.getBoolean("has_more"))
