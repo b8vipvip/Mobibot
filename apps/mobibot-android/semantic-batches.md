@@ -34,3 +34,10 @@ Android 缓冲区的累计 dropped_events 使用有符号 64 位计数，避免�
 ## 来源时间戳单调性
 
 Android 缓冲区只接受非负且不倒退的 elapsed_realtime_ns。若来源时间戳倒退，当前语义录制立即以 source_timestamp_regressed 停止，保留此前有效事件并拒绝异常事件；新录制会话重新建立时间基准。这样可在 Android 侧阻止异常页进入桌面接收端，避免整页被拒绝或跨页时间线污染。
+
+
+## 增量批次 JSON 顶层字段与终止快照分离
+
+- `readBatch()` 的在线增量响应严格匹配 Python `SemanticReceiver` 的版本 1 header：`version`、`source`、`session_id`、`coordinate_precision`、`replayable`、`events`、`dropped_events`、`lost_since_cursor`、`next_cursor`、`has_more`。
+- `stop_reason` 仅属于录制结束后的最终快照，不属于活动会话的增量页；增量页不得附加该字段，否则 Python 接收端的精确字段白名单会拒绝整页。
+- Android 单测逐字段核对非空页与空页 envelope；最终停止快照仍单独验证停止原因字段。
