@@ -1358,3 +1358,21 @@ def test_same_serial_new_transport_stops_old_projection_without_auto_restart():
     finally:
         window.deleteLater()
         app.processEvents()
+
+
+def test_scrcpy_started_passes_exact_process_id_to_window_host():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow.__new__(MainWindow)
+    QMainWindow.__init__(window)
+    window.scrcpy = SimpleNamespace(process_id=321)
+    window._window_host = SimpleNamespace(start=Mock())
+    window.stop_mirroring_button = QPushButton()
+    window._on_scrcpy_started()
+    window._window_host.start.assert_called_once_with(321)
+    assert window.stop_mirroring_button.isEnabled()
+    window.deleteLater()
+    app.processEvents()
+    app.quit()

@@ -137,6 +137,14 @@ class ScrcpyController(QObject):
     def is_running(self) -> bool:
         return self._process.state() != QProcess.ProcessState.NotRunning
 
+    @property
+    def process_id(self) -> int | None:
+        """PID of the exact currently running child, never a cached prior PID."""
+        if self._process.state() != QProcess.ProcessState.Running:
+            return None
+        pid = int(self._process.processId())
+        return pid if pid > 0 else None
+
     def start(self, config: ScrcpyConfig) -> None:
         if self.is_running:
             raise ScrcpyError("当前 scrcpy 投屏进程仍在运行")

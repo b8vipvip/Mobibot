@@ -280,3 +280,30 @@ def test_stale_process_signals_cannot_affect_current_projection() -> None:
 def test_scrcpy_requires_an_unambiguous_device_serial(serial) -> None:
     with pytest.raises(ValueError, match="设备序列号"):
         ScrcpyConfig(serial=serial)
+
+
+def test_scrcpy_process_id_is_live_and_never_reuses_stopped_pid():
+    class Process:
+        running = True
+        pid = 321
+
+        def state(self):
+            return QProcess.ProcessState.Running if self.running else QProcess.ProcessState.NotRunning
+
+        def processId(self):
+            return self.pid
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    controller = ScrcpyController()
+    process = Process()
+    controller._process = process
+    try:
+        assert controller.process_id == 321
+        process.running = False
+        assert controller.process_id is None
+        process.running = True
+        process.pid = 777
+        assert controller.process_id == 777
+    finally:
+        controller.deleteLater()
+        app.processEvents()
