@@ -33,6 +33,7 @@ import com.mobibot.android.runtime.AndroidProjectDraftStore
 import com.mobibot.android.runtime.AndroidProjectAsset
 import com.mobibot.android.runtime.AndroidProjectAssetPayload
 import com.mobibot.android.runtime.AndroidProjectImageContract
+import com.mobibot.android.vision.AndroidVisionTemplateFormat
 import com.mobibot.android.runtime.AndroidProjectAssetEditScope
 import com.mobibot.android.runtime.AndroidDocumentImportGuard
 import com.mobibot.android.runtime.AndroidPendingTaskQueue
@@ -2099,8 +2100,14 @@ class MainActivity : Activity() {
         require(content.isNotEmpty() && content.size <= AndroidProjectArchive.MAX_ASSET_BYTES) {
             "单项项目资源为空或超过 5 MiB"
         }
+        // New project imports must satisfy the static template contract used
+        // at execution; existing legacy resources may still be previewed/deleted.
+        val templateFormat = if (requireDecoded) AndroidVisionTemplateFormat.detect(content) else null
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(content, 0, content.size, options)
+        require(templateFormat == null || options.outMimeType?.lowercase() in templateFormat.mimeTypes) {
+            "模板容器格式与实际解码格式不一致"
+        }
         val bounds = AndroidProjectImageContract.validate(
             options.outWidth, options.outHeight, options.outMimeType, extension,
             forNewImport = requireDecoded,

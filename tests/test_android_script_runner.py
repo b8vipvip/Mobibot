@@ -729,3 +729,35 @@ def test_pending_recording_capacity_does_not_evict_existing_evidence(monkeypatch
     new_id = _retired_ids("reviewer")[-1]
     ANDROID_ENTRY["inspect_retired_recording_report"](new_id, "reviewer")
     ANDROID_ENTRY["acknowledge_retired_recording_report"](new_id, "reviewer")
+
+
+def test_android_runtime_streams_long_loop_receipts_without_retaining_result_list(monkeypatch):
+    import mobibot
+
+    original = mobibot.ScriptRunner.run
+    observed = []
+
+    def run_streamed(self, *args, **kwargs):
+        assert kwargs["collect_results"] is False
+        result = original(self, *args, **kwargs)
+        observed.append(len(result))
+        return result
+
+    monkeypatch.setattr(mobibot.ScriptRunner, "run", run_streamed)
+    bridge = FakeBridge()
+    cancellation = FakeCancellation()
+    progress = FakeProgress(cancellation)
+    source = json.dumps({
+        "version": 1, "name": "streamed",
+        "steps": [
+            {"action": "repeat", "params": {"count": 20}},
+            {"action": "wait", "params": {"seconds": 0}},
+            {"action": "end_repeat"},
+        ],
+    })
+    result = json.loads(ANDROID_ENTRY["run_script"](bridge, source, cancellation, progress))
+    assert result["status"] == "completed"
+    assert result["executed_steps"] == result["results"] == 41
+    assert len([event for event in progress.events if event["type"] == "step_result"]) == 41
+    assert observed == [0]
+    assert bridge.actions == []

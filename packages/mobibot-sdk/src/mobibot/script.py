@@ -675,7 +675,16 @@ class ScriptRunner:
         on_breakpoint: Callable[[int, ScriptStep], None] | None = None,
         on_variables: Callable[[Mapping[str, Any]], None] | None = None,
         max_executed_steps: int = 100000,
+        collect_results: bool = True,
     ) -> list[Any]:
+        """Execute the validated plan, optionally streaming receipts without retaining results.
+
+        The default preserves the public list-return contract. Hosts consuming
+        per-step events can set collect_results=False to avoid retaining every
+        visual/control result for the lifetime of a long-running script.
+        """
+        if type(collect_results) is not bool:
+            raise TypeError("collect_results 必须是布尔值")
         if type(max_executed_steps) is not int or not 1 <= max_executed_steps <= 1_000_000:
             raise ValueError("最大执行步骤数必须是 1 到 1000000 的整数")
         # A frozen dataclass still exposes mutable lists/dictionaries. Capture
@@ -777,7 +786,8 @@ class ScriptRunner:
             duration = max(0.0, time.perf_counter() - step_started_at)
             if on_step_result is not None:
                 on_step_result(pc, deepcopy(step), result, duration, None)
-            results.append(result)
+            if collect_results:
+                results.append(result)
             pc = next_pc if next_pc is not None else pc + 1
         return results
 

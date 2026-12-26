@@ -4,6 +4,8 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
+import pytest
+
 from mobibot_desktop.python_debugger import PythonDebugSession
 
 
@@ -501,3 +503,69 @@ def test_debugger_rejects_inexact_or_over_budget_variables():
     preview = PythonDebugSession._snapshot({"huge": 1 << 20000, "nested": nested})
     assert "整数过大" in preview["huge"]
     assert len(preview["nested"]) <= 1000
+
+
+def test_debugger_process_lease_prevents_global_breakpoint_and_cache_collision(tmp_path):
+    events, next_events = [], []
+    lock = threading.Lock()
+    path = str(tmp_path / "shared.py")
+
+    def emit(event):
+        with lock:
+            events.append(event)
+
+    first = PythonDebugSession("a = 1\nb = 2\nc = 3\n", path, {1, 3}, emit)
+    second = PythonDebugSession("x = 1\ny = 2\n", path, {2}, next_events.append)
+    first.start()
+    try:
+        assert _wait_event(events, lock, "paused")["line"] == 1
+        with pytest.raises(RuntimeError, match="另一个 Python 调试会话"):
+            second.start()
+        assert not second.is_running
+        assert first.command("continue")
+        assert _wait_event(events, lock, "paused")["line"] == 3
+        assert first.command("continue")
+        assert first.wait(3)
+        second.start()
+        assert _wait_event(next_events, threading.Lock(), "paused")["line"] == 2
+        assert second.command("continue")
+        assert second.wait(3)
+    finally:
+        first.command("stop")
+        second.command("stop")
+
+
+def test_debugger_stop_preempts_bounded_evaluation_queue(tmp_path, monkeypatch):
+    from mobibot_desktop import python_debugger
+
+    entered = threading.Event()
+    release = threading.Event()
+    observed = []
+    original = python_debugger.safe_evaluate_expression
+
+    def blocked(expression, *args):
+        observed.append(expression)
+        entered.set()
+        assert release.wait(3)
+        return original(expression, *args)
+
+    monkeypatch.setattr(python_debugger, "safe_evaluate_expression", blocked)
+    events = []
+    session = PythonDebugSession("value = 1\nother = 2\n", str(tmp_path / "stop_queue.py"), {2}, events.append)
+    session.start()
+    try:
+        _wait_event(events, threading.Lock(), "paused")
+        assert session.evaluate_expression("value")
+        assert entered.wait(3)
+        assert all(session.evaluate_expression("value") for _ in range(128))
+        assert session.evaluate_expression("value") is False
+        assert session.command("stop")
+        assert session.evaluate_expression("value") is False
+        release.set()
+        assert session.wait(3)
+        _wait_event(events, threading.Lock(), "stopped")
+        assert observed == ["value"]
+        assert not any(event["type"] == "expression_result" for event in events)
+    finally:
+        release.set()
+        session.command("stop")
