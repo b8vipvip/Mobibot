@@ -74,6 +74,49 @@ class AccessibilitySemanticEventBufferTest {
         assertEquals(3L, second.getJSONArray("events").getJSONObject(0).getLong("sequence"))
     }
 
+
+    @Test
+    fun timestampRegressionStopsSessionWithoutPublishingInvalidEvent() {
+        val buffer = AccessibilitySemanticEventBuffer()
+        val session = buffer.start()
+        assertTrue(buffer.append(event(10)))
+        assertFalse(buffer.append(event(9)))
+        assertFalse(buffer.isRecording())
+        assertFalse(buffer.append(event(11)))
+
+        val snapshot = buffer.stop()
+        assertEquals(session, snapshot.sessionId)
+        assertEquals(1, snapshot.events.size)
+        assertEquals(110L, snapshot.events.single().elapsedRealtimeNanos)
+        assertEquals("source_timestamp_regressed", snapshot.stopReason)
+    }
+
+    @Test
+    fun newSessionResetsTimestampBaselineAfterRegression() {
+        val buffer = AccessibilitySemanticEventBuffer()
+        buffer.start()
+        assertTrue(buffer.append(event(10)))
+        assertFalse(buffer.append(event(9)))
+        buffer.stop()
+
+        val nextSession = buffer.start()
+        assertTrue(buffer.append(event(1)))
+        val snapshot = buffer.stop()
+        assertEquals(nextSession, snapshot.sessionId)
+        assertEquals(1, snapshot.events.size)
+        assertEquals(101L, snapshot.events.single().elapsedRealtimeNanos)
+        assertEquals("user_stopped", snapshot.stopReason)
+    }
+
+    @Test
+    fun equalSourceTimestampsRemainValid() {
+        val buffer = AccessibilitySemanticEventBuffer()
+        buffer.start()
+        assertTrue(buffer.append(event(10)))
+        assertTrue(buffer.append(event(10)))
+        assertEquals(2, buffer.stop().events.size)
+    }
+
     @Test
     fun exportsSemanticSourceAndNeverAddsTextContent() {
         val buffer = AccessibilitySemanticEventBuffer()
