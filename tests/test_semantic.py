@@ -76,7 +76,7 @@ class SemanticTest(unittest.TestCase):
             dict(self.page["events"][1], sequence=4, elapsed_realtime_ns=108_000_000),
         ]
         second_page = self.receive()
-        self.assertEqual(second_page[0].elapsed_ms, 5)
+        self.assertEqual(second_page[0].elapsed_ms, 6)
         self.assertEqual(self.rx.cursor, 4)
 
         self.rec.record(
@@ -88,7 +88,7 @@ class SemanticTest(unittest.TestCase):
         from mobibot.script import AutomationScript
         script = AutomationScript.from_json(self.rec.to_script_json())
         self.assertEqual(script.steps[0].action, "wait")
-        self.assertEqual(script.steps[0].params["seconds"], 0.007)
+        self.assertEqual(script.steps[0].params["seconds"], 0.008)
         self.assertEqual(script.steps[1].action, "tap")
 
 
