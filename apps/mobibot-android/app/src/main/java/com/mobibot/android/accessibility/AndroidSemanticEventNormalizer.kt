@@ -4,6 +4,9 @@ package com.mobibot.android.accessibility
  * Keep native accessibility observations inside the Python SDK's strict
  * semantic-recording contract before they enter the bounded event buffer.
  */
+internal fun isSupportedSemanticDeviceSerial(value: String): Boolean =
+    value.length in 1..256 && value.all { it.code in 0x21..0x7e }
+
 internal object AndroidSemanticEventNormalizer {
     private val packageNamePattern =
         Regex("^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$")
@@ -21,7 +24,7 @@ internal object AndroidSemanticEventNormalizer {
         screenHeight: Int,
         orientation: String,
     ): AccessibilitySemanticEvent? {
-        if (deviceSerial.isBlank() || screenWidth <= 0 || screenHeight <= 0) return null
+        if (!isSupportedSemanticDeviceSerial(deviceSerial) || screenWidth <= 0 || screenHeight <= 0) return null
         if (orientation !in setOf("portrait", "landscape")) return null
         if (event.action !in allowedActions || event.elapsedRealtimeNanos < 0L) return null
         val packageName = event.packageName
