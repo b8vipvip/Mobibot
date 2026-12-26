@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import struct
 import zlib
 from dataclasses import dataclass
@@ -58,7 +59,7 @@ class DeviceInfo:
         if (
             not isinstance(self.serial, str) or not self.serial
             or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in self.serial)
-            or "\\ufffd" in self.serial
+            or "\ufffd" in self.serial
         ):
             raise ValueError("设备序列号必须是明确的非空标识，不能包含空白或控制字符")
         if not isinstance(self.state, DeviceState):
