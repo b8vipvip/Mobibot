@@ -108,21 +108,31 @@ object AndroidTextRecognition {
             val result = Tasks.await(processingTask, 15, TimeUnit.SECONDS)
             val items = JSONArray()
             var count = 0
-            for (block in result.textBlocks) {
+            var truncated = false
+            outer@ for (block in result.textBlocks) {
                 for (line in block.lines) {
-                    if (count >= maxResults) break
-                    val bounds = line.boundingBox ?: continue
+                    if (line.text.isBlank()) continue
+                    if (count >= maxResults) {
+                        truncated = true
+                        break@outer
+                    }
+                    // Do not silently lose a possible duplicate target or guess a
+                    // center by clipping a nonblank line with invalid coordinates.
+                    val bounds = line.boundingBox
+                        ?: throw IllegalArgumentException("OCR 非空文字缺少定位坐标")
+                    val box = requireLocalLineBounds(
+                        bounds.left, bounds.top, bounds.right, bounds.bottom, width, height,
+                    )
                     items.put(
                         JSONObject()
                             .put("text", line.text)
-                            .put("x", bounds.left + left)
-                            .put("y", bounds.top + top)
-                            .put("width", bounds.width())
-                            .put("height", bounds.height()),
+                            .put("x", box[0] + left)
+                            .put("y", box[1] + top)
+                            .put("width", box[2])
+                            .put("height", box[3]),
                     )
                     count++
                 }
-                if (count >= maxResults) break
             }
             return JSONObject()
                 .put("status", "recognized")
@@ -130,6 +140,7 @@ object AndroidTextRecognition {
                 .put("width", imageWidth)
                 .put("height", imageHeight)
                 .put("count", count)
+                .put("truncated", truncated)
                 .put(
                     "image_sha256",
                     MessageDigest.getInstance("SHA-256")
@@ -150,6 +161,18 @@ object AndroidTextRecognition {
                 }
             }
         }
+    }
+
+    internal fun requireLocalLineBounds(
+        left: Int, top: Int, right: Int, bottom: Int,
+        imageWidth: Int, imageHeight: Int,
+    ): IntArray {
+        require(
+            imageWidth > 0 && imageHeight > 0 &&
+                left >= 0 && top >= 0 && right > left && bottom > top &&
+                right <= imageWidth && bottom <= imageHeight,
+        ) { "OCR 非空文字定位框超出实际采样区域" }
+        return intArrayOf(left, top, right - left, bottom - top)
     }
 
     internal fun resolveRegion(
