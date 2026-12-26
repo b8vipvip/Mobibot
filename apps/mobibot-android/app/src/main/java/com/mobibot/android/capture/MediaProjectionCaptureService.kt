@@ -132,6 +132,11 @@ internal class CaptureServiceOwner<T : Any> {
     fun clear(owner: T): Boolean = current.compareAndSet(owner, null)
 }
 
+internal fun throwCaptureWaitInterrupted(interrupted: InterruptedException): Nothing {
+    Thread.currentThread().interrupt()
+    throw IllegalStateException("等待屏幕帧被中断", interrupted)
+}
+
 /** One total wait budget covers contention and the subsequent frame request. */
 internal class CaptureRequestGate(
     private val monotonicMs: () -> Long,
@@ -157,8 +162,7 @@ internal class CaptureRequestGate(
         val acquired = try {
             lock.tryLock(remainingMs, TimeUnit.MILLISECONDS)
         } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw IllegalStateException("等待屏幕帧被中断", interrupted)
+            throwCaptureWaitInterrupted(interrupted)
         }
         if (!acquired) {
             throw IllegalStateException("等待屏幕帧超时：采集器仍在处理上一请求")
@@ -513,7 +517,11 @@ class MediaProjectionCaptureService : Service() {
                 while (mailbox.frame(request) == null && !stopped.get()) {
                     val remaining = deadline - SystemClock.elapsedRealtime()
                     if (remaining <= 0) break
-                    frameLock.wait(remaining)
+                    try {
+                        frameLock.wait(remaining)
+                    } catch (interrupted: InterruptedException) {
+                        throwCaptureWaitInterrupted(interrupted)
+                    }
                 }
                 check(!stopped.get()) { "屏幕采集已停止或授权已撤销" }
                 check(SystemClock.elapsedRealtime() < deadline) {
