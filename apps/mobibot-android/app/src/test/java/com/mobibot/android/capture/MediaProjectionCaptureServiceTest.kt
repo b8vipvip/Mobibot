@@ -405,7 +405,7 @@ class MediaProjectionCaptureServiceTest {
         var calls = 0
         val gate = CaptureRequestGate {
             calls++
-            if (calls == 2) now += 100
+            if (calls == 3) now += 100
             now
         }
         assertThrows(IllegalStateException::class.java) {
