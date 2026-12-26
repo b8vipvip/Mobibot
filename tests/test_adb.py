@@ -758,3 +758,18 @@ def test_parse_current_display_size_accepts_exact_identity_fields_with_whitespac
     size = parse_current_display_size(output)
     assert size is not None
     assert (size.width, size.height) == (1080, 2400)
+
+
+
+@pytest.mark.parametrize("frame_fields", [
+    "logicalFrame=Rect(0, 0 - 1080, 2400)trailing",
+    "logicalFrame=Rect(0, 0 - 1080, 2400), logicalFrame=Rect(0, 0 - 2400, 1080)",
+])
+def test_parse_current_display_size_rejects_ambiguous_logical_frame(frame_fields):
+    from mobibot.adb import parse_current_display_size
+
+    output = (
+        "DisplayViewport{type=INTERNAL, valid=true, isActive=true, "
+        "displayId=0, " + frame_fields + "}"
+    )
+    assert parse_current_display_size(output) is None
