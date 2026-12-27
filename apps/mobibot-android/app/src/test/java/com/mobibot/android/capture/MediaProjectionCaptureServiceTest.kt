@@ -352,6 +352,7 @@ class MediaProjectionCaptureServiceTest {
     fun failedServiceBootstrapNeverPublishesPartiallyInitializedService() {
         val owner = CaptureServiceOwner<Any>()
         val service = Any()
+        val events = mutableListOf<String>()
         val foregroundFailure = assertThrows(IllegalStateException::class.java) {
             bootstrapCaptureService(
                 owner,
@@ -375,6 +376,7 @@ class MediaProjectionCaptureServiceTest {
         }
         assertEquals("worker failed", workerFailure.message)
         assertNull(owner.get())
+        assertEquals(listOf("foreground rollback", "worker rollback"), events)
     }
 
     @Test
