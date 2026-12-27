@@ -155,15 +155,52 @@ class AndroidEditorStartupTest {
     @Test
     fun screenConsentIsOneShotAndDoesNotCarryAcrossEditorRecreation() {
         val original = AndroidEditorScreenConsent()
-        assertFalse(original.consume())
-        assertTrue(original.begin())
-        assertFalse(original.begin())
+        assertFalse(original.consume(10_000))
+        assertTrue(original.begin(10_000))
+        assertFalse(original.begin(10_001))
         val retry = AndroidEditorScreenConsent()
-        assertFalse(retry.consume())
-        assertTrue(original.consume())
-        assertFalse(original.consume())
-        assertTrue(retry.begin())
-        assertTrue(retry.consume())
-        assertFalse(retry.consume())
+        assertFalse(retry.consume(10_000))
+        assertTrue(original.consume(10_000))
+        assertFalse(original.consume(10_000))
+        assertTrue(retry.begin(10_001))
+        assertTrue(retry.consume(10_001))
+        assertFalse(retry.consume(10_001))
+    }
+
+    @Test
+    fun stalePriorActivityResultCannotConsumeNewActivityRequest() {
+        val oldActivity = AndroidEditorScreenConsent()
+        assertTrue(oldActivity.begin(12_345))
+
+        // A recreated Activity has a new request code and independent pending state.
+        val newActivity = AndroidEditorScreenConsent()
+        assertTrue(newActivity.begin(23_456))
+
+        assertFalse(newActivity.consume(12_345))
+        assertFalse(newActivity.consume(12_345))
+        assertTrue(newActivity.consume(23_456))
+        assertFalse(newActivity.consume(23_456))
+    }
+
+    @Test
+    fun wrongResultCodeLeavesCurrentRequestPendingAndRequestCodesStayInRange() {
+        val consent = AndroidEditorScreenConsent()
+        assertTrue(consent.begin(65_535))
+        assertFalse(consent.consume(65_534))
+        assertTrue(consent.consume(65_535))
+
+        repeat(128) {
+            val code = AndroidEditorScreenConsentRequestCodes.next()
+            assertTrue(code in 10_000..65_535)
+        }
+    }
+
+    @Test
+    fun invalidAndroidRequestCodeIsRejectedBeforePendingStateChanges() {
+        val consent = AndroidEditorScreenConsent()
+        assertThrows(IllegalArgumentException::class.java) { consent.begin(-1) }
+        assertThrows(IllegalArgumentException::class.java) { consent.begin(65_536) }
+        assertTrue(consent.begin(10_002))
+        assertTrue(consent.consume(10_002))
     }
 }
