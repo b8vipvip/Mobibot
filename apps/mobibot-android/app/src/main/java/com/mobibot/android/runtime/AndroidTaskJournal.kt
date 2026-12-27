@@ -74,13 +74,10 @@ class AndroidTaskJournal(private val directory: File) {
 
     init {
         requireCanonicalManagedDirectory(directory, "任务记录目录")
-        if (!directory.exists() && !directory.mkdirs()) {
+        if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory) {
             throw IOException("无法创建任务记录目录")
         }
-        if (!directory.isDirectory) {
-            throw IOException("任务记录路径不是目录")
-        }
-        requireCanonicalManagedDirectory(directory, "任务记录目录")
+        requireExistingManagedDirectory(directory, "任务记录目录")
     }
 
     fun start(
@@ -708,7 +705,8 @@ class AndroidTaskJournal(private val directory: File) {
     private fun recordFile(): File = directRecordFile("active-task.json")
 
     private fun directRecordFile(fileName: String): File {
-        val expected = File(directory.canonicalFile, fileName)
+        val root = requireExistingManagedDirectory(directory, "任务记录目录")
+        val expected = File(root, fileName)
         if (expected.canonicalFile != expected || hasUnreadableManagedEntry(expected)) {
             throw IOException("无效的任务记录路径或别名：$fileName")
         }

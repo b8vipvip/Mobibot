@@ -31,10 +31,7 @@ class AndroidScriptStore(private val directory: File) {
         if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory) {
             throw IOException("无法创建脚本目录")
         }
-        if (!directory.isDirectory) {
-            throw IOException("脚本存储路径不是目录")
-        }
-        requireCanonicalManagedDirectory(directory, "脚本存储目录")
+        requireExistingManagedDirectory(directory, "脚本存储目录")
     }
 
     fun save(name: String, content: String): StoredAndroidScript = synchronized(processLock) {
@@ -131,9 +128,9 @@ class AndroidScriptStore(private val directory: File) {
     fun list(): List<StoredAndroidScript> = synchronized(processLock) { listLocked() }
 
     private fun listLocked(): List<StoredAndroidScript> {
-        val canonicalDirectory = directory.canonicalFile
-        return directory.listFiles()
-            .orEmpty()
+        val canonicalDirectory = requireExistingManagedDirectory(directory, "脚本存储目录")
+        val entries = canonicalDirectory.listFiles() ?: throw IOException("无法读取脚本存储目录")
+        return entries
             .mapNotNull { file ->
                 if (!file.isFile || !file.name.endsWith(".json")) return@mapNotNull null
                 val name = file.name.removeSuffix(".json")
@@ -158,7 +155,8 @@ class AndroidScriptStore(private val directory: File) {
     }
 
     private fun scriptFile(name: String): File {
-        val expected = File(directory.canonicalFile, "$name.json")
+        val root = requireExistingManagedDirectory(directory, "脚本存储目录")
+        val expected = File(root, "$name.json")
         require(expected.canonicalFile == expected && !hasUnreadableManagedEntry(expected)) {
             "无效的脚本路径或别名"
         }

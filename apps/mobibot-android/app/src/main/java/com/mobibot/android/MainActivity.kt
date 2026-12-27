@@ -1136,7 +1136,12 @@ class MainActivity : Activity() {
         val openScriptButton = Button(this).apply {
             text = "打开已保存脚本"
             setOnClickListener {
-                val scripts = scriptStore.list()
+                val scripts = try {
+                    scriptStore.list()
+                } catch (error: Exception) {
+                    status.text = "读取脚本列表失败：${error.message}"
+                    return@setOnClickListener
+                }
                 if (scripts.isEmpty()) {
                     status.text = "手机中还没有已保存的脚本"
                 } else {
@@ -1178,7 +1183,12 @@ class MainActivity : Activity() {
         val deleteScriptButton = Button(this).apply {
             text = "删除已保存脚本"
             setOnClickListener {
-                val scripts = scriptStore.list()
+                val scripts = try {
+                    scriptStore.list()
+                } catch (error: Exception) {
+                    status.text = "读取脚本列表失败：${error.message}"
+                    return@setOnClickListener
+                }
                 if (scripts.isEmpty()) {
                     status.text = "没有可删除的脚本"
                 } else {
@@ -1276,7 +1286,12 @@ class MainActivity : Activity() {
         val openProjectButton = Button(this).apply {
             text = "打开已保存项目"
             setOnClickListener {
-                val projects = projectStore.list()
+                val projects = try {
+                    projectStore.list()
+                } catch (error: Exception) {
+                    status.text = "读取项目列表失败：${error.message}"
+                    return@setOnClickListener
+                }
                 if (projects.isEmpty()) {
                     status.text = "手机中还没有已保存的完整项目"
                 } else {
@@ -1311,7 +1326,12 @@ class MainActivity : Activity() {
         val deleteProjectButton = Button(this).apply {
             text = "删除已保存项目"
             setOnClickListener {
-                val projects = projectStore.list()
+                val projects = try {
+                    projectStore.list()
+                } catch (error: Exception) {
+                    status.text = "读取项目列表失败：${error.message}"
+                    return@setOnClickListener
+                }
                 if (projects.isEmpty()) {
                     status.text = "没有可删除的完整项目"
                 } else {

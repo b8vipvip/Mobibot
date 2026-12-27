@@ -1018,4 +1018,59 @@ class AndroidTaskJournalTest {
         assertTrue(rendered.contains("循环异常引用") || rendered.endsWith("…"))
         assertTrue(rendered.length <= 5_000)
     }
+
+    @Test
+    fun rejectsReplacedJournalRootWithoutMutatingAnotherTask() {
+        val parent = Files.createTempDirectory("mobibot-task-root-replaced").toFile()
+        try {
+            val directory = File(parent, "journal")
+            val journal = AndroidTaskJournal(directory)
+            val original = journal.start("original", "{}", 100L)
+            val preserved = File(parent, "preserved")
+            assertTrue(directory.renameTo(preserved))
+            val otherDirectory = File(parent, "other")
+            val otherJournal = AndroidTaskJournal(otherDirectory)
+            val other = otherJournal.start("other", "{}", 100L)
+            val active = File(otherDirectory, "active-task.json")
+            val before = active.readBytes().toList()
+            Files.createSymbolicLink(directory.toPath(), otherDirectory.toPath())
+
+            assertThrows(IOException::class.java) { journal.load() }
+            assertThrows(IOException::class.java) { journal.recoverInterrupted(200L) }
+            assertThrows(IOException::class.java) { journal.start("new", "{}", 200L) }
+            assertThrows(IOException::class.java) {
+                journal.updateProgress(other.id, """{"type":"progress","index":1}""", 200L)
+            }
+            assertThrows(IOException::class.java) {
+                journal.finish(other.id, AndroidTaskJournal.STATUS_SUCCEEDED, "完成", 200L)
+            }
+            assertEquals(before, active.readBytes().toList())
+            assertEquals(original.id, AndroidTaskJournal(preserved).load()?.id)
+            assertEquals(AndroidTaskJournal.STATUS_RUNNING, otherJournal.load()?.status)
+            assertTrue(Files.isSymbolicLink(directory.toPath()))
+        } finally {
+            parent.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun missingOrNonDirectoryJournalRootDoesNotAllowNewTask() {
+        val parent = Files.createTempDirectory("mobibot-task-root-missing").toFile()
+        try {
+            val directory = File(parent, "journal")
+            val journal = AndroidTaskJournal(directory)
+            assertNull(journal.load())
+            assertTrue(directory.delete())
+            assertThrows(IOException::class.java) { journal.load() }
+            assertThrows(IOException::class.java) { journal.recoverInterrupted(100L) }
+            assertThrows(IOException::class.java) { journal.start("new", "{}", 100L) }
+            assertFalse(directory.exists())
+            directory.writeText("preserve")
+            assertThrows(IOException::class.java) { journal.load() }
+            assertThrows(IOException::class.java) { journal.start("new", "{}", 100L) }
+            assertEquals("preserve", directory.readText())
+        } finally {
+            parent.deleteRecursively()
+        }
+    }
 }

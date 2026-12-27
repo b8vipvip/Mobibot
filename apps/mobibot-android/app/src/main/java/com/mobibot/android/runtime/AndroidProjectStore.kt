@@ -40,10 +40,7 @@ class AndroidProjectStore(private val directory: File) {
         if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory) {
             throw IOException("无法创建项目目录")
         }
-        if (!directory.isDirectory) {
-            throw IOException("项目存储路径不是目录")
-        }
-        requireCanonicalManagedDirectory(directory, "项目存储目录")
+        requireExistingManagedDirectory(directory, "项目存储目录")
     }
 
     fun save(project: AndroidProjectBundle): StoredAndroidProject =
@@ -237,7 +234,9 @@ class AndroidProjectStore(private val directory: File) {
 
     private fun listLocked(): List<StoredAndroidProject> {
         val invalidBackupNames = mutableSetOf<String>()
-        directory.listFiles().orEmpty()
+        val initialDirectory = requireExistingManagedDirectory(directory, "项目存储目录")
+        val initialEntries = initialDirectory.listFiles() ?: throw IOException("无法读取项目存储目录")
+        initialEntries
             .filter { it.name.startsWith(".") && it.name.endsWith(".mobiproj.backup") }
             .forEach { backup ->
                 val name = backup.name.removePrefix(".").removeSuffix(".mobiproj.backup")
@@ -256,9 +255,10 @@ class AndroidProjectStore(private val directory: File) {
                     }
                 }
             }
-        val canonicalDirectory = directory.canonicalFile
-        return directory.listFiles()
-            .orEmpty()
+        val canonicalDirectory = requireExistingManagedDirectory(directory, "项目存储目录")
+        // Recovery can change the listing, so enumerate the checked directory again.
+        val entries = canonicalDirectory.listFiles() ?: throw IOException("无法读取项目存储目录")
+        return entries
             .mapNotNull { file ->
                 if (!file.isFile || !file.name.endsWith(".mobiproj")) return@mapNotNull null
                 val name = file.name.removeSuffix(".mobiproj")
@@ -298,7 +298,8 @@ class AndroidProjectStore(private val directory: File) {
     private fun projectFile(name: String): File = directProjectFile("$name.mobiproj")
 
     private fun directProjectFile(fileName: String): File {
-        val expected = File(directory.canonicalFile, fileName)
+        val root = requireExistingManagedDirectory(directory, "项目存储目录")
+        val expected = File(root, fileName)
         require(expected.canonicalFile == expected && !hasUnreadableManagedEntry(expected)) {
             "无效的项目路径或别名"
         }
