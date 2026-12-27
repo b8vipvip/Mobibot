@@ -29,6 +29,7 @@ import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.AndroidEditorStores
 import com.mobibot.android.runtime.AndroidEditorScreenConsent
+import com.mobibot.android.runtime.AndroidEditorScreenConsentRequestCodes
 import com.mobibot.android.runtime.AndroidEditorDraftStateKeys
 import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_HAS_EDITOR_DRAFT
 import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_DRAFT_SHA256
@@ -84,6 +85,9 @@ class MainActivity : Activity() {
     private var projectValidationEpoch = 0L
     private var editorReady = false
     private val screenConsent = AndroidEditorScreenConsent()
+    // A recreated Activity gets a different code, so a delayed prior result cannot
+    // be mistaken for the current Activity's pending consent request.
+    private val screenCaptureRequestCode = AndroidEditorScreenConsentRequestCodes.next()
     private var blockedDraftState: Bundle? = null
     private lateinit var coordinator: PythonTaskCoordinator
     private lateinit var scriptStore: AndroidScriptStore
@@ -718,15 +722,15 @@ class MainActivity : Activity() {
                 if (MediaProjectionCaptureService.isRunning()) {
                     status.text = "屏幕采集已经运行，无需重复授权"
                 } else {
-                    if (!screenConsent.begin()) {
+                    if (!screenConsent.begin(screenCaptureRequestCode)) {
                         status.text = "屏幕采集授权请求仍在等待处理"
                         return@setOnClickListener
                     }
                     try {
                         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                        startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_SCREEN_CAPTURE)
+                        startActivityForResult(manager.createScreenCaptureIntent(), screenCaptureRequestCode)
                     } catch (error: Exception) {
-                        screenConsent.consume()
+                        screenConsent.consume(screenCaptureRequestCode)
                         status.text = "申请屏幕采集授权失败：${error.message}"
                     }
                 }
@@ -1961,8 +1965,8 @@ class MainActivity : Activity() {
             }
             return
         }
-        if (requestCode != REQUEST_SCREEN_CAPTURE) return
-        if (!screenConsent.consume()) {
+        if (requestCode != screenCaptureRequestCode) return
+        if (!screenConsent.consume(requestCode)) {
             status.text = "原屏幕采集授权请求已失效，请重新申请"
             return
         }
@@ -2770,7 +2774,6 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val REQUEST_SCREEN_CAPTURE = 7402
         private const val REQUEST_IMPORT_SCRIPT = 7403
         private const val REQUEST_EXPORT_SCRIPT = 7404
         private const val REQUEST_IMPORT_PROJECT = 7405
