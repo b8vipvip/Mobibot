@@ -341,6 +341,7 @@ class MediaProjectionCaptureServiceTest {
             service,
             startForeground = { events += "foreground" },
             startWorker = { events += "worker" },
+            rollback = { events += "rollback" },
         )
 
         assertEquals(listOf("foreground", "worker"), events)
@@ -357,6 +358,7 @@ class MediaProjectionCaptureServiceTest {
                 service,
                 startForeground = { throw IllegalStateException("foreground denied") },
                 startWorker = { throw AssertionError("worker must not start") },
+                rollback = { events += "foreground rollback" },
             )
         }
         assertEquals("foreground denied", foregroundFailure.message)
@@ -368,9 +370,29 @@ class MediaProjectionCaptureServiceTest {
                 service,
                 startForeground = {},
                 startWorker = { throw IllegalStateException("worker failed") },
+                rollback = { events += "worker rollback" },
             )
         }
         assertEquals("worker failed", workerFailure.message)
+        assertNull(owner.get())
+    }
+
+    @Test
+    fun bootstrapRollbackFailureIsSuppressedWithoutReplacingOriginalCause() {
+        val owner = CaptureServiceOwner<Any>()
+        val original = IllegalStateException("worker failed")
+        val thrown = assertThrows(IllegalStateException::class.java) {
+            bootstrapCaptureService(
+                owner,
+                Any(),
+                startForeground = {},
+                startWorker = { throw original },
+                rollback = { throw IllegalArgumentException("cleanup failed") },
+            )
+        }
+        assertSame(original, thrown)
+        assertEquals(1, thrown.suppressed.size)
+        assertEquals("cleanup failed", thrown.suppressed.single().message)
         assertNull(owner.get())
     }
 
