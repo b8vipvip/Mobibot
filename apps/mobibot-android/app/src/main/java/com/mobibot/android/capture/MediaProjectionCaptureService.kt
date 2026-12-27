@@ -258,7 +258,7 @@ class MediaProjectionCaptureService : Service() {
             @Suppress("DEPRECATION")
             intent.getParcelableExtra(EXTRA_RESULT_DATA)
         }
-        if (!hasValidProjectionGrant(resultCode, data != null)) {
+        if (data == null || !hasValidProjectionGrant(resultCode, true)) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
