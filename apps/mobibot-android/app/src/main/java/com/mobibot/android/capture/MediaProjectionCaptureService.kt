@@ -271,10 +271,19 @@ class MediaProjectionCaptureService : Service() {
                 val captureWorker = worker
                 worker = null
                 workerHandler = null
-                captureWorker?.quitSafely()
-                // A foreground start may have succeeded before worker startup
-                // failed. Remove its notification as part of the same rollback.
-                stopForeground(true)
+                // Roll back each acquired resource independently. A worker
+                // shutdown failure must not leave the foreground notification.
+                runCaptureCleanup(
+                    listOf(
+                        {
+                            captureWorker?.quitSafely()
+                            Unit
+                        },
+                        { stopForeground(true) },
+                    ),
+                ) { error ->
+                    android.util.Log.w("MobibotCapture", "回滚屏幕采集服务启动失败", error)
+                }
             },
         )
     }
