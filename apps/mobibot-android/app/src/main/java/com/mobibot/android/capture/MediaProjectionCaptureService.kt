@@ -152,6 +152,23 @@ internal fun <T : Any> bootstrapCaptureService(
     }
 }
 
+/**
+ * Release every capture resource independently. A failed release is reported,
+ * but neither it nor a failing reporter may prevent later resources from closing.
+ */
+internal fun runCaptureCleanup(
+    actions: List<() -> Unit>,
+    onFailure: (Exception) -> Unit,
+) {
+    actions.forEach { action ->
+        try {
+            action()
+        } catch (error: Exception) {
+            runCatching { onFailure(error) }
+        }
+    }
+}
+
 /** Only the explicit system-consent success result with payload is a usable grant. */
 internal fun hasValidProjectionGrant(resultCode: Int, hasResultData: Boolean): Boolean =
     resultCode == -1 && hasResultData
@@ -254,10 +271,19 @@ class MediaProjectionCaptureService : Service() {
                 val captureWorker = worker
                 worker = null
                 workerHandler = null
-                captureWorker?.quitSafely()
-                // A foreground start may have succeeded before worker startup
-                // failed. Remove its notification as part of the same rollback.
-                stopForeground(true)
+                // Roll back each acquired resource independently. A worker
+                // shutdown failure must not leave the foreground notification.
+                runCaptureCleanup(
+                    listOf(
+                        {
+                            captureWorker?.quitSafely()
+                            Unit
+                        },
+                        { stopForeground(true) },
+                    ),
+                ) { error ->
+                    android.util.Log.w("MobibotCapture", "回滚屏幕采集服务启动失败", error)
+                }
             },
         )
     }
@@ -635,34 +661,53 @@ class MediaProjectionCaptureService : Service() {
             mailbox.clear()
             frameLock.notifyAll()
         }
-        fun cleanup(action: () -> Unit) {
-            try {
-                action()
-            } catch (error: Exception) {
-                android.util.Log.w("MobibotCapture", "释放屏幕采集资源失败", error)
-            }
-        }
-        if (displayListenerRegistered) {
-            displayListenerRegistered = false
-            cleanup {
-                (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
-                    .unregisterDisplayListener(displayListener)
-            }
-        }
+
+        // Detach ownership before running cleanup. Each resource gets an
+        // independent release attempt, so one broken Android API call cannot
+        // strand the remaining projection/reader/worker resources.
+        val unregisterDisplayListener = displayListenerRegistered
+        displayListenerRegistered = false
         val display = virtualDisplay
         virtualDisplay = null
-        cleanup { display?.release() }
         val reader = imageReader
         imageReader = null
-        cleanup { reader?.setOnImageAvailableListener(null, null) }
-        cleanup { reader?.close() }
         val activeProjection = projection
         projection = null
-        cleanup { activeProjection?.stop() }
         val activeWorker = worker
         worker = null
         workerHandler = null
-        cleanup { activeWorker?.quitSafely() }
+
+        val cleanupActions = buildList {
+            if (unregisterDisplayListener) {
+                add {
+                    (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
+                        .unregisterDisplayListener(displayListener)
+                }
+            }
+            add {
+                display?.release()
+                Unit
+            }
+            add {
+                reader?.setOnImageAvailableListener(null, null)
+                Unit
+            }
+            add {
+                reader?.close()
+                Unit
+            }
+            add {
+                activeProjection?.stop()
+                Unit
+            }
+            add {
+                activeWorker?.quitSafely()
+                Unit
+            }
+        }
+        runCaptureCleanup(cleanupActions) { error ->
+            android.util.Log.w("MobibotCapture", "释放屏幕采集资源失败", error)
+        }
     }
 
     override fun onDestroy() {
