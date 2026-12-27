@@ -72,17 +72,37 @@ internal object AndroidEditorDraftStateKeys {
  * The randomized process start also makes a process restart very unlikely to reuse a
  * request code that was still outstanding when the prior process was reclaimed.
  */
-internal object AndroidEditorScreenConsentRequestCodes {
-    private const val FIRST_CODE = 10_000
-    private const val CODE_COUNT = 65_536 - FIRST_CODE
-    private var nextCode = FIRST_CODE + SecureRandom().nextInt(CODE_COUNT)
+internal class AndroidEditorScreenConsentRequestCodeSequence(startAt: Int) {
+    companion object {
+        const val FIRST_CODE = 10_000
+        const val LAST_CODE = 65_535
+    }
+
+    private var nextCode = startAt.also {
+        require(it in FIRST_CODE..LAST_CODE) { "屏幕采集请求编号起点无效" }
+    }
 
     @Synchronized
     fun next(): Int {
-        val allocated = nextCode
-        nextCode = if (allocated >= 65_535) FIRST_CODE else allocated + 1
-        return allocated
+        check(nextCode in FIRST_CODE..LAST_CODE) {
+            "屏幕采集请求编号已耗尽，请重启应用后重新申请"
+        }
+        // Never wrap within one process: a very late Activity result must not
+        // collide with a request issued by a much later Activity instance.
+        return nextCode++
     }
+}
+
+internal object AndroidEditorScreenConsentRequestCodes {
+    private val sequence = AndroidEditorScreenConsentRequestCodeSequence(
+        AndroidEditorScreenConsentRequestCodeSequence.FIRST_CODE +
+            SecureRandom().nextInt(
+                AndroidEditorScreenConsentRequestCodeSequence.LAST_CODE -
+                    AndroidEditorScreenConsentRequestCodeSequence.FIRST_CODE + 1,
+            ),
+    )
+
+    fun next(): Int = sequence.next()
 }
 
 /** Screen consent belongs to one exact Activity request, not merely a pending boolean. */
