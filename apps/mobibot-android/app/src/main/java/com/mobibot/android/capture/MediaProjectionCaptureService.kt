@@ -132,6 +132,22 @@ internal class CaptureServiceOwner<T : Any> {
     fun clear(owner: T): Boolean = current.compareAndSet(owner, null)
 }
 
+/** Publish only after every required service bootstrap step has completed. */
+internal fun <T : Any> bootstrapCaptureService(
+    owner: CaptureServiceOwner<T>,
+    service: T,
+    startForeground: () -> Unit,
+    startWorker: () -> Unit,
+) {
+    startForeground()
+    startWorker()
+    owner.replace(service)
+}
+
+/** Only the explicit system-consent success result with payload is a usable grant. */
+internal fun hasValidProjectionGrant(resultCode: Int, hasResultData: Boolean): Boolean =
+    resultCode == -1 && hasResultData
+
 internal fun throwCaptureWaitInterrupted(interrupted: InterruptedException): Nothing {
     Thread.currentThread().interrupt()
     throw IllegalStateException("等待屏幕帧被中断", interrupted)
@@ -212,11 +228,21 @@ class MediaProjectionCaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        instance.replace(this)
         createNotificationChannel()
-        startForegroundCompat()
-        worker = HandlerThread("MobibotScreenCapture").also { it.start() }
-        workerHandler = Handler(worker!!.looper)
+        // Do not publish a discoverable service instance until foreground startup
+        // and the capture worker are both ready. A failed bootstrap must not leave
+        // a stale owner visible to Phone.screenshot()/isRunning().
+        bootstrapCaptureService(
+            instance,
+            this,
+            startForeground = { startForegroundCompat() },
+            startWorker = {
+                val captureWorker = HandlerThread("MobibotScreenCapture")
+                captureWorker.start()
+                worker = captureWorker
+                workerHandler = Handler(captureWorker.looper)
+            },
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -232,7 +258,7 @@ class MediaProjectionCaptureService : Service() {
             @Suppress("DEPRECATION")
             intent.getParcelableExtra(EXTRA_RESULT_DATA)
         }
-        if (data == null) {
+        if (data == null || !hasValidProjectionGrant(resultCode, true)) {
             stopSelf(startId)
             return START_NOT_STICKY
         }

@@ -331,6 +331,58 @@ class MediaProjectionCaptureServiceTest {
     }
 
     @Test
+    fun serviceIsNotPublishedUntilForegroundAndWorkerBootstrapBothSucceed() {
+        val owner = CaptureServiceOwner<Any>()
+        val service = Any()
+        val events = mutableListOf<String>()
+
+        bootstrapCaptureService(
+            owner,
+            service,
+            startForeground = { events += "foreground" },
+            startWorker = { events += "worker" },
+        )
+
+        assertEquals(listOf("foreground", "worker"), events)
+        assertSame(service, owner.get())
+    }
+
+    @Test
+    fun failedServiceBootstrapNeverPublishesPartiallyInitializedService() {
+        val owner = CaptureServiceOwner<Any>()
+        val service = Any()
+        val foregroundFailure = assertThrows(IllegalStateException::class.java) {
+            bootstrapCaptureService(
+                owner,
+                service,
+                startForeground = { throw IllegalStateException("foreground denied") },
+                startWorker = { throw AssertionError("worker must not start") },
+            )
+        }
+        assertEquals("foreground denied", foregroundFailure.message)
+        assertNull(owner.get())
+
+        val workerFailure = assertThrows(IllegalStateException::class.java) {
+            bootstrapCaptureService(
+                owner,
+                service,
+                startForeground = {},
+                startWorker = { throw IllegalStateException("worker failed") },
+            )
+        }
+        assertEquals("worker failed", workerFailure.message)
+        assertNull(owner.get())
+    }
+
+    @Test
+    fun onlySuccessfulSystemConsentWithPayloadIsAcceptedAsProjectionGrant() {
+        assertTrue(hasValidProjectionGrant(-1, true))
+        assertFalse(hasValidProjectionGrant(0, true))
+        assertFalse(hasValidProjectionGrant(-1, false))
+        assertFalse(hasValidProjectionGrant(1, true))
+    }
+
+    @Test
     fun lateOldServiceStopCannotClearReplacementPublication() {
         val owner = CaptureServiceOwner<Any>()
         val old = Any()
