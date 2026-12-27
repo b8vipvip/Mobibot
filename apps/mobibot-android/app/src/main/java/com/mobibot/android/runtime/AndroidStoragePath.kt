@@ -19,3 +19,13 @@ internal fun requireCanonicalManagedDirectory(directory: File, description: Stri
         throw IOException("${description}不能使用符号链接或非规范路径")
     }
 }
+
+/** Validate the current directory before each managed storage access. */
+internal fun requireExistingManagedDirectory(directory: File, description: String): File {
+    requireCanonicalManagedDirectory(directory, description)
+    val absolute = directory.absoluteFile
+    if (!absolute.isDirectory) {
+        throw IOException("${description}不存在或不是目录")
+    }
+    return absolute
+}
