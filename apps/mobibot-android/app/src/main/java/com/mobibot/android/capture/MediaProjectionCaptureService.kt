@@ -461,7 +461,9 @@ class MediaProjectionCaptureService : Service() {
      */
     private fun failCurrentReader(source: ImageReader, error: Exception) {
         val failed = synchronized(frameLock) {
-            !stopped.get() && mailbox.revokeSource(source)
+            val revoked = !stopped.get() && mailbox.revokeSource(source)
+            if (revoked) frameLock.notifyAll()
+            revoked
         }
         if (!failed) return
         // Return from the image callback before taking the lifecycle lock.
@@ -589,7 +591,7 @@ class MediaProjectionCaptureService : Service() {
             check(SystemClock.elapsedRealtime() < deadline) { "等待屏幕帧超时" }
             val request = mailbox.begin(format, jpegQuality)
             try {
-                while (mailbox.frame(request) == null && !stopped.get()) {
+                while (mailbox.frame(request) == null && !stopped.get() && mailbox.hasSource()) {
                     val remaining = deadline - SystemClock.elapsedRealtime()
                     if (remaining <= 0) break
                     try {
@@ -599,6 +601,7 @@ class MediaProjectionCaptureService : Service() {
                     }
                 }
                 check(!stopped.get()) { "屏幕采集已停止或授权已撤销" }
+                check(mailbox.hasSource()) { "屏幕采集器已失效，请重新申请屏幕采集授权" }
                 check(SystemClock.elapsedRealtime() < deadline) {
                     "等待屏幕帧超时，请确认设备屏幕处于唤醒状态"
                 }
