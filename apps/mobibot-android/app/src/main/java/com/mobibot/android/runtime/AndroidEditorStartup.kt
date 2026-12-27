@@ -2,7 +2,6 @@ package com.mobibot.android.runtime
 
 import java.io.File
 import java.security.SecureRandom
-import java.util.concurrent.atomic.AtomicInteger
 
 /** Publish the editor stores as one group only after all three initialize. */
 internal data class AndroidEditorStores(
@@ -76,10 +75,13 @@ internal object AndroidEditorDraftStateKeys {
 internal object AndroidEditorScreenConsentRequestCodes {
     private const val FIRST_CODE = 10_000
     private const val CODE_COUNT = 65_536 - FIRST_CODE
-    private val nextCode = AtomicInteger(FIRST_CODE + SecureRandom().nextInt(CODE_COUNT))
+    private var nextCode = FIRST_CODE + SecureRandom().nextInt(CODE_COUNT)
 
-    fun next(): Int = nextCode.getAndUpdate { current ->
-        if (current >= 65_535) FIRST_CODE else current + 1
+    @Synchronized
+    fun next(): Int {
+        val allocated = nextCode
+        nextCode = if (allocated >= 65_535) FIRST_CODE else allocated + 1
+        return allocated
     }
 }
 
