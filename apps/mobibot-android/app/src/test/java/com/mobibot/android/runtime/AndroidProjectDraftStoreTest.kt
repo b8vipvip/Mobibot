@@ -336,4 +336,93 @@ class AndroidProjectDraftStoreTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun rejectsExistingDirectoryAliasAndPreservesOriginalDraft() {
+        val parent = Files.createTempDirectory("mobibot-draft-root-alias").toFile()
+        try {
+            val real = File(parent, "real")
+            val original = AndroidProjectDraftStore(real)
+            val digest = original.save(AndroidProjectBundle("original", "{}", emptyList()))
+            val alias = File(parent, "alias")
+            Files.createSymbolicLink(alias.toPath(), real.toPath())
+
+            assertThrows(IOException::class.java) { AndroidProjectDraftStore(alias) }
+            assertThrows(IOException::class.java) { AndroidProjectDraftStore(File(alias, "../real")) }
+            assertEquals(digest, original.loadSnapshot()?.sha256)
+            assertTrue(Files.isSymbolicLink(alias.toPath()))
+        } finally {
+            parent.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun refusesDanglingDirectoryAliasBeforeCreatingAnyDraftDirectory() {
+        val parent = Files.createTempDirectory("mobibot-draft-root-dangling").toFile()
+        try {
+            val missing = File(parent, "missing")
+            val alias = File(parent, "alias")
+            Files.createSymbolicLink(alias.toPath(), missing.toPath())
+            assertThrows(IOException::class.java) { AndroidProjectDraftStore(alias) }
+            assertThrows(IOException::class.java) { AndroidProjectDraftStore(File(alias, "child")) }
+            assertTrue(Files.isSymbolicLink(alias.toPath()))
+            assertFalse(missing.exists())
+        } finally {
+            parent.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsRootReplacementDuringActivityLifetimeWithoutTouchingOtherDraft() {
+        val parent = Files.createTempDirectory("mobibot-draft-root-replaced").toFile()
+        try {
+            val root = File(parent, "draft")
+            val store = AndroidProjectDraftStore(root)
+            val project = AndroidProjectBundle("original", "{}", emptyList())
+            val token = store.save(project)
+            val preservedRoot = File(parent, "preserved")
+            assertTrue(root.renameTo(preservedRoot))
+
+            val other = File(parent, "other")
+            val otherStore = AndroidProjectDraftStore(other)
+            val otherToken = otherStore.save(AndroidProjectBundle("other", "{}", emptyList()))
+            val otherArchive = File(other, "active.mobiproj")
+            val before = otherArchive.readBytes().toList()
+            Files.createSymbolicLink(root.toPath(), other.toPath())
+
+            assertThrows(IOException::class.java) { store.load() }
+            assertThrows(IOException::class.java) { store.loadSnapshot(token) }
+            assertThrows(IOException::class.java) { store.save(project) }
+            assertThrows(IOException::class.java) { store.saveExpected(project, token) }
+            assertThrows(IOException::class.java) { store.clear() }
+            assertThrows(IOException::class.java) { store.clearExpected(otherToken) }
+            assertEquals(before, otherArchive.readBytes().toList())
+            assertEquals(token, AndroidProjectDraftStore(preservedRoot).loadSnapshot()?.sha256)
+            assertTrue(Files.isSymbolicLink(root.toPath()))
+        } finally {
+            parent.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun missingOrNonDirectoryRootAfterConstructionIsNotAnEmptyDraft() {
+        val parent = Files.createTempDirectory("mobibot-draft-root-missing").toFile()
+        try {
+            val root = File(parent, "draft")
+            val store = AndroidProjectDraftStore(root)
+            assertNull(store.load())
+            assertTrue(root.delete())
+            assertThrows(IOException::class.java) { store.load() }
+            assertThrows(IOException::class.java) { store.clear() }
+            assertFalse(root.exists())
+            root.writeText("preserve")
+            assertThrows(IOException::class.java) { store.load() }
+            assertThrows(IOException::class.java) {
+                store.saveExpected(AndroidProjectBundle("draft", "{}", emptyList()), null)
+            }
+            assertEquals("preserve", root.readText())
+        } finally {
+            parent.deleteRecursively()
+        }
+    }
 }
