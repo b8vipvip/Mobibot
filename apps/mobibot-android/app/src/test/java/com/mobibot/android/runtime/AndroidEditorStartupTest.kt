@@ -196,6 +196,25 @@ class AndroidEditorStartupTest {
     }
 
     @Test
+    fun screenConsentRequestCodesNeverWrapAndReuseWithinOneProcess() {
+        val sequence = AndroidEditorScreenConsentRequestCodeSequence(65_534)
+        assertEquals(65_534, sequence.next())
+        assertEquals(65_535, sequence.next())
+        assertThrows(IllegalStateException::class.java) { sequence.next() }
+        assertThrows(IllegalStateException::class.java) { sequence.next() }
+    }
+
+    @Test
+    fun screenConsentRequestCodeSequenceRejectsInvalidStartingPoint() {
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidEditorScreenConsentRequestCodeSequence(9_999)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidEditorScreenConsentRequestCodeSequence(65_536)
+        }
+    }
+
+    @Test
     fun invalidAndroidRequestCodeIsRejectedBeforePendingStateChanges() {
         val consent = AndroidEditorScreenConsent()
         assertThrows(IllegalArgumentException::class.java) { consent.begin(-1) }
