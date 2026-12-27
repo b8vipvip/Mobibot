@@ -151,4 +151,19 @@ class AndroidEditorStartupTest {
             }
         }
     }
+
+    @Test
+    fun screenConsentIsOneShotAndDoesNotCarryAcrossEditorRecreation() {
+        val original = AndroidEditorScreenConsent()
+        assertFalse(original.consume())
+        assertTrue(original.begin())
+        assertFalse(original.begin())
+        val retry = AndroidEditorScreenConsent()
+        assertFalse(retry.consume())
+        assertTrue(original.consume())
+        assertFalse(original.consume())
+        assertTrue(retry.begin())
+        assertTrue(retry.consume())
+        assertFalse(retry.consume())
+    }
 }
