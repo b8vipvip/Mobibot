@@ -28,6 +28,7 @@ import java.util.UUID
 import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
 import com.mobibot.android.runtime.AndroidEditorStores
+import com.mobibot.android.runtime.AndroidEditorScreenConsent
 import com.mobibot.android.runtime.AndroidEditorDraftStateKeys
 import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_HAS_EDITOR_DRAFT
 import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_DRAFT_SHA256
@@ -82,6 +83,7 @@ class MainActivity : Activity() {
     private val documentImportQueue = AndroidPendingTaskQueue({ activityDestroyed }, maximumPending = 1)
     private var projectValidationEpoch = 0L
     private var editorReady = false
+    private val screenConsent = AndroidEditorScreenConsent()
     private var blockedDraftState: Bundle? = null
     private lateinit var coordinator: PythonTaskCoordinator
     private lateinit var scriptStore: AndroidScriptStore
@@ -716,8 +718,17 @@ class MainActivity : Activity() {
                 if (MediaProjectionCaptureService.isRunning()) {
                     status.text = "屏幕采集已经运行，无需重复授权"
                 } else {
-                    val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                    startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_SCREEN_CAPTURE)
+                    if (!screenConsent.begin()) {
+                        status.text = "屏幕采集授权请求仍在等待处理"
+                        return@setOnClickListener
+                    }
+                    try {
+                        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                        startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_SCREEN_CAPTURE)
+                    } catch (error: Exception) {
+                        screenConsent.consume()
+                        status.text = "申请屏幕采集授权失败：${error.message}"
+                    }
                 }
             }
         }
@@ -1951,6 +1962,10 @@ class MainActivity : Activity() {
             return
         }
         if (requestCode != REQUEST_SCREEN_CAPTURE) return
+        if (!screenConsent.consume()) {
+            status.text = "原屏幕采集授权请求已失效，请重新申请"
+            return
+        }
         if (resultCode == RESULT_OK && data != null) {
             try {
                 MediaProjectionCaptureService.start(applicationContext, resultCode, data)
