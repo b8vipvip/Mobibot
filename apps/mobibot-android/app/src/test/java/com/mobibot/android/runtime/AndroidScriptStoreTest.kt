@@ -219,4 +219,45 @@ class AndroidScriptStoreTest {
         assertFalse(missing.exists())
         assertTrue(store.list().isEmpty())
     }
+
+    @Test
+    fun refusesReplacedScriptRootForListReadSaveAndDelete() {
+        val current = File(root, "scripts")
+        val original = store.saveSnapshotExpected("demo", """{"id":1}""", null)
+        val preserved = File(root, "preserved-scripts")
+        assertTrue(current.renameTo(preserved))
+        val otherDirectory = File(root, "other-scripts")
+        val otherStore = AndroidScriptStore(otherDirectory)
+        val other = otherStore.saveSnapshotExpected("demo", """{"id":2}""", null)
+        val otherFile = File(otherDirectory, "demo.json")
+        val before = otherFile.readBytes().toList()
+        Files.createSymbolicLink(current.toPath(), otherDirectory.toPath())
+
+        assertThrows(IOException::class.java) { store.list() }
+        assertThrows(IOException::class.java) { store.load("demo") }
+        assertThrows(IOException::class.java) { store.loadSnapshotIfPresent("missing") }
+        assertThrows(IOException::class.java) { store.save("demo", "{}") }
+        assertThrows(IOException::class.java) { store.saveSnapshotExpected("new", "{}", null) }
+        assertThrows(IOException::class.java) { store.delete("demo") }
+        assertThrows(IOException::class.java) { store.deleteExpected("demo", other.sha256) }
+        assertEquals(before, otherFile.readBytes().toList())
+        assertEquals(original.sha256, AndroidScriptStore(preserved).loadSnapshot("demo").sha256)
+        assertFalse(File(otherDirectory, "new.json").exists())
+        assertTrue(Files.isSymbolicLink(current.toPath()))
+    }
+
+    @Test
+    fun missingOrNonDirectoryScriptRootIsNotAnEmptyLibrary() {
+        val current = File(root, "scripts")
+        assertTrue(store.list().isEmpty())
+        assertTrue(current.delete())
+        assertThrows(IOException::class.java) { store.list() }
+        assertThrows(IOException::class.java) { store.loadSnapshotIfPresent("demo") }
+        assertThrows(IOException::class.java) { store.delete("demo") }
+        assertFalse(current.exists())
+        current.writeText("preserve")
+        assertThrows(IOException::class.java) { store.list() }
+        assertThrows(IOException::class.java) { store.saveSnapshotExpected("demo", "{}", null) }
+        assertEquals("preserve", current.readText())
+    }
 }
