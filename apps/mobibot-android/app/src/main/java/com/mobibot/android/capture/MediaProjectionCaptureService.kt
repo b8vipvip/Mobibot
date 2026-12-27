@@ -679,7 +679,10 @@ class MediaProjectionCaptureService : Service() {
             add { reader?.setOnImageAvailableListener(null, null) }
             add { reader?.close() }
             add { activeProjection?.stop() }
-            add { activeWorker?.quitSafely() }
+            add {
+                activeWorker?.quitSafely()
+                Unit
+            }
         }
         runCaptureCleanup(cleanupActions) { error ->
             android.util.Log.w("MobibotCapture", "释放屏幕采集资源失败", error)
