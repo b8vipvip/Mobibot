@@ -16,9 +16,15 @@ class AndroidProjectDraftStore(private val directory: File) {
     }
 
     init {
-        if (!directory.exists() && !directory.mkdirs()) {
+        requireCanonicalManagedDirectory(directory, "项目草稿目录")
+        if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory) {
             throw IOException("无法创建项目草稿目录")
         }
+        requireDraftDirectory()
+    }
+
+    private fun requireDraftDirectory() {
+        requireCanonicalManagedDirectory(directory, "项目草稿目录")
         if (!directory.isDirectory) {
             throw IOException("项目草稿存储路径不是目录")
         }
@@ -190,7 +196,9 @@ class AndroidProjectDraftStore(private val directory: File) {
     private fun draftFile(): File = directDraftFile("active.mobiproj")
 
     private fun directDraftFile(fileName: String): File {
-        val expected = File(directory.canonicalFile, fileName)
+        // Do not silently follow a substituted storage root after Activity creation.
+        requireDraftDirectory()
+        val expected = File(directory.absoluteFile, fileName)
         if (expected.canonicalFile != expected || hasUnreadableManagedEntry(expected)) {
             throw IOException("无效的项目草稿路径或别名：$fileName")
         }
