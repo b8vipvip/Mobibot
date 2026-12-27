@@ -1,6 +1,8 @@
 package com.mobibot.android.runtime
 
 import java.io.File
+import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Publish the editor stores as one group only after all three initialize. */
 internal data class AndroidEditorStores(
@@ -66,19 +68,36 @@ internal object AndroidEditorDraftStateKeys {
     }
 }
 
-/** Screen consent belongs to the visible Activity that requested it, not a later retry. */
-internal class AndroidEditorScreenConsent {
-    private var pending = false
+/**
+ * Allocate Android-compatible request codes that are distinct across Activity recreation.
+ * The randomized process start also makes a process restart very unlikely to reuse a
+ * request code that was still outstanding when the prior process was reclaimed.
+ */
+internal object AndroidEditorScreenConsentRequestCodes {
+    private const val FIRST_CODE = 10_000
+    private const val CODE_COUNT = 65_536 - FIRST_CODE
+    private val nextCode = AtomicInteger(FIRST_CODE + SecureRandom().nextInt(CODE_COUNT))
 
-    fun begin(): Boolean {
-        if (pending) return false
-        pending = true
+    fun next(): Int = nextCode.getAndUpdate { current ->
+        if (current >= 65_535) FIRST_CODE else current + 1
+    }
+}
+
+/** Screen consent belongs to one exact Activity request, not merely a pending boolean. */
+internal class AndroidEditorScreenConsent {
+    private var pendingRequestCode: Int? = null
+
+    fun begin(requestCode: Int): Boolean {
+        require(requestCode in 0..65_535) { "屏幕采集请求编号超出 Android 范围" }
+        if (pendingRequestCode != null) return false
+        pendingRequestCode = requestCode
         return true
     }
 
-    fun consume(): Boolean {
-        val wasPending = pending
-        pending = false
-        return wasPending
+    /** A stale result must not consume a newer Activity's outstanding request. */
+    fun consume(requestCode: Int): Boolean {
+        if (pendingRequestCode != requestCode) return false
+        pendingRequestCode = null
+        return true
     }
 }
