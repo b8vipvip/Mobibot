@@ -138,10 +138,18 @@ internal fun <T : Any> bootstrapCaptureService(
     service: T,
     startForeground: () -> Unit,
     startWorker: () -> Unit,
+    rollback: () -> Unit,
 ) {
-    startForeground()
-    startWorker()
-    owner.replace(service)
+    try {
+        startForeground()
+        startWorker()
+        owner.replace(service)
+    } catch (error: Exception) {
+        // Preserve the bootstrap failure; cleanup is best-effort and must not
+        // replace the actionable cause that Android/Crash reporting observes.
+        runCatching(rollback).exceptionOrNull()?.let(error::addSuppressed)
+        throw error
+    }
 }
 
 /** Only the explicit system-consent success result with payload is a usable grant. */
@@ -241,6 +249,15 @@ class MediaProjectionCaptureService : Service() {
                 captureWorker.start()
                 worker = captureWorker
                 workerHandler = Handler(captureWorker.looper)
+            },
+            rollback = {
+                val captureWorker = worker
+                worker = null
+                workerHandler = null
+                captureWorker?.quitSafely()
+                // A foreground start may have succeeded before worker startup
+                // failed. Remove its notification as part of the same rollback.
+                stopForeground(true)
             },
         )
     }
