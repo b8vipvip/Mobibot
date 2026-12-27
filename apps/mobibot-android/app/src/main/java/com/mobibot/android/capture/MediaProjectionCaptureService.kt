@@ -684,10 +684,22 @@ class MediaProjectionCaptureService : Service() {
                         .unregisterDisplayListener(displayListener)
                 }
             }
-            add { display?.release() }
-            add { reader?.setOnImageAvailableListener(null, null) }
-            add { reader?.close() }
-            add { activeProjection?.stop() }
+            add {
+                display?.release()
+                Unit
+            }
+            add {
+                reader?.setOnImageAvailableListener(null, null)
+                Unit
+            }
+            add {
+                reader?.close()
+                Unit
+            }
+            add {
+                activeProjection?.stop()
+                Unit
+            }
             add {
                 activeWorker?.quitSafely()
                 Unit
