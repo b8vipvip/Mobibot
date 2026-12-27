@@ -469,4 +469,52 @@ class AndroidProjectStoreTest {
         assertEquals(preserved, active.readBytes().toList())
         assertFalse(missing.exists())
     }
+
+    @Test
+    fun refusesReplacedProjectRootBeforeBackupRecoveryReadSaveAndDelete() {
+        val current = File(root, "projects")
+        val originalProject = AndroidProjectBundle("demo", """{"id":1}""", emptyList())
+        val original = store.saveSnapshotExpected(originalProject, null)
+        val preserved = File(root, "preserved-projects")
+        assertTrue(current.renameTo(preserved))
+        val otherDirectory = File(root, "other-projects")
+        val otherStore = AndroidProjectStore(otherDirectory)
+        val other = otherStore.saveSnapshotExpected(
+            AndroidProjectBundle("demo", """{"id":2}""", emptyList()), null,
+        )
+        val active = File(otherDirectory, "demo.mobiproj")
+        val backup = File(otherDirectory, ".demo.mobiproj.backup")
+        assertTrue(active.renameTo(backup))
+        val before = backup.readBytes().toList()
+        Files.createSymbolicLink(current.toPath(), otherDirectory.toPath())
+
+        assertThrows(IOException::class.java) { store.list() }
+        assertThrows(IOException::class.java) { store.load("demo") }
+        assertThrows(IOException::class.java) { store.loadSnapshotIfPresent("missing") }
+        assertThrows(IOException::class.java) { store.save(originalProject) }
+        assertThrows(IOException::class.java) { store.saveSnapshotExpected(originalProject, other.sha256) }
+        assertThrows(IOException::class.java) { store.delete("demo") }
+        assertThrows(IOException::class.java) { store.deleteExpected("demo", other.sha256) }
+        assertFalse(active.exists())
+        assertEquals(before, backup.readBytes().toList())
+        assertEquals(original.sha256, AndroidProjectStore(preserved).loadSnapshot("demo").sha256)
+        assertTrue(Files.isSymbolicLink(current.toPath()))
+    }
+
+    @Test
+    fun missingOrNonDirectoryProjectRootIsNotAnEmptyLibrary() {
+        val current = File(root, "projects")
+        assertTrue(store.list().isEmpty())
+        assertTrue(current.delete())
+        assertThrows(IOException::class.java) { store.list() }
+        assertThrows(IOException::class.java) { store.loadSnapshotIfPresent("demo") }
+        assertThrows(IOException::class.java) { store.delete("demo") }
+        assertFalse(current.exists())
+        current.writeText("preserve")
+        assertThrows(IOException::class.java) { store.list() }
+        assertThrows(IOException::class.java) {
+            store.saveExpected(AndroidProjectBundle("demo", "{}", emptyList()), null)
+        }
+        assertEquals("preserve", current.readText())
+    }
 }
