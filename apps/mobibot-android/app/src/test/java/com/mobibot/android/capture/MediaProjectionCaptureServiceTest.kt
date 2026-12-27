@@ -399,6 +399,32 @@ class MediaProjectionCaptureServiceTest {
     }
 
     @Test
+    fun captureCleanupContinuesAfterFailuresAndReporterFailure() {
+        val events = mutableListOf<String>()
+        val failures = mutableListOf<String>()
+        runCaptureCleanup(
+            actions = listOf(
+                { events += "display listener" },
+                { events += "virtual display"; throw IllegalStateException("display release") },
+                { events += "image reader listener" },
+                { events += "image reader close"; throw IllegalArgumentException("reader close") },
+                { events += "projection" },
+                { events += "worker" },
+            ),
+            onFailure = { error ->
+                failures += error.message.orEmpty()
+                if (failures.size == 1) throw IllegalStateException("logger failed")
+            },
+        )
+        assertEquals(
+            listOf("display listener", "virtual display", "image reader listener",
+                "image reader close", "projection", "worker"),
+            events,
+        )
+        assertEquals(listOf("display release", "reader close"), failures)
+    }
+
+    @Test
     fun onlySuccessfulSystemConsentWithPayloadIsAcceptedAsProjectionGrant() {
         assertTrue(hasValidProjectionGrant(-1, true))
         assertFalse(hasValidProjectionGrant(0, true))
