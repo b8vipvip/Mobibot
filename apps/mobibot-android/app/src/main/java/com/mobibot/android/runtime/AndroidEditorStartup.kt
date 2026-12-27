@@ -65,3 +65,20 @@ internal object AndroidEditorDraftStateKeys {
         }
     }
 }
+
+/** Screen consent belongs to the visible Activity that requested it, not a later retry. */
+internal class AndroidEditorScreenConsent {
+    private var pending = false
+
+    fun begin(): Boolean {
+        if (pending) return false
+        pending = true
+        return true
+    }
+
+    fun consume(): Boolean {
+        val wasPending = pending
+        pending = false
+        return wasPending
+    }
+}
