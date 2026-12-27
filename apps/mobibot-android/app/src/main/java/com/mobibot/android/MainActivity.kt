@@ -27,6 +27,22 @@ import java.lang.ref.WeakReference
 import java.util.UUID
 import com.mobibot.android.accessibility.MobibotAccessibilityService
 import com.mobibot.android.capture.MediaProjectionCaptureService
+import com.mobibot.android.runtime.AndroidEditorStores
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_HAS_EDITOR_DRAFT
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_DRAFT_SHA256
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_DRAFT_IS_PROJECT
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_DRAFT_IS_DIRTY
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_DRAFT_NAME_OVERRIDE
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_DRAFT_SCRIPT_OVERRIDE
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_DRAFT_STORED_PROJECT_NAME
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_DRAFT_STORED_PROJECT_SHA
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_DRAFT_STORED_SCRIPT_NAME
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_DRAFT_STORED_SCRIPT_SHA
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_ASSET_EDITOR_EPOCH
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_ASSET_IMPORT_SCOPE
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_DOCUMENT_SCRIPT_IMPORT_SCOPE
+import com.mobibot.android.runtime.AndroidEditorDraftStateKeys.STATE_DOCUMENT_PROJECT_IMPORT_SCOPE
 import com.mobibot.android.runtime.AndroidProjectArchive
 import com.mobibot.android.runtime.AndroidProjectDraftGuard
 import com.mobibot.android.runtime.AndroidProjectDraftStore
@@ -65,6 +81,8 @@ class MainActivity : Activity() {
     private var activityDestroyed = false
     private val documentImportQueue = AndroidPendingTaskQueue({ activityDestroyed }, maximumPending = 1)
     private var projectValidationEpoch = 0L
+    private var editorReady = false
+    private var blockedDraftState: Bundle? = null
     private lateinit var coordinator: PythonTaskCoordinator
     private lateinit var scriptStore: AndroidScriptStore
     private lateinit var projectStore: AndroidProjectStore
@@ -613,11 +631,18 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        coordinator = lastNonConfigurationInstance as? PythonTaskCoordinator
-            ?: PythonTaskCoordinator(applicationContext)
-        scriptStore = AndroidScriptStore(java.io.File(filesDir, "scripts"))
-        projectStore = AndroidProjectStore(java.io.File(filesDir, "projects"))
-        projectDraftStore = AndroidProjectDraftStore(java.io.File(filesDir, "drafts"))
+        // Retain ownership of a pre-existing task even if editor storage cannot open.
+        (lastNonConfigurationInstance as? PythonTaskCoordinator)?.let { coordinator = it }
+        try {
+            val stores = AndroidEditorStores.open(filesDir)
+            scriptStore = stores.scripts
+            projectStore = stores.projects
+            projectDraftStore = stores.drafts
+            if (!::coordinator.isInitialized) coordinator = PythonTaskCoordinator(applicationContext)
+        } catch (error: Exception) {
+            showBlockedEditorStartup(error, savedInstanceState)
+            return
+        }
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1731,14 +1756,70 @@ class MainActivity : Activity() {
             )
         }
         setContentView(scroll)
+        editorReady = true
         restoreEditorDraft(savedInstanceState)
         syncRetainedTaskState()
         refreshRecordingControls()
     }
 
+    private fun showBlockedEditorStartup(error: Exception, savedInstanceState: Bundle?) {
+        // A retry may itself recreate the Activity. Carry the exact prior ownership
+        // metadata only; never save an empty placeholder or restore stale imports.
+        blockedDraftState = savedInstanceState?.let { previous ->
+            Bundle().apply {
+                AndroidEditorDraftStateKeys.copyForBlockedStartup(
+                    readText = { previous.getString(it) },
+                    readFlag = { previous.getBoolean(it) },
+                    writeText = { key, value -> putString(key, value) },
+                    writeFlag = { key, value -> putBoolean(key, value) },
+                )
+            }
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 40, 32, 24)
+        }
+        content.addView(TextView(this).apply {
+            text = "Mobibot 暂时无法打开编辑器"
+            textSize = 22f
+        })
+        content.addView(TextView(this).apply {
+            text = "初始化失败：${error.message ?: error.javaClass.simpleName}\n" +
+                "未清理脚本、项目或草稿。请确认应用存储正常后重试；此页面不会启动新任务。"
+            setPadding(0, 24, 0, 24)
+        })
+        if (::coordinator.isInitialized && coordinator.hasActiveScriptTask()) {
+            val taskStatus = TextView(this).apply {
+                text = "页面重建前的任务可能仍在运行，可请求停止。"
+            }
+            content.addView(taskStatus)
+            content.addView(Button(this).apply {
+                text = "停止当前任务"
+                setOnClickListener {
+                    isEnabled = false
+                    if (coordinator.hasActiveScriptTask()) {
+                        coordinator.cancelActive()
+                        taskStatus.text = "已请求停止，请等待任务实际结束。"
+                    } else {
+                        taskStatus.text = "当前页面已没有运行中的脚本任务。"
+                    }
+                }
+            })
+        }
+        content.addView(Button(this).apply {
+            text = "重试初始化"
+            setOnClickListener {
+                isEnabled = false
+                recreate()
+            }
+        })
+        setContentView(ScrollView(this).apply { addView(content) })
+    }
+
     @Deprecated("使用系统 MediaProjection 授权流程")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (!editorReady) return
         if (requestCode == REQUEST_IMPORT_PROJECT_ASSET) {
             val approvedScope = pendingAssetImportScope
             pendingAssetImportScope = null
@@ -2301,6 +2382,10 @@ class MainActivity : Activity() {
 
     @Deprecated("使用系统返回导航回调")
     override fun onBackPressed() {
+        if (!editorReady) {
+            super.onBackPressed()
+            return
+        }
         if (!::scriptInput.isInitialized || !hasUnsavedProjectChanges()) {
             resolveRetainedEditorDraft()
             super.onBackPressed()
@@ -2343,6 +2428,10 @@ class MainActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        if (!editorReady) {
+            if (!isFinishing) blockedDraftState?.let { outState.putAll(it) }
+            return
+        }
         if (isFinishing || !::scriptNameInput.isInitialized || !::scriptInput.isInitialized ||
             !::projectDraftStore.isInitialized
         ) return
@@ -2646,18 +2735,20 @@ class MainActivity : Activity() {
         projectValidationEpoch++
         documentImportQueue.shutdown()
         sharing?.close()
-        coordinator.closeOwnedSemanticRecording()
         retainedTaskPoll?.let { mainHandler.removeCallbacks(it) }
         retainedTaskPoll = null
-        if (isChangingConfigurations) {
-            if (!coordinator.hasActiveScriptTask()) coordinator.cancelActive()
-        } else {
-            coordinator.cancelActive()
-            coordinator.shutdown()
-            // Keep the visible foreground notification until the active script
-            // actually reaches its terminal callback, not merely a stop request.
-            AndroidScriptForegroundGuard.cleanupUnowned(coordinator::hasAnyScriptTask) {
-                PythonTaskForegroundService.stop(this)
+        if (::coordinator.isInitialized) {
+            coordinator.closeOwnedSemanticRecording()
+            if (isChangingConfigurations) {
+                if (!coordinator.hasActiveScriptTask()) coordinator.cancelActive()
+            } else {
+                coordinator.cancelActive()
+                coordinator.shutdown()
+                // Keep the visible foreground notification until the active script
+                // actually reaches its terminal callback, not merely a stop request.
+                AndroidScriptForegroundGuard.cleanupUnowned(coordinator::hasAnyScriptTask) {
+                    PythonTaskForegroundService.stop(this)
+                }
             }
         }
         super.onDestroy()
@@ -2670,19 +2761,5 @@ class MainActivity : Activity() {
         private const val REQUEST_IMPORT_PROJECT = 7405
         private const val REQUEST_EXPORT_PROJECT = 7406
         private const val REQUEST_IMPORT_PROJECT_ASSET = 7407
-        private const val STATE_HAS_EDITOR_DRAFT = "has_editor_draft"
-        private const val STATE_DRAFT_SHA256 = "draft_sha256"
-        private const val STATE_DRAFT_IS_PROJECT = "draft_is_project"
-        private const val STATE_DRAFT_IS_DIRTY = "draft_is_dirty"
-        private const val STATE_DRAFT_NAME_OVERRIDE = "draft_name_override"
-        private const val STATE_DRAFT_SCRIPT_OVERRIDE = "draft_script_override"
-        private const val STATE_DRAFT_STORED_PROJECT_NAME = "draft_stored_project_name"
-        private const val STATE_DRAFT_STORED_PROJECT_SHA = "draft_stored_project_sha"
-        private const val STATE_DRAFT_STORED_SCRIPT_NAME = "draft_stored_script_name"
-        private const val STATE_DRAFT_STORED_SCRIPT_SHA = "draft_stored_script_sha"
-        private const val STATE_ASSET_EDITOR_EPOCH = "asset_editor_epoch"
-        private const val STATE_ASSET_IMPORT_SCOPE = "asset_import_scope"
-        private const val STATE_DOCUMENT_SCRIPT_IMPORT_SCOPE = "document_script_import_scope"
-        private const val STATE_DOCUMENT_PROJECT_IMPORT_SCOPE = "document_project_import_scope"
     }
 }
