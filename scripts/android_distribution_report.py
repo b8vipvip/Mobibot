@@ -160,11 +160,11 @@ def build_report(
         expected_version_code, expected_version_name
     ):
         raise ValueError("实际 APK 版本与明确指定的预期版本不一致")
+    if require_production_signature and not prod["apk_signature_verified"]:
+        raise ValueError("正式生产 APK 必须通过签名验证")
     production_signer_matches = verify_expected_signers(
         prod["signer_certificate_sha256"], expected_production_signers or []
     )
-    if require_production_signature and not prod["apk_signature_verified"]:
-        raise ValueError("正式生产 APK 必须通过签名验证")
     if require_production_signature and not production_signer_matches:
         raise ValueError("正式生产 APK 必须核对预期发布证书指纹")
     return {
