@@ -13,6 +13,7 @@ on:
       - "scripts/android_embedded_license_inventory.py"
       - "scripts/verify_cross_platform_release.py"
       - "tests/test_cross_platform_release.py"
+      - "docs/RELEASE_SIGNING_AND_DISTRIBUTION.md"
       - "docs/ANDROID_RUNTIME_FEASIBILITY.md"
   pull_request:
     paths:
@@ -25,6 +26,7 @@ on:
       - "scripts/android_embedded_license_inventory.py"
       - "scripts/verify_cross_platform_release.py"
       - "tests/test_cross_platform_release.py"
+      - "docs/RELEASE_SIGNING_AND_DISTRIBUTION.md"
       - "docs/ANDROID_RUNTIME_FEASIBILITY.md"
   workflow_dispatch:
 
