@@ -17,13 +17,22 @@ import android.os.SystemClock
  * 实际脚本仍由 PythonTaskCoordinator 执行；本服务只负责 Android 前台运行标记和通知。
  */
 class PythonTaskForegroundService : Service() {
+    private var taskCoordinator: PythonTaskCoordinator? = null
+
     override fun onCreate() {
         super.onCreate()
+        // Resolve the same process-scoped coordinator used by the Activity. The
+        // service keeps the runtime owner reachable while the UI is absent.
+        taskCoordinator = PythonTaskCoordinatorOwner.acquire(applicationContext)
         ensureNotificationChannel(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            if (taskCoordinator?.hasActiveScriptTask() == true) {
+                android.util.Log.w("Mobibot", "脚本仍在执行，忽略前台服务停止指令")
+                return START_NOT_STICKY
+            }
             progressGate.deactivate(this)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
@@ -46,6 +55,10 @@ class PythonTaskForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        if (taskCoordinator?.hasActiveScriptTask() == true) {
+            android.util.Log.w("Mobibot", "前台服务在脚本终态前销毁；任务日志将在下次启动时供人工复核")
+        }
+        taskCoordinator = null
         progressGate.deactivate(this)
         super.onDestroy()
     }
@@ -84,6 +97,12 @@ class PythonTaskForegroundService : Service() {
         }
 
         fun stop(context: Context) {
+            // A stale cleanup callback must never tear down the foreground service
+            // while the process-scoped coordinator still owns a running script.
+            if (PythonTaskCoordinatorOwner.hasActiveScriptTask()) {
+                android.util.Log.w("Mobibot", "脚本仍在执行，忽略过早的前台服务停止请求")
+                return
+            }
             // Prevent a progress callback from notifying between stopService and
             // the actual lifecycle callback. A new start reserves a fresh gate.
             progressGate.clear()

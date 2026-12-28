@@ -65,6 +65,7 @@ import com.mobibot.android.runtime.AndroidScriptSnapshot
 import com.mobibot.android.runtime.AndroidStoredEditorIdentity
 import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
+import com.mobibot.android.runtime.PythonTaskCoordinatorOwner
 import com.mobibot.android.runtime.AndroidScriptForegroundGuard
 import com.mobibot.android.runtime.AndroidTaskRecord
 import com.mobibot.android.runtime.AndroidInterruptedTaskReport
@@ -637,14 +638,17 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Retain ownership of a pre-existing task even if editor storage cannot open.
-        (lastNonConfigurationInstance as? PythonTaskCoordinator)?.let { coordinator = it }
+        // Resolve one process-scoped coordinator. Activity recreation and the
+        // foreground service must never create competing Python runtimes.
+        coordinator = PythonTaskCoordinatorOwner.acquire(
+            applicationContext,
+            lastNonConfigurationInstance as? PythonTaskCoordinator,
+        )
         try {
             val stores = AndroidEditorStores.open(filesDir)
             scriptStore = stores.scripts
             projectStore = stores.projects
             projectDraftStore = stores.drafts
-            if (!::coordinator.isInitialized) coordinator = PythonTaskCoordinator(applicationContext)
         } catch (error: Exception) {
             showBlockedEditorStartup(error, savedInstanceState)
             return
@@ -2757,14 +2761,18 @@ class MainActivity : Activity() {
         retainedTaskPoll?.let { mainHandler.removeCallbacks(it) }
         retainedTaskPoll = null
         if (::coordinator.isInitialized) {
-            coordinator.closeOwnedSemanticRecording()
+            if (!coordinator.hasActiveScriptTask()) coordinator.closeOwnedSemanticRecording()
             if (isChangingConfigurations) {
                 if (!coordinator.hasActiveScriptTask()) coordinator.cancelActive()
+            } else if (coordinator.hasActiveScriptTask()) {
+                // The foreground service and process-scoped registry now own the
+                // running task. Finishing this Activity must not cancel its token,
+                // close its callback gate, or shut down the Python executor.
             } else {
                 coordinator.cancelActive()
                 coordinator.shutdown()
-                // Keep the visible foreground notification until the active script
-                // actually reaches its terminal callback, not merely a stop request.
+                PythonTaskCoordinatorOwner.release(coordinator)
+                // An idle Activity may be the last owner of a stale notification.
                 AndroidScriptForegroundGuard.cleanupUnowned(coordinator::hasAnyScriptTask) {
                     PythonTaskForegroundService.stop(this)
                 }
