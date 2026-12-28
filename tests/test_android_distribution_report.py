@@ -193,6 +193,35 @@ class AndroidDistributionReportTests(unittest.TestCase):
         self.assertTrue(report["apks"][1]["apk_signature_verified"])
         self.assertTrue(report["expected_production_signer_verified"])
 
+    def test_ci_test_signer_is_not_reported_as_trusted_production_signer(self) -> None:
+        dev = self.write_variant("developmentDebug", {"arm64-v8a", "x86_64"})
+        prod = self.write_variant("productionRelease", {"arm64-v8a"})
+        badging = subprocess.CompletedProcess([], 0, stdout=BADGING, stderr="")
+        signed = subprocess.CompletedProcess([], 0, stdout=SIGNER, stderr="")
+        with patch.object(
+            REPORT.subprocess, "run", side_effect=[badging, signed, badging, signed]
+        ):
+            report = REPORT.build_report(
+                dev, prod, self.root, "a" * 40,
+                expected_production_signers=["a" * 64],
+                require_production_signature=True,
+                allow_ci_test_signer=True,
+            )
+        self.assertTrue(report["ci_test_signer_verified"])
+        self.assertFalse(report["expected_production_signer_verified"])
+        self.assertTrue(report["apks"][1]["apk_signature_verified"])
+
+        with patch.object(
+            REPORT.subprocess, "run", side_effect=[badging, signed, badging, signed]
+        ):
+            with self.assertRaisesRegex(ValueError, "CI 临时签名证书指纹"):
+                REPORT.build_report(
+                    dev, prod, self.root, "a" * 40,
+                    expected_production_signers=["b" * 64],
+                    require_production_signature=True,
+                    allow_ci_test_signer=True,
+                )
+
     def test_expected_release_identity_requires_exact_signer_set(self) -> None:
         self.assertFalse(REPORT.verify_expected_signers(["a" * 64], []))
         self.assertTrue(REPORT.verify_expected_signers(["a" * 64], ["A" * 64]))
