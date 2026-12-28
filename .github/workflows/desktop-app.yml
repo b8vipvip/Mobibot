@@ -174,6 +174,9 @@ jobs:
           } catch {
             if ($_.Exception.Message -notlike "*必须配置可信 RFC 3161 时间戳服务*") { throw }
           }
+          $env:MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PATH = $pfx
+          $env:MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PASSWORD = $password
+          $env:MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256 = $fingerprint
           @(
             "MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PATH=$pfx"
             "MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PASSWORD=$password"
