@@ -18,11 +18,13 @@ import com.mobibot.android.runtime.PythonTaskCoordinatorOwner
  * 实际脚本仍由 PythonTaskCoordinator 执行；本服务只负责 Android 前台运行标记和通知。
  */
 class PythonTaskForegroundService : Service() {
+    private var taskCoordinator: PythonTaskCoordinator? = null
+
     override fun onCreate() {
         super.onCreate()
         // Resolve the same process-scoped coordinator used by the Activity. The
         // service keeps the runtime owner reachable while the UI is absent.
-        PythonTaskCoordinatorOwner.acquire(applicationContext)
+        taskCoordinator = PythonTaskCoordinatorOwner.acquire(applicationContext)
         ensureNotificationChannel(this)
     }
 
