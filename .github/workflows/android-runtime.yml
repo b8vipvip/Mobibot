@@ -128,6 +128,13 @@ jobs:
             echo "MOBIBOT_ANDROID_KEY_ALIAS=mobibot-ci-test"
             echo "MOBIBOT_ANDROID_KEY_PASSWORD=mobibot-ci-only-store"
           } >> "$GITHUB_ENV"
+          fingerprint=$(keytool -exportcert -keystore "$keystore" \
+            -storepass "mobibot-ci-only-store" -alias mobibot-ci-test | sha256sum | awk '{print $1}')
+          if [[ ! "$fingerprint" =~ ^[0-9a-f]{64}$ ]]; then
+            echo '无法计算 CI 临时签名证书 SHA-256'
+            exit 1
+          fi
+          echo "MOBIBOT_CI_SIGNER_SHA256=$fingerprint" >> "$GITHUB_ENV"
 
       - name: 构建已签名的 CI 生产变体 APK（临时测试证书，不可发布）
         run: |
@@ -145,6 +152,8 @@ jobs:
             --commit "$GITHUB_SHA" \
             --expected-version-code "$MOBIBOT_EXPECTED_VERSION_CODE" \
             --expected-version-name "$MOBIBOT_EXPECTED_VERSION_NAME" \
+            --require-production-signature \
+            --expected-production-cert-sha256 "$MOBIBOT_CI_SIGNER_SHA256" \
             --output artifacts/android-distribution-report.json
 
       - name: 导出生产运行时依赖坐标
