@@ -18,8 +18,8 @@
 python scripts/verify_cross_platform_release.py `
   --android-report artifacts/android-distribution-report.json `
   --windows-report artifacts/windows-artifact-report.json `
-  --expected-commit <40-character-git-sha> `
-  --expected-version <release-version> `
+  --expected-commit YOUR_40_CHARACTER_GIT_SHA `
+  --expected-version YOUR_RELEASE_VERSION `
   --output artifacts/cross-platform-release-manifest.json
 ```
 
