@@ -25,6 +25,14 @@ python scripts/verify_cross_platform_release.py `
 
 该脚本严格检查两平台 commit/version、Android productionRelease 包身份/版本/签名摘要、Windows 便携 ZIP/安装程序 SHA-256、Authenticode 状态、预期签名证书核验及 GUI smoke 回执。任何一项缺失、降级或不匹配都会失败关闭。两个平台工作流都运行其单元测试。
 
+## 2.1 CI 临时签名与正式身份的报告边界
+
+- Android CI 可以使用短期临时 keystore 验证 productionRelease APK 的签名链路和证书指纹绑定。
+- 该报告必须标记 `ci_test_signer_verified=true`，并保持 `expected_production_signer_verified=false`；不得将 CI 临时证书描述为正式发布证书。
+- `--allow-ci-test-signer` 仅用于 CI 临时签名验证。正式发行不得传入此参数，必须通过独立配置的预期正式证书 SHA-256 核对。
+- Windows CI 临时证书遵循相同原则：仅报告 CI 测试身份，不得标记 `expected_release_signers_verified=true`。
+- 跨平台正式候选清单只接受两个平台的正式预期签名身份均已验证的报告，因此 CI 临时签名产物不能通过正式发布门禁。
+
 ## 3. 正式签名凭据
 
 所有正式凭据必须配置在受保护的 GitHub Environment（例如 `production`）中，不得提交到仓库、写入日志或使用 CI 临时密码。

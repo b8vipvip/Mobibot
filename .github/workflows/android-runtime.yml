@@ -160,6 +160,7 @@ jobs:
             --expected-version-code "$MOBIBOT_EXPECTED_VERSION_CODE" \
             --expected-version-name "$MOBIBOT_EXPECTED_VERSION_NAME" \
             --require-production-signature \
+            --allow-ci-test-signer \
             --expected-production-cert-sha256 "$MOBIBOT_CI_SIGNER_SHA256" \
             --output artifacts/android-distribution-report.json
 
