@@ -9,7 +9,7 @@ Mobibot 面向 Android，提供两种同等重要的运行方式：
 
 两种模式共用一套 Python SDK 和版本化能力协议。平台能力因 Android 版本、设备厂商或权限而受限时，必须明确告知用户，不能静默改变行为。
 
-> 当前仓库阶段：产品需求、技术架构、开发路线和验收标准已建立。文档中的功能均为规划目标，不代表已经开发完成。
+> **当前阶段（2026-12-28）：首版正式发布冲刺。** Python SDK、Windows 桌面工作台、脚本录制/编辑/调试、视觉抓抓和 Android 独立运行端均已有实际代码与自动化测试；这不代表已完成真实设备验收或正式发行。当前优先收敛 Android Runtime、跨平台 SDK 契约、签名发行、升级/回滚、许可证审计和中文交付文档。发布阻断项及最新 CI 证据以 [首版开发进度台账](https://github.com/b8vipvip/Mobibot/issues/12) 为准。
 
 ## 一、产品目标
 
@@ -50,13 +50,24 @@ Mobibot 面向 Android，提供两种同等重要的运行方式：
 | SDK 与开发工具 | Python、类型标注、pytest、Ruff、mypy |
 | PC 设备连接 | Android Platform Tools / ADB |
 | Android 宿主 | Kotlin、Android SDK、Gradle |
-| 手机端 Python | 嵌入式 CPython 方案；完成兼容性与许可验证后再定型 |
+| 手机端 Python | Chaquopy 17.2 / CPython 3.13，Android Kotlin 宿主与共享 Python SDK |
 | 视觉识别 | OpenCV、OCR 引擎适配层、可选 YOLO |
 | 云端服务 | FastAPI、PostgreSQL、Redis、对象存储（后续阶段） |
 | AI | 与模型供应商解耦的适配层、结构化任务计划和能力权限策略 |
 | CI | GitHub Actions、Python 测试、Android 构建和产物检查 |
 
-Android 端 Python 运行时尚未最终选型，必须先完成 ABI、原生依赖、应用体积、调试能力和许可证验证。
+Android Python 运行时已落地 Chaquopy 17.2 / CPython 3.13；生产 APK 当前按 arm64-v8a 构建，开发 APK 覆盖 arm64-v8a 与 x86_64。ABI、包体和依赖许可证已有自动化报告，但正式签名、发布证书核验、真实设备安装/升级与兼容性验收仍是首版发布门槛。
+
+## 首版发布状态与边界
+
+- **代码状态**：核心工作流已实现并持续通过对应平台 CI；独立 PR 与合并后主线 CI 分别核验。
+- **Windows 发行**：已有便携版与 Inno Setup 安装器构建、安装/启动/卸载自动化冒烟测试；正式 Authenticode 代码签名及真实主机升级/回滚尚未完成。
+- **Android 发行**：已有开发/生产变体 APK 构建、包身份/版本/ABI/签名状态报告；正式发布证书配置与真实设备安装/升级/回滚尚未完成。
+- **安全发布**：升级前必须保留旧版与候选版两套可信产物，核对 CI 报告、提交 SHA、版本、实际文件摘要及预期签名证书；校验工具不会替代目标设备上的签名验证和受控安装验收。
+- **实机验收**：按项目约定集中安排在首个正式版构建完成后，覆盖 Windows + Android 的连接、投屏、抓抓、录制、脚本执行/调试、断连恢复和长时间运行。CI/Mock 不视为真机通过。
+- **不纳入首版阻断**：云端团队协作、计费、多租户、高级调度，以及安全检查点尚未建立前的进程死亡自动续跑。
+
+首版发布条件、逐项证据和未关闭事项请查看 [Issue #12](https://github.com/b8vipvip/Mobibot/issues/12) 与 [升级/回滚前置校验说明](docs/RELEASE_UPDATE_PREFLIGHT.md)。本 README 的状态摘要不替代台账中的最新 PR/Actions 记录。
 
 ## 五、文档索引
 
