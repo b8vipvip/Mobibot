@@ -141,6 +141,31 @@ class AndroidTaskJournalTest {
     }
 
     @Test
+    fun committedJournalRecordIsStrictlyReadableBeforeBackupRetirement() {
+        val directory = Files.createTempDirectory("mobibot-task-commit-readback").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val first = journal.start("first", """{"steps":[]}""", 100L)
+            journal.finish(first.id, AndroidTaskJournal.STATUS_SUCCEEDED, "done", 110L)
+            val active = File(directory, "active-task.json")
+            val backup = File(directory, ".active-task.backup")
+            assertEquals(AndroidTaskJournal.STATUS_SUCCEEDED, journal.load()?.status)
+            assertFalse(backup.exists())
+
+            val second = journal.start("second", """{"steps":[{}]}""", 120L)
+            assertEquals(second, journal.load())
+            assertFalse(backup.exists())
+            journal.finish(second.id, AndroidTaskJournal.STATUS_FAILED, "failed", 130L)
+            assertEquals(AndroidTaskJournal.STATUS_FAILED, journal.load()?.status)
+            assertEquals(second.id, journal.load()?.id)
+            assertTrue(active.isFile)
+            assertFalse(backup.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun recoversBackupWhenRecordReplacementWasInterrupted() {
         val directory = Files.createTempDirectory("mobibot-task-backup").toFile()
         try {
