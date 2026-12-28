@@ -86,6 +86,22 @@ $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]:
     [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet
 )
 try {
+    if (-not $certificate.HasPrivateKey) {
+        throw "Windows 发布证书缺少私钥"
+    }
+    $nowUtc = [DateTime]::UtcNow
+    if ($certificate.NotBefore.ToUniversalTime() -gt $nowUtc -or
+        $certificate.NotAfter.ToUniversalTime() -lt $nowUtc) {
+        throw "Windows 发布证书当前不在有效期内"
+    }
+    $codeSigningOid = "1.3.6.1.5.5.7.3.3"
+    $ekuExtension = $certificate.Extensions |
+        Where-Object { $_ -is [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension] } |
+        Select-Object -First 1
+    if (-not $ekuExtension -or -not ($ekuExtension.EnhancedKeyUsages |
+        Where-Object { $_.Value -eq $codeSigningOid })) {
+        throw "Windows 发布证书缺少 Code Signing EKU"
+    }
     $certificateSha256 = [Convert]::ToHexString(
         [System.Security.Cryptography.SHA256]::HashData($certificate.RawData)
     ).ToLowerInvariant()
