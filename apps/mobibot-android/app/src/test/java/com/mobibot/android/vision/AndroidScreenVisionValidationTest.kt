@@ -53,6 +53,38 @@ class AndroidScreenVisionValidationTest {
         }
     }
     @Test
+    fun regionBufferUsesOnlyRequestedPixelsAndPreservesScreenOffset() {
+        val region = resolveAndroidVisionRegion(1080, 2400, 120, 340, 40, 25)
+        assertEquals(120, region.left)
+        assertEquals(340, region.top)
+        assertEquals(40, region.width)
+        assertEquals(25, region.height)
+        assertEquals(1_000, region.pixelCount)
+    }
+
+    @Test
+    fun fullScreenRegionAndBoundaryRegionsRemainValid() {
+        val full = resolveAndroidVisionRegion(1080, 2400, -1, -1, -1, -1)
+        assertEquals(1080 * 2400, full.pixelCount)
+        val edge = resolveAndroidVisionRegion(100, 80, 90, 70, 10, 10)
+        assertEquals(100, edge.pixelCount)
+    }
+
+    @Test
+    fun rejectsPartialUnsetAndOverflowingVisionRegions() {
+        listOf(
+            intArrayOf(100, 80, -1, 0, -1, -1),
+            intArrayOf(100, 80, 0, 0, 0, 1),
+            intArrayOf(100, 80, 99, 79, 2, 1),
+            intArrayOf(100, 80, Int.MAX_VALUE, 0, 1, 1),
+        ).forEach { args ->
+            assertThrows(IllegalArgumentException::class.java) {
+                resolveAndroidVisionRegion(args[0], args[1], args[2], args[3], args[4], args[5])
+            }
+        }
+    }
+
+    @Test
     fun acceptsReasonableVisionImageDimensions() {
         validateAndroidVisionImageDimensions(4_096, 4_096)
     }
