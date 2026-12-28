@@ -162,9 +162,12 @@ try {
             throw "Windows Authenticode 缺少签名证书：$resolved ($($signature.Status))"
         }
         $signatureStatus = $signature.Status.ToString()
+        $signatureStatusMessage = [string]$signature.StatusMessage
+        Write-Output "SIGNER_STAGE=authenticode-status-value:$signatureStatus"
+        Write-Output "SIGNER_STAGE=authenticode-status-message:$signatureStatusMessage"
         if ($AllowUntrustedTestCertificate) {
             if ($signatureStatus -ne "NotTrusted") {
-                throw "CI 自签测试证书预期为 NotTrusted，实际为 $signatureStatus：$resolved"
+                throw "CI 自签测试证书验签状态异常：$signatureStatus；$signatureStatusMessage：$resolved"
             }
         } elseif ($signatureStatus -ne "Valid") {
             throw "Windows Authenticode 状态不是 Valid：$resolved ($signatureStatus)"
