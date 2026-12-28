@@ -160,7 +160,7 @@ jobs:
           $trustInfo.FileName = Join-Path $env:WINDIR "System32\certutil.exe"
           $trustInfo.UseShellExecute = $false
           $trustInfo.CreateNoWindow = $true
-          foreach ($argument in @("-user", "-addstore", "Root", $cer)) {
+          foreach ($argument in @("-user", "-f", "-addstore", "Root", $cer)) {
             [void]$trustInfo.ArgumentList.Add($argument)
           }
           $trustProcess = [System.Diagnostics.Process]::new()
