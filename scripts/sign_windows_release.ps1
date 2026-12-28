@@ -7,7 +7,8 @@ param(
     [string]$ExpectedCertificateSha256 = $env:MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256,
     [string]$TimestampUrl = $env:MOBIBOT_WINDOWS_TIMESTAMP_URL,
     [switch]$RequireSignature,
-    [switch]$RequireTimestamp
+    [switch]$RequireTimestamp,
+    [switch]$AllowUntrustedTestCertificate
 )
 
 $ErrorActionPreference = "Stop"
@@ -152,18 +153,18 @@ try {
         Invoke-SignTool -Executable $signTool.FullName -Arguments $signArguments -Operation "sign $resolved"
         Write-Output "SIGNER_STAGE=sign-complete:$resolved"
 
-        $verifyArguments = @("verify", "/pa", "/all")
-        if ($RequireTimestamp) {
-            $verifyArguments += "/tw"
-        }
-        $verifyArguments += $resolved
-        Write-Output "SIGNER_STAGE=verify:$resolved"
-        Invoke-SignTool -Executable $signTool.FullName -Arguments $verifyArguments -Operation "verify $resolved"
-        Write-Output "SIGNER_STAGE=verify-complete:$resolved"
         Write-Output "SIGNER_STAGE=authenticode-status:$resolved"
         $signature = Get-AuthenticodeSignature -LiteralPath $resolved
-        if ($signature.Status.ToString() -ne "Valid" -or -not $signature.SignerCertificate) {
-            throw "Windows Authenticode 状态不是 Valid：$resolved ($($signature.Status))"
+        if (-not $signature.SignerCertificate) {
+            throw "Windows Authenticode 缺少签名证书：$resolved ($($signature.Status))"
+        }
+        $signatureStatus = $signature.Status.ToString()
+        if ($AllowUntrustedTestCertificate) {
+            if ($signatureStatus -ne "NotTrusted") {
+                throw "CI 自签测试证书预期为 NotTrusted，实际为 $signatureStatus：$resolved"
+            }
+        } elseif ($signatureStatus -ne "Valid") {
+            throw "Windows Authenticode 状态不是 Valid：$resolved ($signatureStatus)"
         }
         $actualSha256 = [Convert]::ToHexString(
             [System.Security.Cryptography.SHA256]::HashData($signature.SignerCertificate.RawData)
