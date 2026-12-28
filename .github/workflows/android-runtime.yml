@@ -82,6 +82,21 @@ jobs:
           fi
           grep -F '已要求 Android 正式版签名，但缺少完整签名凭据' missing-signing.log
 
+          if MOBIBOT_ANDROID_KEY_ALIAS=partial gradle -p apps/mobibot-android :app:verifyMobibotReleaseSigningConfiguration --console=plain > partial-signing.log 2>&1; then
+            echo '部分签名凭据被错误接受'
+            exit 1
+          fi
+          grep -F 'Android 正式版签名配置不完整' partial-signing.log
+          if MOBIBOT_ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/missing-release-key.jks" \
+             MOBIBOT_ANDROID_KEYSTORE_PASSWORD=fixture-store \
+             MOBIBOT_ANDROID_KEY_ALIAS=fixture-alias \
+             MOBIBOT_ANDROID_KEY_PASSWORD=fixture-key \
+             gradle -p apps/mobibot-android :app:verifyMobibotReleaseSigningConfiguration --console=plain > missing-keystore.log 2>&1; then
+            echo '不存在的 keystore 被错误接受'
+            exit 1
+          fi
+          grep -F 'keystore 必须是存在的普通文件' missing-keystore.log
+
       - name: 运行 Android 报告单元测试
         run: |
           python -m unittest discover -s tests -p 'test_android_apk_report.py'
