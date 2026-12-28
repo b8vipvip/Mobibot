@@ -1,5 +1,11 @@
 package com.mobibot.android.vision
 
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+
 /**
  * Validated screenshot subregion. Pixel storage is proportional to the
  * requested area, while coordinates exposed to callers remain screen-relative.
