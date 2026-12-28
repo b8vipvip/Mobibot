@@ -13,6 +13,53 @@ import org.json.JSONObject
 
 class AndroidTaskJournalTest {
     @Test
+    fun legacyJournalWithoutSchemaVersionRemainsReadableAndIsUpgradedOnWrite() {
+        val directory = Files.createTempDirectory("mobibot-task-schema-legacy").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("legacy", "{}", 100L)
+            val active = File(directory, "active-task.json")
+            val legacy = JSONObject(active.readText()).apply { remove("schemaVersion") }
+            active.writeText(legacy.toString())
+
+            assertEquals(task.id, journal.load()?.id)
+            journal.updateProgress(task.id, """{"type":"progress","index":1}""", 110L)
+
+            val upgraded = JSONObject(active.readText())
+            assertEquals(1, upgraded.getInt("schemaVersion"))
+            assertEquals(task.id, journal.load()?.id)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun unsupportedOrMalformedJournalSchemaFailsClosedWithoutChangingEvidence() {
+        val directory = Files.createTempDirectory("mobibot-task-schema-future").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            journal.start("current", "{}", 100L)
+            val active = File(directory, "active-task.json")
+            val original = active.readText()
+            val future = JSONObject(original).put("schemaVersion", 999)
+            active.writeText(future.toString())
+            val unsupportedEvidence = active.readText()
+
+            assertThrows(IOException::class.java) { journal.load() }
+            assertThrows(IOException::class.java) { journal.start("replacement", "{}", 200L) }
+            assertEquals(unsupportedEvidence, active.readText())
+
+            active.writeText(JSONObject(original).put("schemaVersion", "1").toString())
+            val malformedEvidence = active.readText()
+            assertThrows(IOException::class.java) { journal.load() }
+            assertEquals(malformedEvidence, active.readText())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+
+    @Test
     fun recordsProgressAndSuccessfulCompletion() {
         val directory = Files.createTempDirectory("mobibot-task-journal").toFile()
         try {
