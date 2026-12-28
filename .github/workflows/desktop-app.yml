@@ -156,24 +156,18 @@ jobs:
             [System.Security.Cryptography.X509Certificates.X509ContentType]::Cert
           ))
           Write-Host "SIGNING_STAGE=trust-temporary-certificate"
-          $trustInfo = [System.Diagnostics.ProcessStartInfo]::new()
-          $trustInfo.FileName = Join-Path $env:WINDIR "System32\certutil.exe"
-          $trustInfo.UseShellExecute = $false
-          $trustInfo.CreateNoWindow = $true
-          foreach ($argument in @("-user", "-f", "-addstore", "Root", $cer)) {
-            [void]$trustInfo.ArgumentList.Add($argument)
-          }
-          $trustProcess = [System.Diagnostics.Process]::new()
-          $trustProcess.StartInfo = $trustInfo
+          $rootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+            [System.Security.Cryptography.X509Certificates.StoreName]::Root,
+            [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+          )
           try {
-            if (-not $trustProcess.Start()) { throw "无法启动 certutil 导入临时测试证书" }
-            if (-not $trustProcess.WaitForExit(30000)) {
-              try { $trustProcess.Kill($true) } catch { }
-              throw "certutil 导入临时测试证书超过 30 秒"
-            }
-            if ($trustProcess.ExitCode -ne 0) { throw "certutil 导入临时测试证书失败：$($trustProcess.ExitCode)" }
+            $rootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+            $rootStore.Add($certificate)
+            $trusted = $rootStore.Certificates | Where-Object { $_.Thumbprint -eq $certificate.Thumbprint }
+            if (-not $trusted) { throw "无法在 CurrentUser Root 中确认临时测试证书" }
           } finally {
-            $trustProcess.Dispose()
+            $rootStore.Close()
+            $rootStore.Dispose()
           }
           Write-Host "SIGNING_STAGE=trust-temporary-certificate-complete"
           $fingerprint = [Convert]::ToHexString(
