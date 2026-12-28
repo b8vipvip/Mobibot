@@ -85,9 +85,14 @@ try {
             throw "Authenticode 签名失败：$resolved"
         }
 
-        & $signTool.FullName verify /pa /all $resolved
+        $verifyArguments = @("verify", "/pa", "/all")
+        if ($RequireTimestamp) {
+            $verifyArguments += "/tw"
+        }
+        $verifyArguments += $resolved
+        & $signTool.FullName @verifyArguments
         if ($LASTEXITCODE -ne 0) {
-            throw "signtool 无法验证签名：$resolved"
+            throw "signtool 无法验证签名或必需的时间戳：$resolved"
         }
         $signature = Get-AuthenticodeSignature -LiteralPath $resolved
         if ($signature.Status.ToString() -ne "Valid" -or -not $signature.SignerCertificate) {
