@@ -80,6 +80,7 @@ if ($RequireTimestamp -and $TimestampUrl -notmatch '^https://') {
     throw "正式签名时间戳 URL 必须使用 HTTPS"
 }
 
+Write-Output "SIGNER_STAGE=load-certificate"
 $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
     $CertificatePath,
     $CertificatePassword,
@@ -109,6 +110,7 @@ try {
         throw "PFX 内证书身份与独立预期 SHA-256 不一致"
     }
 
+    Write-Output "SIGNER_STAGE=locate-signtool"
     $sdkRoots = @(
         (Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"),
         (Join-Path $env:ProgramFiles "Windows Kits\10\bin")
@@ -129,7 +131,9 @@ try {
         throw "Windows SDK signtool.exe 未找到"
     }
 
+    Write-Output "SIGNER_STAGE=begin-targets"
     foreach ($target in $Path) {
+        Write-Output "SIGNER_STAGE=target:$target"
         $resolved = (Resolve-Path -LiteralPath $target -ErrorAction Stop).Path
         $item = Get-Item -LiteralPath $resolved -Force
         if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -144,14 +148,19 @@ try {
             $signArguments += @("/tr", $TimestampUrl, "/td", "SHA256")
         }
         $signArguments += $resolved
+        Write-Output "SIGNER_STAGE=sign:$resolved"
         Invoke-SignTool -Executable $signTool.FullName -Arguments $signArguments -Operation "sign $resolved"
+        Write-Output "SIGNER_STAGE=sign-complete:$resolved"
 
         $verifyArguments = @("verify", "/pa", "/all")
         if ($RequireTimestamp) {
             $verifyArguments += "/tw"
         }
         $verifyArguments += $resolved
+        Write-Output "SIGNER_STAGE=verify:$resolved"
         Invoke-SignTool -Executable $signTool.FullName -Arguments $verifyArguments -Operation "verify $resolved"
+        Write-Output "SIGNER_STAGE=verify-complete:$resolved"
+        Write-Output "SIGNER_STAGE=authenticode-status:$resolved"
         $signature = Get-AuthenticodeSignature -LiteralPath $resolved
         if ($signature.Status.ToString() -ne "Valid" -or -not $signature.SignerCertificate) {
             throw "Windows Authenticode 状态不是 Valid：$resolved ($($signature.Status))"
