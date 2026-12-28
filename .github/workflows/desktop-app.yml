@@ -125,6 +125,7 @@ jobs:
           }
 
       - name: 创建仅供 CI 的临时 Windows 代码签名证书并签名主程序
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $password = "mobibot-ci-only-signing"
@@ -191,6 +192,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 签名并验证 Windows 安装程序
+        timeout-minutes: 5
         shell: pwsh
         run: |
           & scripts/sign_windows_release.ps1 -Path "dist/installer/Mobibot-Setup-x64.exe" -RequireSignature
