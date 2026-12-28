@@ -11,6 +11,16 @@ internal data class AndroidVisionRegion(
     val height: Int,
 ) {
     val pixelCount: Int get() = width * height
+
+    fun screenX(localX: Int): Int {
+        require(localX in 0 until width) { "区域内 X 坐标越界" }
+        return left + localX
+    }
+
+    fun screenY(localY: Int): Int {
+        require(localY in 0 until height) { "区域内 Y 坐标越界" }
+        return top + localY
+    }
 }
 
 internal fun resolveAndroidVisionRegion(
@@ -161,8 +171,8 @@ object AndroidScreenVision {
                     if (matched) {
                         matches.put(
                             JSONObject()
-                                .put("x", region.left + x)
-                                .put("y", region.top + y)
+                                .put("x", region.screenX(x))
+                                .put("y", region.screenY(y))
                                 .put("r", actualRed)
                                 .put("g", actualGreen)
                                 .put("b", actualBlue),
@@ -286,7 +296,7 @@ object AndroidScreenVision {
                         0, 0, region.width, region.height,
                         threshold, pixelTolerance, budget,
                     ) { x, y, score ->
-                        val candidate = Match(region.left + x, region.top + y, scaledWidth, scaledHeight, score)
+                        val candidate = Match(region.screenX(x), region.screenY(y), scaledWidth, scaledHeight, score)
                         val overlapIndex = best.indexOfFirst {
                             budget.charge()
                             overlapRatio(candidate, it) >= 0.20
