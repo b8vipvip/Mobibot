@@ -619,6 +619,9 @@ class AndroidTaskJournal(private val directory: File) {
                 val restored = !backup.exists() || backup.renameTo(target)
                 throw IOException(if (restored) "写入任务记录失败" else "写入失败，旧记录备份已保留")
             }
+            // Persist the parent directory entry where Android supports it;
+            // this is distinct from syncing the temporary file contents.
+            AndroidTaskJournalDirectorySync.sync(directory)
             // Rename success alone is not sufficient evidence that the committed
             // record is readable and identical. Keep the previous record until a
             // strict read-back validates the exact new transaction.
