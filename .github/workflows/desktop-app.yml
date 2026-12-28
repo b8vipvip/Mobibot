@@ -138,8 +138,20 @@ jobs:
           $fingerprint = [Convert]::ToHexString(
             [System.Security.Cryptography.SHA256]::HashData($certificate.RawData)
           ).ToLowerInvariant()
-          if ($fingerprint -notmatch '^[0-9a-f]{64}          python scripts/windows_smoke.py --exe ".\dist\Mobibot\Mobibot.exe" --stage built --commit $env:GITHUB_SHA --evidence-output (Join-Path $env:RUNNER_TEMP "MobibotSmoke-built.json")
+          if ($fingerprint.Length -ne 64 -or $fingerprint -notmatch '^[0-9a-f]+$') { throw "临时证书 SHA-256 无效" }
+          @(
+            "MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PATH=$pfx"
+            "MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PASSWORD=$password"
+            "MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256=$fingerprint"
+          ) | Add-Content -Path $env:GITHUB_ENV
+          & scripts/sign_windows_release.ps1 -Path "dist/Mobibot/Mobibot.exe" -RequireSignature
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 启动与关闭冒烟测试
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          python scripts/windows_smoke.py --exe ".\dist\Mobibot\Mobibot.exe" --stage built --commit $env:GITHUB_SHA --evidence-output (Join-Path $env:RUNNER_TEMP "MobibotSmoke-built.json")
 
       - name: 写入构建信息并打包
         shell: pwsh
