@@ -67,6 +67,9 @@ if (($provided -contains $true) -and -not $complete) {
 if ($RequireSignature -and -not $complete) {
     throw "已要求 Windows 正式签名，但缺少完整签名凭据"
 }
+if ($AllowUntrustedTestCertificate -and $RequireTimestamp) {
+    throw "CI 自签测试证书不能用于要求 RFC 3161 时间戳的正式签名"
+}
 if ($RequireTimestamp -and [string]::IsNullOrWhiteSpace($TimestampUrl)) {
     throw "Windows 正式签名必须配置可信 RFC 3161 时间戳服务"
 }
