@@ -72,6 +72,16 @@ jobs:
           fi
           grep -F '必须成对提供' incomplete-version.log
 
+      - name: 验证正式版签名配置失败关闭
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gradle -p apps/mobibot-android :app:verifyMobibotReleaseSigningConfiguration --console=plain -PmobibotRequireReleaseSigning=true > missing-signing.log 2>&1; then
+            echo '缺少签名凭据时错误地允许正式版构建'
+            exit 1
+          fi
+          grep -F '已要求 Android 正式版签名，但缺少完整签名凭据' missing-signing.log
+
       - name: 运行 Android 报告单元测试
         run: |
           python -m unittest discover -s tests -p 'test_android_apk_report.py'
@@ -87,11 +97,28 @@ jobs:
             "-PmobibotVersionCode=$MOBIBOT_EXPECTED_VERSION_CODE" \
             "-PmobibotVersionName=$MOBIBOT_EXPECTED_VERSION_NAME"
 
-      - name: 构建生产版 APK
+      - name: 创建仅供 CI 的临时 Android 签名证书
+        shell: bash
+        run: |
+          set -euo pipefail
+          keystore="$RUNNER_TEMP/mobibot-ci-test.jks"
+          keytool -genkeypair -noprompt -keystore "$keystore" \
+            -storepass "mobibot-ci-only-store" -keypass "mobibot-ci-only-key" \
+            -alias mobibot-ci-test -dname "CN=Mobibot CI Test Only" \
+            -keyalg RSA -keysize 2048 -validity 2
+          {
+            echo "MOBIBOT_ANDROID_KEYSTORE_PATH=$keystore"
+            echo "MOBIBOT_ANDROID_KEYSTORE_PASSWORD=mobibot-ci-only-store"
+            echo "MOBIBOT_ANDROID_KEY_ALIAS=mobibot-ci-test"
+            echo "MOBIBOT_ANDROID_KEY_PASSWORD=mobibot-ci-only-key"
+          } >> "$GITHUB_ENV"
+
+      - name: 构建已签名的 CI 生产变体 APK（临时测试证书，不可发布）
         run: |
           gradle -p apps/mobibot-android assembleProductionRelease \
             "-PmobibotVersionCode=$MOBIBOT_EXPECTED_VERSION_CODE" \
-            "-PmobibotVersionName=$MOBIBOT_EXPECTED_VERSION_NAME"
+            "-PmobibotVersionName=$MOBIBOT_EXPECTED_VERSION_NAME" \
+            -PmobibotRequireReleaseSigning=true
 
       - name: 校验实际 APK 包身份、版本、ABI 与签名状态
         run: |
