@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import com.mobibot.android.runtime.PythonTaskCoordinatorOwner
 
 /**
  * Python 脚本执行期间展示持续通知，避免用户切到其他应用后误以为任务已停止。
@@ -19,6 +20,9 @@ import android.os.SystemClock
 class PythonTaskForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
+        // Resolve the same process-scoped coordinator used by the Activity. The
+        // service keeps the runtime owner reachable while the UI is absent.
+        PythonTaskCoordinatorOwner.acquire(applicationContext)
         ensureNotificationChannel(this)
     }
 
