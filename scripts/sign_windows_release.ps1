@@ -170,7 +170,7 @@ try {
             # UnknownError instead of NotTrusted. Accept only that exact chain-trust
             # diagnostic; signer identity and signature presence are still checked below.
             $isExpectedUntrustedRoot = $signatureStatus -eq "UnknownError" -and
-                $signatureStatusMessage -match "A certificate chain processed, but terminated in a root certificate which is not trusted by the trust provider\\."
+                $signatureStatusMessage -match "A certificate chain processed, but terminated in a root certificate which is not trusted by the trust provider\."
             if ($signatureStatus -ne "NotTrusted" -and -not $isExpectedUntrustedRoot) {
                 throw "CI 自签测试证书验签状态异常：$signatureStatus；$signatureStatusMessage：$resolved"
             }
