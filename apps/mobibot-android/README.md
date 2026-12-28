@@ -201,3 +201,17 @@ Android 无障碍语义录制只接受 1～256 字符的可见 ASCII ADB 设备�
 ### Android 区域视觉搜索内存优化
 
 Android 原生找色与找图现在按请求区域读取截图像素，不再为小区域搜索额外复制整张截图的 IntArray；全屏搜索保持原有行为。模板扫描在区域局部坐标空间执行，返回结果仍转换为原始屏幕坐标。新增区域像素预算、全屏/边界区域及越界输入测试。实际设备内存与耗时收益仍需正式版后基准测量。
+
+
+## Android 正式版签名配置
+
+普通开发构建可以不配置正式签名，因此 CI 原型构建仍可检查未签名状态。正式发行构建必须显式传入 `-PmobibotRequireReleaseSigning=true`；缺少任一凭据或只提供部分凭据时，Gradle 在配置阶段失败关闭，不会悄悄退回未签名 APK。
+
+正式构建环境通过以下环境变量提供凭据，不得把 keystore、密码或私钥提交到仓库、Issue、PR 或构建日志：
+
+- `MOBIBOT_ANDROID_KEYSTORE_PATH`：受保护工作区中的 keystore 文件路径。
+- `MOBIBOT_ANDROID_KEYSTORE_PASSWORD`：keystore 密码。
+- `MOBIBOT_ANDROID_KEY_ALIAS`：发布密钥别名。
+- `MOBIBOT_ANDROID_KEY_PASSWORD`：发布密钥密码。
+
+GitHub Actions 正式发行应使用受保护 Environment 的 Secrets，先将受控 keystore secret 写入 runner 临时目录，限制文件权限，并在 job 结束时清理。CI 常规流程使用每次运行生成的临时测试证书，仅验证 Gradle 签名管线和 APK 可验证性；该证书与产物绝不可作为正式发布证书或正式安装包分发。正式发布报告仍必须核对独立提供的预期证书 SHA-256，升级/回滚必须使用同一受控发布身份。
