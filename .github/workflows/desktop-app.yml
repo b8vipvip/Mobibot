@@ -7,6 +7,8 @@ on:
       - "packaging/windows/**"
       - "scripts/windows_artifact_report.py"
       - "scripts/sign_windows_release.ps1"
+      - "scripts/verify_cross_platform_release.py"
+      - "tests/test_cross_platform_release.py"
       - "scripts/windows_license_inventory.py"
       - "tests/test_windows_license_inventory.py"
       - "scripts/windows_smoke.py"
@@ -22,6 +24,8 @@ on:
       - "packaging/windows/**"
       - "scripts/windows_artifact_report.py"
       - "scripts/sign_windows_release.ps1"
+      - "scripts/verify_cross_platform_release.py"
+      - "tests/test_cross_platform_release.py"
       - "scripts/windows_license_inventory.py"
       - "tests/test_windows_license_inventory.py"
       - "scripts/windows_smoke.py"
@@ -53,6 +57,8 @@ jobs:
         run: python -m compileall -q apps/mobibot-desktop/src
       - name: 桌面端单元测试
         run: pytest apps/mobibot-desktop/tests -q
+      - name: 跨平台发布报告一致性测试
+        run: python -m unittest discover -s tests -p test_cross_platform_release.py
 
 
   package-windows:
