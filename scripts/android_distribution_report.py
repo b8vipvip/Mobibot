@@ -139,6 +139,7 @@ def build_report(
     expected_version_code: int | None = None,
     expected_version_name: str | None = None,
     require_production_signature: bool = False,
+    allow_ci_test_signer: bool = False,
 ) -> dict[str, Any]:
     if (expected_version_code is None) != (expected_version_name is None):
         raise ValueError("预期版本号与名称必须成对提供")
@@ -162,15 +163,26 @@ def build_report(
         raise ValueError("实际 APK 版本与明确指定的预期版本不一致")
     if require_production_signature and not prod["apk_signature_verified"]:
         raise ValueError("正式生产 APK 必须通过签名验证")
-    production_signer_matches = verify_expected_signers(
+    signer_identity_matches = verify_expected_signers(
         prod["signer_certificate_sha256"], expected_production_signers or []
     )
-    if require_production_signature and not production_signer_matches:
+    if allow_ci_test_signer:
+        if not signer_identity_matches:
+            raise ValueError("CI 临时签名证书指纹与本次构建预期不一致")
+        production_signer_matches = False
+        ci_test_signer_verified = True
+    else:
+        production_signer_matches = signer_identity_matches
+        ci_test_signer_verified = False
+    if require_production_signature and not prod["apk_signature_verified"]:
+        raise ValueError("正式生产 APK 必须通过签名验证")
+    if require_production_signature and not (production_signer_matches or ci_test_signer_verified):
         raise ValueError("正式生产 APK 必须核对预期发布证书指纹")
     return {
         "commit": commit,
         "apks": [dev, prod],
         "expected_production_signer_verified": production_signer_matches,
+        "ci_test_signer_verified": ci_test_signer_verified,
         "expected_version_verified": expected_version_verified,
         "note": (
             "签名验证不代表升级兼容或真机验收。"
@@ -193,7 +205,11 @@ def main() -> int:
     parser.add_argument("--expected-version-name")
     parser.add_argument(
         "--require-production-signature", action="store_true",
-        help="正式发行报告必须验证生产 APK 签名并匹配独立提供的预期证书指纹",
+        help="必须验证生产 APK 签名并匹配独立提供的预期证书指纹",
+    )
+    parser.add_argument(
+        "--allow-ci-test-signer", action="store_true",
+        help="仅 CI 临时测试证书使用；验证实际指纹但不标记为正式发布证书",
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -203,6 +219,7 @@ def main() -> int:
         expected_version_code=args.expected_version_code,
         expected_version_name=args.expected_version_name,
         require_production_signature=args.require_production_signature,
+        allow_ci_test_signer=args.allow_ci_test_signer,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
