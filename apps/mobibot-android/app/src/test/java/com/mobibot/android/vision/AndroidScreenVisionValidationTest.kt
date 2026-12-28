@@ -60,6 +60,12 @@ class AndroidScreenVisionValidationTest {
         assertEquals(40, region.width)
         assertEquals(25, region.height)
         assertEquals(1_000, region.pixelCount)
+        assertEquals(120, region.screenX(0))
+        assertEquals(159, region.screenX(39))
+        assertEquals(340, region.screenY(0))
+        assertEquals(364, region.screenY(24))
+        assertThrows(IllegalArgumentException::class.java) { region.screenX(40) }
+        assertThrows(IllegalArgumentException::class.java) { region.screenY(25) }
     }
 
     @Test
