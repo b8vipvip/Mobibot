@@ -619,8 +619,23 @@ class AndroidTaskJournal(private val directory: File) {
                 val restored = !backup.exists() || backup.renameTo(target)
                 throw IOException(if (restored) "写入任务记录失败" else "写入失败，旧记录备份已保留")
             }
-            // Only a successful replacement permits cleanup. On any earlier
-            // failure keep backup evidence intact.
+            // Rename success alone is not sufficient evidence that the committed
+            // record is readable and identical. Keep the previous record until a
+            // strict read-back validates the exact new transaction.
+            val committed = try {
+                readRecord(target)
+            } catch (error: IOException) {
+                throw IOException("任务记录提交后无法重新读取；旧记录备份已保留", error)
+            }
+            val expected = record.copy(
+                scriptName = record.scriptName?.takeIf { it.isNotBlank() },
+                progress = record.progress?.takeIf { it.isNotBlank() },
+                message = record.message?.takeIf { it.isNotBlank() },
+            )
+            if (committed != expected) {
+                throw IOException("任务记录提交后内容与预期不一致；旧记录备份已保留")
+            }
+            // Only a successful replacement and strict read-back permits cleanup.
             if (backup.exists()) backup.delete()
         } finally {
             temporary.delete()
