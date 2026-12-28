@@ -13,4 +13,6 @@ internal object PythonTaskCoordinatorOwner {
         registry.acquire { retained ?: PythonTaskCoordinator(context.applicationContext) }
 
     fun release(coordinator: PythonTaskCoordinator): Boolean = registry.release(coordinator)
+
+    fun hasActiveScriptTask(): Boolean = registry.peek()?.hasActiveScriptTask() == true
 }
