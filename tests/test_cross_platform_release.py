@@ -86,6 +86,13 @@ class CrossPlatformReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "版本"):
             MODULE.verify_release_pair(android_report(), windows_report(), COMMIT, "0.1.1")
 
+    def test_rejects_android_ci_test_signer_as_release_identity(self):
+        report = android_report()
+        report["ci_test_signer_verified"] = True
+        report["expected_production_signer_verified"] = False
+        with self.assertRaisesRegex(ValueError, "未验证预期生产签名证书"):
+            MODULE.verify_release_pair(report, windows_report(), COMMIT, VERSION)
+
     def test_rejects_missing_or_unverified_android_signer(self):
         for mutate in (
             lambda report: report.update(expected_production_signer_verified=False),
