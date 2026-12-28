@@ -47,11 +47,7 @@ internal fun resolveAndroidVisionRegion(
     return AndroidVisionRegion(x, y, width, height)
 }
 
-import android.graphics.BitmapFactory
-import android.graphics.Color
-import org.json.JSONArray
-import org.json.JSONObject
-import java.security.MessageDigest
+
 
 /**
  * Bound bitmap allocations before decoding untrusted screenshots or project templates.
