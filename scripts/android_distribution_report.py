@@ -138,6 +138,7 @@ def build_report(
     *,
     expected_version_code: int | None = None,
     expected_version_name: str | None = None,
+    require_production_signature: bool = False,
 ) -> dict[str, Any]:
     if (expected_version_code is None) != (expected_version_name is None):
         raise ValueError("预期版本号与名称必须成对提供")
@@ -162,6 +163,10 @@ def build_report(
     production_signer_matches = verify_expected_signers(
         prod["signer_certificate_sha256"], expected_production_signers or []
     )
+    if require_production_signature and not prod["apk_signature_verified"]:
+        raise ValueError("正式生产 APK 必须通过签名验证")
+    if require_production_signature and not production_signer_matches:
+        raise ValueError("正式生产 APK 必须核对预期发布证书指纹")
     return {
         "commit": commit,
         "apks": [dev, prod],
@@ -186,6 +191,10 @@ def main() -> int:
     )
     parser.add_argument("--expected-version-code", type=int)
     parser.add_argument("--expected-version-name")
+    parser.add_argument(
+        "--require-production-signature", action="store_true",
+        help="正式发行报告必须验证生产 APK 签名并匹配独立提供的预期证书指纹",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     report = build_report(
@@ -193,6 +202,7 @@ def main() -> int:
         args.expected_production_cert_sha256,
         expected_version_code=args.expected_version_code,
         expected_version_name=args.expected_version_name,
+        require_production_signature=args.require_production_signature,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
