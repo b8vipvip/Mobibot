@@ -139,7 +139,152 @@ jobs:
           $fingerprint = [Convert]::ToHexString(
             [System.Security.Cryptography.SHA256]::HashData($certificate.RawData)
           ).ToLowerInvariant()
-          if ($fingerprint.Length -ne 64 -or $fingerprint -notmatch '^[0-9a-f]+$') { throw "临时证书 SHA-256 无效" }
+          if ($fingerprint.Length -ne 64 -or $fingerprint -notmatch '^[0-9a-f]+          @(
+            "MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PATH=$pfx"
+            "MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PASSWORD=$password"
+            "MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256=$fingerprint"
+          ) | Add-Content -Path $env:GITHUB_ENV
+          & scripts/sign_windows_release.ps1 -Path "dist/Mobibot/Mobibot.exe" -RequireSignature
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 启动与关闭冒烟测试
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          python scripts/windows_smoke.py --exe ".\dist\Mobibot\Mobibot.exe" --stage built --commit $env:GITHUB_SHA --evidence-output (Join-Path $env:RUNNER_TEMP "MobibotSmoke-built.json")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 写入构建信息并打包
+        shell: pwsh
+        run: |
+          $version = python -c "import tomllib; print(tomllib.load(open('apps/mobibot-desktop/pyproject.toml', 'rb'))['project']['version'])"
+          @"
+          产品：Mobibot Windows 桌面工作台
+          版本：$version
+          构建提交：$env:GITHUB_SHA
+          "@ | Set-Content -Encoding UTF8 ".\dist\Mobibot\BUILD_INFO.txt"
+          Compress-Archive -Path ".\dist\Mobibot" -DestinationPath ".\dist\Mobibot-Windows-x64.zip" -Force
+
+      - name: 解压实际便携版并启动验证
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $portableDir = Join-Path $env:RUNNER_TEMP "MobibotPortableSmoke"
+          python -c "from pathlib import Path; from scripts.windows_artifact_report import check_portable_before_extraction; check_portable_before_extraction(Path('dist/Mobibot-Windows-x64.zip'))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive -LiteralPath ".\dist\Mobibot-Windows-x64.zip" -DestinationPath $portableDir -Force
+          $appDir = Join-Path $portableDir "Mobibot"
+          python scripts/windows_smoke.py --exe (Join-Path $appDir "Mobibot.exe") --stage portable --commit $env:GITHUB_SHA --evidence-output (Join-Path $env:RUNNER_TEMP "MobibotSmoke-portable.json")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $appDir "runtime\python.exe") -I -c "import mobibot, cv2, PIL, pytesseract"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 安装 Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: 构建 Windows 安装程序
+        shell: pwsh
+        run: |
+          $version = python -c "import tomllib; print(tomllib.load(open('apps/mobibot-desktop/pyproject.toml', 'rb'))['project']['version'])"
+          $compiler = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\\ISCC.exe"
+          & $compiler "/DAppVersion=$version" "packaging/windows/Mobibot.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 签名并验证 Windows 安装程序
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          & scripts/sign_windows_release.ps1 -Path "dist/installer/Mobibot-Setup-x64.exe" -RequireSignature
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 安装、启动与卸载冒烟测试
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $installer = ".\\dist\\installer\\Mobibot-Setup-x64.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP "MobibotInstallerSmoke"
+          $installProcess = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="' + $installDir + '"')) -Wait -PassThru
+          if ($installProcess.ExitCode -ne 0) { exit $installProcess.ExitCode }
+          if (-not (Test-Path (Join-Path $installDir "Mobibot.exe"))) {
+            throw "安装后没有找到 Mobibot.exe"
+          }
+          python scripts/windows_smoke.py --exe (Join-Path $installDir "Mobibot.exe") --stage installed --commit $env:GITHUB_SHA --evidence-output (Join-Path $env:RUNNER_TEMP "MobibotSmoke-installed.json")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $runtimePython = Join-Path $installDir "runtime\\python.exe"
+          if (-not (Test-Path $runtimePython -PathType Leaf)) {
+            throw "安装后独立脚本运行环境缺失"
+          }
+          & $runtimePython -I -c "import mobibot, cv2, PIL, pytesseract; print('Installed Mobibot script runtime OK')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $uninstallProcess = Start-Process -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+          if ($uninstallProcess.ExitCode -ne 0) { exit $uninstallProcess.ExitCode }
+          if (Test-Path (Join-Path $installDir "Mobibot.exe")) {
+            throw "卸载后 Mobibot.exe 仍然存在"
+          }
+
+      - name: 验证实际分发文件并生成构建清单
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -p test_windows_smoke.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_windows_artifact_report.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = python -c "import tomllib; print(tomllib.load(open('apps/mobibot-desktop/pyproject.toml', 'rb'))['project']['version'])"
+          $app = Join-Path $env:RUNNER_TEMP "MobibotPortableSmoke\Mobibot\Mobibot.exe"
+          $setup = ".\dist\installer\Mobibot-Setup-x64.exe"
+          $appSignature = Get-AuthenticodeSignature -LiteralPath $app
+          $setupSignature = Get-AuthenticodeSignature -LiteralPath $setup
+          function Get-CertificateSha256($signature) {
+            if (-not $signature.SignerCertificate) { return "" }
+            $hasher = [System.Security.Cryptography.SHA256]::Create()
+            try {
+              return -join ($hasher.ComputeHash($signature.SignerCertificate.RawData) |
+                ForEach-Object { $_.ToString("x2") })
+            } finally { $hasher.Dispose() }
+          }
+          $appSha = Get-CertificateSha256 $appSignature
+          $setupSha = Get-CertificateSha256 $setupSignature
+          python scripts/windows_artifact_report.py --portable ".\dist\Mobibot-Windows-x64.zip" --installer $setup --version $version --commit $env:GITHUB_SHA --portable-signature-status ($appSignature.Status.ToString()) --installer-signature-status ($setupSignature.Status.ToString()) "--portable-certificate-sha256=$appSha" "--installer-certificate-sha256=$setupSha" "--expected-portable-certificate-sha256=$env:MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256" "--expected-installer-certificate-sha256=$env:MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256" --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-built.json") --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-portable.json") --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-installed.json") --output "dist/windows-artifact-report.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 盘点实际 Windows 包内许可证材料
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -p test_windows_license_inventory.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/windows_license_inventory.py --portable "dist/Mobibot-Windows-x64.zip" --commit $env:GITHUB_SHA --distribution-report "dist/windows-artifact-report.json" --output "dist/windows-license-inventory.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 上传独立 Windows 许可证材料盘点报告
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobibot-windows-license-inventory
+          if-no-files-found: error
+          path: dist/windows-license-inventory.json
+
+      - name: 上传 Windows 便携版与安装程序
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobibot-windows-x64
+          if-no-files-found: error
+          path: |
+            dist/Mobibot-Windows-x64.zip
+            dist/installer/Mobibot-Setup-x64.exe
+            dist/windows-artifact-report.json
+            dist/windows-license-inventory.json
+) { throw "临时证书 SHA-256 无效" }
+          try {
+            & scripts/sign_windows_release.ps1 -Path "dist/Mobibot/Mobibot.exe" -CertificatePath $pfx -CertificatePassword $password -ExpectedCertificateSha256 ("0" * 64) -RequireSignature
+            throw "错误的预期证书指纹被错误接受"
+          } catch {
+            if ($_.Exception.Message -notlike "*PFX 内证书身份与独立预期 SHA-256 不一致*") { throw }
+          }
+          try {
+            & scripts/sign_windows_release.ps1 -Path "dist/Mobibot/Mobibot.exe" -RequireSignature -RequireTimestamp
+            throw "缺少时间戳 URL 时错误地允许正式签名"
+          } catch {
+            if ($_.Exception.Message -notlike "*必须配置可信 RFC 3161 时间戳服务*") { throw }
+          }
           @(
             "MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PATH=$pfx"
             "MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PASSWORD=$password"
