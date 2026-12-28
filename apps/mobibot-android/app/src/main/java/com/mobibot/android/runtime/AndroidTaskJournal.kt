@@ -39,6 +39,7 @@ class AndroidTaskJournal(private val directory: File) {
         const val STATUS_CANCELLED = "cancelled"
         const val STATUS_INTERRUPTED = "interrupted"
         const val STATUS_ACKNOWLEDGED = "acknowledged"
+        private const val CURRENT_SCHEMA_VERSION = 1
         // Activity recreation can open multiple journal instances for the same app process.
         // Serialize the whole read/restore/write transaction, not only a single instance.
         private val processJournalLock = Any()
@@ -533,6 +534,14 @@ class AndroidTaskJournal(private val directory: File) {
         } catch (error: Exception) {
             throw IOException("任务记录格式无效", error)
         }
+        val schemaVersion = try {
+            if (json.has("schemaVersion")) json.integerField("schemaVersion") else 0L
+        } catch (error: Exception) {
+            throw IOException("任务记录版本字段无效", error)
+        }
+        if (schemaVersion !in 0L..CURRENT_SCHEMA_VERSION.toLong()) {
+            throw IOException("任务记录版本不受支持：$schemaVersion")
+        }
         val record = try {
             AndroidTaskRecord(
                 id = json.stringField("id"),
@@ -578,6 +587,7 @@ class AndroidTaskJournal(private val directory: File) {
     private fun encodeRecord(record: AndroidTaskRecord): ByteArray {
         validate(record)
         val json = JSONObject()
+            .put("schemaVersion", CURRENT_SCHEMA_VERSION)
             .put("id", record.id)
             .put("scriptName", record.scriptName)
             .put("scriptSha256", record.scriptSha256)
