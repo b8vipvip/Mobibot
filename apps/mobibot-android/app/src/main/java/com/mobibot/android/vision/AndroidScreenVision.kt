@@ -7,6 +7,49 @@ import org.json.JSONObject
 import java.security.MessageDigest
 
 /**
+ * Validated screenshot subregion. Pixel storage is proportional to the
+ * requested area, while coordinates exposed to callers remain screen-relative.
+ */
+internal data class AndroidVisionRegion(
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val height: Int,
+) {
+    val pixelCount: Int get() = width * height
+
+    fun screenX(localX: Int): Int {
+        require(localX in 0 until width) { "区域内 X 坐标越界" }
+        return left + localX
+    }
+
+    fun screenY(localY: Int): Int {
+        require(localY in 0 until height) { "区域内 Y 坐标越界" }
+        return top + localY
+    }
+}
+
+internal fun resolveAndroidVisionRegion(
+    imageWidth: Int, imageHeight: Int,
+    x: Int, y: Int, width: Int, height: Int,
+): AndroidVisionRegion {
+    validateAndroidVisionImageDimensions(imageWidth, imageHeight)
+    if (x == -1 && y == -1 && width == -1 && height == -1) {
+        return AndroidVisionRegion(0, 0, imageWidth, imageHeight)
+    }
+    require(x >= 0 && y >= 0 && width > 0 && height > 0) {
+        "搜索区域必须是有效的 x、y、width、height"
+    }
+    require(x <= imageWidth && y <= imageHeight &&
+        width <= imageWidth - x && height <= imageHeight - y) {
+        "搜索区域超出屏幕范围"
+    }
+    return AndroidVisionRegion(x, y, width, height)
+}
+
+
+
+/**
  * Bound bitmap allocations before decoding untrusted screenshots or project templates.
  * 16 Mi pixels keeps the pixel buffer below 64 MiB for ARGB_8888.
  */
@@ -99,15 +142,20 @@ object AndroidScreenVision {
         try {
             val width = bitmap.width
             val height = bitmap.height
-            val (left, top, searchWidth, searchHeight) =
-                resolveRegion(width, height, regionX, regionY, regionWidth, regionHeight)
-            val pixels = IntArray(width * height)
-            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            val region = resolveAndroidVisionRegion(
+                width, height, regionX, regionY, regionWidth, regionHeight,
+            )
+            // Allocate only the requested region; a small-area search no longer
+            // duplicates the entire 16 Mi-pixel screenshot into another IntArray.
+            val pixels = IntArray(region.pixelCount)
+            bitmap.getPixels(
+                pixels, 0, region.width, region.left, region.top, region.width, region.height,
+            )
             val matches = JSONArray()
             var count = 0
-            for (y in top until top + searchHeight) {
-                for (x in left until left + searchWidth) {
-                    val pixel = pixels[y * width + x]
+            for (y in 0 until region.height) {
+                for (x in 0 until region.width) {
+                    val pixel = pixels[y * region.width + x]
                     val actualRed = Color.red(pixel)
                     val actualGreen = Color.green(pixel)
                     val actualBlue = Color.blue(pixel)
@@ -125,8 +173,8 @@ object AndroidScreenVision {
                     if (matched) {
                         matches.put(
                             JSONObject()
-                                .put("x", x)
-                                .put("y", y)
+                                .put("x", region.screenX(x))
+                                .put("y", region.screenY(y))
                                 .put("r", actualRed)
                                 .put("g", actualGreen)
                                 .put("b", actualBlue),
@@ -189,11 +237,14 @@ object AndroidScreenVision {
             val sourceHeight = source.height
             val originalTemplateWidth = template.width
             val originalTemplateHeight = template.height
-            val (left, top, searchWidth, searchHeight) =
-                resolveRegion(sourceWidth, sourceHeight, regionX, regionY, regionWidth, regionHeight)
-            val sourcePixels = IntArray(sourceWidth * sourceHeight)
+            val region = resolveAndroidVisionRegion(
+                sourceWidth, sourceHeight, regionX, regionY, regionWidth, regionHeight,
+            )
+            // Template scanning uses region-local pixels; result coordinates are
+            // translated back to the original screenshot below.
+            val sourcePixels = IntArray(region.pixelCount)
             source.getPixels(
-                sourcePixels, 0, sourceWidth, 0, 0, sourceWidth, sourceHeight
+                sourcePixels, 0, region.width, region.left, region.top, region.width, region.height,
             )
 
             data class Match(
@@ -222,7 +273,7 @@ object AndroidScreenVision {
             for (scale in scales.distinct()) {
                 val scaledSize = resolveAndroidTemplateScale(
                     originalTemplateWidth, originalTemplateHeight, scale,
-                    searchWidth, searchHeight,
+                    region.width, region.height,
                 ) ?: continue
                 val (scaledWidth, scaledHeight) = scaledSize
                 validScaleFound = true
@@ -242,12 +293,12 @@ object AndroidScreenVision {
                         templatePixels, 0, scaledWidth, 0, 0, scaledWidth, scaledHeight
                     )
                     scanAndroidTemplateSamples(
-                        sourcePixels, sourceWidth, sourceHeight,
+                        sourcePixels, region.width, region.height,
                         templatePixels, scaledWidth, scaledHeight,
-                        left, top, searchWidth, searchHeight,
+                        0, 0, region.width, region.height,
                         threshold, pixelTolerance, budget,
                     ) { x, y, score ->
-                        val candidate = Match(x, y, scaledWidth, scaledHeight, score)
+                        val candidate = Match(region.screenX(x), region.screenY(y), scaledWidth, scaledHeight, score)
                         val overlapIndex = best.indexOfFirst {
                             budget.charge()
                             overlapRatio(candidate, it) >= 0.20
@@ -315,24 +366,5 @@ object AndroidScreenVision {
             .digest(png)
             .joinToString("") { "%02x".format(it) }
 
-    private fun resolveRegion(
-        imageWidth: Int,
-        imageHeight: Int,
-        x: Int,
-        y: Int,
-        width: Int,
-        height: Int,
-    ): IntArray {
-        if (x == -1 && y == -1 && width == -1 && height == -1) {
-            return intArrayOf(0, 0, imageWidth, imageHeight)
-        }
-        require(x >= 0 && y >= 0 && width > 0 && height > 0) {
-            "搜索区域必须是有效的 x、y、width、height"
-        }
-        require(x <= imageWidth && y <= imageHeight &&
-            width <= imageWidth - x && height <= imageHeight - y) {
-            "搜索区域超出屏幕范围"
-        }
-        return intArrayOf(x, y, width, height)
-    }
+
 }
