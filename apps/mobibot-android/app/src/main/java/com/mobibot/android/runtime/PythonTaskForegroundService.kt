@@ -29,6 +29,10 @@ class PythonTaskForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            if (taskCoordinator?.hasActiveScriptTask() == true) {
+                android.util.Log.w("Mobibot", "脚本仍在执行，忽略前台服务停止指令")
+                return START_NOT_STICKY
+            }
             progressGate.deactivate(this)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
@@ -51,6 +55,10 @@ class PythonTaskForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        if (taskCoordinator?.hasActiveScriptTask() == true) {
+            android.util.Log.w("Mobibot", "前台服务在脚本终态前销毁；任务日志将在下次启动时供人工复核")
+        }
+        taskCoordinator = null
         progressGate.deactivate(this)
         super.onDestroy()
     }
