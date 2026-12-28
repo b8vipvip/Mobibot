@@ -45,3 +45,15 @@ mobibot-desktop
 Windows 便携版和安装版在 `runtime/python.exe` 中附带独立 CPython 运行时，以及 Mobibot SDK 的视觉/OCR Python 依赖。脚本编辑器在打包版中使用该解释器启动用户脚本，不依赖用户另外安装 Python，也不会错误地再次启动 Mobibot GUI 主程序。开发环境仍使用当前 Python 解释器；断点调试在桌面进程内执行，使用现有断点和单步调试器。
 
 该运行时与桌面 GUI 的 PyInstaller 环境隔离；用户脚本仍以当前 Windows 用户权限执行。运行前会显示执行确认，只有可信脚本才应运行。Tesseract OCR 引擎和 Android ADB 等外部系统程序仍需按对应功能单独安装/配置。
+
+
+## Windows 正式版 Authenticode 签名
+
+Windows 正式发行的便携版主程序和安装程序必须分别完成 Authenticode 签名，并在分发报告中核对两者的预期证书 SHA-256。签名辅助脚本为 `scripts/sign_windows_release.ps1`，通过受保护环境变量读取 PFX 路径、PFX 密码、独立预期证书 SHA-256 和可选 RFC 3161 时间戳 URL：
+
+- `MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PATH`
+- `MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PASSWORD`
+- `MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256`
+- `MOBIBOT_WINDOWS_TIMESTAMP_URL`
+
+正式发行必须使用受保护 GitHub Environment Secrets，并调用 `-RequireSignature -RequireTimestamp`；时间戳 URL 必须是 HTTPS。签名脚本会核对 PFX 内证书、signtool 签名结果、系统 Authenticode 状态及实际签名证书指纹。常规 CI 每次生成临时自签名证书并信任于当前 runner，仅验证签名链路和报告门禁；临时证书和 CI 产物不得用于正式分发。真实受信任发布证书、时间戳服务和目标 Windows 主机升级/回滚仍需单独配置与验收。
