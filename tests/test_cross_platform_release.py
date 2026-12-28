@@ -49,6 +49,7 @@ def android_report():
 
 def windows_report():
     return {
+        "component": "mobibot-desktop",
         "commit": COMMIT,
         "version": VERSION,
         "expected_release_signers_verified": True,
