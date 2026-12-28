@@ -2761,20 +2761,24 @@ class MainActivity : Activity() {
         retainedTaskPoll?.let { mainHandler.removeCallbacks(it) }
         retainedTaskPoll = null
         if (::coordinator.isInitialized) {
-            if (!coordinator.hasActiveScriptTask()) coordinator.closeOwnedSemanticRecording()
-            if (isChangingConfigurations) {
-                if (!coordinator.hasActiveScriptTask()) coordinator.cancelActive()
-            } else if (coordinator.hasActiveScriptTask()) {
-                // The foreground service and process-scoped registry now own the
-                // running task. Finishing this Activity must not cancel its token,
-                // close its callback gate, or shut down the Python executor.
-            } else {
-                coordinator.cancelActive()
-                coordinator.shutdown()
-                PythonTaskCoordinatorOwner.release(coordinator)
-                // An idle Activity may be the last owner of a stale notification.
-                AndroidScriptForegroundGuard.cleanupUnowned(coordinator::hasAnyScriptTask) {
-                    PythonTaskForegroundService.stop(this)
+            when (AndroidActivityTaskExitPolicy.decide(isChangingConfigurations, coordinator.hasActiveScriptTask())) {
+                ActivityTaskExitAction.PRESERVE_RUNNING_SCRIPT -> {
+                    // The foreground service and process-scoped registry own the
+                    // running task. Activity teardown must not cancel or close it.
+                }
+                ActivityTaskExitAction.CANCEL_RETAINED_TASK -> {
+                    coordinator.closeOwnedSemanticRecording()
+                    coordinator.cancelActive()
+                }
+                ActivityTaskExitAction.RELEASE_IDLE_OWNER -> {
+                    coordinator.closeOwnedSemanticRecording()
+                    coordinator.cancelActive()
+                    coordinator.shutdown()
+                    PythonTaskCoordinatorOwner.release(coordinator)
+                    // An idle Activity may be the last owner of a stale notification.
+                    AndroidScriptForegroundGuard.cleanupUnowned(coordinator::hasAnyScriptTask) {
+                        PythonTaskForegroundService.stop(this)
+                    }
                 }
             }
         }
