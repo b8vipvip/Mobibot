@@ -56,7 +56,8 @@ def verify_release_pair(
         raise ValueError("Android 报告必须且仅包含一个 productionRelease APK")
     apk = production[0]
     if (
-        apk.get("version_name") != expected_version
+        apk.get("application_id") != "com.mobibot.android"
+        or apk.get("version_name") != expected_version
         or type(apk.get("version_code")) is not int
         or apk["version_code"] <= 0
         or apk.get("apk_signature_verified") is not True
