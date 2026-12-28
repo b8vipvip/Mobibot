@@ -2761,7 +2761,7 @@ class MainActivity : Activity() {
         retainedTaskPoll?.let { mainHandler.removeCallbacks(it) }
         retainedTaskPoll = null
         if (::coordinator.isInitialized) {
-            coordinator.closeOwnedSemanticRecording()
+            if (!coordinator.hasActiveScriptTask()) coordinator.closeOwnedSemanticRecording()
             if (isChangingConfigurations) {
                 if (!coordinator.hasActiveScriptTask()) coordinator.cancelActive()
             } else if (coordinator.hasActiveScriptTask()) {
