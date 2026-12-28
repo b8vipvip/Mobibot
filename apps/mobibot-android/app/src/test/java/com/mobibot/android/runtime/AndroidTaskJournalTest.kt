@@ -152,12 +152,15 @@ class AndroidTaskJournalTest {
             assertEquals(AndroidTaskJournal.STATUS_SUCCEEDED, journal.load()?.status)
             assertFalse(backup.exists())
 
-            val second = journal.start("second", """{"steps":[{}]}""", 120L)
-            assertEquals(second, journal.load())
+            val second = journal.start("", """{"steps":[{}]}""", 120L)
+            assertNull(journal.load()?.scriptName)
             assertFalse(backup.exists())
-            journal.finish(second.id, AndroidTaskJournal.STATUS_FAILED, "failed", 130L)
+            journal.updateProgress(second.id, "", 125L)
+            journal.finish(second.id, AndroidTaskJournal.STATUS_FAILED, "", 130L)
             assertEquals(AndroidTaskJournal.STATUS_FAILED, journal.load()?.status)
             assertEquals(second.id, journal.load()?.id)
+            assertNull(journal.load()?.progress)
+            assertNull(journal.load()?.message)
             assertTrue(active.isFile)
             assertFalse(backup.exists())
         } finally {
