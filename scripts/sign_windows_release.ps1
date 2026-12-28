@@ -53,7 +53,7 @@ try {
     }
 
     $sdkRoots = @(
-        (Join-Path $env:ProgramFiles "(x86)\Windows Kits\10\bin"),
+        (Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"),
         (Join-Path $env:ProgramFiles "Windows Kits\10\bin")
     ) | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
     $signTool = $sdkRoots |
