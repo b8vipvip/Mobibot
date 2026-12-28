@@ -31,6 +31,35 @@ val distributionVersionName = requestedVersionName?.also { raw ->
     }
 } ?: "0.1.0"
 
+// Release signing is opt-in for ordinary CI builds, but a release build can
+// require it explicitly. Partial credentials always fail closed.
+val releaseSigningPath = providers.environmentVariable("MOBIBOT_ANDROID_KEYSTORE_PATH").orNull
+val releaseStorePassword = providers.environmentVariable("MOBIBOT_ANDROID_KEYSTORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("MOBIBOT_ANDROID_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("MOBIBOT_ANDROID_KEY_PASSWORD").orNull
+val releaseSigningValues = listOf(
+    releaseSigningPath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword,
+)
+val releaseSigningProvided = releaseSigningValues.any { !it.isNullOrBlank() }
+val releaseSigningComplete = releaseSigningValues.all { !it.isNullOrBlank() }
+val requireReleaseSigningRaw = providers.gradleProperty("mobibotRequireReleaseSigning").orNull ?: "false"
+require(requireReleaseSigningRaw == "true" || requireReleaseSigningRaw == "false") {
+    "mobibotRequireReleaseSigning 只能是 true 或 false"
+}
+val requireReleaseSigning = requireReleaseSigningRaw == "true"
+require(!releaseSigningProvided || releaseSigningComplete) {
+    "Android 正式版签名配置不完整，必须同时提供 keystore 路径、store password、key alias 和 key password"
+}
+require(!requireReleaseSigning || releaseSigningComplete) {
+    "已要求 Android 正式版签名，但缺少完整签名凭据"
+}
+val releaseKeystore = releaseSigningPath?.let(::file)
+if (releaseSigningComplete) {
+    require(releaseKeystore != null && releaseKeystore.isFile && !releaseKeystore.isDirectory) {
+        "Android 正式版 keystore 必须是存在的普通文件"
+    }
+}
+
 android {
     namespace = "com.mobibot.android"
     compileSdk = 35
@@ -69,9 +98,23 @@ android {
         jvmTarget = "17"
     }
 
+    signingConfigs {
+        if (releaseSigningComplete) {
+            create("mobibotRelease") {
+                storeFile = releaseKeystore
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (releaseSigningComplete) {
+                signingConfig = signingConfigs.getByName("mobibotRelease")
+            }
         }
     }
 
@@ -101,6 +144,15 @@ chaquopy {
 tasks.register("printMobibotDistributionVersion") {
     doLast {
         println("MOBIBOT_ANDROID_DISTRIBUTION=${distributionVersionCode}:${distributionVersionName}")
+    }
+}
+
+tasks.register("verifyMobibotReleaseSigningConfiguration") {
+    doLast {
+        check(!requireReleaseSigning || releaseSigningComplete) {
+            "Android 正式版签名配置未满足要求"
+        }
+        println("MOBIBOT_ANDROID_RELEASE_SIGNING=${if (releaseSigningComplete) "configured" else "not-configured"}")
     }
 }
 
