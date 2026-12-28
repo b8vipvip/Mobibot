@@ -231,7 +231,7 @@ jobs:
       - name: 签名并验证 Windows 安装程序
         shell: pwsh
         run: |
-          & scripts/sign_windows_release.ps1 -Path "dist/installer/Mobibot-Setup-x64.exe" -RequireSignature
+          & scripts/sign_windows_release.ps1 -Path "dist/installer/Mobibot-Setup-x64.exe" -CertificatePath $env:MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PATH -CertificatePassword $env:MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PASSWORD -ExpectedCertificateSha256 $env:MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256 -RequireSignature -AllowUntrustedTestCertificate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 安装、启动与卸载冒烟测试
