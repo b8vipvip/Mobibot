@@ -248,6 +248,27 @@ class WindowsArtifactReportTests(unittest.TestCase):
                 "a" * 64, "b" * 64, "b" * 64, "b" * 64,
             )
 
+    def test_ci_self_signed_artifacts_are_reported_separately_from_release_signing(self) -> None:
+        self.write_portable()
+        report = build_report(
+            self.portable, self.installer, VERSION, COMMIT, "UnknownError", "UnknownError",
+            "a" * 64, "a" * 64, "A" * 64, "a" * 64,
+            allow_untrusted_test_signatures=True,
+        )
+        self.assertTrue(report["ci_test_signers_verified"])
+        self.assertFalse(report["expected_release_signers_verified"])
+        with self.assertRaisesRegex(ValueError, "签名状态或证书身份"):
+            build_report(
+                self.portable, self.installer, VERSION, COMMIT, "UnknownError", "UnknownError",
+                "a" * 64, "b" * 64, "a" * 64, "a" * 64,
+                allow_untrusted_test_signatures=True,
+            )
+        with self.assertRaisesRegex(ValueError, "不匹配"):
+            build_report(
+                self.portable, self.installer, VERSION, COMMIT, "UnknownError", "UnknownError",
+                "a" * 64, "a" * 64, "a" * 64, "a" * 64,
+            )
+
     def test_release_gate_rejects_partial_or_malformed_expected_identity(self) -> None:
         self.write_portable()
         with self.assertRaisesRegex(ValueError, "同时提供"):
