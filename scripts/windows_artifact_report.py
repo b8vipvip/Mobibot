@@ -194,6 +194,29 @@ def verify_expected_signers(
     return True
 
 
+def verify_expected_test_signers(
+    portable_status: str,
+    installer_status: str,
+    portable_cert: str | None,
+    installer_cert: str | None,
+    expected_portable: str | None,
+    expected_installer: str | None,
+) -> bool:
+    """Verify CI-only self-signed artifacts without claiming trusted release signing."""
+    if not expected_portable and not expected_installer:
+        return False
+    if not expected_portable or not expected_installer:
+        raise ValueError("CI 测试构建必须同时提供便携程序与安装程序的预期签名证书")
+    if (
+        portable_status != "UnknownError"
+        or installer_status != "UnknownError"
+        or portable_cert != normalize_cert_sha256(expected_portable)
+        or installer_cert != normalize_cert_sha256(expected_installer)
+    ):
+        raise ValueError("Windows CI 测试签名状态或证书身份与预期不匹配")
+    return True
+
+
 def build_report(
     portable: Path,
     installer: Path,
@@ -207,6 +230,7 @@ def build_report(
     expected_installer_certificate_sha256: str | None = None,
     *,
     smoke_evidence: list[Path] | None = None,
+    allow_untrusted_test_signatures: bool = False,
 ) -> dict[str, Any]:
     if not version or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("版本为空或 Git 提交 SHA 无效")
@@ -223,10 +247,18 @@ def build_report(
         installer_signature_status == "Valid" and installer_cert is None
     ):
         raise ValueError("Authenticode 验证已通过但缺少签名证书指纹")
-    expected_signers_verified = verify_expected_signers(
-        portable_signature_status, installer_signature_status, portable_cert, installer_cert,
-        expected_portable_certificate_sha256, expected_installer_certificate_sha256,
-    )
+    test_signers_verified = False
+    if allow_untrusted_test_signatures:
+        test_signers_verified = verify_expected_test_signers(
+            portable_signature_status, installer_signature_status, portable_cert, installer_cert,
+            expected_portable_certificate_sha256, expected_installer_certificate_sha256,
+        )
+        expected_signers_verified = False
+    else:
+        expected_signers_verified = verify_expected_signers(
+            portable_signature_status, installer_signature_status, portable_cert, installer_cert,
+            expected_portable_certificate_sha256, expected_installer_certificate_sha256,
+        )
     return {
         "component": "mobibot-desktop",
         "version": version,
@@ -243,6 +275,7 @@ def build_report(
             "installer": installer_cert,
         },
         "expected_release_signers_verified": expected_signers_verified,
+        "ci_test_signers_verified": test_signers_verified,
         "gui_smoke_verified": bool(verified_smoke),
         "gui_smoke_evidence": verified_smoke,
         "note": "只有实际 Authenticode 验证和预期证书匹配均通过才确认发布签名身份；仍需真机及升级验收。",
@@ -261,6 +294,8 @@ def main() -> int:
     parser.add_argument("--installer-certificate-sha256")
     parser.add_argument("--expected-portable-certificate-sha256")
     parser.add_argument("--expected-installer-certificate-sha256")
+    parser.add_argument("--allow-untrusted-test-signatures", action="store_true",
+                        help="仅 CI 自签测试使用；不会标记为正式可信签名")
     parser.add_argument("--smoke-evidence", action="append", type=Path, default=[])
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -276,6 +311,7 @@ def main() -> int:
         args.expected_portable_certificate_sha256,
         args.expected_installer_certificate_sha256,
         smoke_evidence=args.smoke_evidence,
+        allow_untrusted_test_signatures=args.allow_untrusted_test_signatures,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
