@@ -169,7 +169,7 @@ jobs:
           }
           try {
             Write-Host "SIGNING_STAGE=invoke-signer"
-          & scripts/sign_windows_release.ps1 -Path "dist/Mobibot/Mobibot.exe" -RequireSignature -RequireTimestamp
+          & scripts/sign_windows_release.ps1 -Path "dist/Mobibot/Mobibot.exe" -CertificatePath $pfx -CertificatePassword $password -ExpectedCertificateSha256 $fingerprint -RequireSignature -RequireTimestamp
             throw "缺少时间戳 URL 时错误地允许正式签名"
           } catch {
             if ($_.Exception.Message -notlike "*必须配置可信 RFC 3161 时间戳服务*") { throw }
