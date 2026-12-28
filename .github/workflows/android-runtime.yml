@@ -113,20 +113,20 @@ jobs:
           set -euo pipefail
           keystore="$RUNNER_TEMP/mobibot-ci-test.jks"
           keytool -genkeypair -noprompt -keystore "$keystore" \
-            -storepass "mobibot-ci-only-store" -keypass "mobibot-ci-only-key" \
+            -storepass "mobibot-ci-only-store" -keypass "mobibot-ci-only-store" \
             -alias mobibot-ci-test -dname "CN=Mobibot CI Test Only" \
             -keyalg RSA -keysize 2048 -validity 2
           MOBIBOT_ANDROID_KEYSTORE_PATH="$keystore" \
             MOBIBOT_ANDROID_KEYSTORE_PASSWORD="mobibot-ci-only-store" \
             MOBIBOT_ANDROID_KEY_ALIAS="mobibot-ci-test" \
-            MOBIBOT_ANDROID_KEY_PASSWORD="mobibot-ci-only-key" \
+            MOBIBOT_ANDROID_KEY_PASSWORD="mobibot-ci-only-store" \
             gradle -p apps/mobibot-android :app:verifyMobibotReleaseSigningConfiguration \
               --console=plain -PmobibotRequireReleaseSigning=true
           {
             echo "MOBIBOT_ANDROID_KEYSTORE_PATH=$keystore"
             echo "MOBIBOT_ANDROID_KEYSTORE_PASSWORD=mobibot-ci-only-store"
             echo "MOBIBOT_ANDROID_KEY_ALIAS=mobibot-ci-test"
-            echo "MOBIBOT_ANDROID_KEY_PASSWORD=mobibot-ci-only-key"
+            echo "MOBIBOT_ANDROID_KEY_PASSWORD=mobibot-ci-only-store"
           } >> "$GITHUB_ENV"
 
       - name: 构建已签名的 CI 生产变体 APK（临时测试证书，不可发布）
