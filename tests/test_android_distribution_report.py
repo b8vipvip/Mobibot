@@ -214,7 +214,7 @@ class AndroidDistributionReportTests(unittest.TestCase):
         with patch.object(
             REPORT.subprocess, "run", side_effect=[badging, signed, badging, signed]
         ):
-            with self.assertRaisesRegex(ValueError, "CI 临时签名证书指纹"):
+            with self.assertRaisesRegex(ValueError, "实际签名证书与预期发布证书不一致"):
                 REPORT.build_report(
                     dev, prod, self.root, "a" * 40,
                     expected_production_signers=["b" * 64],
