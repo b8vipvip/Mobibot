@@ -6,10 +6,6 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
-import android.annotation.TargetApi
-import android.os.Build
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.CharacterCodingException
 import java.security.MessageDigest
@@ -626,7 +622,7 @@ class AndroidTaskJournal(private val directory: File) {
             // Persist the directory entry as well as the file contents. On API
             // 26+ Android exposes directory fsync through FileChannel; older
             // supported devices retain the file-fsync + atomic-rename guarantee.
-            syncDirectoryEntry()
+            AndroidTaskJournalDirectorySync.sync(directory)
             // Rename success alone is not sufficient evidence that the committed
             // record is readable and identical. Keep the previous record until a
             // strict read-back validates the exact new transaction.
@@ -647,18 +643,6 @@ class AndroidTaskJournal(private val directory: File) {
             if (backup.exists()) backup.delete()
         } finally {
             temporary.delete()
-        }
-    }
-
-    @TargetApi(Build.VERSION_CODES.O)
-    private fun syncDirectoryEntry() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        try {
-            FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { channel ->
-                channel.force(true)
-            }
-        } catch (error: Exception) {
-            throw IOException("无法同步任务记录目录；旧备份仍保留", error)
         }
     }
 
