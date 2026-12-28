@@ -92,7 +92,7 @@ class CrossPlatformReleaseTests(unittest.TestCase):
             lambda report: report["apks"][1].update(signer_certificate_sha256=[]),
             lambda report: report["apks"][1].update(sha256="not-a-digest"),
             lambda report: report["apks"][1].update(size_bytes=0),
-            lambda report: report["apks"][1].update(version_name="0.1.1"),
+            lambda report: report["apks"][1].update(version_name="0.1.1"),\n            lambda report: report["apks"][1].update(application_id="com.other.app"),
         ):
             with self.subTest(mutate=mutate):
                 report = android_report()
@@ -102,7 +102,7 @@ class CrossPlatformReleaseTests(unittest.TestCase):
 
     def test_rejects_missing_or_unverified_windows_signer(self):
         for mutate in (
-            lambda report: report.update(expected_release_signers_verified=False),
+            lambda report: report.update(component="other"),\n            lambda report: report.update(expected_release_signers_verified=False),
             lambda report: report.update(gui_smoke_verified=False),
             lambda report: report["authenticode_status"].update(installer="NotSigned"),
             lambda report: report["signer_certificate_sha256"].update(portable_executable="bad"),
