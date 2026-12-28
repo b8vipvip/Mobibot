@@ -38,7 +38,9 @@ def verify_release_pair(
         raise ValueError("Android 报告提交与本次发布提交不一致")
     if windows_report.get("commit") != expected_commit:
         raise ValueError("Windows 报告提交与本次发布提交不一致")
-    if windows_report.get("component") != "mobibot-desktop":\n        raise ValueError("Windows 报告组件身份无效")\n    if windows_report.get("version") != expected_version:
+    if windows_report.get("component") != "mobibot-desktop":
+        raise ValueError("Windows 报告组件身份无效")
+    if windows_report.get("version") != expected_version:
         raise ValueError("Windows 报告版本与本次发布版本不一致")
     if android_report.get("expected_version_verified") is not True:
         raise ValueError("Android 报告未验证显式预期版本")
