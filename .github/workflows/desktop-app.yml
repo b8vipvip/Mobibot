@@ -6,6 +6,10 @@ on:
       - "apps/mobibot-desktop/**"
       - "packaging/windows/**"
       - "scripts/windows_artifact_report.py"
+      - "scripts/sign_windows_release.ps1"
+      - "scripts/verify_cross_platform_release.py"
+      - "tests/test_cross_platform_release.py"
+      - "docs/RELEASE_SIGNING_AND_DISTRIBUTION.md"
       - "scripts/windows_license_inventory.py"
       - "tests/test_windows_license_inventory.py"
       - "scripts/windows_smoke.py"
@@ -20,6 +24,10 @@ on:
       - "apps/mobibot-desktop/**"
       - "packaging/windows/**"
       - "scripts/windows_artifact_report.py"
+      - "scripts/sign_windows_release.ps1"
+      - "scripts/verify_cross_platform_release.py"
+      - "tests/test_cross_platform_release.py"
+      - "docs/RELEASE_SIGNING_AND_DISTRIBUTION.md"
       - "scripts/windows_license_inventory.py"
       - "tests/test_windows_license_inventory.py"
       - "scripts/windows_smoke.py"
@@ -51,11 +59,14 @@ jobs:
         run: python -m compileall -q apps/mobibot-desktop/src
       - name: 桌面端单元测试
         run: pytest apps/mobibot-desktop/tests -q
+      - name: 跨平台发布报告一致性测试
+        run: python -m unittest discover -s tests -p test_cross_platform_release.py
 
 
   package-windows:
     needs: desktop
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -104,6 +115,76 @@ jobs:
           & $runtimePython -c "import mobibot, cv2, PIL, pytesseract; print('Mobibot script runtime OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: 验证 Windows 正式签名门禁失败关闭
+        shell: pwsh
+        run: |
+          $signScript = "scripts/sign_windows_release.ps1"
+          $exe = "dist/Mobibot/Mobibot.exe"
+          try {
+            & $signScript -Path $exe -RequireSignature
+            throw "缺少 Windows 签名凭据时错误地允许签名"
+          } catch {
+            if ($_.Exception.Message -notlike "*已要求 Windows 正式签名，但缺少完整签名凭据*") { throw }
+          }
+          try {
+            & $signScript -Path $exe -CertificatePath (Join-Path $env:RUNNER_TEMP "partial.pfx") -RequireSignature
+            throw "部分 Windows 签名凭据被错误接受"
+          } catch {
+            if ($_.Exception.Message -notlike "*Windows Authenticode 签名凭据不完整*") { throw }
+          }
+
+      - name: 创建仅供 CI 的临时 Windows 代码签名证书并签名主程序
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $password = "mobibot-ci-only-signing"
+          $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
+          Write-Host "SIGNING_STAGE=create-certificate"
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Mobibot CI Test Only" -CertStoreLocation "Cert:\CurrentUser\My" -KeyExportPolicy Exportable -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(2)
+          $pfx = Join-Path $env:RUNNER_TEMP "mobibot-ci-test.pfx"
+          $cer = Join-Path $env:RUNNER_TEMP "mobibot-ci-test.cer"
+          Write-Host "SIGNING_STAGE=export-pfx-dotnet"
+          $pfxBytes = $certificate.Export(
+            [System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx,
+            $password
+          )
+          if (-not $pfxBytes -or $pfxBytes.Length -lt 1024) { throw "临时签名 PFX 导出结果无效" }
+          [System.IO.File]::WriteAllBytes($pfx, $pfxBytes)
+          [Array]::Clear($pfxBytes, 0, $pfxBytes.Length)
+          Write-Host "SIGNING_STAGE=export-public-certificate"
+          [System.IO.File]::WriteAllBytes($cer, $certificate.Export(
+            [System.Security.Cryptography.X509Certificates.X509ContentType]::Cert
+          ))
+          Write-Host "SIGNING_STAGE=skip-trust-store-for-ephemeral-test-certificate"
+
+          $fingerprint = [Convert]::ToHexString(
+            [System.Security.Cryptography.SHA256]::HashData($certificate.RawData)
+          ).ToLowerInvariant()
+          if ($fingerprint.Length -ne 64 -or $fingerprint -notmatch '^[0-9a-f]+$') { throw "临时证书 SHA-256 无效" }
+          try {
+            & scripts/sign_windows_release.ps1 -Path "dist/Mobibot/Mobibot.exe" -CertificatePath $pfx -CertificatePassword $password -ExpectedCertificateSha256 ("0" * 64) -RequireSignature
+            throw "错误的预期证书指纹被错误接受"
+          } catch {
+            if ($_.Exception.Message -notlike "*PFX 内证书身份与独立预期 SHA-256 不一致*") { throw }
+          }
+          try {
+            Write-Host "SIGNING_STAGE=invoke-signer"
+          & scripts/sign_windows_release.ps1 -Path "dist/Mobibot/Mobibot.exe" -CertificatePath $pfx -CertificatePassword $password -ExpectedCertificateSha256 $fingerprint -RequireSignature -RequireTimestamp
+            throw "缺少时间戳 URL 时错误地允许正式签名"
+          } catch {
+            if ($_.Exception.Message -notlike "*必须配置可信 RFC 3161 时间戳服务*") { throw }
+          }
+          $env:MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PATH = $pfx
+          $env:MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PASSWORD = $password
+          $env:MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256 = $fingerprint
+          @(
+            "MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PATH=$pfx"
+            "MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PASSWORD=$password"
+            "MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256=$fingerprint"
+          ) | Add-Content -Path $env:GITHUB_ENV
+          & scripts/sign_windows_release.ps1 -Path "dist/Mobibot/Mobibot.exe" -RequireSignature -AllowUntrustedTestCertificate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: 启动与关闭冒烟测试
         shell: pwsh
         run: |
@@ -145,6 +226,12 @@ jobs:
           $version = python -c "import tomllib; print(tomllib.load(open('apps/mobibot-desktop/pyproject.toml', 'rb'))['project']['version'])"
           $compiler = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\\ISCC.exe"
           & $compiler "/DAppVersion=$version" "packaging/windows/Mobibot.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 签名并验证 Windows 安装程序
+        shell: pwsh
+        run: |
+          & scripts/sign_windows_release.ps1 -Path "dist/installer/Mobibot-Setup-x64.exe" -CertificatePath $env:MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PATH -CertificatePassword $env:MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PASSWORD -ExpectedCertificateSha256 $env:MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256 -RequireSignature -AllowUntrustedTestCertificate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 安装、启动与卸载冒烟测试
@@ -194,7 +281,7 @@ jobs:
           }
           $appSha = Get-CertificateSha256 $appSignature
           $setupSha = Get-CertificateSha256 $setupSignature
-          python scripts/windows_artifact_report.py --portable ".\dist\Mobibot-Windows-x64.zip" --installer $setup --version $version --commit $env:GITHUB_SHA --portable-signature-status ($appSignature.Status.ToString()) --installer-signature-status ($setupSignature.Status.ToString()) "--portable-certificate-sha256=$appSha" "--installer-certificate-sha256=$setupSha" --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-built.json") --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-portable.json") --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-installed.json") --output "dist/windows-artifact-report.json"
+          python scripts/windows_artifact_report.py --portable ".\dist\Mobibot-Windows-x64.zip" --installer $setup --version $version --commit $env:GITHUB_SHA --portable-signature-status ($appSignature.Status.ToString()) --installer-signature-status ($setupSignature.Status.ToString()) "--portable-certificate-sha256=$appSha" "--installer-certificate-sha256=$setupSha" "--expected-portable-certificate-sha256=$env:MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256" "--expected-installer-certificate-sha256=$env:MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256" --allow-untrusted-test-signatures --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-built.json") --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-portable.json") --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-installed.json") --output "dist/windows-artifact-report.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 盘点实际 Windows 包内许可证材料
