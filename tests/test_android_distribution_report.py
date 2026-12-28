@@ -161,6 +161,37 @@ class AndroidDistributionReportTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "证书指纹"):
                 REPORT.inspect_variant(dev, "developmentDebug", self.root)
 
+    def test_release_report_requires_signed_production_apk_and_expected_identity(self) -> None:
+        dev = self.write_variant("developmentDebug", {"arm64-v8a", "x86_64"})
+        prod = self.write_variant("productionRelease", {"arm64-v8a"})
+        badging = subprocess.CompletedProcess([], 0, stdout=BADGING, stderr="")
+        unsigned = subprocess.CompletedProcess([], 1, stdout="", stderr="")
+        SIGNED = subprocess.CompletedProcess([], 0, stdout=SIGNER, stderr="")
+        with patch.object(REPORT.subprocess, "run", side_effect=[badging, SIGNED, badging, unsigned]):
+            with self.assertRaisesRegex(ValueError, "必须通过签名验证"):
+                REPORT.build_report(
+                    dev, prod, self.root, "a" * 40,
+                    expected_production_signers=["a" * 64],
+                    require_production_signature=True,
+                )
+
+        signed = subprocess.CompletedProcess([], 0, stdout=SIGNER, stderr="")
+        with patch.object(REPORT.subprocess, "run", side_effect=[badging, signed, badging, signed]):
+            with self.assertRaisesRegex(ValueError, "预期发布证书"):
+                REPORT.build_report(
+                    dev, prod, self.root, "a" * 40,
+                    require_production_signature=True,
+                )
+
+        with patch.object(REPORT.subprocess, "run", side_effect=[badging, signed, badging, signed]):
+            report = REPORT.build_report(
+                dev, prod, self.root, "a" * 40,
+                expected_production_signers=["a" * 64],
+                require_production_signature=True,
+            )
+        self.assertTrue(report["apks"][1]["apk_signature_verified"])
+        self.assertTrue(report["expected_production_signer_verified"])
+
     def test_expected_release_identity_requires_exact_signer_set(self) -> None:
         self.assertFalse(REPORT.verify_expected_signers(["a" * 64], []))
         self.assertTrue(REPORT.verify_expected_signers(["a" * 64], ["A" * 64]))
