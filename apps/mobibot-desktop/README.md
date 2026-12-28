@@ -56,4 +56,4 @@ Windows 正式发行的便携版主程序和安装程序必须分别完成 Authe
 - `MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256`
 - `MOBIBOT_WINDOWS_TIMESTAMP_URL`
 
-正式发行必须使用受保护 GitHub Environment Secrets，并调用 `-RequireSignature -RequireTimestamp`；时间戳 URL 必须是 HTTPS。签名脚本会核对 PFX 内证书、signtool 签名结果、系统 Authenticode 状态及实际签名证书指纹。常规 CI 每次生成临时自签名证书并信任于当前 runner，仅验证签名链路和报告门禁；临时证书和 CI 产物不得用于正式分发。真实受信任发布证书、时间戳服务和目标 Windows 主机升级/回滚仍需单独配置与验收。
+正式发行必须使用受保护 GitHub Environment Secrets，并调用 `-RequireSignature -RequireTimestamp`；时间戳 URL 必须是 HTTPS。签名脚本会核对 PFX 内证书的私钥、有效期与 Code Signing EKU（OID `1.3.6.1.5.5.7.3.3`），再核对 signtool 签名结果、系统 Authenticode `Valid` 状态及实际签名证书指纹。signtool 的签名与验证子进程均设有 120 秒超时并保留标准输出/错误输出，防止发布门禁无限等待。常规 CI 每次生成临时自签名证书并信任于当前 runner，仅验证签名链路和报告门禁；临时证书和 CI 产物不得用于正式分发。真实受信任发布证书、时间戳服务和目标 Windows 主机升级/回滚仍需单独配置与验收。
