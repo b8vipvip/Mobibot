@@ -12,6 +12,47 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+function Invoke-SignTool {
+    param(
+        [Parameter(Mandatory = $true)][string]$Executable,
+        [Parameter(Mandatory = $true)][string[]]$Arguments,
+        [Parameter(Mandatory = $true)][string]$Operation,
+        [int]$TimeoutSeconds = 120
+    )
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $Executable
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    foreach ($argument in $Arguments) {
+        [void]$startInfo.ArgumentList.Add($argument)
+    }
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    try {
+        if (-not $process.Start()) {
+            throw "无法启动 signtool：$Operation"
+        }
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+            try { $process.Kill($true) } catch { }
+            throw "signtool 超过 $TimeoutSeconds 秒仍未结束，已终止：$Operation"
+        }
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        $stderr = $stderrTask.GetAwaiter().GetResult()
+        if (-not [string]::IsNullOrWhiteSpace($stdout)) { Write-Output $stdout.TrimEnd() }
+        if (-not [string]::IsNullOrWhiteSpace($stderr)) { Write-Output $stderr.TrimEnd() }
+        if ($process.ExitCode -ne 0) {
+            throw "signtool 执行失败（exit=$($process.ExitCode)）：$Operation"
+        }
+    }
+    finally {
+        $process.Dispose()
+    }
+}
+
 $provided = @(
     -not [string]::IsNullOrWhiteSpace($CertificatePath),
     -not [string]::IsNullOrWhiteSpace($CertificatePassword),
@@ -87,20 +128,14 @@ try {
             $signArguments += @("/tr", $TimestampUrl, "/td", "SHA256")
         }
         $signArguments += $resolved
-        & $signTool.FullName @signArguments
-        if ($LASTEXITCODE -ne 0) {
-            throw "Authenticode 签名失败：$resolved"
-        }
+        Invoke-SignTool -Executable $signTool.FullName -Arguments $signArguments -Operation "sign $resolved"
 
         $verifyArguments = @("verify", "/pa", "/all")
         if ($RequireTimestamp) {
             $verifyArguments += "/tw"
         }
         $verifyArguments += $resolved
-        & $signTool.FullName @verifyArguments
-        if ($LASTEXITCODE -ne 0) {
-            throw "signtool 无法验证签名或必需的时间戳：$resolved"
-        }
+        Invoke-SignTool -Executable $signTool.FullName -Arguments $verifyArguments -Operation "verify $resolved"
         $signature = Get-AuthenticodeSignature -LiteralPath $resolved
         if ($signature.Status.ToString() -ne "Valid" -or -not $signature.SignerCertificate) {
             throw "Windows Authenticode 状态不是 Valid：$resolved ($($signature.Status))"
