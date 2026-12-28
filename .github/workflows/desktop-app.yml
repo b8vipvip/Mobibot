@@ -134,13 +134,16 @@ jobs:
           }
 
       - name: 创建仅供 CI 的临时 Windows 代码签名证书并签名主程序
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $password = "mobibot-ci-only-signing"
           $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
+          Write-Host "SIGNING_STAGE=create-certificate"
           $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Mobibot CI Test Only" -CertStoreLocation "Cert:\CurrentUser\My" -KeyExportPolicy Exportable -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(2)
           $pfx = Join-Path $env:RUNNER_TEMP "mobibot-ci-test.pfx"
           $cer = Join-Path $env:RUNNER_TEMP "mobibot-ci-test.cer"
+          Write-Host "SIGNING_STAGE=export-certificate"
           Export-PfxCertificate -Cert $certificate -FilePath $pfx -Password $securePassword | Out-Null
           Export-Certificate -Cert $certificate -FilePath $cer | Out-Null
           Import-Certificate -FilePath $cer -CertStoreLocation "Cert:\CurrentUser\Root" | Out-Null
@@ -155,7 +158,8 @@ jobs:
             if ($_.Exception.Message -notlike "*PFX 内证书身份与独立预期 SHA-256 不一致*") { throw }
           }
           try {
-            & scripts/sign_windows_release.ps1 -Path "dist/Mobibot/Mobibot.exe" -RequireSignature -RequireTimestamp
+            Write-Host "SIGNING_STAGE=invoke-signer"
+          & scripts/sign_windows_release.ps1 -Path "dist/Mobibot/Mobibot.exe" -RequireSignature -RequireTimestamp
             throw "缺少时间戳 URL 时错误地允许正式签名"
           } catch {
             if ($_.Exception.Message -notlike "*必须配置可信 RFC 3161 时间戳服务*") { throw }
