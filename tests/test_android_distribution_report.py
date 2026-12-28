@@ -166,8 +166,10 @@ class AndroidDistributionReportTests(unittest.TestCase):
         prod = self.write_variant("productionRelease", {"arm64-v8a"})
         badging = subprocess.CompletedProcess([], 0, stdout=BADGING, stderr="")
         unsigned = subprocess.CompletedProcess([], 1, stdout="", stderr="")
-        SIGNED = subprocess.CompletedProcess([], 0, stdout=SIGNER, stderr="")
-        with patch.object(REPORT.subprocess, "run", side_effect=[badging, SIGNED, badging, unsigned]):
+        signed = subprocess.CompletedProcess([], 0, stdout=SIGNER, stderr="")
+        with patch.object(
+            REPORT.subprocess, "run", side_effect=[badging, signed, badging, unsigned]
+        ):
             with self.assertRaisesRegex(ValueError, "必须通过签名验证"):
                 REPORT.build_report(
                     dev, prod, self.root, "a" * 40,
@@ -175,7 +177,6 @@ class AndroidDistributionReportTests(unittest.TestCase):
                     require_production_signature=True,
                 )
 
-        signed = subprocess.CompletedProcess([], 0, stdout=SIGNER, stderr="")
         with patch.object(REPORT.subprocess, "run", side_effect=[badging, signed, badging, signed]):
             with self.assertRaisesRegex(ValueError, "预期发布证书"):
                 REPORT.build_report(
