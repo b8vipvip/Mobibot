@@ -11,6 +11,8 @@ on:
       - ".github/workflows/android-runtime.yml"
       - "scripts/android_*_report.py"
       - "scripts/android_embedded_license_inventory.py"
+      - "scripts/verify_cross_platform_release.py"
+      - "tests/test_cross_platform_release.py"
       - "docs/ANDROID_RUNTIME_FEASIBILITY.md"
   pull_request:
     paths:
@@ -21,6 +23,8 @@ on:
       - ".github/workflows/android-runtime.yml"
       - "scripts/android_*_report.py"
       - "scripts/android_embedded_license_inventory.py"
+      - "scripts/verify_cross_platform_release.py"
+      - "tests/test_cross_platform_release.py"
       - "docs/ANDROID_RUNTIME_FEASIBILITY.md"
   workflow_dispatch:
 
@@ -97,6 +101,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_android_apk_report.py'
           python -m unittest discover -s tests -p 'test_android_license_report.py'
           python -m unittest discover -s tests -p 'test_android_distribution_report.py'
+          python -m unittest discover -s tests -p 'test_cross_platform_release.py'
 
       - name: 运行 Kotlin 单元测试
         run: gradle -p apps/mobibot-android testDevelopmentDebugUnitTest
