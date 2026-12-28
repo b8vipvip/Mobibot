@@ -20,7 +20,7 @@
 
 任务日志采用临时文件写入并 fsync，再原子替换当前记录；替换后必须重新读取并严格校验新记录与本次事务一致，才允许清理旧备份。若重新读取或校验失败，写入返回失败并保留旧备份，后续读取可按损坏记录恢复流程处理。该机制只提高任务证据的持久化可靠性，不代表设备动作具有 exactly-once 语义，也不授权自动重放。
 
-任务协调器通过进程级 `PythonTaskCoordinatorOwner` 注册表共享：MainActivity、配置变化后的新 Activity 与 `PythonTaskForegroundService` 获取同一个实例。Activity 销毁时若脚本仍在执行，不取消脚本令牌、不关闭回调门、不关闭执行队列，也不提前关闭脚本使用的录制宿主；脚本终态提交后，回调才清理前台服务。停止服务的辅助入口还会检查进程级任务状态，拒绝过早停止请求。
+任务协调器通过进程级 `PythonTaskCoordinatorOwner` 注册表共享：MainActivity、配置变化后的新 Activity 与 `PythonTaskForegroundService` 获取同一个实例。Activity 销毁时若脚本仍在执行，不取消脚本令牌、不关闭回调门、不关闭执行队列，也不提前关闭脚本使用的录制宿主；脚本终态提交后，回调才清理前台服务。停止服务的辅助入口还会检查进程级任务状态，拒绝过早停止请求。 Activity 销毁决策由独立的 `AndroidActivityTaskExitPolicy` 统一计算，并对“运行脚本时结束 Activity、配置变化重建、空闲最终销毁”三类路径进行单元测试。
 
 该方案解决同一 Android 进程内的 Activity 生命周期耦合，不提供进程死亡后的续跑。服务采用 `START_NOT_STICKY`；系统杀死应用进程后不会自动重启或重放脚本，任务日志将在下次启动时进入人工复核流程。设备动作不具备 exactly-once 保证，任何不确定终态均不得自动重放。
 
