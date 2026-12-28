@@ -66,6 +66,8 @@ import com.mobibot.android.runtime.AndroidStoredEditorIdentity
 import com.mobibot.android.runtime.AndroidScriptTransfer
 import com.mobibot.android.runtime.PythonTaskCoordinator
 import com.mobibot.android.runtime.PythonTaskCoordinatorOwner
+import com.mobibot.android.runtime.AndroidActivityTaskExitPolicy
+import com.mobibot.android.runtime.ActivityTaskExitAction
 import com.mobibot.android.runtime.AndroidScriptForegroundGuard
 import com.mobibot.android.runtime.AndroidTaskRecord
 import com.mobibot.android.runtime.AndroidInterruptedTaskReport
