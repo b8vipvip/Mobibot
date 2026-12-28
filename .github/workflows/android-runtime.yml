@@ -121,6 +121,12 @@ jobs:
             -storepass "mobibot-ci-only-store" -keypass "mobibot-ci-only-key" \
             -alias mobibot-ci-test -dname "CN=Mobibot CI Test Only" \
             -keyalg RSA -keysize 2048 -validity 2
+          MOBIBOT_ANDROID_KEYSTORE_PATH="$keystore" \
+            MOBIBOT_ANDROID_KEYSTORE_PASSWORD="mobibot-ci-only-store" \
+            MOBIBOT_ANDROID_KEY_ALIAS="mobibot-ci-test" \
+            MOBIBOT_ANDROID_KEY_PASSWORD="mobibot-ci-only-key" \
+            gradle -p apps/mobibot-android :app:verifyMobibotReleaseSigningConfiguration \
+              --console=plain -PmobibotRequireReleaseSigning=true
           {
             echo "MOBIBOT_ANDROID_KEYSTORE_PATH=$keystore"
             echo "MOBIBOT_ANDROID_KEYSTORE_PASSWORD=mobibot-ci-only-store"
