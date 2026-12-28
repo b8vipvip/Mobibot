@@ -90,6 +90,12 @@ class PythonTaskForegroundService : Service() {
         }
 
         fun stop(context: Context) {
+            // A stale cleanup callback must never tear down the foreground service
+            // while the process-scoped coordinator still owns a running script.
+            if (PythonTaskCoordinatorOwner.hasActiveScriptTask()) {
+                android.util.Log.w("Mobibot", "脚本仍在执行，忽略过早的前台服务停止请求")
+                return
+            }
             // Prevent a progress callback from notifying between stopService and
             // the actual lifecycle callback. A new start reserves a fresh gate.
             progressGate.clear()
