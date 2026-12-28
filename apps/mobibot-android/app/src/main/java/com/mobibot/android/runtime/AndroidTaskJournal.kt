@@ -627,7 +627,12 @@ class AndroidTaskJournal(private val directory: File) {
             } catch (error: IOException) {
                 throw IOException("任务记录提交后无法重新读取；旧记录备份已保留", error)
             }
-            if (committed != record) {
+            val expected = record.copy(
+                scriptName = record.scriptName?.takeIf { it.isNotBlank() },
+                progress = record.progress?.takeIf { it.isNotBlank() },
+                message = record.message?.takeIf { it.isNotBlank() },
+            )
+            if (committed != expected) {
                 throw IOException("任务记录提交后内容与预期不一致；旧记录备份已保留")
             }
             // Only a successful replacement and strict read-back permits cleanup.
