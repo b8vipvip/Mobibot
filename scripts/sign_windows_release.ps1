@@ -57,9 +57,16 @@ try {
         (Join-Path $env:ProgramFiles "Windows Kits\10\bin")
     ) | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
     $signTool = $sdkRoots |
-        ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter signtool.exe -File -Recurse -ErrorAction SilentlyContinue } |
-        Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
-        Sort-Object -Property FullName -Descending |
+        ForEach-Object {
+            Get-ChildItem -LiteralPath $_ -Directory -ErrorAction SilentlyContinue |
+                Sort-Object -Property Name -Descending |
+                ForEach-Object {
+                    $candidate = Join-Path $_.FullName "x64\signtool.exe"
+                    if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                        Get-Item -LiteralPath $candidate
+                    }
+                }
+        } |
         Select-Object -First 1
     if (-not $signTool) {
         throw "Windows SDK signtool.exe 未找到"
