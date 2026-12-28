@@ -13,6 +13,9 @@ internal class CaptureFrameMailbox {
 
     fun isCurrentSource(candidate: Any): Boolean = source === candidate
 
+    /** A revoked reader cannot satisfy or keep a pending capture request alive. */
+    fun hasSource(): Boolean = source != null
+
     fun setSource(candidate: Any) {
         if (source !== candidate) {
             source = candidate
