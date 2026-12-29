@@ -20,3 +20,9 @@ internal object AndroidForegroundTaskRestartPolicy {
         else -> Disposition.STOP_IDLE_SERVICE
     }
 }
+
+/** Isolates Android 15 foreground-service timeout routing for deterministic tests. */
+internal object AndroidForegroundTaskTimeoutPolicy {
+    fun shouldStopForTimeout(fgsType: Int, dataSyncType: Int): Boolean =
+        dataSyncType != 0 && (fgsType and dataSyncType) != 0
+}
