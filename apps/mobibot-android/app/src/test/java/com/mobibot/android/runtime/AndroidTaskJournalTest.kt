@@ -60,6 +60,81 @@ class AndroidTaskJournalTest {
 
 
     @Test
+    fun incompatibleActiveSchemaNeverRestoresOlderBackup() {
+        val directory = Files.createTempDirectory("mobibot-task-schema-active-backup").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            journal.start("current", "{}", 100L)
+            val active = File(directory, "active-task.json")
+            val original = active.readText()
+            val backup = active.copyTo(File(directory, ".active-task.backup"))
+            val backupBytes = backup.readBytes().toList()
+
+            for (version in listOf(2, -1, "1", JSONObject.NULL, true, 1.5)) {
+                active.writeText(JSONObject(original).put("schemaVersion", version).toString())
+                val activeBytes = active.readBytes().toList()
+                assertThrows(IOException::class.java) { journal.load() }
+                assertThrows(IOException::class.java) { journal.recoverInterrupted(200L) }
+                assertThrows(IOException::class.java) { journal.start("replacement", "{}", 200L) }
+                assertEquals(activeBytes, active.readBytes().toList())
+                assertEquals(backupBytes, backup.readBytes().toList())
+                assertFalse(File(directory, ".active-task.corrupt").exists())
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun incompatibleBackupIsPreservedWithValidMissingOrDamagedActiveRecord() {
+        val directory = Files.createTempDirectory("mobibot-task-schema-backup").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("current", "{}", 100L)
+            journal.finish(task.id, AndroidTaskJournal.STATUS_SUCCEEDED, "done", 110L)
+            val active = File(directory, "active-task.json")
+            val original = active.readText()
+            val backup = File(directory, ".active-task.backup")
+            backup.writeText(JSONObject(original).put("schemaVersion", 2).toString())
+            val backupBytes = backup.readBytes().toList()
+
+            assertThrows(IOException::class.java) { journal.load() }
+            assertThrows(IOException::class.java) { journal.start("replacement", "{}", 200L) }
+            assertEquals(original, active.readText())
+            assertEquals(backupBytes, backup.readBytes().toList())
+
+            assertTrue(active.delete())
+            assertThrows(IOException::class.java) { journal.load() }
+            assertFalse(active.exists())
+            assertEquals(backupBytes, backup.readBytes().toList())
+
+            active.writeText("damaged active record")
+            assertThrows(IOException::class.java) { journal.load() }
+            assertEquals("damaged active record", active.readText())
+            assertEquals(backupBytes, backup.readBytes().toList())
+            assertFalse(File(directory, ".active-task.corrupt").exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun explicitLegacyVersionIsUpgradedOnRecovery() {
+        val directory = Files.createTempDirectory("mobibot-task-schema-v0").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("legacy", "{}", 100L)
+            val active = File(directory, "active-task.json")
+            active.writeText(JSONObject(active.readText()).put("schemaVersion", 0).toString())
+            assertEquals(task, journal.load())
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.recoverInterrupted(200L)?.status)
+            assertEquals(1, JSONObject(active.readText()).getInt("schemaVersion"))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun recordsProgressAndSuccessfulCompletion() {
         val directory = Files.createTempDirectory("mobibot-task-journal").toFile()
         try {
