@@ -49,6 +49,8 @@ jobs:
           (( RELEASE_VERSION_CODE <= 2100000000 ))
           echo "version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
           echo "version_code=$RELEASE_VERSION_CODE" >> "$GITHUB_OUTPUT"
+      - name: 运行正式发行凭据预检单测
+        run: python -m unittest discover -s tests -p 'test_release_preflight.py' -v
       - name: 验证正式签名凭据完整性
         env:
           MOBIBOT_ANDROID_KEYSTORE_BASE64: ${{ secrets.MOBIBOT_ANDROID_KEYSTORE_BASE64 }}
@@ -112,6 +114,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_android_license_report.py'
           python -m unittest discover -s tests -p 'test_android_distribution_report.py'
           python -m unittest discover -s tests -p 'test_cross_platform_release.py'
+          python -m unittest discover -s tests -p 'test_android_embedded_license_inventory.py'
           gradle -p apps/mobibot-android testDevelopmentDebugUnitTest
       - name: 构建开发诊断 APK
         env:
