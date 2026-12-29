@@ -1,0 +1,362 @@
+name: Mobibot v1.0.0 正式发行
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "正式发行版本号"
+        required: true
+        type: string
+        default: "1.0.0"
+      version_code:
+        description: "Android versionCode"
+        required: true
+        type: string
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobibot-release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: 校验正式发行参数与凭据
+    runs-on: ubuntu-latest
+    environment: production
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      version_code: ${{ steps.release.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 校验版本参数
+        id: release
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_VERSION_CODE: ${{ inputs.version_code }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_VERSION" =~ ^[0-9][A-Za-z0-9._+-]{0,63}$ ]]
+          [[ "$RELEASE_VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]]
+          (( RELEASE_VERSION_CODE <= 2100000000 ))
+          echo "version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_code=$RELEASE_VERSION_CODE" >> "$GITHUB_OUTPUT"
+      - name: 验证正式签名凭据完整性
+        env:
+          MOBIBOT_ANDROID_KEYSTORE_BASE64: ${{ secrets.MOBIBOT_ANDROID_KEYSTORE_BASE64 }}
+          MOBIBOT_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.MOBIBOT_ANDROID_KEYSTORE_PASSWORD }}
+          MOBIBOT_ANDROID_KEY_ALIAS: ${{ secrets.MOBIBOT_ANDROID_KEY_ALIAS }}
+          MOBIBOT_ANDROID_KEY_PASSWORD: ${{ secrets.MOBIBOT_ANDROID_KEY_PASSWORD }}
+          MOBIBOT_ANDROID_EXPECTED_CERT_SHA256: ${{ vars.MOBIBOT_ANDROID_EXPECTED_CERT_SHA256 }}
+          MOBIBOT_WINDOWS_PFX_BASE64: ${{ secrets.MOBIBOT_WINDOWS_PFX_BASE64 }}
+          MOBIBOT_WINDOWS_PFX_PASSWORD: ${{ secrets.MOBIBOT_WINDOWS_PFX_PASSWORD }}
+          MOBIBOT_WINDOWS_EXPECTED_CERT_SHA256: ${{ vars.MOBIBOT_WINDOWS_EXPECTED_CERT_SHA256 }}
+          MOBIBOT_WINDOWS_TIMESTAMP_URL: ${{ vars.MOBIBOT_WINDOWS_TIMESTAMP_URL }}
+        run: python scripts/release_preflight.py --version "${{ steps.release.outputs.version }}" --commit "$GITHUB_SHA"
+
+  android:
+    name: 构建并签名 Android 正式 APK
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - name: 配置 Android 正式签名并核对独立指纹
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MOBIBOT_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.MOBIBOT_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MOBIBOT_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MOBIBOT_ANDROID_KEY_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.MOBIBOT_ANDROID_EXPECTED_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/mobibot-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
+          chmod 600 "$key"
+          actual="$(keytool -exportcert -keystore "$key" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" | sha256sum | awk '{print $1}')"
+          expected="$(printf '%s' "$EXPECTED_CERT" | tr '[:upper:]' '[:lower:]')"
+          [[ "$actual" == "$expected" ]]
+          {
+            echo "MOBIBOT_ANDROID_KEYSTORE_PATH=$key"
+            echo "MOBIBOT_ANDROID_KEYSTORE_PASSWORD=$STORE_PASSWORD"
+            echo "MOBIBOT_ANDROID_KEY_ALIAS=$KEY_ALIAS"
+            echo "MOBIBOT_ANDROID_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+      - name: 运行 Android 单元测试
+        run: |
+          python -m unittest discover -s tests -p 'test_android_apk_report.py'
+          python -m unittest discover -s tests -p 'test_android_license_report.py'
+          python -m unittest discover -s tests -p 'test_android_distribution_report.py'
+          python -m unittest discover -s tests -p 'test_cross_platform_release.py'
+          gradle -p apps/mobibot-android testDevelopmentDebugUnitTest
+      - name: 构建开发诊断 APK
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_VERSION_CODE: ${{ needs.validate.outputs.version_code }}
+        run: gradle -p apps/mobibot-android assembleDevelopmentDebug "-PmobibotVersionCode=$RELEASE_VERSION_CODE" "-PmobibotVersionName=$RELEASE_VERSION"
+      - name: 构建正式签名 APK
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_VERSION_CODE: ${{ needs.validate.outputs.version_code }}
+        run: gradle -p apps/mobibot-android assembleProductionRelease "-PmobibotVersionCode=$RELEASE_VERSION_CODE" "-PmobibotVersionName=$RELEASE_VERSION" -PmobibotRequireReleaseSigning=true
+      - name: 校验 APK 版本、ABI 和正式签名证书
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_VERSION_CODE: ${{ needs.validate.outputs.version_code }}
+          EXPECTED_CERT: ${{ vars.MOBIBOT_ANDROID_EXPECTED_CERT_SHA256 }}
+        run: |
+          python scripts/android_distribution_report.py --development-dir apps/mobibot-android/app/build/outputs/apk/development/debug --production-dir apps/mobibot-android/app/build/outputs/apk/production/release --sdk-tools "$ANDROID_HOME/build-tools/35.0.0" --commit "$GITHUB_SHA" --expected-version-code "$RELEASE_VERSION_CODE" --expected-version-name "$RELEASE_VERSION" --require-production-signature --expected-production-cert-sha256 "$EXPECTED_CERT" --output artifacts/android-distribution-report.json
+      - name: 导出 Android 许可证审计材料
+        run: |
+          mkdir -p artifacts
+          gradle -p apps/mobibot-android writeProductionRuntimeCoordinates
+          gradle -p apps/mobibot-android buildEnvironment :app:buildEnvironment --console=plain > artifacts/android-build-environment.txt
+          python scripts/android_license_report.py --coordinates apps/mobibot-android/app/build/reports/production-runtime-coordinates.txt --plugin-environment artifacts/android-build-environment.txt --export-resolved-coordinates artifacts/android-license-coordinates.txt
+          gradle -p apps/mobibot-android :app:verifyLicenseAuditResolutionPlanning :app:resolveLicenseAuditPoms
+          python scripts/android_license_report.py --coordinates apps/mobibot-android/app/build/reports/production-runtime-coordinates.txt --cache apps/mobibot-android/app/build/reports/license-poms --markdown artifacts/android-license-report.md --json artifacts/android-license-report.json --plugin-environment artifacts/android-build-environment.txt
+          python scripts/android_embedded_license_inventory.py apps/mobibot-android/app/build/outputs/apk/development/debug/*.apk apps/mobibot-android/app/build/outputs/apk/production/release/*.apk --commit "$GITHUB_SHA" --distribution-report artifacts/android-distribution-report.json --output artifacts/android-embedded-license-inventory.json
+          python scripts/android_apk_report.py apps/mobibot-android/app/build/outputs/apk/development/debug/*.apk apps/mobibot-android/app/build/outputs/apk/production/release/*.apk --markdown artifacts/android-apk-report.md --json artifacts/android-apk-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobibot-android-v${{ needs.validate.outputs.version }}
+          if-no-files-found: error
+          path: |
+            apps/mobibot-android/app/build/outputs/apk/development/debug/*.apk
+            apps/mobibot-android/app/build/outputs/apk/production/release/*.apk
+            artifacts/android-distribution-report.json
+            artifacts/android-license-report.json
+            artifacts/android-embedded-license-inventory.json
+            artifacts/android-apk-report.json
+
+  windows:
+    name: 构建并签名 Windows 正式发行包
+    needs: validate
+    runs-on: windows-latest
+    environment: production
+    timeout-minutes: 45
+    env:
+      PYTHONPATH: packages/mobibot-sdk/src
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安装桌面端和构建依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[vision,ocr]"
+          python -m pip install -e "./apps/mobibot-desktop[build]"
+          python -m pip install pytest
+      - name: 运行 Windows 单元测试
+        run: |
+          python -m compileall -q apps/mobibot-desktop/src
+          pytest apps/mobibot-desktop/tests -q
+          python -m unittest discover -s tests -p test_windows_artifact_report.py
+          python -m unittest discover -s tests -p test_windows_smoke.py
+          python -m unittest discover -s tests -p test_windows_license_inventory.py
+      - name: 构建 Windows 便携程序
+        run: pyinstaller --noconfirm --clean --windowed --name Mobibot --distpath dist --workpath build/pyinstaller --specpath build/pyinstaller --paths packages/mobibot-sdk/src --paths apps/mobibot-desktop/src --collect-all cv2 --collect-all PIL --collect-submodules mobibot --collect-submodules mobibot_desktop apps/mobibot-desktop/src/mobibot_desktop/__main__.py
+      - name: 准备独立 Python 脚本运行环境
+        shell: pwsh
+        run: |
+          $base = python -c "import sys; print(sys.base_prefix)"
+          $runtime = Join-Path (Resolve-Path ".\dist\Mobibot").Path "runtime"
+          New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+          Copy-Item (Join-Path $base "python.exe") $runtime
+          foreach ($name in @("python3.dll", "python312.dll", "vcruntime140.dll", "vcruntime140_1.dll", "LICENSE.txt")) {
+            $source = Join-Path $base $name
+            if (Test-Path $source) { Copy-Item $source $runtime }
+          }
+          $dllResult = robocopy (Join-Path $base "DLLs") (Join-Path $runtime "DLLs") /E
+          if ($LASTEXITCODE -ge 8) { throw "复制 Python DLLs 失败：$LASTEXITCODE" }
+          $libResult = robocopy (Join-Path $base "Lib") (Join-Path $runtime "Lib") /E /XD (Join-Path $base "Lib\site-packages")
+          if ($LASTEXITCODE -ge 8) { throw "复制 Python 标准库失败：$LASTEXITCODE" }
+          $sitePackages = Join-Path $runtime "Lib\site-packages"
+          New-Item -ItemType Directory -Force -Path $sitePackages | Out-Null
+          @(".", "DLLs", "Lib", "Lib\site-packages", "import site") | Set-Content -Encoding ASCII (Join-Path $runtime "python312._pth")
+          python -m pip install --disable-pip-version-check --no-compile --no-warn-script-location --target $sitePackages ".[vision,ocr]"
+          & (Join-Path $runtime "python.exe") -c "import mobibot, cv2, PIL, pytesseract"
+      - name: 配置 Windows 正式签名证书
+        env:
+          PFX_BASE64: ${{ secrets.MOBIBOT_WINDOWS_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.MOBIBOT_WINDOWS_PFX_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.MOBIBOT_WINDOWS_EXPECTED_CERT_SHA256 }}
+          TIMESTAMP_URL: ${{ vars.MOBIBOT_WINDOWS_TIMESTAMP_URL }}
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "mobibot-release.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, $env:PFX_PASSWORD, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+          try {
+            $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($cert.RawData)).ToLowerInvariant()
+            if ($actual -ne $env:EXPECTED_CERT.ToLowerInvariant()) { throw "Windows 正式证书指纹不匹配" }
+            if (-not $cert.HasPrivateKey) { throw "Windows 正式证书缺少私钥" }
+          } finally { $cert.Dispose() }
+          "MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PATH=$pfx" | Add-Content $env:GITHUB_ENV
+          "MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PASSWORD=$env:PFX_PASSWORD" | Add-Content $env:GITHUB_ENV
+          "MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256=$env:EXPECTED_CERT" | Add-Content $env:GITHUB_ENV
+          "MOBIBOT_WINDOWS_TIMESTAMP_URL=$env:TIMESTAMP_URL" | Add-Content $env:GITHUB_ENV
+      - name: 签名 Windows 主程序
+        shell: pwsh
+        run: |
+          & scripts/sign_windows_release.ps1 -Path "dist/Mobibot/Mobibot.exe" -CertificatePath $env:MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PATH -CertificatePassword $env:MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PASSWORD -ExpectedCertificateSha256 $env:MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256 -TimestampUrl $env:MOBIBOT_WINDOWS_TIMESTAMP_URL -RequireSignature -RequireTimestamp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 生成构建信息和便携 ZIP
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        shell: pwsh
+        run: |
+          @"
+          产品：Mobibot Windows 桌面工作台
+          版本：$env:RELEASE_VERSION
+          构建提交：$env:GITHUB_SHA
+          "@ | Set-Content -Encoding UTF8 ".\dist\Mobibot\BUILD_INFO.txt"
+          Compress-Archive -Path ".\dist\Mobibot" -DestinationPath ".\dist\Mobibot-Windows-x64.zip" -Force
+      - name: 解压并验证便携程序
+        shell: pwsh
+        run: |
+          $portableDir = Join-Path $env:RUNNER_TEMP "MobibotPortableSmoke"
+          Expand-Archive -LiteralPath ".\dist\Mobibot-Windows-x64.zip" -DestinationPath $portableDir -Force
+          $appDir = Join-Path $portableDir "Mobibot"
+          python scripts/windows_smoke.py --exe (Join-Path $appDir "Mobibot.exe") --stage portable --commit $env:GITHUB_SHA --evidence-output (Join-Path $env:RUNNER_TEMP "MobibotSmoke-portable.json")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $appDir "runtime\python.exe") -I -c "import mobibot, cv2, PIL, pytesseract"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 安装 Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: 构建 Windows 安装程序
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          & $compiler "/DAppVersion=$env:RELEASE_VERSION" "packaging/windows/Mobibot.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 签名 Windows 安装程序
+        shell: pwsh
+        run: |
+          & scripts/sign_windows_release.ps1 -Path "dist/installer/Mobibot-Setup-x64.exe" -CertificatePath $env:MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PATH -CertificatePassword $env:MOBIBOT_WINDOWS_SIGNING_CERTIFICATE_PASSWORD -ExpectedCertificateSha256 $env:MOBIBOT_WINDOWS_EXPECTED_CERTIFICATE_SHA256 -TimestampUrl $env:MOBIBOT_WINDOWS_TIMESTAMP_URL -RequireSignature -RequireTimestamp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 安装启动卸载冒烟测试
+        shell: pwsh
+        run: |
+          $installer = ".\dist\installer\Mobibot-Setup-x64.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP "MobibotInstallerSmoke"
+          $proc = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $installDir + '"')) -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { exit $proc.ExitCode }
+          python scripts/windows_smoke.py --exe (Join-Path $installDir "Mobibot.exe") --stage installed --commit $env:GITHUB_SHA --evidence-output (Join-Path $env:RUNNER_TEMP "MobibotSmoke-installed.json")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $uninstall = Start-Process -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { exit $uninstall.ExitCode }
+      - name: 生成 Windows 正式发行报告
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          EXPECTED_CERT: ${{ vars.MOBIBOT_WINDOWS_EXPECTED_CERT_SHA256 }}
+        shell: pwsh
+        run: |
+          python scripts/windows_smoke.py --exe ".\dist\Mobibot\Mobibot.exe" --stage built --commit $env:GITHUB_SHA --evidence-output (Join-Path $env:RUNNER_TEMP "MobibotSmoke-built.json")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Join-Path $env:RUNNER_TEMP "MobibotPortableSmoke\Mobibot\Mobibot.exe"
+          $setup = ".\dist\installer\Mobibot-Setup-x64.exe"
+          $appSignature = Get-AuthenticodeSignature -LiteralPath $app
+          $setupSignature = Get-AuthenticodeSignature -LiteralPath $setup
+          function Get-CertificateSha256($signature) {
+            if (-not $signature.SignerCertificate) { return "" }
+            [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($signature.SignerCertificate.RawData)).ToLowerInvariant()
+          }
+          $appSha = Get-CertificateSha256 $appSignature
+          $setupSha = Get-CertificateSha256 $setupSignature
+          python scripts/windows_artifact_report.py --portable ".\dist\Mobibot-Windows-x64.zip" --installer $setup --version $env:RELEASE_VERSION --commit $env:GITHUB_SHA --portable-signature-status ($appSignature.Status.ToString()) --installer-signature-status ($setupSignature.Status.ToString()) "--portable-certificate-sha256=$appSha" "--installer-certificate-sha256=$setupSha" "--expected-portable-certificate-sha256=$env:EXPECTED_CERT" "--expected-installer-certificate-sha256=$env:EXPECTED_CERT" --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-built.json") --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-portable.json") --smoke-evidence (Join-Path $env:RUNNER_TEMP "MobibotSmoke-installed.json") --output "dist/windows-artifact-report.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/windows_license_inventory.py --portable ".\dist\Mobibot-Windows-x64.zip" --commit $env:GITHUB_SHA --distribution-report "dist/windows-artifact-report.json" --output "dist/windows-license-inventory.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobibot-windows-v${{ needs.validate.outputs.version }}
+          if-no-files-found: error
+          path: |
+            dist/Mobibot-Windows-x64.zip
+            dist/installer/Mobibot-Setup-x64.exe
+            dist/windows-artifact-report.json
+            dist/windows-license-inventory.json
+
+  publish:
+    name: 验证跨平台清单并发布 GitHub Release
+    needs: [validate, android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobibot-android-v${{ needs.validate.outputs.version }}
+          path: artifacts/android
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobibot-windows-v${{ needs.validate.outputs.version }}
+          path: artifacts/windows
+      - name: 验证跨平台同提交、同版本、签名与产物摘要
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          python scripts/verify_cross_platform_release.py --android-report artifacts/android/artifacts/android-distribution-report.json --windows-report artifacts/windows/dist/windows-artifact-report.json --expected-commit "$GITHUB_SHA" --expected-version "$RELEASE_VERSION" --output artifacts/cross-platform-release-manifest.json
+      - name: 汇总正式发行文件并生成 SHA256SUMS
+        run: |
+          mkdir -p release
+          cp artifacts/android/apps/mobibot-android/app/build/outputs/apk/production/release/*.apk release/
+          cp artifacts/windows/dist/Mobibot-Windows-x64.zip release/
+          cp artifacts/windows/dist/installer/Mobibot-Setup-x64.exe release/
+          cp artifacts/cross-platform-release-manifest.json release/
+          cp artifacts/android/artifacts/android-distribution-report.json release/
+          cp artifacts/windows/dist/windows-artifact-report.json release/
+          cp artifacts/android/artifacts/android-license-report.json release/
+          cp artifacts/windows/dist/windows-license-inventory.json release/
+          (cd release && sha256sum * > SHA256SUMS.txt)
+      - name: 发布正式版
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.validate.outputs.version }}
+          name: Mobibot v${{ needs.validate.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: |
+            release/*.apk
+            release/*.zip
+            release/*.exe
+            release/*.json
+            release/SHA256SUMS.txt
