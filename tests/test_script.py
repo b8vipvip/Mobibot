@@ -45,6 +45,44 @@ class FakePhone:
         self.calls.append(("press", keycode))
 
 
+@pytest.mark.parametrize(
+    ("action", "params"),
+    [
+        ("wait", {"seconds": 0}),
+        ("wait_image", {"template": "button.png"}),
+        ("wait_color", {"rgb": [1, 2, 3]}),
+        ("wait_text", {"target": "继续"}),
+        ("set_variable", {"name": "ready", "value": True}),
+        ("repeat", {"count": 2}),
+        ("end_repeat", {}),
+        ("if", {"left": 1, "operator": "eq", "right": 1}),
+        ("else", {}),
+        ("end_if", {}),
+    ],
+)
+def test_replay_policy_marks_only_observation_and_control_steps_safe(action, params):
+    assert ScriptStep(action, params).replay_policy == "safe"
+
+
+@pytest.mark.parametrize(
+    ("action", "params"),
+    [
+        ("tap", {"x": 1, "y": 2}),
+        ("double_tap", {"x": 1, "y": 2}),
+        ("long_press", {"x": 1, "y": 2, "duration": 1}),
+        ("swipe", {"x1": 1, "y1": 2, "x2": 3, "y2": 4, "duration": 1}),
+        ("drag", {"x1": 1, "y1": 2, "x2": 3, "y2": 4, "duration": 1}),
+        ("text", {"value": "submit"}),
+        ("press", {"keycode": "KEYCODE_ENTER"}),
+        ("tap_image", {"template": "button.png"}),
+        ("tap_color", {"rgb": [1, 2, 3]}),
+        ("tap_text", {"target": "提交"}),
+    ],
+)
+def test_replay_policy_requires_confirmation_for_device_side_effects(action, params):
+    assert ScriptStep(action, params).replay_policy == "confirm"
+
+
 def test_script_json_round_trip_preserves_chinese_and_steps() -> None:
     script = AutomationScript(
         name="登录流程",
