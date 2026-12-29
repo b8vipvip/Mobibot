@@ -9,7 +9,9 @@ from scripts.release_preflight import validate_release_preflight
 class ReleasePreflightTests(unittest.TestCase):
     def setUp(self) -> None:
         self.environment = {
-            "MOBIBOT_ANDROID_KEYSTORE_BASE64": base64.b64encode(b"android-keystore-fixture").decode(),
+            "MOBIBOT_ANDROID_KEYSTORE_BASE64": base64.b64encode(
+                b"android-keystore-fixture"
+            ).decode(),
             "MOBIBOT_ANDROID_KEYSTORE_PASSWORD": "fixture-password",
             "MOBIBOT_ANDROID_KEY_ALIAS": "mobibot-release",
             "MOBIBOT_ANDROID_KEY_PASSWORD": "fixture-key-password",
