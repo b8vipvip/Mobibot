@@ -9,7 +9,8 @@ class ReleasePreflightWorkflowContractTests(unittest.TestCase):
         workflow = Path(".github/workflows/release-preflight.yml").read_text(
             encoding="utf-8"
         )
-        self.assertIn("ref: ${{ inputs.ref || github.sha }}", workflow)
+        self.assertIn("refs/heads/main", workflow)
+        self.assertNotIn("inputs.ref", workflow)
         self.assertIn('checked_out_commit="$(git rev-parse HEAD)"', workflow)
         self.assertIn('--commit "$checked_out_commit"', workflow)
         self.assertNotIn('--commit "$GITHUB_SHA"', workflow)
@@ -20,6 +21,19 @@ class ReleasePreflightWorkflowContractTests(unittest.TestCase):
         )
         self.assertIn("persist-credentials: false", workflow)
         self.assertIn("environment: production", workflow)
+
+    def test_preflight_is_main_only_and_does_not_accept_an_arbitrary_ref(self) -> None:
+        workflow = Path(".github/workflows/release-preflight.yml").read_text(encoding="utf-8")
+        self.assertIn("refs/heads/main", workflow)
+        self.assertNotIn("inputs.ref", workflow)
+        self.assertIn("environment: production", workflow)
+
+    def test_v1_all_release_jobs_are_restricted_to_main(self) -> None:
+        workflow = Path(".github/workflows/release-v1.yml").read_text(encoding="utf-8")
+        self.assertEqual(4, workflow.count("refs/heads/main"))
+        setup = Path("docs/RELEASE_CREDENTIAL_SETUP.md").read_text(encoding="utf-8")
+        self.assertIn("Selected branches and tags", setup)
+        self.assertIn("只允许 main 分支", setup)
 
     def test_v1_release_is_gated_on_production_environment_and_all_platform_jobs(self) -> None:
         workflow = Path(".github/workflows/release-v1.yml").read_text(
