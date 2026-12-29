@@ -69,6 +69,7 @@ internal object AndroidInterruptedTaskReport {
         if (event.has("total") && (total == null || index > total)) return unknown
         val action = event.opt("action") as? String ?: return unknown
         if (!action.matches(Regex("[a-z][a-z0-9_]{0,63}"))) return unknown
+        val expectedPolicy = AndroidTaskJournal.expectedReplayPolicy(action) ?: return unknown
         val step = if (total != null) "第 $index/$total 步（$action）" else "第 $index 步（$action）"
         // Recent journals count confirmed executor completions, including loop
         // iterations. An old step index is not a count, and neither proves
@@ -88,7 +89,7 @@ internal object AndroidInterruptedTaskReport {
             "step" -> "$step 已记录开始，动作结果未知。"
             "step_result" -> {
                 val policy = event.opt("replay_policy")
-                if (policy != "safe" && policy != "confirm") return unknown
+                if (policy != expectedPolicy) return unknown
                 when (event.opt("status")) {
                     "completed" -> "$step 已记录执行器完成；实际设备效果仍需核对。"
                     "failed" -> "$step 已记录执行器失败；部分设备效果可能已发生。"
