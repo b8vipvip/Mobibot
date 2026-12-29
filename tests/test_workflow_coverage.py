@@ -39,6 +39,7 @@ def test_windows_pr_and_main_cover_installer_and_shared_sdk() -> None:
         "packaging/windows/**",
         "pyproject.toml",
         ".github/workflows/desktop-app.yml",
+        ".github/workflows/release-v1.yml",
     }
     pr = workflow_paths("desktop-app.yml", "pull_request")
     push = workflow_paths("desktop-app.yml", "push")
