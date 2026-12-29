@@ -23,6 +23,7 @@ on:
       - "tests/test_android*.py"
       - "pyproject.toml"
       - ".github/workflows/android-runtime.yml"
+      - ".github/workflows/release-v1.yml"
       - "scripts/android_*_report.py"
       - "scripts/android_embedded_license_inventory.py"
       - "scripts/verify_cross_platform_release.py"
