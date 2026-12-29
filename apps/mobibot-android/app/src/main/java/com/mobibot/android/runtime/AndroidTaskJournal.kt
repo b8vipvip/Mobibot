@@ -414,6 +414,27 @@ class AndroidTaskJournal internal constructor(
             acknowledgeInterrupted(id, nowMillis)
         }
 
+    /** Persist an external foreground-service deadline as an interruption, never a success. */
+    internal fun interruptForExternalStop(
+        id: String,
+        message: String,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): AndroidTaskRecord = synchronized(processJournalLock) {
+        require(nowMillis >= 0L) { "任务中断时间无效" }
+        val current = load() ?: throw IOException("任务记录不存在，无法保存外部中断状态")
+        if (current.id != id) throw IOException("任务记录 ID 已变化，拒绝中断过期任务")
+        if (current.status != STATUS_RUNNING) {
+            throw IOException("任务已不处于运行状态，拒绝覆盖终态")
+        }
+        val interrupted = current.copy(
+            status = STATUS_INTERRUPTED,
+            updatedAtMillis = maxOf(nowMillis, current.updatedAtMillis),
+            message = boundedDisplayText(message, MAX_MESSAGE_CHARS),
+        )
+        write(interrupted)
+        interrupted
+    }
+
     fun recoverInterrupted(nowMillis: Long = System.currentTimeMillis()): AndroidTaskRecord? = synchronized(processJournalLock) {
         val current = load() ?: return@synchronized null
         if (current.status != STATUS_RUNNING) return@synchronized null

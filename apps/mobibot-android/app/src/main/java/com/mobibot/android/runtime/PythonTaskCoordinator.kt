@@ -676,6 +676,24 @@ class PythonTaskCoordinator(context: Context) {
         activeToken?.cancel()
     }
 
+    /** Android's foreground-service time limit is an interruption, not a successful stop. */
+    @Synchronized
+    fun interruptForForegroundServiceTimeout(): Boolean {
+        val id = activeScriptId ?: return false
+        activeToken?.cancel()
+        val journal = taskJournal ?: return false
+        return try {
+            journal.interruptForExternalStop(
+                id,
+                "Android 前台服务达到系统运行时限；任务已请求停止，请人工核对设备状态。未自动重放。",
+            )
+            true
+        } catch (error: Throwable) {
+            android.util.Log.e("Mobibot", "前台服务超时后无法提交中断记录；保留运行记录供下次恢复", error)
+            false
+        }
+    }
+
     fun shutdown() {
         if (closed.compareAndSet(false, true)) {
             // Close callback delivery before touching the runtime. Do this

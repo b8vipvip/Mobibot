@@ -248,6 +248,54 @@ class AndroidTaskJournalTest {
     }
 
     @Test
+    fun externalForegroundTimeoutPersistsInterruptionAndPreventsNewTask() {
+        val directory = Files.createTempDirectory("mobibot-task-external-timeout").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("long-running", """{"steps":[]}""", 100L)
+            journal.recordScriptProgress(
+                task.id,
+                """{"type":"step","index":1,"total":2,"action":"tap"}""",
+                120L,
+            )
+
+            val interrupted = journal.interruptForExternalStop(
+                task.id,
+                "系统前台服务时限；人工复核；未自动重放",
+                130L,
+            )
+
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, interrupted.status)
+            assertEquals(task.id, journal.load()?.id)
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+            assertTrue(journal.load()?.message?.contains("人工复核") == true)
+            assertThrows(IOException::class.java) { journal.start("replacement", "{}") }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun externalTimeoutCannotOverwriteAnotherTaskOrTerminalState() {
+        val directory = Files.createTempDirectory("mobibot-task-external-timeout-guard").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("done", "{}", 100L)
+            journal.finish(task.id, AndroidTaskJournal.STATUS_SUCCEEDED, "done", 110L)
+            assertThrows(IOException::class.java) {
+                journal.interruptForExternalStop(task.id, "late timeout", 120L)
+            }
+            assertEquals(AndroidTaskJournal.STATUS_SUCCEEDED, journal.load()?.status)
+            assertThrows(IOException::class.java) {
+                journal.interruptForExternalStop("00000000-0000-0000-0000-000000000000", "stale", 120L)
+            }
+            assertEquals(AndroidTaskJournal.STATUS_SUCCEEDED, journal.load()?.status)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun completedTasksAreNotMarkedInterrupted() {
         val directory = Files.createTempDirectory("mobibot-task-finished").toFile()
         try {
