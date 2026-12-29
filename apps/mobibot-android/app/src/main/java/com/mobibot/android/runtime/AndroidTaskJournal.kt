@@ -63,7 +63,7 @@ class AndroidTaskJournal internal constructor(
             "tap_image", "tap_color", "tap_text",
         )
 
-        private fun expectedReplayPolicy(action: String): String? = when {
+        internal fun expectedReplayPolicy(action: String): String? = when {
             action in SAFE_REPLAY_ACTIONS -> "safe"
             action in CONFIRM_REPLAY_ACTIONS -> "confirm"
             else -> null
