@@ -43,7 +43,7 @@ class ReleasePreflightWorkflowContractTests(unittest.TestCase):
             ".github/workflows/release-v1.yml",
         ):
             workflow = Path(relative).read_text(encoding="utf-8")
-            references = re.findall(r"(?m)^\\s+uses:\\s+([^\\s]+)", workflow)
+            references = re.findall(r"(?m)^\s+uses:\s+([^\s]+)", workflow)
             self.assertTrue(references, relative)
             for reference in references:
                 self.assertRegex(reference, r"^[^@]+@[0-9a-f]{40}$", reference)
