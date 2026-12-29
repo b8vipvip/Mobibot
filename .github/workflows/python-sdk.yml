@@ -8,6 +8,7 @@ on:
       - "scripts/verify_downloaded_artifacts.py"
       - "pyproject.toml"
       - ".github/workflows/python-sdk.yml"
+      - ".github/workflows/release-preflight.yml"
   push:
     branches: [main]
     paths:
