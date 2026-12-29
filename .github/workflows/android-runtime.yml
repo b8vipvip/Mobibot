@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MOBIBOT_EXPECTED_VERSION_CODE: "1"
-      MOBIBOT_EXPECTED_VERSION_NAME: "0.1.0"
+      MOBIBOT_EXPECTED_VERSION_NAME: "1.0.0"
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
