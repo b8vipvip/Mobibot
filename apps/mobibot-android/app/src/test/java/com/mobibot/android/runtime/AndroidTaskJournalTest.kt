@@ -564,6 +564,28 @@ class AndroidTaskJournalTest {
     }
 
     @Test
+    fun keepsFailureAndCancellationTimestampsMonotonicWhenClockMovesBackwards() {
+        val directory = Files.createTempDirectory("mobibot-task-terminal-clock").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val failed = journal.start("failure", "{}", 300L)
+            journal.finishRuntimeFailure(failed.id, IllegalStateException("failure"), 250L)
+            assertEquals(AndroidTaskJournal.STATUS_FAILED, journal.load()?.status)
+            assertEquals(300L, journal.load()?.updatedAtMillis)
+
+            val cancelled = journal.start("cancelled", "{}", 400L)
+            journal.finishRuntimeCancelled(
+                cancelled.id, executed = 0, partial = false, message = "cancelled",
+                nowMillis = 350L,
+            )
+            assertEquals(AndroidTaskJournal.STATUS_CANCELLED, journal.load()?.status)
+            assertEquals(400L, journal.load()?.updatedAtMillis)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun refusesToPersistProgressWhenActiveRecordIsMissing() {
         val directory = Files.createTempDirectory("mobibot-task-missing-progress").toFile()
         try {
