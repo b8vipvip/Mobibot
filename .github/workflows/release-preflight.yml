@@ -34,7 +34,7 @@ jobs:
           python-version: "3.12"
 
       - name: 验证预检工具回归测试
-        run: python -m unittest tests.test_release_preflight -v
+        run: python -m unittest discover -s tests -p 'test_release_preflight.py' -v
 
       - name: 验证正式发行凭据完整性
         env:
