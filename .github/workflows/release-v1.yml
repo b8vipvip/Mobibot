@@ -332,18 +332,18 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
         run: |
-          python scripts/verify_cross_platform_release.py --android-report artifacts/android/artifacts/android-distribution-report.json --windows-report artifacts/windows/dist/windows-artifact-report.json --expected-commit "$GITHUB_SHA" --expected-version "$RELEASE_VERSION" --output artifacts/cross-platform-release-manifest.json
+          python scripts/verify_cross_platform_release.py --android-report artifacts/android/artifacts/android-distribution-report.json --windows-report artifacts/windows/windows-artifact-report.json --expected-commit "$GITHUB_SHA" --expected-version "$RELEASE_VERSION" --output artifacts/cross-platform-release-manifest.json
       - name: 汇总正式发行文件并生成 SHA256SUMS
         run: |
           mkdir -p release
           cp artifacts/android/apps/mobibot-android/app/build/outputs/apk/production/release/*.apk release/
-          cp artifacts/windows/dist/Mobibot-Windows-x64.zip release/
-          cp artifacts/windows/dist/installer/Mobibot-Setup-x64.exe release/
+          cp artifacts/windows/Mobibot-Windows-x64.zip release/
+          cp artifacts/windows/installer/Mobibot-Setup-x64.exe release/
           cp artifacts/cross-platform-release-manifest.json release/
           cp artifacts/android/artifacts/android-distribution-report.json release/
-          cp artifacts/windows/dist/windows-artifact-report.json release/
+          cp artifacts/windows/windows-artifact-report.json release/
           cp artifacts/android/artifacts/android-license-report.json release/
-          cp artifacts/windows/dist/windows-license-inventory.json release/
+          cp artifacts/windows/windows-license-inventory.json release/
           (cd release && sha256sum * > SHA256SUMS.txt)
       - name: 发布正式版
         uses: softprops/action-gh-release@v2
