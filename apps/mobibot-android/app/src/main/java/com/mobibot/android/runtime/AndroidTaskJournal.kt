@@ -761,7 +761,7 @@ class AndroidTaskJournal internal constructor(
                 "应用在${stepLabel}开始后中断，动作结果未知；为避免重复点击、提交或支付，未自动重放。"
             "step_result" -> {
                 val policy = event.opt("replay_policy") as? String
-                if (policy !in setOf("safe", "confirm")) {
+                if (policy != expectedReplayPolicy(action)) {
                     "应用进程已中断，步骤结果无法核实，动作结果未知；未自动重放。"
                 } else when (event.opt("status")) {
                     "completed" ->
