@@ -38,6 +38,33 @@ class PythonTaskForegroundService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        // A null intent means Android recreated the service. Never interpret it
+        // as permission to replay a script: only an in-process task may remain active.
+        if (intent == null) {
+            val disposition = AndroidForegroundTaskRestartPolicy.decide(
+                hasActiveInProcessTask = taskCoordinator?.hasActiveScriptTask() == true,
+                hasInterruptedTaskForReview = taskCoordinator?.peekRecoveredTask() != null,
+            )
+            when (disposition) {
+                AndroidForegroundTaskRestartPolicy.Disposition.KEEP_ACTIVE_TASK -> Unit
+                AndroidForegroundTaskRestartPolicy.Disposition.REQUIRE_MANUAL_REVIEW -> {
+                    getSystemService(NotificationManager::class.java).notify(
+                        NOTIFICATION_ID,
+                        buildNotification(
+                            this,
+                            "检测到上次脚本任务中断。请打开 Mobibot 人工复核；不会自动重新执行。",
+                            "Mobibot 任务需要人工复核",
+                        ),
+                    )
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                AndroidForegroundTaskRestartPolicy.Disposition.STOP_IDLE_SERVICE -> {
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+            }
+        }
         // The notification deliberately never exposes script names, variables
         // or raw progress/error payloads, including on the lock screen.
         val notification = buildNotification(this, AndroidScriptNotificationText.DEFAULT_STATUS)
@@ -126,7 +153,11 @@ class PythonTaskForegroundService : Service() {
             }
         }
 
-        private fun buildNotification(context: Context, status: String): Notification {
+        private fun buildNotification(
+            context: Context,
+            status: String,
+            title: String = "Mobibot 脚本任务运行中",
+        ): Notification {
             val builder = if (Build.VERSION.SDK_INT >= 26) {
                 Notification.Builder(context, CHANNEL_ID)
             } else {
@@ -134,7 +165,7 @@ class PythonTaskForegroundService : Service() {
                 Notification.Builder(context)
             }
             return builder
-                .setContentTitle("Mobibot 脚本任务运行中")
+                .setContentTitle(title)
                 .setContentText(status.take(180))
                 .setStyle(Notification.BigTextStyle().bigText(status.take(500)))
                 .setSmallIcon(android.R.drawable.ic_media_play)
