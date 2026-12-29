@@ -476,7 +476,7 @@ class AndroidTaskJournalTest {
             // The active record is readable but differs from the requested commit;
             // keep the previous bytes as recovery evidence without silently rolling back.
             assertEquals(previous.id, JSONObject(backup.readText()).getString("id"))
-            assertNotEquals(previous.id, journal.load()?.id)
+            assertTrue(previous.id != journal.load()?.id)
         } finally {
             directory.deleteRecursively()
         }
