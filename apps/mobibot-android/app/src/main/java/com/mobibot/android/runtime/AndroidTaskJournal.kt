@@ -15,6 +15,10 @@ import org.json.JSONObject
 internal class RuntimeCompletionMismatchException(message: String, cause: Throwable? = null) :
     IllegalStateException(message, cause)
 
+/** A readable but incompatible schema is not ordinary recoverable corruption. */
+private class TaskJournalSchemaException(message: String, cause: Throwable? = null) :
+    IOException(message, cause)
+
 data class AndroidTaskRecord(
     val id: String,
     val scriptName: String?,
@@ -426,7 +430,8 @@ class AndroidTaskJournal(private val directory: File) {
             val activeRecord = try {
                 readRecord(target)
             } catch (activeError: IOException) {
-                if (!backup.isFile) throw activeError
+                // A downgrade must not quarantine a newer record and restore older state.
+                if (activeError is TaskJournalSchemaException || !backup.isFile) throw activeError
                 val backupRecord = try {
                     readRecord(backup)
                 } catch (backupError: IOException) {
@@ -434,6 +439,17 @@ class AndroidTaskJournal(private val directory: File) {
                     throw activeError
                 }
                 return@synchronized restoreBackup(target, backup, backupRecord, activeError)
+            }
+            // Do not allow a later write to erase an incompatible historical backup.
+            // Ordinary damage to a stale backup does not invalidate a readable active record.
+            if (backup.isFile) {
+                try {
+                    readRecord(backup)
+                } catch (schemaError: TaskJournalSchemaException) {
+                    throw schemaError
+                } catch (_: IOException) {
+                    // Active record remains authoritative for ordinary backup damage.
+                }
             }
             return@synchronized activeRecord
         }
@@ -537,10 +553,10 @@ class AndroidTaskJournal(private val directory: File) {
         val schemaVersion = try {
             if (json.has("schemaVersion")) json.integerField("schemaVersion") else 0L
         } catch (error: Exception) {
-            throw IOException("任务记录版本字段无效", error)
+            throw TaskJournalSchemaException("任务记录版本字段无效", error)
         }
         if (schemaVersion !in 0L..CURRENT_SCHEMA_VERSION.toLong()) {
-            throw IOException("任务记录版本不受支持：$schemaVersion")
+            throw TaskJournalSchemaException("任务记录版本不受支持：$schemaVersion")
         }
         val record = try {
             AndroidTaskRecord(
