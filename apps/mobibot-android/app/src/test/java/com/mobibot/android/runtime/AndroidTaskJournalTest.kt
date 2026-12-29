@@ -527,6 +527,43 @@ class AndroidTaskJournalTest {
     }
 
     @Test
+    fun keepsTimestampsMonotonicAcrossStepRecoveryAcknowledgementAndExternalStop() {
+        val directory = Files.createTempDirectory("mobibot-task-clock-transitions").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val started = journal.start("clock", """{"steps":[]}""", 100L)
+            journal.recordScriptProgress(
+                started.id,
+                """{"type":"step","index":1,"total":1,"action":"wait"}""",
+                90L,
+            )
+            assertEquals(100L, journal.load()?.updatedAtMillis)
+            journal.recordScriptProgress(
+                started.id,
+                """{"type":"step_result","index":1,"total":1,"action":"wait","status":"completed","replay_policy":"safe"}""",
+                80L,
+            )
+            assertEquals(100L, journal.load()?.updatedAtMillis)
+
+            val interrupted = journal.recoverInterrupted(70L)!!
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, interrupted.status)
+            assertEquals(100L, interrupted.updatedAtMillis)
+            journal.acknowledgeInterrupted(interrupted.id, 60L)
+            assertEquals(AndroidTaskJournal.STATUS_ACKNOWLEDGED, journal.load()?.status)
+            assertEquals(100L, journal.load()?.updatedAtMillis)
+
+            val second = journal.start("external-stop", "{}", 200L)
+            val externallyInterrupted = journal.interruptForExternalStop(
+                second.id, "external stop", 150L,
+            )
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, externallyInterrupted.status)
+            assertEquals(200L, externallyInterrupted.updatedAtMillis)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun refusesToPersistProgressWhenActiveRecordIsMissing() {
         val directory = Files.createTempDirectory("mobibot-task-missing-progress").toFile()
         try {
