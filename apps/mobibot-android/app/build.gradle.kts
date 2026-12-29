@@ -29,7 +29,7 @@ val distributionVersionName = requestedVersionName?.also { raw ->
     require(raw.matches(Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,63}"))) {
         "mobibotVersionName 必须是 1 到 64 个安全版本字符"
     }
-} ?: "0.1.0"
+} ?: "1.0.0"
 
 // Release signing is opt-in for ordinary CI builds, but a release build can
 // require it explicitly. Partial credentials always fail closed.
