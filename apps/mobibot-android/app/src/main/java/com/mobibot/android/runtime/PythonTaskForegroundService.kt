@@ -90,6 +90,23 @@ class PythonTaskForegroundService : Service() {
         )) START_STICKY else START_NOT_STICKY
     }
 
+    /** Android 15 enforces a finite lifetime for dataSync foreground services. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        if (AndroidForegroundTaskTimeoutPolicy.shouldStopForTimeout(
+                fgsType,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        ) {
+            android.util.Log.w("Mobibot", "Android 前台服务达到 dataSync 系统时限，停止脚本并保留人工复核记录")
+            taskCoordinator?.interruptForForegroundServiceTimeout()
+            progressGate.deactivate(this)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return
+        }
+        super.onTimeout(startId, fgsType)
+    }
+
     override fun onDestroy() {
         if (taskCoordinator?.hasActiveScriptTask() == true) {
             android.util.Log.w("Mobibot", "前台服务在脚本终态前销毁；任务日志将在下次启动时供人工复核")
