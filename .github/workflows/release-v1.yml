@@ -346,7 +346,11 @@ jobs:
           cp artifacts/android/artifacts/android-distribution-report.json release/
           cp artifacts/windows/windows-artifact-report.json release/
           cp artifacts/android/artifacts/android-license-report.json release/
+          cp artifacts/android/artifacts/android-embedded-license-inventory.json release/
           cp artifacts/windows/windows-license-inventory.json release/
+          test -s release/android-license-report.json
+          test -s release/android-embedded-license-inventory.json
+          test -s release/windows-license-inventory.json
           (cd release && sha256sum * > SHA256SUMS.txt)
       - name: 发布正式版
         uses: softprops/action-gh-release@v2
