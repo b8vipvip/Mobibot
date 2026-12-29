@@ -37,6 +37,15 @@ class AndroidForegroundTaskRestartPolicyTest {
         ))
     }
 
+    @Test fun dataSyncTimeoutStopsOnlyWhenDataSyncTypeIsReported() {
+        val dataSync = 1 shl 3
+        val mediaProjection = 1 shl 5
+        assertEquals(true, AndroidForegroundTaskTimeoutPolicy.shouldStopForTimeout(dataSync, dataSync))
+        assertEquals(true, AndroidForegroundTaskTimeoutPolicy.shouldStopForTimeout(dataSync or mediaProjection, dataSync))
+        assertEquals(false, AndroidForegroundTaskTimeoutPolicy.shouldStopForTimeout(mediaProjection, dataSync))
+        assertEquals(false, AndroidForegroundTaskTimeoutPolicy.shouldStopForTimeout(0, dataSync))
+    }
+
     @Test fun staleStopCannotDisableRestartWhileTaskIsStillActive() {
         assertEquals(true, AndroidForegroundTaskRestartPolicy.shouldRestartAfterSystemKill(
             isExplicitStopRequest = true,
