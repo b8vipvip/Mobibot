@@ -356,7 +356,8 @@ jobs:
           target_commitish: ${{ github.sha }}
           draft: false
           prerelease: false
-          generate_release_notes: true
+          generate_release_notes: false
+          body_path: docs/RELEASE_NOTES_v1.0.0.md
           files: |
             release/*.apk
             release/*.zip
