@@ -1293,6 +1293,35 @@ class AndroidTaskJournalTest {
     }
 
     @Test
+    fun legacyMismatchedReplayPolicyCannotBeTrustedDuringRecovery() {
+        val directory = Files.createTempDirectory("mobibot-legacy-replay-policy").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val mismatchedEffect = journal.start("effect", "{}")
+            journal.updateProgress(
+                mismatchedEffect.id,
+                """{"type":"step_result","index":1,"total":1,"action":"tap","status":"completed","replay_policy":"safe","completed_count":1}""",
+            )
+            journal.finishRuntimeFailure(mismatchedEffect.id, IllegalStateException("legacy record"))
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+            assertTrue(journal.load()?.message?.contains("人工确认") == true)
+            assertThrows(IOException::class.java) { journal.start("next", "{}") }
+            journal.acknowledgeInterrupted(mismatchedEffect.id)
+
+            val mismatchedSafe = journal.start("safe", "{}")
+            journal.updateProgress(
+                mismatchedSafe.id,
+                """{"type":"step_result","index":1,"total":1,"action":"wait","status":"completed","replay_policy":"confirm","completed_count":1}""",
+            )
+            journal.finishRuntimeFailure(mismatchedSafe.id, IllegalStateException("legacy record"))
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+            assertTrue(journal.load()?.message?.contains("人工确认") == true)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun safeWaitFailureRemainsFailedButMalformedOrMismatchedOutcomeRequiresReview() {
         val directory = Files.createTempDirectory("mobibot-runtime-failure-type").toFile()
         try {
