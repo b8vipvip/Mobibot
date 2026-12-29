@@ -54,9 +54,11 @@ python scripts/verify_cross_platform_release.py `
 
 Windows 证书必须具有私钥、处于有效期内并包含 Code Signing EKU（OID `1.3.6.1.5.5.7.3.3`）。签名时使用 `scripts/sign_windows_release.ps1 -RequireSignature -RequireTimestamp`。便携程序和安装程序均需签名，并分别核对预期证书指纹。
 
-## 4. 安装、升级与回滚验收
+## 4. 发布前最低门槛与发布后实测
 
-报告和签名通过仍不代表兼容性验收完成。正式发布前必须：
+首版 v1.0.0 可按项目负责人明确授权，在完成 CI、真实正式证书签名、跨平台同提交清单、许可证材料和 SHA-256 校验后先行发布；不要求把全部真实设备兼容性测试作为首发阻断项。未经实机验证的能力必须在 Release 说明中明确标记“待实测”，不得宣称已通过设备验收。
+
+发布后必须立即开展以下真实环境验收，并将结果写入主线 Issue。发现问题通过补丁版本修复：
 
 1. 在干净 Windows 环境安装，启动 GUI，验证独立 Python SDK/视觉/OCR 运行环境。
 2. 验证便携 ZIP 解压与启动；安装程序安装、启动、卸载。
