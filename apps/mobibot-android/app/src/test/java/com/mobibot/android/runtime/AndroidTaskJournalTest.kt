@@ -1187,7 +1187,7 @@ class AndroidTaskJournalTest {
                 safeTask.id,
                 """{"type":"step_result","index":1,"total":1,"action":"wait","status":"completed","replay_policy":"safe"}""",
             )
-            journal.acknowledgeInterrupted(safeTask.id)
+            journal.finish(safeTask.id, AndroidTaskJournal.STATUS_FAILED, "test complete")
 
             val effectTask = journal.start("effect", "{}")
             journal.recordScriptProgress(
