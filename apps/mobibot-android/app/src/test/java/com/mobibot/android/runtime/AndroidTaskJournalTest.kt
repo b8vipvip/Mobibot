@@ -473,8 +473,10 @@ class AndroidTaskJournalTest {
             assertTrue(syncAttempted)
             assertEquals(previousBytes, backup.readBytes().toList())
             assertEquals("unexpected", JSONObject(active.readText()).getString("message"))
-            assertEquals(AndroidTaskJournal.STATUS_SUCCEEDED, journal.load()?.status)
-            assertEquals(previous.id, journal.load()?.id)
+            // The active record is readable but differs from the requested commit;
+            // keep the previous bytes as recovery evidence without silently rolling back.
+            assertEquals(previous.id, JSONObject(backup.readText()).getString("id"))
+            assertNotEquals(previous.id, journal.load()?.id)
         } finally {
             directory.deleteRecursively()
         }
