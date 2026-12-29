@@ -419,6 +419,68 @@ class AndroidTaskJournalTest {
         }
     }
     @Test
+    fun writeDirectorySyncFailureKeepsPreviousReadableRecordBackup() {
+        val directory = Files.createTempDirectory("mobibot-task-write-sync").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val previous = journal.start("previous", "{}", 100L)
+            journal.finish(previous.id, AndroidTaskJournal.STATUS_SUCCEEDED, "done", 110L)
+            val active = File(directory, "active-task.json")
+            val backup = File(directory, ".active-task.backup")
+            val previousBytes = active.readBytes().toList()
+            var syncAttempted = false
+            val failingJournal = AndroidTaskJournal(directory) {
+                syncAttempted = true
+                throw IOException("模拟目录同步失败")
+            }
+
+            assertThrows(IOException::class.java) {
+                failingJournal.start("next", "{}", 120L)
+            }
+
+            assertTrue(syncAttempted)
+            assertEquals(previousBytes, backup.readBytes().toList())
+            assertEquals(AndroidTaskJournal.STATUS_RUNNING, journal.load()?.status)
+            assertEquals("next", journal.load()?.scriptName)
+            assertTrue(active.isFile)
+            assertTrue(backup.isFile)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun writeReadbackMismatchKeepsPreviousReadableRecordBackup() {
+        val directory = Files.createTempDirectory("mobibot-task-write-readback").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val previous = journal.start("previous", "{}", 100L)
+            journal.finish(previous.id, AndroidTaskJournal.STATUS_SUCCEEDED, "done", 110L)
+            val active = File(directory, "active-task.json")
+            val backup = File(directory, ".active-task.backup")
+            val previousBytes = active.readBytes().toList()
+            var syncAttempted = false
+            val mismatchingJournal = AndroidTaskJournal(directory) {
+                syncAttempted = true
+                val changed = JSONObject(active.readText()).put("message", "unexpected")
+                active.writeText(changed.toString())
+            }
+
+            assertThrows(IOException::class.java) {
+                mismatchingJournal.start("next", "{}", 120L)
+            }
+
+            assertTrue(syncAttempted)
+            assertEquals(previousBytes, backup.readBytes().toList())
+            assertEquals("unexpected", JSONObject(active.readText()).getString("message"))
+            assertEquals(AndroidTaskJournal.STATUS_SUCCEEDED, journal.load()?.status)
+            assertEquals(previous.id, journal.load()?.id)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun backupRecoverySyncFailureKeepsOriginalBackupAndQuarantine() {
         val directory = Files.createTempDirectory("mobibot-task-restore-sync").toFile()
         try {
