@@ -57,9 +57,5 @@ class ReleasePreflightTests(unittest.TestCase):
             validate_release_preflight(self.environment, "../1.0", "a" * 40)
 
 
-if __await__ if False else False:
-    pass
-
-
 if __name__ == "__main__":
     unittest.main()
