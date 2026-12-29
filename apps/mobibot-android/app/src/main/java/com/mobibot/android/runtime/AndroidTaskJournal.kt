@@ -15,6 +15,10 @@ import org.json.JSONObject
 internal class RuntimeCompletionMismatchException(message: String, cause: Throwable? = null) :
     IllegalStateException(message, cause)
 
+/** A readable but incompatible schema is not ordinary recoverable corruption. */
+private class TaskJournalSchemaException(message: String, cause: Throwable? = null) :
+    IOException(message, cause)
+
 data class AndroidTaskRecord(
     val id: String,
     val scriptName: String?,
@@ -31,7 +35,12 @@ data class AndroidTaskRecord(
 /**
  * 单任务持久化日志。进程重启后只标记中断，不自动重放有设备副作用的脚本。
  */
-class AndroidTaskJournal(private val directory: File) {
+class AndroidTaskJournal internal constructor(
+    private val directory: File,
+    private val syncDirectory: (File) -> Unit,
+) {
+    constructor(directory: File) : this(directory, { AndroidTaskJournalDirectorySync.sync(it) })
+
     companion object {
         const val STATUS_RUNNING = "running"
         const val STATUS_SUCCEEDED = "succeeded"
@@ -39,6 +48,7 @@ class AndroidTaskJournal(private val directory: File) {
         const val STATUS_CANCELLED = "cancelled"
         const val STATUS_INTERRUPTED = "interrupted"
         const val STATUS_ACKNOWLEDGED = "acknowledged"
+        private const val CURRENT_SCHEMA_VERSION = 1
         // Activity recreation can open multiple journal instances for the same app process.
         // Serialize the whole read/restore/write transaction, not only a single instance.
         private val processJournalLock = Any()
@@ -425,7 +435,8 @@ class AndroidTaskJournal(private val directory: File) {
             val activeRecord = try {
                 readRecord(target)
             } catch (activeError: IOException) {
-                if (!backup.isFile) throw activeError
+                // A downgrade must not quarantine a newer record and restore older state.
+                if (activeError is TaskJournalSchemaException || !backup.isFile) throw activeError
                 val backupRecord = try {
                     readRecord(backup)
                 } catch (backupError: IOException) {
@@ -433,6 +444,17 @@ class AndroidTaskJournal(private val directory: File) {
                     throw activeError
                 }
                 return@synchronized restoreBackup(target, backup, backupRecord, activeError)
+            }
+            // Do not allow a later write to erase an incompatible historical backup.
+            // Ordinary damage to a stale backup does not invalidate a readable active record.
+            if (backup.isFile) {
+                try {
+                    readRecord(backup)
+                } catch (schemaError: TaskJournalSchemaException) {
+                    throw schemaError
+                } catch (_: IOException) {
+                    // Active record remains authoritative for ordinary backup damage.
+                }
             }
             return@synchronized activeRecord
         }
@@ -464,13 +486,13 @@ class AndroidTaskJournal(private val directory: File) {
         val quarantine = if (activeError != null) directRecordFile(".active-task.corrupt") else null
         // Persist the uncertain state before moving evidence. Never expose the
         // historical success as the current outcome, even if recovery is interrupted.
-        val temporary = if (terminalBackup) File.createTempFile(".mobibot-task-restore-", ".tmp", directory) else null
+        // Stage a separate copy for all recovery paths so even a failed directory
+        // sync or read-back cannot consume the last readable backup.
+        val temporary = File.createTempFile(".mobibot-task-restore-", ".tmp", directory)
         try {
-            if (temporary != null) {
-                FileOutputStream(temporary).use { output ->
-                    output.write(encodeRecord(restored))
-                    output.fd.sync()
-                }
+            FileOutputStream(temporary).use { output ->
+                output.write(encodeRecord(restored))
+                output.fd.sync()
             }
             if (quarantine != null) {
                 if (quarantine.exists()) {
@@ -480,14 +502,25 @@ class AndroidTaskJournal(private val directory: File) {
                     throw IOException("无法隔离损坏的任务记录", activeError)
                 }
             }
-            val recoverySource = temporary ?: backup
-            if (!recoverySource.renameTo(target)) {
+            if (!temporary.renameTo(target)) {
                 quarantine?.renameTo(target)
                 throw IOException("无法恢复有效的任务记录备份", activeError)
             }
-            return restored
+            syncDirectory(directory)
+            val committed = try {
+                readRecord(target)
+            } catch (error: IOException) {
+                throw IOException("任务记录恢复后无法重新读取；旧记录备份已保留", error)
+            }
+            if (committed != restored) {
+                throw IOException("任务记录恢复后内容与预期不一致；旧记录备份已保留")
+            }
+            // A terminal historical backup is evidence of an earlier task and
+            // remains until the new uncertainty record is explicitly reviewed.
+            if (!terminalBackup) backup.delete()
+            return committed
         } finally {
-            temporary?.delete()
+            temporary.delete()
         }
     }
 
@@ -532,6 +565,14 @@ class AndroidTaskJournal(private val directory: File) {
             JSONObject(text)
         } catch (error: Exception) {
             throw IOException("任务记录格式无效", error)
+        }
+        val schemaVersion = try {
+            if (json.has("schemaVersion")) json.integerField("schemaVersion") else 0L
+        } catch (error: Exception) {
+            throw TaskJournalSchemaException("任务记录版本字段无效", error)
+        }
+        if (schemaVersion !in 0L..CURRENT_SCHEMA_VERSION.toLong()) {
+            throw TaskJournalSchemaException("任务记录版本不受支持：$schemaVersion")
         }
         val record = try {
             AndroidTaskRecord(
@@ -578,6 +619,7 @@ class AndroidTaskJournal(private val directory: File) {
     private fun encodeRecord(record: AndroidTaskRecord): ByteArray {
         validate(record)
         val json = JSONObject()
+            .put("schemaVersion", CURRENT_SCHEMA_VERSION)
             .put("id", record.id)
             .put("scriptName", record.scriptName)
             .put("scriptSha256", record.scriptSha256)
@@ -621,7 +663,7 @@ class AndroidTaskJournal(private val directory: File) {
             }
             // Persist the parent directory entry where Android supports it;
             // this is distinct from syncing the temporary file contents.
-            AndroidTaskJournalDirectorySync.sync(directory)
+            syncDirectory(directory)
             // Rename success alone is not sufficient evidence that the committed
             // record is readable and identical. Keep the previous record until a
             // strict read-back validates the exact new transaction.
