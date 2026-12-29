@@ -786,7 +786,7 @@ class AndroidTaskJournal internal constructor(
     }
 
     private fun requireNonNegativeTimestamp(value: Long, label: String) {
-        require(value >= 0L) { "$label无效" }
+        require(value >= 0L) { "${label}无效" }
     }
 
     private fun validate(record: AndroidTaskRecord) {
