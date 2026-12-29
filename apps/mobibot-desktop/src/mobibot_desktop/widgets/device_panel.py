@@ -73,6 +73,11 @@ class DeviceScanThread(QThread):
             self.completed.emit(scan_device_snapshot(adb), "")
         except MobibotError as exc:
             self.completed.emit([], str(exc))
+        except Exception as exc:
+            # Unexpected failures must still complete the scan so the UI can
+            # release its worker thread and allow a subsequent retry. Avoid
+            # exposing arbitrary exception payloads in the device panel.
+            self.completed.emit([], f"设备扫描发生意外错误（{type(exc).__name__}）")
 
 
 class DevicePanel(QWidget):
