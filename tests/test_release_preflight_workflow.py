@@ -35,6 +35,19 @@ class ReleasePreflightWorkflowContractTests(unittest.TestCase):
         self.assertIn("Selected branches and tags", setup)
         self.assertIn("只允许 main 分支", setup)
 
+    def test_release_workflows_pin_every_external_action_to_a_full_commit_sha(self) -> None:
+        import re
+
+        for relative in (
+            ".github/workflows/release-preflight.yml",
+            ".github/workflows/release-v1.yml",
+        ):
+            workflow = Path(relative).read_text(encoding="utf-8")
+            references = re.findall(r"(?m)^\\s+uses:\\s+([^\\s]+)", workflow)
+            self.assertTrue(references, relative)
+            for reference in references:
+                self.assertRegex(reference, r"^[^@]+@[0-9a-f]{40}$", reference)
+
     def test_v1_release_is_gated_on_production_environment_and_all_platform_jobs(self) -> None:
         workflow = Path(".github/workflows/release-v1.yml").read_text(
             encoding="utf-8"
