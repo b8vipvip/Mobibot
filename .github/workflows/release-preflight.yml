@@ -47,4 +47,7 @@ jobs:
           MOBIBOT_WINDOWS_PFX_PASSWORD: ${{ secrets.MOBIBOT_WINDOWS_PFX_PASSWORD }}
           MOBIBOT_WINDOWS_EXPECTED_CERT_SHA256: ${{ vars.MOBIBOT_WINDOWS_EXPECTED_CERT_SHA256 }}
           MOBIBOT_WINDOWS_TIMESTAMP_URL: ${{ vars.MOBIBOT_WINDOWS_TIMESTAMP_URL }}
-        run: python scripts/release_preflight.py --version "${{ inputs.version }}" --commit "$GITHUB_SHA"
+        run: |
+          set -euo pipefail
+          checked_out_commit="$(git rev-parse HEAD)"
+          python scripts/release_preflight.py --version "${{ inputs.version }}" --commit "$checked_out_commit"
