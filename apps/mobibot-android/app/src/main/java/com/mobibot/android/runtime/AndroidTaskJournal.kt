@@ -52,6 +52,22 @@ class AndroidTaskJournal internal constructor(
         // Activity recreation can open multiple journal instances for the same app process.
         // Serialize the whole read/restore/write transaction, not only a single instance.
         private val processJournalLock = Any()
+        // Do not trust replay-policy metadata supplied by the embedded Python runtime.
+        // Bind the policy to the action again at the native persistence boundary.
+        private val SAFE_REPLAY_ACTIONS = setOf(
+            "wait", "wait_image", "wait_color", "wait_text", "set_variable",
+            "repeat", "end_repeat", "if", "else", "end_if",
+        )
+        private val CONFIRM_REPLAY_ACTIONS = setOf(
+            "tap", "double_tap", "long_press", "swipe", "drag", "text", "press",
+            "tap_image", "tap_color", "tap_text",
+        )
+
+        private fun expectedReplayPolicy(action: String): String? = when {
+            action in SAFE_REPLAY_ACTIONS -> "safe"
+            action in CONFIRM_REPLAY_ACTIONS -> "confirm"
+            else -> null
+        }
         private const val MAX_RECORD_BYTES = 128 * 1024
         private const val MAX_PROGRESS_CHARS = 1_000
         private const val MAX_MESSAGE_CHARS = 5_000
@@ -175,8 +191,8 @@ class AndroidTaskJournal internal constructor(
         if (index > total) throw IOException("脚本步骤序号超出总步数")
         val action = event.opt("action") as? String
             ?: throw IOException("脚本动作标识无效")
-        if (!action.matches(Regex("[a-z][a-z0-9_]{0,63}"))) {
-            throw IOException("脚本动作标识无效")
+        if (!action.matches(Regex("[a-z][a-z0-9_]{0,63}")) || expectedReplayPolicy(action) == null) {
+            throw IOException("脚本动作标识无效或不受支持")
         }
         val previous = current.progress?.let {
             try {
@@ -214,8 +230,11 @@ class AndroidTaskJournal internal constructor(
             }
             val status = event.opt("status") as? String
             val policy = event.opt("replay_policy") as? String
-            if (status !in setOf("completed", "failed") || policy !in setOf("safe", "confirm")) {
-                throw IOException("脚本步骤结果或重放策略无效")
+            if (
+                status !in setOf("completed", "failed") ||
+                policy != expectedReplayPolicy(action)
+            ) {
+                throw IOException("脚本步骤结果或动作重放策略不匹配")
             }
             if (status == "completed" && completedCount >= 100_000) {
                 throw IOException("脚本完成计数超过执行上限")
