@@ -12,6 +12,62 @@ import org.junit.Test
 import org.json.JSONObject
 
 class AndroidTaskJournalTest {
+
+    @Test
+    fun rejectsNegativeMutationTimestampsWithoutChangingJournalEvidence() {
+        val directory = Files.createTempDirectory("mobibot-task-negative-time").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("running", "{}", 100L)
+            val active = File(directory, "active-task.json")
+            val original = active.readBytes().toList()
+            val invalidProgress = """{"type":"step","index":1,"total":1,"action":"tap"}"""
+
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.updateProgress(task.id, "progress", -1L)
+            }
+            assertEquals(original, active.readBytes().toList())
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.recordScriptProgress(task.id, invalidProgress, -1L)
+            }
+            assertEquals(original, active.readBytes().toList())
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.finishRuntimeCompleted(task.id, steps = 0, executed = 0, message = "done", nowMillis = -1L)
+            }
+            assertEquals(original, active.readBytes().toList())
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.finishRuntimeFailure(task.id, IllegalStateException("failed"), -1L)
+            }
+            assertEquals(original, active.readBytes().toList())
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.finishRuntimeCancelled(task.id, executed = 0, partial = false, message = "cancelled", nowMillis = -1L)
+            }
+            assertEquals(original, active.readBytes().toList())
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.finish(task.id, AndroidTaskJournal.STATUS_SUCCEEDED, "done", -1L)
+            }
+            assertEquals(original, active.readBytes().toList())
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.recoverInterrupted(-1L)
+            }
+            assertEquals(original, active.readBytes().toList())
+
+            val interrupted = journal.recoverInterrupted(200L)!!
+            val interruptedBytes = active.readBytes().toList()
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.acknowledgeInterrupted(interrupted.id, -1L)
+            }
+            assertEquals(interruptedBytes, active.readBytes().toList())
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.acknowledgeReviewedRecord(interrupted.id, -1L)
+            }
+            assertEquals(interruptedBytes, active.readBytes().toList())
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun legacyJournalWithoutSchemaVersionRemainsReadableAndIsUpgradedOnWrite() {
         val directory = Files.createTempDirectory("mobibot-task-schema-legacy").toFile()
