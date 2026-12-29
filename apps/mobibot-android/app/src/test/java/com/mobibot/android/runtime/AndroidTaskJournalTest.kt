@@ -308,6 +308,59 @@ class AndroidTaskJournalTest {
         }
     }
     @Test
+    fun backupRecoverySyncFailureKeepsOriginalBackupAndQuarantine() {
+        val directory = Files.createTempDirectory("mobibot-task-restore-sync").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("current", "{}", 100L)
+            val active = File(directory, "active-task.json")
+            val backup = active.copyTo(File(directory, ".active-task.backup"))
+            val backupBytes = backup.readBytes().toList()
+            active.writeText("{broken")
+            var syncAttempted = false
+            val failingJournal = AndroidTaskJournal(directory) {
+                syncAttempted = true
+                throw IOException("模拟目录同步失败")
+            }
+
+            assertThrows(IOException::class.java) { failingJournal.load() }
+            assertTrue(syncAttempted)
+            assertEquals(backupBytes, backup.readBytes().toList())
+            assertEquals("{broken", File(directory, ".active-task.corrupt").readText())
+            assertEquals(task.id, AndroidTaskJournal(directory).load()?.id)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backupRecoveryReadbackMismatchDoesNotRetireLastReadableBackup() {
+        val directory = Files.createTempDirectory("mobibot-task-restore-readback").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("current", "{}", 100L)
+            val active = File(directory, "active-task.json")
+            val backup = File(directory, ".active-task.backup")
+            assertTrue(active.renameTo(backup))
+            val backupBytes = backup.readBytes().toList()
+            var syncAttempted = false
+            val failingJournal = AndroidTaskJournal(directory) {
+                syncAttempted = true
+                val changed = JSONObject(active.readText()).put("message", "different")
+                active.writeText(changed.toString())
+            }
+
+            assertThrows(IOException::class.java) { failingJournal.load() }
+            assertTrue(syncAttempted)
+            assertEquals(backupBytes, backup.readBytes().toList())
+            assertEquals(task.id, JSONObject(backup.readText()).getString("id"))
+            assertEquals("different", JSONObject(active.readText()).getString("message"))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsPersistedRecordsWithInvalidIdentityStatusHashOrTimes() {
         val invalidMutations = listOf<(JSONObject) -> Unit>(
             { it.put("id", "not-a-uuid") },
