@@ -132,6 +132,7 @@ class AndroidTaskJournal internal constructor(
     }
 
     fun updateProgress(id: String, progress: String, nowMillis: Long = System.currentTimeMillis()): Unit = synchronized(processJournalLock) {
+        requireNonNegativeTimestamp(nowMillis, "任务进度更新时间")
         val current = load()
             ?: throw IOException("任务记录不存在，无法安全持久化步骤进度")
         if (current.id != id) {
@@ -160,6 +161,7 @@ class AndroidTaskJournal internal constructor(
     fun recordScriptProgress(
         id: String, payload: String, nowMillis: Long = System.currentTimeMillis(),
     ): String = synchronized(processJournalLock) {
+        requireNonNegativeTimestamp(nowMillis, "脚本步骤更新时间")
         val event = try {
             StrictAndroidJsonObject.requireValid(payload, maximumChars = MAX_RECORD_BYTES, maximumDepth = 64)
             JSONObject(payload)
@@ -255,6 +257,7 @@ class AndroidTaskJournal internal constructor(
         id: String, steps: Int, executed: Int, message: String,
         nowMillis: Long = System.currentTimeMillis(),
     ): Unit = synchronized(processJournalLock) {
+        requireNonNegativeTimestamp(nowMillis, "任务完成时间")
         val current = load() ?: throw IOException("任务记录不存在，无法核对终态")
         if (current.id != id || current.status != STATUS_RUNNING) {
             throw RuntimeCompletionMismatchException("任务身份或运行状态已变化")
@@ -287,6 +290,7 @@ class AndroidTaskJournal internal constructor(
     internal fun finishRuntimeFailure(
         id: String, error: Throwable, nowMillis: Long = System.currentTimeMillis(),
     ): Unit = synchronized(processJournalLock) {
+        requireNonNegativeTimestamp(nowMillis, "任务失败时间")
         val current = load() ?: throw IOException("任务记录不存在，无法保存运行失败状态")
         if (current.id != id || current.status != STATUS_RUNNING) {
             throw IOException("任务身份或运行状态已变化，拒绝覆盖")
@@ -311,6 +315,7 @@ class AndroidTaskJournal internal constructor(
         id: String, executed: Int, partial: Boolean, message: String,
         nowMillis: Long = System.currentTimeMillis(),
     ): Boolean = synchronized(processJournalLock) {
+        requireNonNegativeTimestamp(nowMillis, "任务取消时间")
         val current = load() ?: throw IOException("任务记录不存在，无法核对取消终态")
         if (current.id != id || current.status != STATUS_RUNNING) {
             throw RuntimeCompletionMismatchException("任务身份或运行状态已变化")
@@ -389,6 +394,7 @@ class AndroidTaskJournal internal constructor(
         message: String,
         nowMillis: Long = System.currentTimeMillis(),
     ): Unit = synchronized(processJournalLock) {
+        requireNonNegativeTimestamp(nowMillis, "任务结束时间")
         require(status in setOf(STATUS_SUCCEEDED, STATUS_FAILED, STATUS_CANCELLED)) {
             "无效的任务结束状态"
         }
@@ -412,6 +418,7 @@ class AndroidTaskJournal internal constructor(
      * recovery details to the user. This preserves the record until that point.
      */
     fun acknowledgeInterrupted(id: String, nowMillis: Long = System.currentTimeMillis()): Unit = synchronized(processJournalLock) {
+        requireNonNegativeTimestamp(nowMillis, "中断任务确认时间")
         val current = load()
             ?: throw IOException("中断任务记录不存在，无法确认")
         if (current.id != id) throw IOException("任务记录 ID 已变化，拒绝确认过期任务")
@@ -428,6 +435,7 @@ class AndroidTaskJournal internal constructor(
     /** Retry marking the reviewed running record and acknowledge it under one transaction. */
     internal fun acknowledgeReviewedRecord(id: String, nowMillis: Long = System.currentTimeMillis()): Unit =
         synchronized(processJournalLock) {
+            requireNonNegativeTimestamp(nowMillis, "中断任务复核时间")
             val current = load() ?: throw IOException("中断任务记录不存在，无法确认")
             if (current.id != id) throw IOException("任务记录 ID 已变化，拒绝确认过期任务")
             if (current.status == STATUS_RUNNING) {
@@ -458,6 +466,7 @@ class AndroidTaskJournal internal constructor(
     }
 
     fun recoverInterrupted(nowMillis: Long = System.currentTimeMillis()): AndroidTaskRecord? = synchronized(processJournalLock) {
+        requireNonNegativeTimestamp(nowMillis, "任务恢复时间")
         val current = load() ?: return@synchronized null
         if (current.status != STATUS_RUNNING) return@synchronized null
         val interrupted = current.copy(
@@ -774,6 +783,10 @@ class AndroidTaskJournal internal constructor(
             else ->
                 "应用进程已中断。为避免重复点击、提交或支付等设备操作，脚本未自动重放。"
         }
+    }
+
+    private fun requireNonNegativeTimestamp(value: Long, label: String) {
+        require(value >= 0L) { "$label无效" }
     }
 
     private fun validate(record: AndroidTaskRecord) {
