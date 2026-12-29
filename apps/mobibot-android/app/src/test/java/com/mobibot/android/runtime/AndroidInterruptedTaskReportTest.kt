@@ -46,6 +46,30 @@ class AndroidInterruptedTaskReportTest {
         }
     }
     @Test
+    fun mismatchedLegacyActionPolicyIsReportedAsUnknownEvidence() {
+        val directory = Files.createTempDirectory("mobibot-interrupted-policy-report").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("demo", "{}", 100L)
+            val mismatched = """{"type":"step_result","index":1,"total":1,"action":"tap","status":"completed","replay_policy":"safe","completed_count":1}"""
+            journal.updateProgress(task.id, mismatched)
+            val recovered = journal.recoverInterrupted()!!
+            val report = AndroidInterruptedTaskReport.build(recovered, "{}")
+            assertTrue(report.summary.contains("最近动作结果未知"))
+            assertFalse(report.summary.contains("已记录执行器完成"))
+            assertFalse(report.copyText.contains("已记录执行器完成"))
+
+            val unknown = recovered.copy(progress =
+                """{"type":"step_result","index":1,"total":1,"action":"future_action","status":"completed","replay_policy":"confirm","completed_count":1}""")
+            val unknownReport = AndroidInterruptedTaskReport.build(unknown, "{}")
+            assertTrue(unknownReport.summary.contains("最近动作结果未知"))
+            assertFalse(unknownReport.summary.contains("已记录执行器完成"))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun exactProjectPayloadIsBoundAtStartAndLegacyRecordsStayUnknown() {
         val directory = Files.createTempDirectory("mobibot-interrupted-assets").toFile()
         try {
