@@ -18,9 +18,16 @@ class AndroidTaskJournalTest {
         val directory = Files.createTempDirectory("mobibot-task-negative-time").toFile()
         try {
             val journal = AndroidTaskJournal(directory)
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.start("invalid-start", "{}", -1L)
+            }
             val task = journal.start("running", "{}", 100L)
             val active = File(directory, "active-task.json")
             val original = active.readBytes().toList()
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.interruptForExternalStop(task.id, "invalid external stop", -1L)
+            }
+            assertEquals(original, active.readBytes().toList())
             val invalidProgress = """{"type":"step","index":1,"total":1,"action":"tap"}"""
 
             assertThrows(IllegalArgumentException::class.java) {
