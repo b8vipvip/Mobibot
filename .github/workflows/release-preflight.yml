@@ -1,0 +1,50 @@
+name: Release credential preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "待发布版本号（例如 1.0.0）"
+        required: true
+        type: string
+        default: "1.0.0"
+      ref:
+        description: "待预检的 Git ref；留空使用当前 main"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate-production-credentials:
+    name: 验证正式签名凭据完整性
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: 检出待发布提交
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 验证预检工具回归测试
+        run: python -m unittest discover -s tests -p 'test_release_preflight.py' -v
+
+      - name: 验证正式发行凭据完整性
+        env:
+          MOBIBOT_ANDROID_KEYSTORE_BASE64: ${{ secrets.MOBIBOT_ANDROID_KEYSTORE_BASE64 }}
+          MOBIBOT_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.MOBIBOT_ANDROID_KEYSTORE_PASSWORD }}
+          MOBIBOT_ANDROID_KEY_ALIAS: ${{ secrets.MOBIBOT_ANDROID_KEY_ALIAS }}
+          MOBIBOT_ANDROID_KEY_PASSWORD: ${{ secrets.MOBIBOT_ANDROID_KEY_PASSWORD }}
+          MOBIBOT_ANDROID_EXPECTED_CERT_SHA256: ${{ vars.MOBIBOT_ANDROID_EXPECTED_CERT_SHA256 }}
+          MOBIBOT_WINDOWS_PFX_BASE64: ${{ secrets.MOBIBOT_WINDOWS_PFX_BASE64 }}
+          MOBIBOT_WINDOWS_PFX_PASSWORD: ${{ secrets.MOBIBOT_WINDOWS_PFX_PASSWORD }}
+          MOBIBOT_WINDOWS_EXPECTED_CERT_SHA256: ${{ vars.MOBIBOT_WINDOWS_EXPECTED_CERT_SHA256 }}
+          MOBIBOT_WINDOWS_TIMESTAMP_URL: ${{ vars.MOBIBOT_WINDOWS_TIMESTAMP_URL }}
+        run: python scripts/release_preflight.py --version "${{ inputs.version }}" --commit "$GITHUB_SHA"
