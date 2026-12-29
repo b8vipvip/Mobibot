@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mobibot"
-version = "0.1.0"
+version = "1.0.0"
 description = "以 Python 为核心的 Android 手机自动化工具包"
 readme = "README.md"
 requires-python = ">=3.10"

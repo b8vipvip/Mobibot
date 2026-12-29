@@ -24,6 +24,7 @@ def test_android_pr_and_main_cover_runtime_and_report_inputs() -> None:
         "scripts/android_*_report.py",
         "pyproject.toml",
         ".github/workflows/android-runtime.yml",
+        ".github/workflows/release-v1.yml",
     }
     pr = workflow_paths("android-runtime.yml", "pull_request")
     push = workflow_paths("android-runtime.yml", "push")
@@ -38,6 +39,7 @@ def test_windows_pr_and_main_cover_installer_and_shared_sdk() -> None:
         "packaging/windows/**",
         "pyproject.toml",
         ".github/workflows/desktop-app.yml",
+        ".github/workflows/release-v1.yml",
     }
     pr = workflow_paths("desktop-app.yml", "pull_request")
     push = workflow_paths("desktop-app.yml", "push")
