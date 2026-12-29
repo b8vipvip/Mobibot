@@ -8,10 +8,6 @@ on:
         required: true
         type: string
         default: "1.0.0"
-      ref:
-        description: "待预检的 Git ref；留空使用当前 main"
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -20,12 +16,12 @@ jobs:
   validate-production-credentials:
     name: 验证正式签名凭据完整性
     runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
     environment: production
     steps:
       - name: 检出待发布提交
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
       - name: 安装 Python
