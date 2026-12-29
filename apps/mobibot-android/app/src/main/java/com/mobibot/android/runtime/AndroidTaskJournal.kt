@@ -35,7 +35,12 @@ data class AndroidTaskRecord(
 /**
  * 单任务持久化日志。进程重启后只标记中断，不自动重放有设备副作用的脚本。
  */
-class AndroidTaskJournal(private val directory: File) {
+class AndroidTaskJournal internal constructor(
+    private val directory: File,
+    private val syncDirectory: (File) -> Unit,
+) {
+    constructor(directory: File) : this(directory, { AndroidTaskJournalDirectorySync.sync(it) })
+
     companion object {
         const val STATUS_RUNNING = "running"
         const val STATUS_SUCCEEDED = "succeeded"
@@ -481,13 +486,13 @@ class AndroidTaskJournal(private val directory: File) {
         val quarantine = if (activeError != null) directRecordFile(".active-task.corrupt") else null
         // Persist the uncertain state before moving evidence. Never expose the
         // historical success as the current outcome, even if recovery is interrupted.
-        val temporary = if (terminalBackup) File.createTempFile(".mobibot-task-restore-", ".tmp", directory) else null
+        // Stage a separate copy for all recovery paths so even a failed directory
+        // sync or read-back cannot consume the last readable backup.
+        val temporary = File.createTempFile(".mobibot-task-restore-", ".tmp", directory)
         try {
-            if (temporary != null) {
-                FileOutputStream(temporary).use { output ->
-                    output.write(encodeRecord(restored))
-                    output.fd.sync()
-                }
+            FileOutputStream(temporary).use { output ->
+                output.write(encodeRecord(restored))
+                output.fd.sync()
             }
             if (quarantine != null) {
                 if (quarantine.exists()) {
@@ -497,14 +502,25 @@ class AndroidTaskJournal(private val directory: File) {
                     throw IOException("无法隔离损坏的任务记录", activeError)
                 }
             }
-            val recoverySource = temporary ?: backup
-            if (!recoverySource.renameTo(target)) {
+            if (!temporary.renameTo(target)) {
                 quarantine?.renameTo(target)
                 throw IOException("无法恢复有效的任务记录备份", activeError)
             }
-            return restored
+            syncDirectory(directory)
+            val committed = try {
+                readRecord(target)
+            } catch (error: IOException) {
+                throw IOException("任务记录恢复后无法重新读取；旧记录备份已保留", error)
+            }
+            if (committed != restored) {
+                throw IOException("任务记录恢复后内容与预期不一致；旧记录备份已保留")
+            }
+            // A terminal historical backup is evidence of an earlier task and
+            // remains until the new uncertainty record is explicitly reviewed.
+            if (!terminalBackup) backup.delete()
+            return committed
         } finally {
-            temporary?.delete()
+            temporary.delete()
         }
     }
 
@@ -647,7 +663,7 @@ class AndroidTaskJournal(private val directory: File) {
             }
             // Persist the parent directory entry where Android supports it;
             // this is distinct from syncing the temporary file contents.
-            AndroidTaskJournalDirectorySync.sync(directory)
+            syncDirectory(directory)
             // Rename success alone is not sufficient evidence that the committed
             // record is readable and identical. Keep the previous record until a
             // strict read-back validates the exact new transaction.
