@@ -2,6 +2,24 @@
 
 首版正式版使用 GitHub 仓库 Environment `production`。正式发行证书不得复用 CI 临时证书，也不得将私钥、密码或 Base64 文件内容提交到仓库。
 
+
+## 正式发行工作流的 Actions 供应链固定
+
+`release-preflight.yml` 与 `release-v1.yml` 的外部 Actions 必须固定到完整 40 位 commit SHA，不能使用可移动的版本标签。以下提交 SHA 对应经 GitHub 仓库 tag/ref 核验的版本：
+
+| Action | 固定版本 | Commit SHA |
+|---|---|---|
+| actions/checkout | v4.2.2 | 11bd71901bbe5b1630ceea73d27597364c9af683 |
+| actions/setup-python | v5.6.0 | a26af69be951a213d495a4c3e4e4022e16d87065 |
+| actions/setup-java | v4.7.1 | c5195efecf7bdfc987ee8bae7a71cb8b11521c00 |
+| android-actions/setup-android | v3.2.2 | 9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 |
+| gradle/actions/setup-gradle | v4.4.2 | 017a9effdb900e5b5b2fddfb590a105619dca3c3 |
+| actions/upload-artifact | v4.6.2 | ea165f8d65b6e75b540449e92b4886f43607fa02 |
+| actions/download-artifact | v4.3.0 | d3f86a106a0bac45b974a628896c90dbdf5c8093 |
+| softprops/action-gh-release | v2.2.2 | da05d552573ad5aba039eaac05058a918a7bf631 |
+
+变更 Action 版本时，必须重新核对上游 tag 指向的 commit、检查 release notes 和权限范围，并同步更新工作流合同测试及本表。SHA 固定只解决可移动 tag 风险，不替代对 Action 源码、维护者和供应链的审查。
+
 ## 必须先配置的 Environment 保护规则
 
 在仓库 **Settings → Environments → production** 中：
