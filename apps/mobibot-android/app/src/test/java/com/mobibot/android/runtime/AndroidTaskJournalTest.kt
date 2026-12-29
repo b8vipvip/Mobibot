@@ -1166,6 +1166,70 @@ class AndroidTaskJournalTest {
     }
 
     @Test
+    fun replayPolicyMustMatchTheNativeActionAllowlist() {
+        val directory = Files.createTempDirectory("mobibot-replay-policy-action").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val safeTask = journal.start("safe", "{}")
+            journal.recordScriptProgress(
+                safeTask.id,
+                """{"type":"step","index":1,"total":1,"action":"wait"}""",
+            )
+            val safeBoundary = journal.load()!!.progress
+            assertThrows(IOException::class.java) {
+                journal.recordScriptProgress(
+                    safeTask.id,
+                    """{"type":"step_result","index":1,"total":1,"action":"wait","status":"completed","replay_policy":"confirm"}""",
+                )
+            }
+            assertEquals(safeBoundary, journal.load()!!.progress)
+            journal.recordScriptProgress(
+                safeTask.id,
+                """{"type":"step_result","index":1,"total":1,"action":"wait","status":"completed","replay_policy":"safe"}""",
+            )
+            journal.acknowledgeInterrupted(safeTask.id)
+
+            val effectTask = journal.start("effect", "{}")
+            journal.recordScriptProgress(
+                effectTask.id,
+                """{"type":"step","index":1,"total":1,"action":"tap"}""",
+            )
+            val effectBoundary = journal.load()!!.progress
+            assertThrows(IOException::class.java) {
+                journal.recordScriptProgress(
+                    effectTask.id,
+                    """{"type":"step_result","index":1,"total":1,"action":"tap","status":"completed","replay_policy":"safe"}""",
+                )
+            }
+            assertEquals(effectBoundary, journal.load()!!.progress)
+            journal.recordScriptProgress(
+                effectTask.id,
+                """{"type":"step_result","index":1,"total":1,"action":"tap","status":"completed","replay_policy":"confirm"}""",
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun unknownScriptActionCannotEnterDurableProgressJournal() {
+        val directory = Files.createTempDirectory("mobibot-replay-policy-unknown").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("unknown", "{}")
+            assertThrows(IOException::class.java) {
+                journal.recordScriptProgress(
+                    task.id,
+                    """{"type":"step","index":1,"total":1,"action":"future_action"}""",
+                )
+            }
+            assertNull(journal.load()!!.progress)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun failedProgressAndChangedTotalCannotBeReplacedByNewStart() {
         val directory = Files.createTempDirectory("mobibot-task-boundary-count").toFile()
         try {
