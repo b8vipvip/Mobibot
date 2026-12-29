@@ -31,7 +31,10 @@ class PythonTaskForegroundService : Service() {
         if (intent?.action == ACTION_STOP) {
             if (taskCoordinator?.hasActiveScriptTask() == true) {
                 android.util.Log.w("Mobibot", "脚本仍在执行，忽略前台服务停止指令")
-                return START_NOT_STICKY
+                return if (AndroidForegroundTaskRestartPolicy.shouldRestartAfterSystemKill(
+                    isExplicitStopRequest = true,
+                    hasActiveInProcessTask = true,
+                )) START_STICKY else START_NOT_STICKY
             }
             progressGate.deactivate(this)
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -78,7 +81,13 @@ class PythonTaskForegroundService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         progressGate.activate(this)
-        return START_NOT_STICKY
+        // A system-killed process must be recreated once so the journal can
+        // surface an interrupted task for human review. A recreated process
+        // never resumes or replays the script; explicit stop remains non-sticky.
+        return if (AndroidForegroundTaskRestartPolicy.shouldRestartAfterSystemKill(
+            isExplicitStopRequest = false,
+            hasActiveInProcessTask = taskCoordinator?.hasActiveScriptTask() == true,
+        )) START_STICKY else START_NOT_STICKY
     }
 
     override fun onDestroy() {

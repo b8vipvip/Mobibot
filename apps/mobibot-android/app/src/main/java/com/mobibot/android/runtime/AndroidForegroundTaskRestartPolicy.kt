@@ -8,6 +8,12 @@ package com.mobibot.android.runtime
 internal object AndroidForegroundTaskRestartPolicy {
     enum class Disposition { KEEP_ACTIVE_TASK, REQUIRE_MANUAL_REVIEW, STOP_IDLE_SERVICE }
 
+    /** Keep Android's service restart contract while work may still be in process. */
+    fun shouldRestartAfterSystemKill(
+        isExplicitStopRequest: Boolean,
+        hasActiveInProcessTask: Boolean,
+    ): Boolean = !isExplicitStopRequest || hasActiveInProcessTask
+
     fun decide(hasActiveInProcessTask: Boolean, hasInterruptedTaskForReview: Boolean): Disposition = when {
         hasActiveInProcessTask -> Disposition.KEEP_ACTIVE_TASK
         hasInterruptedTaskForReview -> Disposition.REQUIRE_MANUAL_REVIEW

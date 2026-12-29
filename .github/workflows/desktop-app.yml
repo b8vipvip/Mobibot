@@ -19,6 +19,8 @@ on:
       - "pyproject.toml"
       - ".github/workflows/desktop-app.yml"
       - ".github/workflows/release-v1.yml"
+      - ".github/workflows/release-preflight.yml"
+      - "tests/test_release_preflight_workflow.py"
   push:
     branches: [main]
     paths:
@@ -38,6 +40,8 @@ on:
       - "pyproject.toml"
       - ".github/workflows/desktop-app.yml"
       - ".github/workflows/release-v1.yml"
+      - ".github/workflows/release-preflight.yml"
+      - "tests/test_release_preflight_workflow.py"
 
 jobs:
   desktop:
