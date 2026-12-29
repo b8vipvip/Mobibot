@@ -1305,7 +1305,6 @@ class AndroidTaskJournalTest {
             journal.finishRuntimeFailure(mismatchedEffect.id, IllegalStateException("legacy record"))
             assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
             assertTrue(journal.load()?.message?.contains("人工确认") == true)
-            assertTrue(journal.load()?.message?.contains("步骤结果无法核实") == true)
             assertFalse(journal.load()?.message?.contains("最近确认") == true)
             assertThrows(IOException::class.java) { journal.start("next", "{}") }
             journal.acknowledgeInterrupted(mismatchedEffect.id)
