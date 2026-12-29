@@ -1166,46 +1166,60 @@ class AndroidTaskJournalTest {
     }
 
     @Test
-    fun replayPolicyMustMatchTheNativeActionAllowlist() {
+    fun replayPolicyMustMatchEveryNativeActionClassification() {
         val directory = Files.createTempDirectory("mobibot-replay-policy-action").toFile()
         try {
             val journal = AndroidTaskJournal(directory)
-            val safeTask = journal.start("safe", "{}")
-            journal.recordScriptProgress(
-                safeTask.id,
-                """{"type":"step","index":1,"total":1,"action":"wait"}""",
+            val safeActions = listOf(
+                "wait", "wait_image", "wait_color", "wait_text", "set_variable",
+                "repeat", "end_repeat", "if", "else", "end_if",
             )
-            val safeBoundary = journal.load()!!.progress
-            assertThrows(IOException::class.java) {
+            val confirmActions = listOf(
+                "tap", "double_tap", "long_press", "swipe", "drag", "text", "press",
+                "tap_image", "tap_color", "tap_text",
+            )
+            for ((index, action) in safeActions.withIndex()) {
+                val task = journal.start("safe-$action", "{}")
+                val number = index + 1
                 journal.recordScriptProgress(
-                    safeTask.id,
-                    """{"type":"step_result","index":1,"total":1,"action":"wait","status":"completed","replay_policy":"confirm"}""",
+                    task.id,
+                    """{"type":"step","index":$number,"total":$number,"action":"$action"}""",
                 )
-            }
-            assertEquals(safeBoundary, journal.load()!!.progress)
-            journal.recordScriptProgress(
-                safeTask.id,
-                """{"type":"step_result","index":1,"total":1,"action":"wait","status":"completed","replay_policy":"safe"}""",
-            )
-            journal.finish(safeTask.id, AndroidTaskJournal.STATUS_FAILED, "test complete")
-
-            val effectTask = journal.start("effect", "{}")
-            journal.recordScriptProgress(
-                effectTask.id,
-                """{"type":"step","index":1,"total":1,"action":"tap"}""",
-            )
-            val effectBoundary = journal.load()!!.progress
-            assertThrows(IOException::class.java) {
+                val boundary = journal.load()!!.progress
+                assertThrows(IOException::class.java) {
+                    journal.recordScriptProgress(
+                        task.id,
+                        """{"type":"step_result","index":$number,"total":$number,"action":"$action","status":"completed","replay_policy":"confirm"}""",
+                    )
+                }
+                assertEquals(boundary, journal.load()!!.progress)
                 journal.recordScriptProgress(
-                    effectTask.id,
-                    """{"type":"step_result","index":1,"total":1,"action":"tap","status":"completed","replay_policy":"safe"}""",
+                    task.id,
+                    """{"type":"step_result","index":$number,"total":$number,"action":"$action","status":"completed","replay_policy":"safe"}""",
                 )
+                journal.finish(task.id, AndroidTaskJournal.STATUS_FAILED, "test complete")
             }
-            assertEquals(effectBoundary, journal.load()!!.progress)
-            journal.recordScriptProgress(
-                effectTask.id,
-                """{"type":"step_result","index":1,"total":1,"action":"tap","status":"completed","replay_policy":"confirm"}""",
-            )
+            for ((index, action) in confirmActions.withIndex()) {
+                val task = journal.start("confirm-$action", "{}")
+                val number = index + 1
+                journal.recordScriptProgress(
+                    task.id,
+                    """{"type":"step","index":$number,"total":$number,"action":"$action"}""",
+                )
+                val boundary = journal.load()!!.progress
+                assertThrows(IOException::class.java) {
+                    journal.recordScriptProgress(
+                        task.id,
+                        """{"type":"step_result","index":$number,"total":$number,"action":"$action","status":"completed","replay_policy":"safe"}""",
+                    )
+                }
+                assertEquals(boundary, journal.load()!!.progress)
+                journal.recordScriptProgress(
+                    task.id,
+                    """{"type":"step_result","index":$number,"total":$number,"action":"$action","status":"completed","replay_policy":"confirm"}""",
+                )
+                journal.finish(task.id, AndroidTaskJournal.STATUS_FAILED, "test complete")
+            }
         } finally {
             directory.deleteRecursively()
         }
