@@ -366,18 +366,21 @@ class AndroidTaskJournal internal constructor(
         val total = event.exactPositiveInt("total") ?: return true
         if (index > total || !action.matches(Regex("[a-z][a-z0-9_]{0,63}"))) return true
         val type = event.opt("type")
+        val expectedPolicy = expectedReplayPolicy(action) ?: return true
+        if (type == "step") {
+            // A started effect has no confirmed outcome, even if it later fails.
+            return expectedPolicy != "safe"
+        }
+        if (type != "step_result") return true
         val policy = event.opt("replay_policy") as? String
-        if (type == "step_result" && event.opt("status") == "completed" &&
-            (policy == "safe" || policy == "confirm") &&
-            event.exactPositiveInt("completed_count") != null
-        ) return false
-        if (type != "step" && !(type == "step_result" && event.opt("status") == "failed")) return true
-        // Mirror the SDK's explicitly read-only/control-flow actions. Unknown
-        // actions are conservatively treated as possibly effectful, never replayed.
-        return action !in setOf(
-            "wait", "wait_image", "wait_color", "wait_text", "set_variable",
-            "repeat", "end_repeat", "if", "else", "end_if",
-        )
+        if (policy != expectedPolicy) return true
+        if (event.opt("status") == "completed") {
+            // A legacy or externally modified journal must not turn a mismatched
+            // action/policy pair into a trusted recovery boundary.
+            return event.exactPositiveInt("completed_count") == null
+        }
+        if (event.opt("status") == "failed") return expectedPolicy != "safe"
+        return true
     }
 
     fun finish(
