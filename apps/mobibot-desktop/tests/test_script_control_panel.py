@@ -4,16 +4,20 @@ import json
 import sys
 import threading
 import types
+from io import BytesIO
+
+from PIL import Image
 
 import pytest
 
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
+    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QStandardPaths,
     QFileDialog, QInputDialog, QLineEdit, QMessageBox, QPushButton, QSpinBox,
 )
 
 from mobibot import DeviceInfo, DeviceState, OperationRecorder, ScreenSize
 from mobibot.script import AutomationScript, ScriptExecutionControl, ScriptStep
+from mobibot_desktop.template_library import TemplateLibrary
 from mobibot_desktop.widgets.script_control_panel import ScriptControlPanel
 
 
@@ -2536,6 +2540,97 @@ def test_visual_image_form_rejects_template_outside_project_directory(
     assert params is not None
     assert params["template"] == "assets/previous.png"
     assert warnings and "项目目录以外" in warnings[0]
+    panel.close()
+    app.processEvents()
+
+def test_visual_image_form_imports_grabber_library_template_into_project_assets(
+    tmp_path, monkeypatch
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    project = tmp_path / "project"
+    project.mkdir()
+    panel._script_directory = project
+    app_data = tmp_path / "appdata"
+    monkeypatch.setattr(
+        QStandardPaths, "writableLocation",
+        staticmethod(lambda _location: str(app_data)),
+    )
+    library = TemplateLibrary(app_data / "templates")
+    buffer = BytesIO()
+    Image.new("RGB", (4, 3), "blue").save(buffer, format="PNG")
+    payload = buffer.getvalue()
+    asset = library.add("登录按钮", payload, extension=".png")
+    monkeypatch.setattr(
+        QInputDialog, "getItem",
+        staticmethod(lambda _parent, _title, _label, items, *_args: (items[0], True)),
+    )
+
+    def accept_with_library_import(dialog):
+        dialog.findChild(QPushButton, "import_library_template").click()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_with_library_import)
+    params, accepted = panel._visual_step_params_dialog(
+        "tap_image", {"template": "", "threshold": 0.9}
+    )
+
+    assert accepted and params is not None
+    relative = params["template"]
+    assert relative.startswith("assets/")
+    assert relative.endswith(".png")
+    assert (project / relative).read_bytes() == payload
+    from mobibot.project_assets import load_relative_template
+    assert load_relative_template(project, relative) == payload
+    assert asset.sha256[:8] in Path(relative).stem
+    panel.close()
+    app.processEvents()
+
+
+def test_visual_image_form_library_import_does_not_overwrite_existing_asset(
+    tmp_path, monkeypatch
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    project = tmp_path / "project"
+    (project / "assets").mkdir(parents=True)
+    panel._script_directory = project
+    app_data = tmp_path / "appdata"
+    monkeypatch.setattr(
+        QStandardPaths, "writableLocation",
+        staticmethod(lambda _location: str(app_data)),
+    )
+    library = TemplateLibrary(app_data / "templates")
+    buffer = BytesIO()
+    Image.new("RGB", (2, 2), "green").save(buffer, format="PNG")
+    payload = buffer.getvalue()
+    asset = library.add("主页图标", payload, extension=".png")
+    filename = f"{asset.name[:30]}-{asset.sha256[:8]}.png"
+    existing = project / "assets" / filename
+    existing.write_bytes(b"keep existing bytes")
+    warnings = []
+    monkeypatch.setattr(
+        QInputDialog, "getItem",
+        staticmethod(lambda _parent, _title, _label, items, *_args: (items[0], True)),
+    )
+    monkeypatch.setattr(
+        QMessageBox, "warning",
+        staticmethod(lambda *_args: warnings.append(_args[2])),
+    )
+
+    def accept_with_library_import(dialog):
+        dialog.findChild(QPushButton, "import_library_template").click()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_with_library_import)
+    params, accepted = panel._visual_step_params_dialog(
+        "wait_image", {"template": "assets/original.png", "threshold": 0.9}
+    )
+
+    assert accepted and params is not None
+    assert params["template"] == "assets/original.png"
+    assert existing.read_bytes() == b"keep existing bytes"
+    assert warnings
     panel.close()
     app.processEvents()
 
