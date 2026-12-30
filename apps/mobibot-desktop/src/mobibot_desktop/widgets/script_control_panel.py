@@ -748,36 +748,153 @@ class ScriptControlPanel(QGroupBox):
                     "\nphone = Phone(AdbClient(), DEVICE_SERIAL)"
                 ),
             ])
+            used_names: set[str] = set()
+            for step in self._script.steps:
+                if step.action == "set_variable":
+                    used_names.add(str(step.params.get("name", "")))
+
+                def collect_variable_refs(value: object) -> None:
+                    if isinstance(value, dict):
+                        if set(value) == {"$var"} and isinstance(value["$var"], str):
+                            used_names.add(value["$var"])
+                        else:
+                            for item in value.values():
+                                collect_variable_refs(item)
+                    elif isinstance(value, list):
+                        for item in value:
+                            collect_variable_refs(item)
+
+                collect_variable_refs(step.params)
+
+            def python_value(value: object) -> str:
+                if isinstance(value, dict):
+                    if set(value) == {"$var"}:
+                        name = value["$var"]
+                        if not isinstance(name, str) or not name.isidentifier():
+                            raise ValueError("脚本变量引用无效")
+                        return name
+                    return "{" + ", ".join(
+                        f"{key!r}: {python_value(item)}" for key, item in value.items()
+                    ) + "}"
+                if isinstance(value, list):
+                    return "[" + ", ".join(python_value(item) for item in value) + "]"
+                if value is None or isinstance(value, (str, int, float, bool)):
+                    return repr(value)
+                raise ValueError("脚本参数包含无法转换为 Python 的数据类型")
+
+            operators = {
+                "eq": "==", "ne": "!=", "gt": ">", "gte": ">=",
+                "lt": "<", "lte": "<=", "contains": "in",
+                "not_contains": "not in",
+            }
+            indent = 0
+            blocks: list[dict[str, object]] = []
+            repeat_index = 0
+
+            def emit(statement: str) -> None:
+                lines.append("    " * indent + statement)
+
+            def mark_parent_body() -> None:
+                if blocks:
+                    blocks[-1]["body"] = True
+
+            def emit_pass_for_empty_block() -> None:
+                if blocks and not blocks[-1]["body"]:
+                    emit("pass")
+                    blocks[-1]["body"] = True
+
             for step in self._script.steps:
                 params = step.params
-                if step.action == "wait":
-                    lines.append(f"time.sleep({float(params['seconds'])!r})")
-                elif step.action == "tap":
-                    lines.append(f"phone.tap({params['x']}, {params['y']})")
-                elif step.action == "double_tap":
-                    lines.append(
+                action = step.action
+                if action == "repeat":
+                    mark_parent_body()
+                    repeat_index += 1
+                    variable = f"_mobibot_repeat_{repeat_index}"
+                    while variable in used_names:
+                        repeat_index += 1
+                        variable = f"_mobibot_repeat_{repeat_index}"
+                    emit(f"for {variable} in range({params['count']}):")
+                    blocks.append({"kind": "repeat", "body": False})
+                    indent += 1
+                    continue
+                if action == "end_repeat":
+                    if not blocks or blocks[-1]["kind"] != "repeat":
+                        raise ValueError("脚本 repeat/end_repeat 结构不完整")
+                    emit_pass_for_empty_block()
+                    blocks.pop()
+                    indent -= 1
+                    continue
+                if action == "if":
+                    mark_parent_body()
+                    operator = params["operator"]
+                    left = python_value(params["left"])
+                    if operator == "truthy":
+                        condition = f"bool({left})"
+                    else:
+                        symbol = operators.get(operator)
+                        if symbol is None:
+                            raise ValueError(f"不支持生成条件运算符：{operator}")
+                        right = python_value(params["right"])
+                        if operator in {"contains", "not_contains"}:
+                            condition = f"({right} {symbol} {left})"
+                        else:
+                            condition = f"({left} {symbol} {right})"
+                    emit(f"if {condition}:")
+                    blocks.append({"kind": "if", "body": False, "else_seen": False})
+                    indent += 1
+                    continue
+                if action == "else":
+                    if not blocks or blocks[-1]["kind"] != "if" or blocks[-1]["else_seen"]:
+                        raise ValueError("脚本 if/else 结构不完整")
+                    emit_pass_for_empty_block()
+                    indent -= 1
+                    emit("else:")
+                    indent += 1
+                    blocks[-1]["body"] = False
+                    blocks[-1]["else_seen"] = True
+                    continue
+                if action == "end_if":
+                    if not blocks or blocks[-1]["kind"] != "if":
+                        raise ValueError("脚本 if/end_if 结构不完整")
+                    emit_pass_for_empty_block()
+                    blocks.pop()
+                    indent -= 1
+                    continue
+
+                mark_parent_body()
+                if action == "set_variable":
+                    emit(f"{params['name']} = {python_value(params['value'])}")
+                elif action == "wait":
+                    emit(f"time.sleep({float(params['seconds'])!r})")
+                elif action == "tap":
+                    emit(f"phone.tap({params['x']}, {params['y']})")
+                elif action == "double_tap":
+                    emit(
                         f"phone.double_tap({params['x']}, {params['y']}, "
                         f"interval={params.get('interval', 0.1)!r})"
                     )
-                elif step.action == "long_press":
-                    lines.append(
+                elif action == "long_press":
+                    emit(
                         f"phone.long_press({params['x']}, {params['y']}, "
                         f"duration={params.get('duration', 1.0)!r})"
                     )
-                elif step.action in {"swipe", "drag"}:
-                    lines.append(
-                        f"phone.{step.action}("
+                elif action in {"swipe", "drag"}:
+                    emit(
+                        f"phone.{action}("
                         f"{params['x1']}, {params['y1']}, {params['x2']}, {params['y2']}, "
                         f"duration={params.get('duration', 0.3)!r})"
                     )
-                elif step.action == "press":
-                    lines.append(f"phone.press({params['keycode']!r})")
-                elif step.action == "text":
-                    lines.append(f"phone.text({params['value']!r})")
+                elif action == "press":
+                    emit(f"phone.press({params['keycode']!r})")
+                elif action == "text":
+                    emit(f"phone.text({params['value']!r})")
                 else:
                     raise ValueError(
-                        f"步骤动作 {step.action} 暂不支持直接生成 Python API 代码"
+                        f"步骤动作 {action} 暂不支持直接生成 Python API 代码"
                     )
+
+            if blocks or indent != 0:
+                raise ValueError("脚本流程块缺少结束标记，无法生成 Python 代码")
             source = "\n".join(lines) + "\n"
         except (RuntimeError, ValueError, KeyError, TypeError) as exc:
             self.status_changed.emit(f"生成代码失败：{exc}")
