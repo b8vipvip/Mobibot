@@ -2380,12 +2380,16 @@ def test_add_step_dialog_exposes_ocr_actions_with_valid_defaults(monkeypatch) ->
         selected["items"] = items
         return "wait_text", True
 
-    def edit_params(parent, title, label, text):
-        selected["params"] = json.loads(text)
-        return text, True
+    def edit_params(action, defaults):
+        selected["action"] = action
+        selected["params"] = defaults
+        return defaults, True
 
     monkeypatch.setattr(QInputDialog, "getItem", select_action)
-    monkeypatch.setattr(QInputDialog, "getMultiLineText", edit_params)
+    # Visual actions now use a typed QDialog, not the legacy JSON text editor.
+    # Stub that boundary here so this test covers action wiring/defaults only;
+    # the dedicated form tests exercise the real dialog widgets separately.
+    monkeypatch.setattr(panel, "_visual_step_params_dialog", edit_params)
     panel.add_step()
 
     assert "tap_text" in selected["items"]
