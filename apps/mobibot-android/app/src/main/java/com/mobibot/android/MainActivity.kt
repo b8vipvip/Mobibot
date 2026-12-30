@@ -2775,8 +2775,7 @@ class MainActivity : Activity() {
                 ActivityTaskExitAction.RELEASE_IDLE_OWNER -> {
                     coordinator.closeOwnedSemanticRecording()
                     coordinator.cancelActive()
-                    coordinator.shutdown()
-                    PythonTaskCoordinatorOwner.release(coordinator)
+                    PythonTaskCoordinatorOwner.releaseAndShutdown(coordinator)
                     // An idle Activity may be the last owner of a stale notification.
                     AndroidScriptForegroundGuard.cleanupUnowned(coordinator::hasAnyScriptTask) {
                         PythonTaskForegroundService.stop(this)
