@@ -2354,6 +2354,17 @@ def test_recorded_code_preview_exports_visual_actions_and_project_templates(monk
     assert calls[3][2]["region"] == (10, 20, 200, 100)
     assert calls[4][1] == ("确认",)
     assert calls[5][2]["exact"] is False
+
+    class MissingAutomation:
+        def tap_image(self, *_args: object, **_kwargs: object) -> None:
+            return None
+
+    fake_mobibot.AutomationSession = lambda _phone: MissingAutomation()  # type: ignore[attr-defined]
+    with pytest.raises(TimeoutError, match="未找到模板图片"):
+        exec(compile(source, "generated_visual_script_missing_target.py", "exec"), {
+            "__file__": "C:/mobibot/project/generated_visual_script.py",
+            "__name__": "__main__",
+        })
     panel.close()
     app.processEvents()
 
