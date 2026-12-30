@@ -1471,7 +1471,8 @@ class ScriptControlPanel(QGroupBox):
                 except (OSError, ValueError) as exc:
                     QMessageBox.warning(
                         dialog, "模板路径无效",
-                        f"只能选择当前脚本项目目录内可安全读取的模板图片：{exc}",
+                        f"所选模板必须位于当前脚本项目目录内（项目目录以外的文件不允许使用），"
+                        f"并且必须通过 SDK 资源安全校验：{exc}",
                     )
                     return
                 template_input.setText(relative_name)
