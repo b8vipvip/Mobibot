@@ -9,6 +9,7 @@ import threading
 import time
 import traceback
 from pathlib import Path
+from typing import Any
 from queue import Empty, Queue
 
 from mobibot.semantic import SemanticReceiver
@@ -1409,7 +1410,7 @@ class ScriptControlPanel(QGroupBox):
         dialog.setWindowTitle("视觉步骤参数")
         dialog.setMinimumWidth(420)
         form = QFormLayout(dialog)
-        fields: dict[str, object] = {}
+        fields: dict[str, Any] = {}
 
         def text_field(key: str, label: str, value: str = "") -> QLineEdit:
             widget = QLineEdit(value, dialog)
