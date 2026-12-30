@@ -173,8 +173,12 @@ class DevicePanel(QWidget):
             return
         thread = DeviceScanThread(self)
         self._scan_thread = thread
-        thread.completed.connect(self._apply_scan_result)
-        thread.finished.connect(self._scan_finished)
+        thread.completed.connect(
+            lambda payload, error, source=thread: self._apply_scan_result_from(
+                source, payload, error
+            )
+        )
+        thread.finished.connect(lambda source=thread: self._scan_finished_from(source))
         # 每两秒轮询一次，结束后释放父面板持有的 Qt 线程对象。
         thread.finished.connect(thread.deleteLater)
         self.refresh_button.setEnabled(False)
@@ -182,8 +186,25 @@ class DevicePanel(QWidget):
         thread.start()
 
     def _scan_finished(self) -> None:
+        # The legacy direct callback is also used by window-close guards.
+        # Production signals use the identity-checked wrapper below.
         self._scan_thread = None
         self.refresh_button.setEnabled(True)
+
+    def _scan_finished_from(self, source: DeviceScanThread) -> None:
+        # An older queued finish must never unlock a newer scan.
+        if self._scan_thread is not source:
+            return
+        self._scan_thread = None
+        self.refresh_button.setEnabled(True)
+
+    def _apply_scan_result_from(
+        self, source: DeviceScanThread, payload: object, error: str
+    ) -> None:
+        # Ignore stale results, including stale error callbacks.
+        if self._scan_thread is not source:
+            return
+        self._apply_scan_result(payload, error)
 
     def _apply_scan_result(self, payload: object, error: str) -> None:
         if error:
