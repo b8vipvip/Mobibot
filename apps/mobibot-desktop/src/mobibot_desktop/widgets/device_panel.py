@@ -185,6 +185,12 @@ class DevicePanel(QWidget):
         self.status_changed.emit("正在扫描 Android 设备……")
         thread.start()
 
+    def _scan_finished(self) -> None:
+        # The legacy direct callback is also used by window-close guards.
+        # Production signals use the identity-checked wrapper below.
+        self._scan_thread = None
+        self.refresh_button.setEnabled(True)
+
     def _scan_finished_from(self, source: DeviceScanThread) -> None:
         # An older queued finish must never unlock a newer scan.
         if self._scan_thread is not source:
