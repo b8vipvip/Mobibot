@@ -2261,3 +2261,52 @@ def test_recorded_code_preview_emits_pass_for_empty_flow_blocks(monkeypatch) -> 
     panel.close()
     app.processEvents()
 
+def test_recorded_code_preview_exports_visual_actions_and_project_templates(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = [
+        ScriptStep("tap_image", {
+            "template": "assets/confirm.png", "threshold": 0.82,
+            "scales": [1.0, 1.5], "region": [0, 0, 400, 300],
+        }),
+        ScriptStep("wait_image", {
+            "template": "assets/loaded.png", "timeout": 8, "interval": 0.2,
+        }),
+        ScriptStep("tap_color", {
+            "rgb": [255, 128, 0], "tolerance": 12, "mode": "euclidean",
+        }),
+        ScriptStep("wait_color", {
+            "rgb": [0, 255, 0], "timeout": 6, "interval": 0.3,
+            "region": [10, 20, 200, 100],
+        }),
+        ScriptStep("tap_text", {
+            "target": "确认", "exact": True, "language": "zh",
+        }),
+        ScriptStep("wait_text", {
+            "target": "已完成", "exact": False, "timeout": 9, "interval": 0.4,
+        }),
+    ]
+    assert panel._commit_step_changes(steps, 0)
+    emitted: list[str] = []
+    panel.generated_code.connect(emitted.append)
+    monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+
+    panel.preview_recorded_code()
+
+    assert len(emitted) == 1
+    source = emitted[0]
+    compile(source, "<mobibot-generated-visual-actions>", "exec")
+    assert "from mobibot import AutomationSession" in source
+    assert "from mobibot.project_assets import load_relative_template" in source
+    assert "automation = AutomationSession(phone)" in source
+    assert "Path(__file__).resolve().parent, 'assets/confirm.png'" in source
+    assert "automation.tap_image(" in source
+    assert "automation.wait_for_image(" in source
+    assert "automation.tap_color(tuple([255, 128, 0])" in source
+    assert "automation.wait_for_color(tuple([0, 255, 0])" in source
+    assert "automation.tap_text('确认'" in source
+    assert "automation.wait_for_text('已完成'" in source
+    assert "raise TimeoutError" in source
+    panel.close()
+    app.processEvents()
+
