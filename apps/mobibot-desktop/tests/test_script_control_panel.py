@@ -1,7 +1,9 @@
 """桌面脚本录制面板测试。"""
 
 import json
+import sys
 import threading
+import types
 
 import pytest
 
@@ -2265,6 +2267,8 @@ def test_recorded_code_preview_exports_visual_actions_and_project_templates(monk
     app = QApplication.instance() or QApplication([])
     panel = ScriptControlPanel()
     steps = [
+        ScriptStep("repeat", {"count": 1}),
+        ScriptStep("if", {"left": True, "operator": "truthy", "right": None}),
         ScriptStep("tap_image", {
             "template": "assets/confirm.png", "threshold": 0.82,
             "scales": [1.0, 1.5], "region": [0, 0, 400, 300],
@@ -2285,6 +2289,8 @@ def test_recorded_code_preview_exports_visual_actions_and_project_templates(monk
         ScriptStep("wait_text", {
             "target": "已完成", "exact": False, "timeout": 9, "interval": 0.4,
         }),
+        ScriptStep("end_if", {}),
+        ScriptStep("end_repeat", {}),
     ]
     assert panel._commit_step_changes(steps, 0)
     emitted: list[str] = []
@@ -2307,6 +2313,58 @@ def test_recorded_code_preview_exports_visual_actions_and_project_templates(monk
     assert "automation.tap_text('确认'" in source
     assert "automation.wait_for_text('已完成'" in source
     assert "raise TimeoutError" in source
+
+    # Execute the generated program against a deterministic fake device session.
+    calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+
+    class FakeAutomation:
+        def __getattr__(self, name: str):
+            def invoke(*args: object, **kwargs: object) -> object:
+                calls.append((name, args, kwargs))
+                return object()
+            return invoke
+
+    fake_automation = FakeAutomation()
+    fake_phone = object()
+    fake_mobibot = types.ModuleType("mobibot")
+    fake_mobibot.__path__ = []  # type: ignore[attr-defined]
+    fake_mobibot.AdbClient = lambda: object()  # type: ignore[attr-defined]
+    fake_mobibot.Phone = lambda *_args: fake_phone  # type: ignore[attr-defined]
+    fake_mobibot.AutomationSession = lambda phone: fake_automation  # type: ignore[attr-defined]
+    fake_assets = types.ModuleType("mobibot.project_assets")
+    fake_assets.load_relative_template = lambda _root, name: name.encode()  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "mobibot", fake_mobibot)
+    monkeypatch.setitem(sys.modules, "mobibot.project_assets", fake_assets)
+
+    exec(compile(source, "generated_visual_script.py", "exec"), {
+        "__file__": "C:/mobibot/project/generated_visual_script.py",
+        "__name__": "__main__",
+    })
+    assert [call[0] for call in calls] == [
+        "tap_image", "wait_for_image", "tap_color", "wait_for_color",
+        "tap_text", "wait_for_text",
+    ]
+    assert calls[0][1] == (b"assets/confirm.png",)
+    assert calls[0][2]["threshold"] == 0.82
+    assert calls[0][2]["scales"] == (1.0, 1.5)
+    assert calls[0][2]["region"] == (0, 0, 400, 300)
+    assert calls[1][2]["timeout"] == 8
+    assert calls[2][1] == ((255, 128, 0),)
+    assert calls[2][2]["tolerance"] == 12
+    assert calls[3][2]["region"] == (10, 20, 200, 100)
+    assert calls[4][1] == ("确认",)
+    assert calls[5][2]["exact"] is False
+
+    class MissingAutomation:
+        def tap_image(self, *_args: object, **_kwargs: object) -> None:
+            return None
+
+    fake_mobibot.AutomationSession = lambda _phone: MissingAutomation()  # type: ignore[attr-defined]
+    with pytest.raises(TimeoutError, match="未找到模板图片"):
+        exec(compile(source, "generated_visual_script_missing_target.py", "exec"), {
+            "__file__": "C:/mobibot/project/generated_visual_script.py",
+            "__name__": "__main__",
+        })
     panel.close()
     app.processEvents()
 
