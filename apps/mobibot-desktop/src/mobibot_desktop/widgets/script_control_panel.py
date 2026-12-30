@@ -1405,7 +1405,8 @@ class ScriptControlPanel(QGroupBox):
         approved = self._step_dialog_scope()
         actions = [
             "tap", "double_tap", "long_press", "swipe", "drag", "text", "press", "wait",
-            "tap_image", "wait_image", "tap_color", "wait_color", "set_variable",
+            "tap_image", "wait_image", "tap_color", "wait_color", "tap_text", "wait_text",
+            "set_variable",
         ]
         action, accepted = QInputDialog.getItem(
             self, "新增脚本步骤", "选择动作类型：", actions, 0, False
@@ -1425,6 +1426,11 @@ class ScriptControlPanel(QGroupBox):
             "wait_image": {"template": "images/button.png", "threshold": 0.9, "timeout": 10},
             "tap_color": {"rgb": [255, 0, 0], "tolerance": 10},
             "wait_color": {"rgb": [255, 0, 0], "tolerance": 10, "timeout": 10},
+            "tap_text": {"target": "确认", "exact": True, "language": "zh"},
+            "wait_text": {
+                "target": "登录成功", "exact": True, "language": "zh",
+                "timeout": 10, "interval": 0.5,
+            },
             "set_variable": {"name": "username", "value": "小明"},
         }
         raw, accepted = QInputDialog.getMultiLineText(

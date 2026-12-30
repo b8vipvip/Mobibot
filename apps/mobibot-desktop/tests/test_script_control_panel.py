@@ -2368,3 +2368,33 @@ def test_recorded_code_preview_exports_visual_actions_and_project_templates(monk
     panel.close()
     app.processEvents()
 
+def test_add_step_dialog_exposes_ocr_actions_with_valid_defaults(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    selected = {}
+
+    def select_action(parent, title, label, items, current, editable):
+        selected["items"] = items
+        return "wait_text", True
+
+    def edit_params(parent, title, label, text):
+        selected["params"] = json.loads(text)
+        return text, True
+
+    monkeypatch.setattr(QInputDialog, "getItem", select_action)
+    monkeypatch.setattr(QInputDialog, "getMultiLineText", edit_params)
+    panel.add_step()
+
+    assert "tap_text" in selected["items"]
+    assert "wait_text" in selected["items"]
+    assert selected["params"] == {
+        "target": "登录成功", "exact": True, "language": "zh",
+        "timeout": 10, "interval": 0.5,
+    }
+    assert panel.current_script is not None
+    assert panel.current_script.steps[-1] == ScriptStep(
+        "wait_text", selected["params"]
+    )
+    panel.close()
+    app.quit()
+
