@@ -1,5 +1,10 @@
 name: Windows 桌面端
 
+# 同一 PR/分支只保留最新一次桌面 CI，避免重复提交堆积 Runner。
+concurrency:
+  group: windows-desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 on:
   pull_request:
     paths:
@@ -46,6 +51,7 @@ on:
 jobs:
   desktop:
     runs-on: windows-latest
+    timeout-minutes: 30
     env:
       PYTHONPATH: packages/mobibot-sdk/src
       QT_QPA_PLATFORM: offscreen
@@ -59,12 +65,13 @@ jobs:
       - name: 安装桌面端与测试依赖
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest
+          python -m pip install pytest pytest-timeout
           python -m pip install -e ./apps/mobibot-desktop
       - name: 检查桌面端 Python 语法
         run: python -m compileall -q apps/mobibot-desktop/src
       - name: 桌面端单元测试
-        run: pytest apps/mobibot-desktop/tests -q
+        timeout-minutes: 10
+        run: pytest apps/mobibot-desktop/tests -vv --timeout=60 --timeout-method=thread -o faulthandler_timeout=60
       - name: 跨平台发布报告一致性测试
         run: python -m unittest discover -s tests -p test_cross_platform_release.py
 

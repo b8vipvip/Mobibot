@@ -7,7 +7,10 @@ import types
 
 import pytest
 
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
+    QFileDialog, QInputDialog, QLineEdit, QMessageBox, QPushButton, QSpinBox,
+)
 
 from mobibot import DeviceInfo, DeviceState, OperationRecorder, ScreenSize
 from mobibot.script import AutomationScript, ScriptExecutionControl, ScriptStep
@@ -2377,12 +2380,16 @@ def test_add_step_dialog_exposes_ocr_actions_with_valid_defaults(monkeypatch) ->
         selected["items"] = items
         return "wait_text", True
 
-    def edit_params(parent, title, label, text):
-        selected["params"] = json.loads(text)
-        return text, True
+    def edit_params(action, defaults):
+        selected["action"] = action
+        selected["params"] = defaults
+        return defaults, True
 
     monkeypatch.setattr(QInputDialog, "getItem", select_action)
-    monkeypatch.setattr(QInputDialog, "getMultiLineText", edit_params)
+    # Visual actions now use a typed QDialog, not the legacy JSON text editor.
+    # Stub that boundary here so this test covers action wiring/defaults only;
+    # the dedicated form tests exercise the real dialog widgets separately.
+    monkeypatch.setattr(panel, "_visual_step_params_dialog", edit_params)
     panel.add_step()
 
     assert "tap_text" in selected["items"]
@@ -2397,4 +2404,138 @@ def test_add_step_dialog_exposes_ocr_actions_with_valid_defaults(monkeypatch) ->
     )
     panel.close()
     app.quit()
+
+@pytest.mark.parametrize(
+    ("action", "configure", "expected"),
+    [
+        (
+            "wait_image",
+            lambda dialog: (
+                dialog.findChild(QLineEdit, "template").setText("assets/ok.png"),
+                dialog.findChild(QDoubleSpinBox, "threshold").setValue(0.83),
+                dialog.findChild(QLineEdit, "scales").setText("0.8,1.2"),
+                dialog.findChild(QDoubleSpinBox, "timeout").setValue(12.0),
+                dialog.findChild(QDoubleSpinBox, "interval").setValue(0.4),
+                dialog.findChild(QLineEdit, "region").setText("[1,2,30,40]"),
+            ),
+            {
+                "template": "assets/ok.png", "threshold": 0.83,
+                "scales": [0.8, 1.2], "timeout": 12.0, "interval": 0.4,
+                "region": [1, 2, 30, 40],
+            },
+        ),
+        (
+            "tap_color",
+            lambda dialog: (
+                dialog.findChild(QSpinBox, "red").setValue(12),
+                dialog.findChild(QSpinBox, "green").setValue(34),
+                dialog.findChild(QSpinBox, "blue").setValue(56),
+                dialog.findChild(QSpinBox, "tolerance").setValue(20),
+                dialog.findChild(QComboBox, "mode").setCurrentIndex(1),
+            ),
+            {"rgb": [12, 34, 56], "tolerance": 20, "mode": "euclidean"},
+        ),
+        (
+            "wait_text",
+            lambda dialog: (
+                dialog.findChild(QLineEdit, "target").setText("支付成功"),
+                dialog.findChild(QCheckBox, "exact").setChecked(False),
+                dialog.findChild(QComboBox, "language").setCurrentIndex(3),
+                dialog.findChild(QDoubleSpinBox, "timeout").setValue(15.0),
+                dialog.findChild(QDoubleSpinBox, "interval").setValue(0.25),
+            ),
+            {
+                "target": "支付成功", "exact": False, "language": "chi_sim+eng",
+                "timeout": 15.0, "interval": 0.25,
+            },
+        ),
+    ],
+)
+def test_visual_step_editor_uses_typed_fields_and_builds_valid_params(
+    monkeypatch, action, configure, expected
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *args: (action, True))
+
+    def accept_visual_dialog(dialog):
+        configure(dialog)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_visual_dialog)
+    panel.add_step()
+
+    assert panel.current_script is not None
+    assert panel.current_script.steps[-1] == ScriptStep(action, expected)
+    panel.close()
+    app.processEvents()
+
+def test_visual_image_form_browse_selects_only_safe_project_relative_template(
+    tmp_path, monkeypatch
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel._script_directory = tmp_path
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    selected = assets / "confirm.png"
+    selected.write_bytes(b"valid bounded template bytes")
+
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName",
+        staticmethod(lambda *args, **kwargs: (str(selected), "图片文件 (*.png)")),
+    )
+
+    def accept_with_browse(dialog):
+        dialog.findChild(QPushButton, "browse_template").click()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_with_browse)
+    params, accepted = panel._visual_step_params_dialog(
+        "wait_image", {"template": "images/old.png", "threshold": 0.9, "timeout": 10, "interval": 0.5}
+    )
+
+    assert accepted
+    assert params is not None
+    assert params["template"] == "assets/confirm.png"
+    assert params["threshold"] == 0.9
+    assert params["timeout"] == 10
+    panel.close()
+    app.processEvents()
+
+
+def test_visual_image_form_rejects_template_outside_project_directory(
+    tmp_path, monkeypatch
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel._script_directory = tmp_path / "project"
+    panel._script_directory.mkdir()
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"outside template")
+    warnings = []
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName",
+        staticmethod(lambda *args, **kwargs: (str(outside), "图片文件 (*.png)")),
+    )
+    monkeypatch.setattr(
+        QMessageBox, "warning",
+        staticmethod(lambda *args, **kwargs: warnings.append(args[2])),
+    )
+
+    def accept_with_browse(dialog):
+        dialog.findChild(QPushButton, "browse_template").click()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_with_browse)
+    params, accepted = panel._visual_step_params_dialog(
+        "tap_image", {"template": "assets/previous.png", "threshold": 0.9}
+    )
+
+    assert accepted
+    assert params is not None
+    assert params["template"] == "assets/previous.png"
+    assert warnings and "项目目录以外" in warnings[0]
+    panel.close()
+    app.processEvents()
 
