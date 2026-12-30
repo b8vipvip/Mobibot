@@ -748,6 +748,23 @@ class ScriptControlPanel(QGroupBox):
                     "\nphone = Phone(AdbClient(), DEVICE_SERIAL)"
                 ),
             ])
+            visual_actions = {
+                "tap_image", "wait_image", "tap_color", "wait_color", "tap_text", "wait_text"
+            }
+            image_actions = {"tap_image", "wait_image"}
+            if any(step.action in visual_actions for step in self._script.steps):
+                lines.insert(
+                    lines.index("from mobibot import AdbClient, Phone"),
+                    "from mobibot import AutomationSession",
+                )
+                lines.extend(["", "automation = AutomationSession(phone)"])
+            if any(step.action in image_actions for step in self._script.steps):
+                lines.insert(lines.index("import time"), "from pathlib import Path")
+                lines.insert(
+                    lines.index("from mobibot import AdbClient, Phone"),
+                    "from mobibot.project_assets import load_relative_template",
+                )
+
             used_names: set[str] = set()
             for step in self._script.steps:
                 if step.action == "set_variable":
@@ -790,6 +807,7 @@ class ScriptControlPanel(QGroupBox):
             indent = 0
             blocks: list[dict[str, object]] = []
             repeat_index = 0
+            template_index = 0
 
             def emit(statement: str) -> None:
                 lines.append("    " * indent + statement)
@@ -888,6 +906,75 @@ class ScriptControlPanel(QGroupBox):
                     emit(f"phone.press({params['keycode']!r})")
                 elif action == "text":
                     emit(f"phone.text({params['value']!r})")
+                elif action in {"tap_image", "wait_image"}:
+                    template_index += 1
+                    template_name = f"_mobibot_template_{template_index}"
+                    while template_name in used_names:
+                        template_index += 1
+                        template_name = f"_mobibot_template_{template_index}"
+                    used_names.add(template_name)
+                    emit(
+                        f"{template_name} = load_relative_template("
+                        f"Path(__file__).resolve().parent, {params['template']!r})"
+                    )
+                    kwargs = [
+                        f"threshold={params.get('threshold', 0.90)!r}",
+                        f"scales=tuple({python_value(params.get('scales', [1.0]))})",
+                    ]
+                    if "region" in params:
+                        kwargs.append(f"region=tuple({python_value(params['region'])})")
+                    if action == "tap_image":
+                        emit(f"if automation.tap_image({template_name}, {', '.join(kwargs)}) is None:")
+                    else:
+                        kwargs.extend([
+                            f"timeout={params.get('timeout', 10)!r}",
+                            f"interval={params.get('interval', 0.5)!r}",
+                        ])
+                        emit(
+                            f"if automation.wait_for_image({template_name}, "
+                            f"{', '.join(kwargs)}) is None:"
+                        )
+                    indent += 1
+                    emit('raise TimeoutError("未找到模板图片")')
+                    indent -= 1
+                elif action in {"tap_color", "wait_color"}:
+                    kwargs = [
+                        f"tolerance={params.get('tolerance', 0)!r}",
+                        f"mode={params.get('mode', 'channel')!r}",
+                    ]
+                    if "region" in params:
+                        kwargs.append(f"region=tuple({python_value(params['region'])})")
+                    if action == "tap_color":
+                        call = f"automation.tap_color(tuple({python_value(params['rgb'])}), {', '.join(kwargs)})"
+                    else:
+                        kwargs.extend([
+                            f"timeout={params.get('timeout', 10)!r}",
+                            f"interval={params.get('interval', 0.5)!r}",
+                        ])
+                        call = f"automation.wait_for_color(tuple({python_value(params['rgb'])}), {', '.join(kwargs)})"
+                    emit(f"if {call} is None:")
+                    indent += 1
+                    emit('raise TimeoutError("未找到目标颜色")')
+                    indent -= 1
+                elif action in {"tap_text", "wait_text"}:
+                    kwargs = [
+                        f"exact={params.get('exact', True)!r}",
+                        f"language={params.get('language', 'zh')!r}",
+                    ]
+                    if "region" in params:
+                        kwargs.append(f"region=tuple({python_value(params['region'])})")
+                    if action == "tap_text":
+                        call = f"automation.tap_text({params['target']!r}, {', '.join(kwargs)})"
+                    else:
+                        kwargs.extend([
+                            f"timeout={params.get('timeout', 10)!r}",
+                            f"interval={params.get('interval', 0.5)!r}",
+                        ])
+                        call = f"automation.wait_for_text({params['target']!r}, {', '.join(kwargs)})"
+                    emit(f"if {call} is None:")
+                    indent += 1
+                    emit(f"raise TimeoutError({('未找到文字：' + str(params['target']))!r})")
+                    indent -= 1
                 else:
                     raise ValueError(
                         f"步骤动作 {action} 暂不支持直接生成 Python API 代码"
