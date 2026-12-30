@@ -173,8 +173,8 @@ class DevicePanel(QWidget):
             return
         thread = DeviceScanThread(self)
         self._scan_thread = thread
-        thread.completed.connect(self._apply_scan_result)
-        thread.finished.connect(self._scan_finished)
+        thread.completed.connect(\n            lambda payload, error, source=thread: self._apply_scan_result_from(\n                source, payload, error\n            )\n        )
+        thread.finished.connect(lambda source=thread: self._scan_finished_from(source))
         # 每两秒轮询一次，结束后释放父面板持有的 Qt 线程对象。
         thread.finished.connect(thread.deleteLater)
         self.refresh_button.setEnabled(False)
