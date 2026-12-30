@@ -16,15 +16,15 @@ class ReleasePreflightWorkflowContractTests(unittest.TestCase):
         self.assertIn("RELEASE_VERSION: ${{ inputs.version }}", workflow)
         self.assertIn('--version "$RELEASE_VERSION"', workflow)
         self.assertNotIn('--version "${{ inputs.version }}"', workflow)
+        self.assertNotIn('--commit "$GITHUB_SHA"', workflow)
 
     def test_preflight_credentials_and_version_share_one_step_environment(self) -> None:
         workflow = Path(".github/workflows/release-preflight.yml").read_text(encoding="utf-8")
-        step = workflow.split("- name: 验证正式发行凭据完整性", 1)[1].split("\\n      - ", 1)[0]
+        step = workflow.split("- name: 验证正式发行凭据完整性", 1)[1].split("\n      - ", 1)[0]
         self.assertEqual(1, step.count("        env:"))
         self.assertIn("MOBIBOT_ANDROID_KEYSTORE_BASE64:", step)
         self.assertIn("MOBIBOT_WINDOWS_PFX_BASE64:", step)
         self.assertIn("RELEASE_VERSION: ${{ inputs.version }}", step)
-        self.assertNotIn('--commit "$GITHUB_SHA"', workflow)
 
     def test_preflight_does_not_persist_checkout_credentials(self) -> None:
         workflow = Path(".github/workflows/release-preflight.yml").read_text(
