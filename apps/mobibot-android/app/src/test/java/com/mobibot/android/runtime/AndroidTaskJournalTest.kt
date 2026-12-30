@@ -1618,4 +1618,55 @@ class AndroidTaskJournalTest {
             parent.deleteRecursively()
         }
     }
+
+    @Test
+    fun externalForegroundStopPersistsInterruptedAndBlocksNewTaskUntilReview() {
+        val directory = Files.createTempDirectory("mobibot-external-stop").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("active", "{}", 100L)
+
+            val interrupted = journal.interruptForExternalStop(
+                task.id, "foreground service destroyed", 200L,
+            )
+
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, interrupted.status)
+            assertEquals(AndroidTaskJournal.STATUS_INTERRUPTED, journal.load()?.status)
+            assertEquals(200L, journal.load()?.updatedAtMillis)
+            assertEquals("foreground service destroyed", journal.load()?.message)
+            assertThrows(IOException::class.java) { journal.start("must-not-replay", "{}", 300L) }
+
+            journal.acknowledgeInterrupted(task.id, 400L)
+            assertEquals(AndroidTaskJournal.STATUS_ACKNOWLEDGED, journal.load()?.status)
+            assertEquals("next", journal.start("next", "{}", 500L).scriptName)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun externalStopRejectsStaleIdentityAndNeverOverwritesTerminalRecord() {
+        val directory = Files.createTempDirectory("mobibot-external-stop-stale").toFile()
+        try {
+            val journal = AndroidTaskJournal(directory)
+            val task = journal.start("active", "{}", 100L)
+            val original = File(directory, "active-task.json").readBytes().toList()
+
+            assertThrows(IOException::class.java) {
+                journal.interruptForExternalStop("stale-task-id", "stale", 200L)
+            }
+            assertEquals(original, File(directory, "active-task.json").readBytes().toList())
+
+            journal.finish(task.id, AndroidTaskJournal.STATUS_SUCCEEDED, "completed", 300L)
+            val terminal = File(directory, "active-task.json").readBytes().toList()
+            assertThrows(IOException::class.java) {
+                journal.interruptForExternalStop(task.id, "late destroy callback", 400L)
+            }
+            assertEquals(terminal, File(directory, "active-task.json").readBytes().toList())
+            assertEquals(AndroidTaskJournal.STATUS_SUCCEEDED, journal.load()?.status)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
