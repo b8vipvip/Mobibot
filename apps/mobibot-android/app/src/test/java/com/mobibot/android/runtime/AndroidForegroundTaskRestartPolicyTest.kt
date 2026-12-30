@@ -53,4 +53,25 @@ class AndroidForegroundTaskRestartPolicyTest {
         ))
     }
 
+    @Test fun destroyedServiceInterruptsActiveTaskWhenTimeoutWasNotPersisted() {
+        assertEquals(true, AndroidForegroundTaskRestartPolicy.shouldInterruptOnDestroy(
+            hasActiveInProcessTask = true,
+            timeoutInterruptionPersisted = false,
+        ))
+    }
+
+    @Test fun destroyedServiceDoesNotInterruptWhenNoTaskIsActive() {
+        assertEquals(false, AndroidForegroundTaskRestartPolicy.shouldInterruptOnDestroy(
+            hasActiveInProcessTask = false,
+            timeoutInterruptionPersisted = false,
+        ))
+    }
+
+    @Test fun destroyedServiceDoesNotDuplicatePersistedTimeoutInterruption() {
+        assertEquals(false, AndroidForegroundTaskRestartPolicy.shouldInterruptOnDestroy(
+            hasActiveInProcessTask = true,
+            timeoutInterruptionPersisted = true,
+        ))
+    }
+
 }

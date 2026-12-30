@@ -110,11 +110,15 @@ class PythonTaskForegroundService : Service() {
 
     override fun onDestroy() {
         val coordinator = taskCoordinator
-        if (coordinator?.hasActiveScriptTask() == true && !timeoutInterruptionPersisted) {
+        if (AndroidForegroundTaskRestartPolicy.shouldInterruptOnDestroy(
+                hasActiveInProcessTask = coordinator?.hasActiveScriptTask() == true,
+                timeoutInterruptionPersisted = timeoutInterruptionPersisted,
+            )
+        ) {
             // Android may destroy a service without delivering the explicit
             // timeout callback. Do not leave a script running without the
             // foreground execution contract: cancel it and persist review state.
-            coordinator.interruptForForegroundServiceLoss(
+            coordinator?.interruptForForegroundServiceLoss(
                 "Mobibot 前台任务服务在脚本终态前销毁；任务已请求停止，请人工核对设备状态。未自动重放。",
             )
             android.util.Log.w("Mobibot", "前台服务在脚本终态前销毁；已请求中断并保留人工复核记录")

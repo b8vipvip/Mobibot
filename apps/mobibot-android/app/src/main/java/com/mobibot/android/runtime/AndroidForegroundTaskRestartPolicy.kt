@@ -14,6 +14,12 @@ internal object AndroidForegroundTaskRestartPolicy {
         hasActiveInProcessTask: Boolean,
     ): Boolean = !isExplicitStopRequest || hasActiveInProcessTask
 
+    /** A destroyed service must interrupt active work unless timeout handling already persisted it. */
+    fun shouldInterruptOnDestroy(
+        hasActiveInProcessTask: Boolean,
+        timeoutInterruptionPersisted: Boolean,
+    ): Boolean = hasActiveInProcessTask && !timeoutInterruptionPersisted
+
     fun decide(hasActiveInProcessTask: Boolean, hasInterruptedTaskForReview: Boolean): Disposition = when {
         hasActiveInProcessTask -> Disposition.KEEP_ACTIVE_TASK
         hasInterruptedTaskForReview -> Disposition.REQUIRE_MANUAL_REVIEW
