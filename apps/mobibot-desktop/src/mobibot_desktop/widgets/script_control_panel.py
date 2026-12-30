@@ -17,6 +17,9 @@ from mobibot.semantic_adb import AdbSemanticSession
 from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
     QApplication,
     QFileDialog,
     QDialog,
@@ -33,6 +36,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QPlainTextEdit,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -1398,6 +1402,123 @@ class ScriptControlPanel(QGroupBox):
             return False
         return True
 
+    def _visual_step_params_dialog(
+        self, action: str, defaults: dict[str, object]
+    ) -> tuple[dict[str, object] | None, bool]:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("视觉步骤参数")
+        dialog.setMinimumWidth(420)
+        form = QFormLayout(dialog)
+        fields: dict[str, object] = {}
+
+        def text_field(key: str, label: str, value: str = "") -> QLineEdit:
+            widget = QLineEdit(value, dialog)
+            widget.setObjectName(key)
+            form.addRow(label, widget)
+            fields[key] = widget
+            return widget
+
+        def int_field(key: str, label: str, value: int, maximum: int = 10000) -> QSpinBox:
+            widget = QSpinBox(dialog)
+            widget.setObjectName(key)
+            widget.setRange(0, maximum)
+            widget.setValue(value)
+            form.addRow(label, widget)
+            fields[key] = widget
+            return widget
+
+        def float_field(
+            key: str, label: str, value: float, minimum: float, maximum: float
+        ) -> QDoubleSpinBox:
+            widget = QDoubleSpinBox(dialog)
+            widget.setObjectName(key)
+            widget.setDecimals(3)
+            widget.setRange(minimum, maximum)
+            widget.setValue(value)
+            form.addRow(label, widget)
+            fields[key] = widget
+            return widget
+
+        if action in {"tap_image", "wait_image"}:
+            text_field("template", "模板资源路径：", str(defaults.get("template", "")))
+            float_field("threshold", "匹配阈值：", float(defaults.get("threshold", 0.9)), 0.0, 1.0)
+            text_field(
+                "scales", "多尺度（逗号分隔，可选）：",
+                ",".join(str(x) for x in defaults.get("scales", [])),
+            )
+        elif action in {"tap_color", "wait_color"}:
+            rgb = defaults.get("rgb", [255, 0, 0])
+            if not isinstance(rgb, (list, tuple)) or len(rgb) != 3:
+                rgb = [255, 0, 0]
+            for key, label, value in zip(("red", "green", "blue"), ("红色 R：", "绿色 G：", "蓝色 B："), rgb):
+                int_field(key, label, int(value), 255)
+            int_field("tolerance", "颜色容差：", int(defaults.get("tolerance", 10)), 442)
+            mode = QComboBox(dialog)
+            mode.setObjectName("mode")
+            mode.addItem("通道差值", "channel")
+            mode.addItem("欧氏距离", "euclidean")
+            mode.setCurrentIndex(max(0, mode.findData(defaults.get("mode", "channel"))))
+            form.addRow("匹配模式：", mode)
+            fields["mode"] = mode
+        else:
+            text_field("target", "目标文字：", str(defaults.get("target", "")))
+            exact = QCheckBox("要求完全匹配", dialog)
+            exact.setObjectName("exact")
+            exact.setChecked(bool(defaults.get("exact", True)))
+            form.addRow("文字匹配：", exact)
+            fields["exact"] = exact
+            language = QComboBox(dialog)
+            language.setObjectName("language")
+            for label, code in (("简体中文", "zh"), ("中文（简体）", "zh-CN"), ("Tesseract 简中", "chi_sim"), ("简中+英文", "chi_sim+eng"), ("英文", "eng")):
+                language.addItem(label, code)
+            language.setCurrentIndex(max(0, language.findData(defaults.get("language", "zh"))))
+            form.addRow("OCR 语言：", language)
+            fields["language"] = language
+
+        if action in {"wait_image", "wait_color", "wait_text"}:
+            float_field("timeout", "最长等待（秒）：", float(defaults.get("timeout", 10)), 0.1, 3600)
+            float_field("interval", "轮询间隔（秒）：", float(defaults.get("interval", 0.5)), 0.05, 60)
+        text_field("region", "搜索区域 JSON（可选）：", json.dumps(defaults["region"]) if "region" in defaults else "")
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            parent=dialog,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None, False
+
+        params: dict[str, object] = {}
+        if action in {"tap_image", "wait_image"}:
+            params["template"] = fields["template"].text().strip()
+            params["threshold"] = fields["threshold"].value()
+            scales_raw = fields["scales"].text().strip()
+            if scales_raw:
+                try:
+                    params["scales"] = [float(part.strip()) for part in scales_raw.split(",")]
+                except ValueError as exc:
+                    raise ValueError("多尺度必须是逗号分隔的数字") from exc
+        elif action in {"tap_color", "wait_color"}:
+            params["rgb"] = [fields[key].value() for key in ("red", "green", "blue")]
+            params["tolerance"] = fields["tolerance"].value()
+            params["mode"] = fields["mode"].currentData()
+        else:
+            params["target"] = fields["target"].text().strip()
+            params["exact"] = fields["exact"].isChecked()
+            params["language"] = fields["language"].currentData()
+        if action in {"wait_image", "wait_color", "wait_text"}:
+            params["timeout"] = fields["timeout"].value()
+            params["interval"] = fields["interval"].value()
+        region_raw = fields["region"].text().strip()
+        if region_raw:
+            try:
+                params["region"] = json.loads(region_raw)
+            except json.JSONDecodeError as exc:
+                raise ValueError("搜索区域必须是 [x, y, width, height] JSON 数组") from exc
+        return params, True
+
     def add_step(self) -> None:
         if self._structured_editor_busy():
             self.status_changed.emit("录制或运行期间不能编辑步骤。")
@@ -1433,14 +1554,19 @@ class ScriptControlPanel(QGroupBox):
             },
             "set_variable": {"name": "username", "value": "小明"},
         }
-        raw, accepted = QInputDialog.getMultiLineText(
-            self, "编辑步骤参数", "JSON 参数：按键动作会按 Phone.supported_keycodes() 校验当前后端能力；None 表示后端未声明封闭集合。",
-            json.dumps(examples[action], ensure_ascii=False, indent=2),
-        )
-        if not accepted or not self._step_dialog_current(approved):
-            return
         try:
-            params = parse_editor_object(raw)
+            if action in {"tap_image", "wait_image", "tap_color", "wait_color", "tap_text", "wait_text"}:
+                params, accepted = self._visual_step_params_dialog(action, examples[action])
+                if not accepted or params is None or not self._step_dialog_current(approved):
+                    return
+            else:
+                raw, accepted = QInputDialog.getMultiLineText(
+                    self, "编辑步骤参数", "JSON 参数：按键动作会按 Phone.supported_keycodes() 校验当前后端能力；None 表示后端未声明封闭集合。",
+                    json.dumps(examples[action], ensure_ascii=False, indent=2),
+                )
+                if not accepted or not self._step_dialog_current(approved):
+                    return
+                params = parse_editor_object(raw)
             step = ScriptStep(action, params)
         except (json.JSONDecodeError, TypeError, ValueError) as exc:
             self.status_changed.emit(f"步骤参数无效：{exc}")
