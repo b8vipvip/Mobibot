@@ -426,3 +426,21 @@ def test_scan_does_not_reuse_details_for_replaced_adb_transport():
             return detailed
 
     assert scan_device_snapshot(Adb()) == [replacement]
+
+
+def test_unexpected_scan_failure_completes_worker_with_safe_diagnostic(monkeypatch) -> None:
+    from mobibot_desktop.widgets import device_panel
+
+    class BrokenAdb:
+        def list_devices(self):
+            raise RuntimeError("sensitive command output must not be displayed")
+
+    monkeypatch.setattr(device_panel, "AdbClient", BrokenAdb)
+    thread = device_panel.DeviceScanThread()
+    results = []
+    thread.completed.connect(lambda devices, error: results.append((devices, error)))
+
+    # Invoke run directly: the signal contract is synchronous and deterministic.
+    thread.run()
+
+    assert results == [([], "设备扫描发生意外错误（RuntimeError）")]
