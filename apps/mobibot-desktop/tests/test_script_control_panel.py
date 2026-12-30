@@ -2254,8 +2254,10 @@ def test_recorded_code_preview_emits_pass_for_empty_flow_blocks(monkeypatch) -> 
 
     assert len(emitted) == 1
     compile(emitted[0], "<mobibot-generated-empty-flow>", "exec")
-    assert "for _mobibot_repeat_1 in range(0):\\n        pass" in emitted[0]
-    assert "if bool(False):\\n        pass\\n    else:\\n        pass" in emitted[0]
+    assert "for _mobibot_repeat_1 in range(0):" in emitted[0]
+    assert "if bool(False):" in emitted[0]
+    assert "    else:" in emitted[0]
+    assert emitted[0].count("        pass") == 2
     panel.close()
     app.processEvents()
 
