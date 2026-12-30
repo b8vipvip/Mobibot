@@ -444,3 +444,51 @@ def test_unexpected_scan_failure_completes_worker_with_safe_diagnostic(monkeypat
     thread.run()
 
     assert results == [([], "设备扫描发生意外错误（RuntimeError）")]
+
+
+def test_stale_scan_callbacks_cannot_override_newer_device_snapshot(monkeypatch) -> None:
+    from PySide6.QtCore import QObject, Signal
+    from mobibot_desktop.widgets import device_panel
+
+    workers = []
+
+    class ScanStub(QObject):
+        completed = Signal(object, str)
+        finished = Signal()
+
+        def __init__(self, parent):
+            super().__init__(parent)
+            workers.append(self)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(device_panel, "DeviceScanThread", ScanStub)
+    app = QApplication.instance() or QApplication([])
+    panel = DevicePanel()
+    try:
+        old = DeviceInfo(serial="old-phone", state=DeviceState.DEVICE)
+        newer = DeviceInfo(serial="new-phone", state=DeviceState.DEVICE)
+        panel.refresh_devices()
+        first = workers[0]
+        first.completed.emit([old], "")
+        first.finished.emit()
+        panel.refresh_devices()
+        second = workers[1]
+        second.completed.emit([newer], "")
+        assert [device.serial for device in panel.devices] == ["new-phone"]
+        assert not panel.refresh_button.isEnabled()
+
+        # Simulate callbacks still queued when the old worker finished.
+        panel._apply_scan_result_from(first, [old], "")
+        panel._apply_scan_result_from(first, [], "old failure")
+        panel._scan_finished_from(first)
+        assert [device.serial for device in panel.devices] == ["new-phone"]
+        assert not panel.refresh_button.isEnabled()
+        assert panel._scan_thread is second
+
+        second.finished.emit()
+        assert panel.refresh_button.isEnabled()
+    finally:
+        panel.close()
+        app.processEvents()
