@@ -1637,7 +1637,7 @@ class AndroidTaskJournalTest {
             assertThrows(IOException::class.java) { journal.start("must-not-replay", "{}", 300L) }
 
             journal.acknowledgeInterrupted(task.id, 400L)
-            assertEquals(AndroidTaskJournal.STATUS_CANCELLED, journal.load()?.status)
+            assertEquals(AndroidTaskJournal.STATUS_ACKNOWLEDGED, journal.load()?.status)
             assertEquals("must-not-replay", journal.start("next", "{}", 500L).scriptName)
         } finally {
             directory.deleteRecursively()
