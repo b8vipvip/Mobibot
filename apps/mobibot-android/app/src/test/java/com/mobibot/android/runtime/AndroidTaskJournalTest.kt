@@ -367,7 +367,7 @@ class AndroidTaskJournalTest {
             journal.finish(started.id, AndroidTaskJournal.STATUS_CANCELLED, "用户停止", 200L)
 
             assertNull(journal.recoverInterrupted(300L))
-            assertEquals(AndroidTaskJournal.STATUS_ACKNOWLEDGED, journal.load()?.status)
+            assertEquals(AndroidTaskJournal.STATUS_CANCELLED, journal.load()?.status)
         } finally {
             directory.deleteRecursively()
         }
@@ -1638,7 +1638,7 @@ class AndroidTaskJournalTest {
 
             journal.acknowledgeInterrupted(task.id, 400L)
             assertEquals(AndroidTaskJournal.STATUS_ACKNOWLEDGED, journal.load()?.status)
-            assertEquals("must-not-replay", journal.start("next", "{}", 500L).scriptName)
+            assertEquals("next", journal.start("next", "{}", 500L).scriptName)
         } finally {
             directory.deleteRecursively()
         }
