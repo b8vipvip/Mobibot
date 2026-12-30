@@ -18,6 +18,7 @@ import android.os.SystemClock
  */
 class PythonTaskForegroundService : Service() {
     private var taskCoordinator: PythonTaskCoordinator? = null
+    private var timeoutInterruptionPersisted = false
 
     override fun onCreate() {
         super.onCreate()
@@ -98,7 +99,7 @@ class PythonTaskForegroundService : Service() {
             )
         ) {
             android.util.Log.w("Mobibot", "Android 前台服务达到 dataSync 系统时限，停止脚本并保留人工复核记录")
-            taskCoordinator?.interruptForForegroundServiceTimeout()
+            timeoutInterruptionPersisted = taskCoordinator?.interruptForForegroundServiceTimeout() == true
             progressGate.deactivate(this)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
@@ -108,8 +109,15 @@ class PythonTaskForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        if (taskCoordinator?.hasActiveScriptTask() == true) {
-            android.util.Log.w("Mobibot", "前台服务在脚本终态前销毁；任务日志将在下次启动时供人工复核")
+        val coordinator = taskCoordinator
+        if (coordinator?.hasActiveScriptTask() == true && !timeoutInterruptionPersisted) {
+            // Android may destroy a service without delivering the explicit
+            // timeout callback. Do not leave a script running without the
+            // foreground execution contract: cancel it and persist review state.
+            coordinator.interruptForForegroundServiceLoss(
+                "Mobibot 前台任务服务在脚本终态前销毁；任务已请求停止，请人工核对设备状态。未自动重放。",
+            )
+            android.util.Log.w("Mobibot", "前台服务在脚本终态前销毁；已请求中断并保留人工复核记录")
         }
         taskCoordinator = null
         progressGate.deactivate(this)

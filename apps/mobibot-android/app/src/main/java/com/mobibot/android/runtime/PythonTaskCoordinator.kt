@@ -676,23 +676,31 @@ class PythonTaskCoordinator(context: Context) {
         activeToken?.cancel()
     }
 
-    /** Android's foreground-service time limit is an interruption, not a successful stop. */
+    /**
+     * A foreground-service loss removes the execution guarantee. Cancel the
+     * in-process script and persist an interruption before allowing a later
+     * process to present the task for human review; never replay it.
+     */
     @Synchronized
-    fun interruptForForegroundServiceTimeout(): Boolean {
+    fun interruptForForegroundServiceLoss(reason: String): Boolean {
         val id = activeScriptId ?: return false
         activeToken?.cancel()
         val journal = taskJournal ?: return false
         return try {
-            journal.interruptForExternalStop(
-                id,
-                "Android 前台服务达到系统运行时限；任务已请求停止，请人工核对设备状态。未自动重放。",
-            )
+            journal.interruptForExternalStop(id, reason)
             true
         } catch (error: Throwable) {
-            android.util.Log.e("Mobibot", "前台服务超时后无法提交中断记录；保留运行记录供下次恢复", error)
+            android.util.Log.e("Mobibot", "前台服务退出后无法提交中断记录；保留运行记录供下次恢复", error)
             false
         }
     }
+
+    /** Android's foreground-service time limit is an interruption, not a successful stop. */
+    @Synchronized
+    fun interruptForForegroundServiceTimeout(): Boolean =
+        interruptForForegroundServiceLoss(
+            "Android 前台服务达到系统运行时限；任务已请求停止，请人工核对设备状态。未自动重放。",
+        )
 
     fun shutdown() {
         if (closed.compareAndSet(false, true)) {

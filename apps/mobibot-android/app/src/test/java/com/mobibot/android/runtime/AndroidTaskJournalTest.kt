@@ -311,8 +311,8 @@ class AndroidTaskJournalTest {
     }
 
     @Test
-    fun externalForegroundTimeoutPersistsInterruptionAndPreventsNewTask() {
-        val directory = Files.createTempDirectory("mobibot-task-external-timeout").toFile()
+    fun foregroundServiceLossPersistsInterruptionAndPreventsNewTask() {
+        val directory = Files.createTempDirectory("mobibot-task-foreground-loss").toFile()
         try {
             val journal = AndroidTaskJournal(directory)
             val task = journal.start("long-running", """{"steps":[]}""", 100L)
@@ -324,7 +324,7 @@ class AndroidTaskJournalTest {
 
             val interrupted = journal.interruptForExternalStop(
                 task.id,
-                "系统前台服务时限；人工复核；未自动重放",
+                "前台任务服务意外销毁；人工复核；未自动重放",
                 130L,
             )
 
@@ -339,7 +339,7 @@ class AndroidTaskJournalTest {
     }
 
     @Test
-    fun externalTimeoutCannotOverwriteAnotherTaskOrTerminalState() {
+    fun foregroundLossCannotOverwriteAnotherTaskOrTerminalState() {
         val directory = Files.createTempDirectory("mobibot-task-external-timeout-guard").toFile()
         try {
             val journal = AndroidTaskJournal(directory)
