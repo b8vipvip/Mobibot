@@ -367,7 +367,7 @@ class AndroidTaskJournalTest {
             journal.finish(started.id, AndroidTaskJournal.STATUS_CANCELLED, "用户停止", 200L)
 
             assertNull(journal.recoverInterrupted(300L))
-            assertEquals(AndroidTaskJournal.STATUS_CANCELLED, journal.load()?.status)
+            assertEquals(AndroidTaskJournal.STATUS_ACKNOWLEDGED, journal.load()?.status)
         } finally {
             directory.deleteRecursively()
         }
