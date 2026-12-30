@@ -14,5 +14,9 @@ internal object PythonTaskCoordinatorOwner {
 
     fun release(coordinator: PythonTaskCoordinator): Boolean = registry.release(coordinator)
 
+    /** Shutdown and remove the coordinator as one atomic owner-registry transition. */
+    fun releaseAndShutdown(coordinator: PythonTaskCoordinator): Boolean =
+        registry.release(coordinator) { coordinator.shutdown() }
+
     fun hasActiveScriptTask(): Boolean = registry.peek()?.hasActiveScriptTask() == true
 }
