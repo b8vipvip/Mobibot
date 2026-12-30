@@ -185,9 +185,20 @@ class DevicePanel(QWidget):
         self.status_changed.emit("正在扫描 Android 设备……")
         thread.start()
 
-    def _scan_finished(self) -> None:
+    def _scan_finished_from(self, source: DeviceScanThread) -> None:
+        # An older queued finish must never unlock a newer scan.
+        if self._scan_thread is not source:
+            return
         self._scan_thread = None
         self.refresh_button.setEnabled(True)
+
+    def _apply_scan_result_from(
+        self, source: DeviceScanThread, payload: object, error: str
+    ) -> None:
+        # Ignore stale results, including stale error callbacks.
+        if self._scan_thread is not source:
+            return
+        self._apply_scan_result(payload, error)
 
     def _apply_scan_result(self, payload: object, error: str) -> None:
         if error:
