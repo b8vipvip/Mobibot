@@ -2195,3 +2195,67 @@ def test_old_structured_run_callbacks_cannot_mutate_replacement(monkeypatch):
         new.finished.emit()
         panel.close()
         app.processEvents()
+
+def test_recorded_code_preview_exports_variables_and_nested_control_flow(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    steps = [
+        ScriptStep("set_variable", {"name": "_mobibot_repeat_1", "value": 0}),
+        ScriptStep("set_variable", {"name": "count", "value": 2}),
+        ScriptStep("repeat", {"count": 2}),
+        ScriptStep("if", {"left": {"$var": "count"}, "operator": "gte", "right": 1}),
+        ScriptStep("tap", {"x": 100, "y": 200}),
+        ScriptStep("else", {}),
+        ScriptStep("text", {"value": "未满足"}),
+        ScriptStep("end_if", {}),
+        ScriptStep("end_repeat", {}),
+        ScriptStep("if", {"left": {"$var": "count"}, "operator": "truthy", "right": None}),
+        ScriptStep("end_if", {}),
+    ]
+    assert panel._commit_step_changes(steps, 0)
+    emitted: list[str] = []
+    panel.generated_code.connect(emitted.append)
+    monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+
+    panel.preview_recorded_code()
+
+    assert len(emitted) == 1
+    source = emitted[0]
+    compile(source, "<mobibot-generated-flow>", "exec")
+    assert "_mobibot_repeat_2 in range(2):" in source
+    assert "count = 2" in source
+    assert "if (count >= 1):" in source
+    assert "phone.tap(100, 200)" in source
+    assert "else:" in source
+    assert "phone.text('未满足')" in source
+    assert "if bool(count):" in source
+    panel.close()
+    app.processEvents()
+
+
+def test_recorded_code_preview_emits_pass_for_empty_flow_blocks(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    assert panel._commit_step_changes(
+        [
+            ScriptStep("repeat", {"count": 0}),
+            ScriptStep("end_repeat", {}),
+            ScriptStep("if", {"left": False, "operator": "truthy", "right": None}),
+            ScriptStep("else", {}),
+            ScriptStep("end_if", {}),
+        ],
+        0,
+    )
+    emitted: list[str] = []
+    panel.generated_code.connect(emitted.append)
+    monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+
+    panel.preview_recorded_code()
+
+    assert len(emitted) == 1
+    compile(emitted[0], "<mobibot-generated-empty-flow>", "exec")
+    assert "for _mobibot_repeat_1 in range(0):\\n        pass" in emitted[0]
+    assert "if bool(False):\\n        pass\\n    else:\\n        pass" in emitted[0]
+    panel.close()
+    app.processEvents()
+
