@@ -1441,7 +1441,42 @@ class ScriptControlPanel(QGroupBox):
             return widget
 
         if action in {"tap_image", "wait_image"}:
-            text_field("template", "模板资源路径：", str(defaults.get("template", "")))
+            template_row = QWidget(dialog)
+            template_layout = QHBoxLayout(template_row)
+            template_layout.setContentsMargins(0, 0, 0, 0)
+            template_input = QLineEdit(str(defaults.get("template", "")), template_row)
+            template_input.setObjectName("template")
+            browse_button = QPushButton("浏览…", template_row)
+            browse_button.setObjectName("browse_template")
+            template_layout.addWidget(template_input, 1)
+            template_layout.addWidget(browse_button)
+            form.addRow("模板资源路径：", template_row)
+            fields["template"] = template_input
+
+            def browse_template() -> None:
+                selected, _ = QFileDialog.getOpenFileName(
+                    dialog, "选择项目内模板图片", str(self._script_directory),
+                    "图片文件 (*.png *.jpg *.jpeg *.bmp *.webp)",
+                )
+                if not selected:
+                    return
+                try:
+                    root = self._script_directory.resolve(strict=True)
+                    candidate = Path(selected).resolve(strict=True)
+                    relative = candidate.relative_to(root)
+                    relative_name = relative.as_posix()
+                    # Reuse the SDK's exact runtime loader so the editor and
+                    # runtime enforce the same project-root and file-safety rules.
+                    load_relative_template(root, relative_name)
+                except (OSError, ValueError) as exc:
+                    QMessageBox.warning(
+                        dialog, "模板路径无效",
+                        f"只能选择当前脚本项目目录内可安全读取的模板图片：{exc}",
+                    )
+                    return
+                template_input.setText(relative_name)
+
+            browse_button.clicked.connect(browse_template)
             float_field("threshold", "匹配阈值：", float(defaults.get("threshold", 0.9)), 0.0, 1.0)
             text_field(
                 "scales", "多尺度（逗号分隔，可选）：",
