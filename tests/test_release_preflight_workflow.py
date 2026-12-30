@@ -13,6 +13,9 @@ class ReleasePreflightWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("inputs.ref", workflow)
         self.assertIn('checked_out_commit="$(git rev-parse HEAD)"', workflow)
         self.assertIn('--commit "$checked_out_commit"', workflow)
+        self.assertIn("RELEASE_VERSION: ${{ inputs.version }}", workflow)
+        self.assertIn('--version "$RELEASE_VERSION"', workflow)
+        self.assertNotIn('--version "${{ inputs.version }}"', workflow)
         self.assertNotIn('--commit "$GITHUB_SHA"', workflow)
 
     def test_preflight_does_not_persist_checkout_credentials(self) -> None:
