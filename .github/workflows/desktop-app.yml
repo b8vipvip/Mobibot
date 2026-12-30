@@ -71,7 +71,7 @@ jobs:
         run: python -m compileall -q apps/mobibot-desktop/src
       - name: 桌面端单元测试
         timeout-minutes: 10
-        run: pytest apps/mobibot-desktop/tests -q
+        run: pytest apps/mobibot-desktop/tests -vv -o faulthandler_timeout=120
       - name: 跨平台发布报告一致性测试
         run: python -m unittest discover -s tests -p test_cross_platform_release.py
 
