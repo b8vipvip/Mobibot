@@ -489,6 +489,8 @@ def test_stale_scan_callbacks_cannot_override_newer_device_snapshot(monkeypatch)
 
         second.finished.emit()
         assert panel.refresh_button.isEnabled()
+        from PySide6.QtCore import QCoreApplication, QEvent
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     finally:
         panel.close()
         app.processEvents()
