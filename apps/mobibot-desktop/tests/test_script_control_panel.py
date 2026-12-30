@@ -2267,6 +2267,8 @@ def test_recorded_code_preview_exports_visual_actions_and_project_templates(monk
     app = QApplication.instance() or QApplication([])
     panel = ScriptControlPanel()
     steps = [
+        ScriptStep("repeat", {"count": 1}),
+        ScriptStep("if", {"left": True, "operator": "truthy", "right": None}),
         ScriptStep("tap_image", {
             "template": "assets/confirm.png", "threshold": 0.82,
             "scales": [1.0, 1.5], "region": [0, 0, 400, 300],
@@ -2287,6 +2289,8 @@ def test_recorded_code_preview_exports_visual_actions_and_project_templates(monk
         ScriptStep("wait_text", {
             "target": "已完成", "exact": False, "timeout": 9, "interval": 0.4,
         }),
+        ScriptStep("end_if", {}),
+        ScriptStep("end_repeat", {}),
     ]
     assert panel._commit_step_changes(steps, 0)
     emitted: list[str] = []
