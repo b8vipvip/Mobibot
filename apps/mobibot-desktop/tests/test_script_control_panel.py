@@ -1,6 +1,7 @@
 """桌面脚本录制面板测试。"""
 
 import json
+from pathlib import Path
 import sys
 import threading
 import types
