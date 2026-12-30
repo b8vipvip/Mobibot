@@ -43,7 +43,6 @@ jobs:
           MOBIBOT_WINDOWS_PFX_PASSWORD: ${{ secrets.MOBIBOT_WINDOWS_PFX_PASSWORD }}
           MOBIBOT_WINDOWS_EXPECTED_CERT_SHA256: ${{ vars.MOBIBOT_WINDOWS_EXPECTED_CERT_SHA256 }}
           MOBIBOT_WINDOWS_TIMESTAMP_URL: ${{ vars.MOBIBOT_WINDOWS_TIMESTAMP_URL }}
-        env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
