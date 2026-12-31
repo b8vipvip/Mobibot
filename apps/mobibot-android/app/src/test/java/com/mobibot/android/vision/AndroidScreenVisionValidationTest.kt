@@ -176,4 +176,33 @@ class AndroidScreenVisionValidationTest {
             AndroidVisionResultBudget.requireResultWithinBudget(beyond)
         }
     }
+
+    @Test
+    fun outstandingOcrLeaseBlocksOtherNativeVisionAllocations() {
+        val lease = checkNotNull(AndroidVisionTaskGateOwner.gate.tryAcquire())
+        try {
+            val colorError = assertThrows(IllegalStateException::class.java) {
+                AndroidScreenVision.findColor(invalidPng, 0, 0, 0, 0, 1)
+            }
+            assertTrue(colorError.message.orEmpty().contains("原生视觉任务"))
+            val imageError = assertThrows(IllegalStateException::class.java) {
+                AndroidScreenVision.findImage(invalidPng, invalidPng, 0.9, 1)
+            }
+            assertTrue(imageError.message.orEmpty().contains("原生视觉任务"))
+        } finally {
+            lease.close()
+        }
+    }
+
+    @Test
+    fun synchronousVisionLeaseIsReleasedAfterFailure() {
+        val lease = AndroidVisionTaskGateOwner.gate.tryAcquire()
+        assertTrue(lease != null)
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidScreenVision.findColor(invalidPng, 0, 0, 0, 0, 1)
+        }
+        assertTrue(lease!!.close())
+        assertTrue(AndroidVisionTaskGateOwner.gate.tryAcquire()!!.close())
+    }
+
 }
