@@ -498,7 +498,8 @@ class PythonEditorPanel(QWidget):
         self.project_tree.doubleClicked.connect(self._open_project_index)
         splitter.addWidget(self.project_tree)
         splitter.addWidget(self.editor)
-        splitter.setStretchFactor(1, 1)        splitter.setCollapsible(1, False)
+        splitter.setStretchFactor(1, 1)
+        splitter.setCollapsible(1, False)
         self.project_tree.hide()
         layout.addWidget(splitter, 1)
         self.process = None
