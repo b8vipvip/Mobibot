@@ -20,6 +20,29 @@ internal fun resolveAndroidTemplateScale(
     return scaledWidth to scaledHeight
 }
 
+
+/**
+ * Bound the simultaneous source/template IntArray buffers used by matching.
+ * Each pixel occupies four bytes; a combined cap prevents two individually
+ * valid 16 Mi-pixel images from allocating 128 MiB of pixel arrays at once.
+ */
+internal const val MAX_ANDROID_TEMPLATE_WORKING_PIXELS = 16_777_216L
+
+internal fun validateAndroidTemplateWorkingSet(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    templateWidth: Int,
+    templateHeight: Int,
+) {
+    validateAndroidVisionImageDimensions(sourceWidth, sourceHeight)
+    validateAndroidVisionImageDimensions(templateWidth, templateHeight)
+    val sourcePixels = sourceWidth.toLong() * sourceHeight.toLong()
+    val templatePixels = templateWidth.toLong() * templateHeight.toLong()
+    require(sourcePixels <= MAX_ANDROID_TEMPLATE_WORKING_PIXELS - templatePixels) {
+        "找图截图与缩放模板的像素缓冲总量超过安全上限，请缩小截图/模板或降低 scales"
+    }
+}
+
 /**
  * One actual-work budget across all template scales and candidate suppression.
  * Failure is explicit: never publish an incomplete candidate list as a match.
