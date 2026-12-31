@@ -225,4 +225,41 @@ class RecordingScriptEditorTest {
         assertEquals(100, params.getInt("tolerance"))
     }
 
+
+    @Test
+    fun acceptsSdkSupportedDoubleTapAndOptionalInterval() {
+        val script = """{"version":1,"steps":[
+            {"action":"double_tap","params":{"x":10,"y":20}},
+            {"action":"double_tap","params":{"x":30,"y":40,"interval":0.2}}
+        ]}"""
+        val edited = JSONObject(
+            RecordingScriptEditor.updateStepParams(
+                script, 1, """{"x":31,"y":41,"interval":0.3}""",
+            ),
+        )
+        val params = edited.getJSONArray("steps").getJSONObject(1).getJSONObject("params")
+        assertEquals(31, params.getInt("x"))
+        assertEquals(41, params.getInt("y"))
+        assertEquals(0.3, params.getDouble("interval"), 0.0001)
+    }
+
+    @Test
+    fun acceptsSdkSupportedDragAction() {
+        val script = """{"version":1,"steps":[
+            {"action":"drag","params":{"x1":10,"y1":20,"x2":30,"y2":40,"duration":0.8}}
+        ]}"""
+        val edited = JSONObject(
+            RecordingScriptEditor.updateStepParams(
+                script, 0,
+                """{"x1":11,"y1":21,"x2":31,"y2":41,"duration":1.0}""",
+            ),
+        )
+        val params = edited.getJSONArray("steps").getJSONObject(0).getJSONObject("params")
+        assertEquals(11, params.getInt("x1"))
+        assertEquals(21, params.getInt("y1"))
+        assertEquals(31, params.getInt("x2"))
+        assertEquals(41, params.getInt("y2"))
+        assertEquals(1.0, params.getDouble("duration"), 0.0001)
+    }
+
 }
