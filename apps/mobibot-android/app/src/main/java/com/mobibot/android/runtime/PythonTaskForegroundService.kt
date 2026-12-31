@@ -3,9 +3,11 @@ package com.mobibot.android.runtime
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import com.mobibot.android.MainActivity
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -202,7 +204,20 @@ class PythonTaskForegroundService : Service() {
                 @Suppress("DEPRECATION")
                 Notification.Builder(context)
             }
+            // Make the foreground/recovery notification a direct route back to
+            // the editor. On launch, MainActivity restores the process/journal
+            // state and presents the retained-task review without replaying it.
+            val reviewIntent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            val reviewPendingIntent = PendingIntent.getActivity(
+                context,
+                NOTIFICATION_ID,
+                reviewIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
             return builder
+                .setContentIntent(reviewPendingIntent)
                 .setContentTitle(title)
                 .setContentText(status.take(180))
                 .setStyle(Notification.BigTextStyle().bigText(status.take(500)))
