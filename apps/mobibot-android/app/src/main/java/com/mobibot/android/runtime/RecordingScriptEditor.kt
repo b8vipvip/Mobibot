@@ -408,7 +408,9 @@ object RecordingScriptEditor {
             "不支持的录制脚本版本"
         }
         val parsedVersion = try {
-            BigDecimal(version.toString()).intValueExact()
+            val decimal = BigDecimal(version.toString())
+            require(decimal.scale() <= 0) { "不支持的录制脚本版本" }
+            decimal.intValueExact()
         } catch (_: ArithmeticException) {
             throw IllegalArgumentException("不支持的录制脚本版本")
         } catch (_: NumberFormatException) {
