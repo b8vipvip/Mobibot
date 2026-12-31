@@ -434,4 +434,41 @@ class RecordingScriptEditorTest {
         assertEquals(0, RecordingScriptEditor.describe(repaired).size)
     }
 
+
+    @Test
+    fun rejectsSdkInvalidScriptEnvelopeAndStepShapes() {
+        val invalidScripts = listOf(
+            """{"version":1,"steps":[]}""",
+            """{"version":1,"name":" ","steps":[]}""",
+            """{"version":1.0,"name":"test","steps":[]}""",
+            """{"version":1,"name":"test","steps":[],"extra":true}""",
+            """{"version":1,"name":"test","steps":[{"action":"tap","params":{},"extra":1}]}""",
+            """{"version":1,"name":"test","steps":[{"action":"tap","params":[]}]}""",
+        )
+        invalidScripts.forEach { script ->
+            org.junit.Assert.assertThrows(
+                "Expected invalid script envelope to be rejected: $script",
+                IllegalArgumentException::class.java,
+            ) {
+                RecordingScriptEditor.describe(script)
+            }
+        }
+    }
+
+    @Test
+    fun rejectsScriptOverSdkStepLimitBeforeEditing() {
+        val steps = org.json.JSONArray()
+        repeat(10001) {
+            steps.put(JSONObject().put("action", "wait").put("params", JSONObject().put("seconds", 0)))
+        }
+        val script = JSONObject()
+            .put("version", 1)
+            .put("name", "too many")
+            .put("steps", steps)
+            .toString()
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            RecordingScriptEditor.describe(script)
+        }
+    }
+
 }
