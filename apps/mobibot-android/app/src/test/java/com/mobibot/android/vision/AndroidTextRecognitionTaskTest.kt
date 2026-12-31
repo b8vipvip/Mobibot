@@ -25,7 +25,7 @@ class AndroidTextRecognitionTaskTest {
 
     @Test
     fun timedOutCallerCannotStartReplacementUntilNativeTaskCompletes() {
-        val gate = AndroidOcrTaskGate()
+        val gate = AndroidVisionTaskGate()
         val old = checkNotNull(gate.tryAcquire())
         val task = TaskCompletionSource<String>()
         releaseAfterTaskCompletion(task.task) { old.close() }
@@ -42,7 +42,7 @@ class AndroidTextRecognitionTaskTest {
 
     @Test
     fun completionBeforeWaitingReleasesOnlyItsOwnLease() {
-        val gate = AndroidOcrTaskGate()
+        val gate = AndroidVisionTaskGate()
         val first = checkNotNull(gate.tryAcquire())
         val source = TaskCompletionSource<String>()
         source.setResult("done")

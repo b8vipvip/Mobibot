@@ -25,7 +25,7 @@ internal fun releaseAfterTaskCompletion(
 }
 
 /** One exact lease survives caller timeout until native asynchronous completion. */
-internal class AndroidOcrTaskGate {
+internal class AndroidVisionTaskGate {
     private val active = AtomicReference<Any?>(null)
 
     class Lease internal constructor(private val release: () -> Boolean) {
@@ -39,12 +39,28 @@ internal class AndroidOcrTaskGate {
     }
 }
 
+/** One process-wide gate shared by OCR, color search, and template matching. */
+internal object AndroidVisionTaskGateOwner {
+    val gate = AndroidVisionTaskGate()
+}
+
+/** Serialize synchronous native vision calls with any outstanding asynchronous OCR task. */
+internal fun <T> withAndroidVisionTask(block: () -> T): T {
+    val lease = AndroidVisionTaskGateOwner.gate.tryAcquire()
+        ?: throw IllegalStateException("已有原生视觉任务尚未结束，请稍后再试")
+    return try {
+        block()
+    } finally {
+        lease.close()
+    }
+}
+
 /**
  * On-device OCR using the bundled ML Kit Chinese model (Chinese + Latin text).
  * All processing stays on the device; the caller must invoke this off the UI thread.
  */
 object AndroidTextRecognition {
-    private val gate = AndroidOcrTaskGate()
+    private val gate = AndroidVisionTaskGateOwner.gate
     private val recognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
@@ -69,7 +85,7 @@ object AndroidTextRecognition {
         ) { "OCR 输入必须是有效 PNG 图片" }
 
         val lease = gate.tryAcquire()
-            ?: throw IllegalStateException("上一次原生 OCR 尚未结束，请稍后再试")
+            ?: throw IllegalStateException("上一次原生视觉任务尚未结束，请稍后再试")
         var original: android.graphics.Bitmap? = null
         var cropped: android.graphics.Bitmap? = null
         var processing: com.google.android.gms.tasks.Task<*>? = null

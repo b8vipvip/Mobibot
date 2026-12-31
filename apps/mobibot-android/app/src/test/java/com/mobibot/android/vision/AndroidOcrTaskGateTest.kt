@@ -7,10 +7,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class AndroidOcrTaskGateTest {
+class AndroidVisionTaskGateTest {
     @Test
     fun onlyOneNativeOcrLeaseCanBeActiveAtATime() {
-        val gate = AndroidOcrTaskGate()
+        val gate = AndroidVisionTaskGate()
 
         val first = gate.tryAcquire()
         assertNotNull(first)
@@ -22,11 +22,11 @@ class AndroidOcrTaskGateTest {
 
     @Test
     fun concurrentAcquisitionGrantsExactlyOneLease() {
-        val gate = AndroidOcrTaskGate()
+        val gate = AndroidVisionTaskGate()
         val ready = java.util.concurrent.CountDownLatch(8)
         val start = java.util.concurrent.CountDownLatch(1)
         val acquired = java.util.Collections.synchronizedList(
-            mutableListOf<AndroidOcrTaskGate.Lease>()
+            mutableListOf<AndroidVisionTaskGate.Lease>()
         )
         val workers = List(8) {
             Thread {
@@ -46,7 +46,7 @@ class AndroidOcrTaskGateTest {
 
     @Test
     fun closingOldLeaseCannotReleaseNewLeaseAndCloseIsIdempotent() {
-        val gate = AndroidOcrTaskGate()
+        val gate = AndroidVisionTaskGate()
         val first = gate.tryAcquire()!!
 
         assertTrue(first.close())
