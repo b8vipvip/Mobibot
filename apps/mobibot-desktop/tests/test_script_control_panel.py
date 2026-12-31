@@ -11,8 +11,9 @@ from PIL import Image
 
 import pytest
 
+from PySide6.QtCore import QStandardPaths
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QStandardPaths,
+    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
     QFileDialog, QInputDialog, QLineEdit, QMessageBox, QPushButton, QSpinBox,
 )
 
