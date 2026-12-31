@@ -123,6 +123,25 @@ object AndroidScreenVision {
         regionWidth: Int = -1,
         regionHeight: Int = -1,
         mode: String = "channel",
+    ): String = withAndroidVisionTask {
+        findColorUnlocked(
+            png, red, green, blue, tolerance, maxResults,
+            regionX, regionY, regionWidth, regionHeight, mode,
+        )
+    }
+
+    private fun findColorUnlocked(
+        png: ByteArray,
+        red: Int,
+        green: Int,
+        blue: Int,
+        tolerance: Int,
+        maxResults: Int,
+        regionX: Int = -1,
+        regionY: Int = -1,
+        regionWidth: Int = -1,
+        regionHeight: Int = -1,
+        mode: String = "channel",
     ): String {
         require(mode == "channel" || mode == "euclidean") { "找色模式必须是 channel 或 euclidean" }
         val maxTolerance = if (mode == "channel") 255 else 442
@@ -198,6 +217,23 @@ object AndroidScreenVision {
             bitmap.recycle()
         }
     }
+    private fun findImageUnlocked(
+        screenshotPng: ByteArray,
+        templatePng: ByteArray,
+        threshold: Double,
+        maxResults: Int,
+        regionX: Int = -1,
+        regionY: Int = -1,
+        regionWidth: Int = -1,
+        regionHeight: Int = -1,
+        scales: List<Double> = listOf(1.0),
+    ): String = withAndroidVisionTask {
+        findImageUnlocked(
+            screenshotPng, templatePng, threshold, maxResults,
+            regionX, regionY, regionWidth, regionHeight, scales,
+        )
+    }
+
     /**
      * Bounded sampled-RGB template matching for Android devices without OpenCV.
      * A candidate is accepted when the requested fraction of sampled RGB pixels
