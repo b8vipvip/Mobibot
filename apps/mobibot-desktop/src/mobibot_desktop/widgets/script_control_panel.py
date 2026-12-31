@@ -1483,11 +1483,14 @@ class ScriptControlPanel(QGroupBox):
                 template_input.setText(relative_name)
 
             def import_library_template() -> None:
-                app_data = QStandardPaths.writableLocation(
-                    QStandardPaths.StandardLocation.AppDataLocation
-                ) or str(Path.home() / ".mobibot")
-                library = TemplateLibrary(Path(app_data) / "templates")
+                approved = self._step_dialog_scope()
+                if not self._step_dialog_current(approved):
+                    return
                 try:
+                    app_data = QStandardPaths.writableLocation(
+                        QStandardPaths.StandardLocation.AppDataLocation
+                    ) or str(Path.home() / ".mobibot")
+                    library = TemplateLibrary(Path(app_data) / "templates")
                     assets = library.list()
                 except (OSError, ValueError) as exc:
                     QMessageBox.warning(dialog, "读取模板资源库失败", str(exc))
@@ -1506,7 +1509,8 @@ class ScriptControlPanel(QGroupBox):
                     dialog, "从抓抓资源库导入模板", "选择模板：",
                     list(labels), 0, False,
                 )
-                if not accepted or selected not in labels:
+                if (not accepted or selected not in labels
+                        or not self._step_dialog_current(approved)):
                     return
                 asset = labels[selected]
                 try:
@@ -1515,7 +1519,7 @@ class ScriptControlPanel(QGroupBox):
                     if not root.is_dir():
                         raise ValueError("当前脚本项目目录无效")
                     assets_dir = root / "assets"
-                    if assets_dir.exists() and assets_dir.is_symlink():
+                    if assets_dir.is_symlink():
                         raise ValueError("项目 assets 目录不能是符号链接")
                     assets_dir.mkdir(exist_ok=True)
                     resolved_assets = assets_dir.resolve(strict=True)
