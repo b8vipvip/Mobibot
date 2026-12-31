@@ -151,31 +151,128 @@ object RecordingScriptEditor {
         require(missing.isEmpty()) { "$action 缺少必要参数：${missing.joinToString()}" }
         val unknown = keys - allowed
         require(unknown.isEmpty()) { "$action 包含未知参数：${unknown.joinToString()}" }
+
         when (action) {
-            "double_tap" -> {
+            "tap", "double_tap", "long_press" -> {
                 requireCoordinate(params, "x")
                 requireCoordinate(params, "y")
-                if (params.has("interval")) requireFiniteRange(params, "interval", 0.05, 1.0)
             }
-            "drag" -> {
-                listOf("x1", "y1", "x2", "y2").forEach { requireCoordinate(params, it) }
+            "swipe", "drag" -> listOf("x1", "y1", "x2", "y2").forEach {
+                requireCoordinate(params, it)
+            }
+        }
+
+        when (action) {
+            "double_tap" -> if (params.has("interval")) {
+                requireFiniteRange(params, "interval", 0.05, 1.0, exclusiveMin = true)
+            }
+            "long_press", "swipe", "drag" ->
                 requireFiniteRange(params, "duration", 0.0, Double.MAX_VALUE, exclusiveMin = true)
+            "wait" -> requireFiniteRange(params, "seconds", 0.0, Double.MAX_VALUE)
+            "text" -> {
+                val value = params.opt("value")
+                require(
+                    value is String || (
+                        value is JSONObject &&
+                            value.length() == 1 &&
+                            value.has("$" + "var") &&
+                            value.opt("$" + "var") is String
+                    ),
+                ) { "text.value 必须是字符串或变量引用" }
+            }
+            "press" -> require(
+                params.opt("keycode") is String && (params.opt("keycode") as String).isNotEmpty(),
+            ) { "press.keycode 必须是非空字符串" }
+        }
+
+        if (action == "tap_image" || action == "wait_image") {
+            require(params.opt("template") is String && (params.opt("template") as String).isNotBlank()) {
+                "template 必须是非空资源标识"
+            }
+            if (params.has("threshold")) requireFiniteRange(params, "threshold", 0.0, 1.0)
+            if (params.has("scales")) {
+                val scales = params.opt("scales") as? JSONArray
+                    ?: throw IllegalArgumentException("scales 必须是数组")
+                require(scales.length() in 1..15) { "scales 必须包含 1～15 个数字" }
+                for (index in 0 until scales.length()) {
+                    requireFiniteRangeValue(scales.get(index), "scales[$index]", 0.25, 4.0)
+                }
+            }
+            if (action == "wait_image") {
+                requireFiniteRange(params, "timeout", 0.0, Double.MAX_VALUE, exclusiveMin = true, defaultValue = 10.0)
+                requireFiniteRange(params, "interval", 0.0, Double.MAX_VALUE, exclusiveMin = true, defaultValue = 0.5)
+            }
+        }
+
+        if (action == "tap_color" || action == "wait_color") {
+            val rgb = params.opt("rgb") as? JSONArray
+                ?: throw IllegalArgumentException("rgb 必须是三通道数组")
+            require(rgb.length() == 3) { "rgb 必须是 0～255 整数组成的三通道数组" }
+            for (index in 0 until rgb.length()) {
+                requireIntegerRange(rgb.get(index), "rgb[$index]", 0, 255)
+            }
+            val mode = params.opt("mode") ?: "channel"
+            require(mode == "channel" || mode == "euclidean") { "mode 必须是 channel 或 euclidean" }
+            if (params.has("tolerance")) {
+                requireIntegerRange(params.opt("tolerance"), "tolerance", 0, if (mode == "channel") 255 else 442)
+            }
+            if (action == "wait_color") {
+                requireFiniteRange(params, "timeout", 0.0, Double.MAX_VALUE, exclusiveMin = true, defaultValue = 10.0)
+                requireFiniteRange(params, "interval", 0.0, Double.MAX_VALUE, exclusiveMin = true, defaultValue = 0.5)
+            }
+        }
+
+        if (action == "tap_text" || action == "wait_text") {
+            require(params.opt("target") is String && (params.opt("target") as String).isNotBlank()) {
+                "target 必须是非空文字"
+            }
+            if (params.has("exact")) require(params.opt("exact") is Boolean) { "exact 必须是布尔值" }
+            if (params.has("language")) {
+                require(
+                    params.opt("language") in setOf("zh", "zh-CN", "chi_sim", "chi_sim+eng", "eng"),
+                ) { "Android OCR language 不受支持" }
+            }
+            if (action == "wait_text") {
+                requireFiniteRange(params, "timeout", 0.0, Double.MAX_VALUE, exclusiveMin = true, defaultValue = 10.0)
+                requireFiniteRange(params, "interval", 0.0, Double.MAX_VALUE, exclusiveMin = true, defaultValue = 0.5)
+            }
+        }
+
+        if (params.has("region")) requireRegion(params.opt("region"))
+
+        when (action) {
+            "set_variable" -> {
+                val name = params.opt("name")
+                require(name is String && Regex("^[A-Za-z_][A-Za-z0-9_]{0,63}$").matches(name)) {
+                    "变量名必须以字母或下划线开头，且只包含字母、数字和下划线"
+                }
+                validateJsonValue(params.opt("value"), 0)
+            }
+            "repeat" -> requireIntegerRange(params.opt("count"), "repeat.count", 0, 10000)
+            "if" -> {
+                val operators = setOf("eq", "ne", "gt", "gte", "lt", "lte", "contains", "not_contains", "truthy")
+                require(params.opt("operator") in operators) { "if.operator 不受支持" }
+                validateJsonValue(params.opt("left"), 0)
+                validateJsonValue(params.opt("right"), 0)
             }
         }
         return params
     }
 
     private fun requireCoordinate(params: JSONObject, key: String) {
-        val value = params.opt(key)
-        require(value is Number) { "$key 必须是非负整数" }
+        requireIntegerRange(params.opt(key), key, 0, Int.MAX_VALUE)
+    }
+
+    private fun requireIntegerRange(value: Any?, label: String, minimum: Int, maximum: Int) {
+        require(value is Number) { "$label 必须是整数" }
         val integer = try {
             BigDecimal(value.toString()).longValueExact()
         } catch (_: ArithmeticException) {
-            throw IllegalArgumentException("$key 必须是非负整数")
+            throw IllegalArgumentException("$label 必须是整数")
         } catch (_: NumberFormatException) {
-            throw IllegalArgumentException("$key 必须是非负整数")
+            throw IllegalArgumentException("$label 必须是整数")
         }
-        require(integer in 0..Int.MAX_VALUE.toLong()) { "$key 必须是非负整数" }
+        require(integer in minimum.toLong()..maximum.toLong()) { "$label 超出允许范围" }
     }
 
     private fun requireFiniteRange(
@@ -184,18 +281,60 @@ object RecordingScriptEditor {
         minimum: Double,
         maximum: Double,
         exclusiveMin: Boolean = false,
+        defaultValue: Double? = null,
     ) {
-        val value = params.opt(key)
-        require(value is Number) { "$key 必须是有限数字" }
+        val value = if (params.has(key)) params.opt(key) else defaultValue
+        requireFiniteRangeValue(value, key, minimum, maximum, exclusiveMin)
+    }
+
+    private fun requireFiniteRangeValue(
+        value: Any?,
+        label: String,
+        minimum: Double,
+        maximum: Double,
+        exclusiveMin: Boolean = false,
+    ) {
+        require(value is Number) { "$label 必须是有限数字" }
         val number = try {
             BigDecimal(value.toString())
         } catch (_: NumberFormatException) {
-            throw IllegalArgumentException("$key 必须是有限数字")
+            throw IllegalArgumentException("$label 必须是有限数字")
         }
+        require(number.toDouble().isFinite()) { "$label 必须是有限数字" }
         val min = BigDecimal.valueOf(minimum)
         val max = BigDecimal.valueOf(maximum)
         val aboveMinimum = if (exclusiveMin) number > min else number >= min
-        require(aboveMinimum && number <= max) { "$key 超出允许范围" }
+        require(aboveMinimum && number <= max) { "$label 超出允许范围" }
+    }
+
+    private fun requireRegion(value: Any?) {
+        val region = value as? JSONArray ?: throw IllegalArgumentException("region 必须是整数数组")
+        require(region.length() == 4) { "region 必须是 [x, y, width, height] 整数数组" }
+        requireIntegerRange(region.get(0), "region.x", 0, Int.MAX_VALUE)
+        requireIntegerRange(region.get(1), "region.y", 0, Int.MAX_VALUE)
+        requireIntegerRange(region.get(2), "region.width", 1, Int.MAX_VALUE)
+        requireIntegerRange(region.get(3), "region.height", 1, Int.MAX_VALUE)
+    }
+
+    private fun validateJsonValue(value: Any?, depth: Int) {
+        require(depth <= 64) { "JSON 参数嵌套过深" }
+        when (value) {
+            null -> throw IllegalArgumentException("JSON 参数不能为空")
+            JSONObject.NULL -> Unit
+            is String, is Boolean -> Unit
+            is Number -> requireFiniteRangeValue(value, "JSON 数字", -Double.MAX_VALUE, Double.MAX_VALUE)
+            is JSONObject -> {
+                val iterator = value.keys()
+                while (iterator.hasNext()) {
+                    val key = iterator.next()
+                    validateJsonValue(value.get(key), depth + 1)
+                }
+            }
+            is JSONArray -> for (index in 0 until value.length()) {
+                validateJsonValue(value.get(index), depth + 1)
+            }
+            else -> throw IllegalArgumentException("参数必须是有效 JSON 数据")
+        }
     }
 
     private fun parseSteps(source: String): JSONArray {
