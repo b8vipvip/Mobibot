@@ -1146,6 +1146,28 @@ def test_semantic_observations_appear_in_timeline_but_not_replayable_steps() -> 
     assert "sensitive input" not in private_tooltip
     assert "private text" not in private_tooltip
     assert "private label" not in private_tooltip
+    panel._append_event_timeline_row(
+        "view_clicked", "accessibility_semantic", "estimated_view_bounds", 0, False,
+        details={
+            "package_name": "com.example.app",
+            "nested": {
+                "contentDescription": "private nested label",
+                "enteredText": "private nested input",
+                "view_bounds": {"left": 10, "top": 20},
+            },
+            "children": [
+                {"password": "do-not-show", "class_name": "Button"},
+                {"access_token": "do-not-show-either", "resource_id": "ok"},
+            ],
+        },
+    )
+    nested_tooltip = panel.event_timeline_table.item(2, 1).toolTip()
+    assert "com.example.app" in nested_tooltip
+    assert '"left": 10' in nested_tooltip
+    assert "private nested label" not in nested_tooltip
+    assert "private nested input" not in nested_tooltip
+    assert "do-not-show" not in nested_tooltip
+    assert "do-not-show-either" not in nested_tooltip
     assert panel.step_list.count() == 0
     assert panel._steps == []
 
