@@ -20,6 +20,30 @@ class AndroidOcrTaskGateTest {
     }
 
     @Test
+    fun concurrentAcquisitionGrantsExactlyOneLease() {
+        val gate = AndroidOcrTaskGate()
+        val ready = java.util.concurrent.CountDownLatch(8)
+        val start = java.util.concurrent.CountDownLatch(1)
+        val acquired = java.util.Collections.synchronizedList(
+            mutableListOf<AndroidOcrTaskGate.Lease>()
+        )
+        val workers = List(8) {
+            Thread {
+                ready.countDown()
+                check(start.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                gate.tryAcquire()?.let(acquired::add)
+            }.apply { start() }
+        }
+
+        assertTrue(ready.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        start.countDown()
+        workers.forEach { it.join(2_000) }
+        assertTrue(workers.none { it.isAlive })
+        assertEquals(1, acquired.size)
+        assertTrue(acquired.single().close())
+    }
+
+    @Test
     fun closingOldLeaseCannotReleaseNewLeaseAndCloseIsIdempotent() {
         val gate = AndroidOcrTaskGate()
         val first = gate.tryAcquire()!!
