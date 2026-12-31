@@ -8,7 +8,7 @@ import org.junit.Test
 class RecordingHistoryTest {
     @Test
     fun undoDeleteAndInsertAtHeadOfEmptyScript() {
-        val source = """{"version":1,"steps":[{"action":"wait","params":{"seconds":1}}]}"""
+        val source = """{"version":1,"name":"历史测试","steps":[{"action":"wait","params":{"seconds":1}}]}"""
         val history = RecordingHistory("示例", source)
         history.commit(RecordingScriptEditor.deleteStep(source, 0))
         assertTrue(RecordingScriptEditor.describe(history.current).isEmpty())
