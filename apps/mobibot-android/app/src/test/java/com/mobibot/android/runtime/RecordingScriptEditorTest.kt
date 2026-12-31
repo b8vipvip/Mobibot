@@ -310,6 +310,7 @@ class RecordingScriptEditorTest {
             "tap_image" to """{"template":"button.png","scales":[]}""",
             "wait_image" to """{"template":"button.png","timeout":0}""",
             "tap_color" to """{"rgb":[0,0,256]}""",
+            "tap_color" to """{"rgb":[1.0,0,0]}""",
             "tap_color" to """{"rgb":[0,0,0],"mode":"unsupported"}""",
             "tap_color" to """{"rgb":[0,0,0],"tolerance":256}""",
             "tap_text" to """{"target":" "}""",
@@ -318,8 +319,10 @@ class RecordingScriptEditorTest {
             "wait_text" to """{"target":"登录","interval":0}""",
             "set_variable" to """{"name":"bad-name","value":1}""",
             "repeat" to """{"count":10001}""",
+            "repeat" to """{"count":1.0}""",
             "if" to """{"left":1,"operator":"execute","right":2}""",
             "tap_image" to """{"template":"button.png","region":[0,0,0,100]}""",
+            "tap_image" to """{"template":"button.png","region":[0,0,1.0,100]}""",
         )
         invalidCases.forEach { (action, params) ->
             val source = JSONObject()
