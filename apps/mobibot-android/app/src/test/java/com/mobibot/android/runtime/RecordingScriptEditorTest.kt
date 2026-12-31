@@ -530,4 +530,15 @@ class RecordingScriptEditorTest {
         assertEquals(1, RecordingScriptEditor.describe(valid).size)
     }
 
+
+    @Test
+    fun acceptsArbitraryPrecisionJsonIntegersLikePythonSdk() {
+        val hugeInteger = "9".repeat(400)
+        val variableScript = """{"version":1,"name":"demo","steps":[{"action":"set_variable","params":{"name":"data","value":$hugeInteger}}]}"""
+        assertEquals(1, RecordingScriptEditor.describe(variableScript).size)
+
+        val conditionScript = """{"version":1,"name":"demo","steps":[{"action":"if","params":{"left":$hugeInteger,"operator":"eq","right":$hugeInteger}},{"action":"end_if","params":{}}]}"""
+        assertEquals(2, RecordingScriptEditor.describe(conditionScript).size)
+    }
+
 }
