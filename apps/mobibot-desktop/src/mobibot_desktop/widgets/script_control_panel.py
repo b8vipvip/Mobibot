@@ -1078,6 +1078,7 @@ class ScriptControlPanel(QGroupBox):
             event.coordinate_precision,
             event.elapsed_ms,
             event.replayable,
+            details=event.params,
         )
         self.status_changed.emit(
             f"已记录动作：{step.action}；来源：{event.source}；"
@@ -1154,6 +1155,7 @@ class ScriptControlPanel(QGroupBox):
                 self._append_event_timeline_row(
                     str(event.params["semantic_action"]), event.source,
                     event.coordinate_precision, event.elapsed_ms, event.replayable,
+                    details=event.params,
                 )
             self.phone_button.setText(
                 f"断开手机共享（收到 {receiver.cursor - receiver.lost}，丢失 {receiver.lost}）"
@@ -1215,6 +1217,7 @@ class ScriptControlPanel(QGroupBox):
             event.coordinate_precision,
             event.elapsed_ms,
             event.replayable,
+            details=event.params,
         )
         self.status_changed.emit(
             f"已接收语义观察：{semantic_action}；来源：{event.source}；"
@@ -1228,6 +1231,8 @@ class ScriptControlPanel(QGroupBox):
         precision: str,
         elapsed_ms: int,
         replayable: bool,
+        *,
+        details: object | None = None,
     ) -> None:
         table = self.event_timeline_table
         row = table.rowCount()
@@ -1240,8 +1245,25 @@ class ScriptControlPanel(QGroupBox):
             str(elapsed_ms),
             "是" if replayable else "否",
         )
+        detail_text = ""
+        if isinstance(details, dict):
+            # Keep useful diagnostic facts available on hover without exposing
+            # explicitly recorded text input or accessibility text content.
+            safe_details = {
+                key: value for key, value in details.items()
+                if key not in {"value", "text", "content_description"}
+            }
+            if safe_details:
+                detail_text = "事件详情：" + json.dumps(
+                    safe_details, ensure_ascii=False,
+                    default=lambda value: dict(value) if hasattr(value, "items") else str(value),
+                    sort_keys=True,
+                )
         for column, value in enumerate(values):
-            table.setItem(row, column, QTableWidgetItem(value))
+            item = QTableWidgetItem(value)
+            if detail_text:
+                item.setToolTip(detail_text)
+            table.setItem(row, column, item)
         table.scrollToBottom()
 
     def stop_recording(self) -> None:
