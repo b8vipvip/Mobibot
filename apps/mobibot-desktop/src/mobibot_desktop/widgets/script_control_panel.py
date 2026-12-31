@@ -1213,6 +1213,7 @@ class ScriptControlPanel(QGroupBox):
             semantic_action,
             event.source,
             event.coordinate_precision,
+            event.elapsed_ms,
             event.replayable,
         )
         self.status_changed.emit(
