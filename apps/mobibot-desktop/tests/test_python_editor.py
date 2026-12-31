@@ -67,6 +67,12 @@ def test_python_editor_auto_indents_new_lines_without_misreading_literals() -> N
         ("\tif True:", "\t\t"),
         ("doc = '''text\nif False:", ""),
         ("if True:\n    ", "    "),
+        ("values = [1,", "    "),
+        ("    result = calculate(", "        "),
+        ("    result = calculate([1,", "        "),
+        ("print('[')  # unmatched-looking bracket", ""),
+        ("    value = [1, 2]  # closed expression", "    "),
+        ("    value = [1,  # comment with )", "        "),
     ):
         editor.setPlainText(source)
         highlighter.rehighlight()
