@@ -1130,6 +1130,10 @@ def test_semantic_observations_appear_in_timeline_but_not_replayable_steps() -> 
         "1", "view_clicked", "accessibility_semantic",
         "estimated_view_bounds", "0", "否",
     ]
+    tooltip = panel.event_timeline_table.item(0, 1).toolTip()
+    assert "com.example.app" in tooltip
+    assert "view_bounds" in tooltip and '"left": 10' in tooltip
+    assert "content_description" not in tooltip and '"text"' not in tooltip
     assert panel.step_list.count() == 0
     assert panel._steps == []
 
