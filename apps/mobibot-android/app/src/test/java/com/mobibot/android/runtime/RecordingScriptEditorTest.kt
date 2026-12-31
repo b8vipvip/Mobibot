@@ -564,7 +564,7 @@ class RecordingScriptEditorTest {
                 .toString()
         }
         val empty = script("")
-        val valueLength = maxBytes + 1 - empty.toByteArray(Charsets.UTF_8).size
+        val valueLength = maxBytes - 1 - empty.toByteArray(Charsets.UTF_8).size
         val input = script("x".repeat(valueLength))
         assertTrue(input.toByteArray(Charsets.UTF_8).size < maxBytes)
 
