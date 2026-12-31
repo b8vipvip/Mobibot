@@ -83,4 +83,16 @@ class AndroidTextRecognitionTaskTest {
         }
     }
 
+
+    @Test
+    fun captureFailureReleasesOcrVisionLease() {
+        val failure = IllegalStateException("capture failed")
+        val actual = assertThrows(IllegalStateException::class.java) {
+            AndroidTextRecognition.recognizeCaptured({ throw failure }, "zh", 10)
+        }
+        assertTrue(actual === failure)
+        val next = checkNotNull(AndroidVisionTaskGateOwner.gate.tryAcquire())
+        assertTrue(next.close())
+    }
+
 }
