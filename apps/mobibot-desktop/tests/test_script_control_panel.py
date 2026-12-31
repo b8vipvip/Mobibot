@@ -2636,3 +2636,80 @@ def test_visual_image_form_library_import_does_not_overwrite_existing_asset(
     panel.close()
     app.processEvents()
 
+def test_visual_image_form_rejects_stale_project_library_selection(
+    tmp_path, monkeypatch
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    project = tmp_path / "project"
+    other_project = tmp_path / "other-project"
+    project.mkdir()
+    other_project.mkdir()
+    panel._script_directory = project
+    app_data = tmp_path / "appdata"
+    monkeypatch.setattr(
+        QStandardPaths, "writableLocation",
+        staticmethod(lambda _location: str(app_data)),
+    )
+    library = TemplateLibrary(app_data / "templates")
+    buffer = BytesIO()
+    Image.new("RGB", (2, 2), "green").save(buffer, format="PNG")
+    library.add("测试图标", buffer.getvalue(), extension=".png")
+
+    def change_project(_parent, _title, _label, items, *_args):
+        panel._script_directory = other_project
+        return items[0], True
+
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(change_project))
+
+    def accept_with_library_import(dialog):
+        dialog.findChild(QPushButton, "import_library_template").click()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_with_library_import)
+    params, accepted = panel._visual_step_params_dialog(
+        "wait_image", {"template": "assets/original.png", "threshold": 0.9}
+    )
+
+    assert accepted and params is not None
+    assert params["template"] == "assets/original.png"
+    assert not (project / "assets").exists()
+    assert not (other_project / "assets").exists()
+    panel.close()
+    app.processEvents()
+
+
+def test_visual_image_form_handles_unavailable_library_directory(
+    tmp_path, monkeypatch
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    panel._script_directory = tmp_path
+    app_data = tmp_path / "appdata"
+    app_data.mkdir()
+    (app_data / "templates").write_text("not a directory", encoding="utf-8")
+    monkeypatch.setattr(
+        QStandardPaths, "writableLocation",
+        staticmethod(lambda _location: str(app_data)),
+    )
+    warnings = []
+    monkeypatch.setattr(
+        QMessageBox, "warning",
+        staticmethod(lambda *_args: warnings.append(_args[1])),
+    )
+
+    def accept_with_library_import(dialog):
+        dialog.findChild(QPushButton, "import_library_template").click()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_with_library_import)
+    params, accepted = panel._visual_step_params_dialog(
+        "tap_image", {"template": "assets/original.png", "threshold": 0.9}
+    )
+
+    assert accepted and params is not None
+    assert params["template"] == "assets/original.png"
+    assert warnings == ["读取模板资源库失败"]
+    assert not (tmp_path / "assets").exists()
+    panel.close()
+    app.processEvents()
