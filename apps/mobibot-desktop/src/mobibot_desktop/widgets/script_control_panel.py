@@ -480,9 +480,9 @@ class ScriptControlPanel(QGroupBox):
 
         timeline_group = QGroupBox("录制事件时间线（包含不可回放观察事件）")
         timeline_layout = QVBoxLayout(timeline_group)
-        self.event_timeline_table = QTableWidget(0, 5)
+        self.event_timeline_table = QTableWidget(0, 6)
         self.event_timeline_table.setHorizontalHeaderLabels(
-            ["序号", "事件", "来源", "坐标精度", "可回放"]
+            ["序号", "事件", "来源", "坐标精度", "间隔（毫秒）", "可回放"]
         )
         self.event_timeline_table.horizontalHeader().setStretchLastSection(True)
         self.event_timeline_table.setEditTriggers(
@@ -1076,6 +1076,7 @@ class ScriptControlPanel(QGroupBox):
             step.action.value if hasattr(step.action, "value") else str(step.action),
             event.source,
             event.coordinate_precision,
+            event.elapsed_ms,
             event.replayable,
         )
         self.status_changed.emit(
@@ -1152,7 +1153,7 @@ class ScriptControlPanel(QGroupBox):
                 self._pending_observation_elapsed_ms += event.elapsed_ms
                 self._append_event_timeline_row(
                     str(event.params["semantic_action"]), event.source,
-                    event.coordinate_precision, event.replayable,
+                    event.coordinate_precision, event.elapsed_ms, event.replayable,
                 )
             self.phone_button.setText(
                 f"断开手机共享（收到 {receiver.cursor - receiver.lost}，丢失 {receiver.lost}）"
@@ -1224,6 +1225,7 @@ class ScriptControlPanel(QGroupBox):
         action: str,
         source: str,
         precision: str,
+        elapsed_ms: int,
         replayable: bool,
     ) -> None:
         table = self.event_timeline_table
@@ -1234,6 +1236,7 @@ class ScriptControlPanel(QGroupBox):
             action,
             source,
             precision,
+            str(elapsed_ms),
             "是" if replayable else "否",
         )
         for column, value in enumerate(values):
