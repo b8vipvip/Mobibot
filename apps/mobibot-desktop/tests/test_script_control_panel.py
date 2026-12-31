@@ -1157,7 +1157,13 @@ def test_semantic_observations_appear_in_timeline_but_not_replayable_steps() -> 
             },
             "children": [
                 {"password": "do-not-show", "class_name": "Button"},
-                {"access_token": "do-not-show-either", "resource_id": "ok"},
+                {
+                    "access_token": "do-not-show-either",
+                    "apiKey": "do-not-show-api-key",
+                    "session_id": "do-not-show-session",
+                    "accessibilityLabel": "private accessibility label",
+                    "resource_id": "ok",
+                },
             ],
         },
     )
