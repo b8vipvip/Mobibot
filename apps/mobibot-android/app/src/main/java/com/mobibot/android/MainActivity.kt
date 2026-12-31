@@ -119,6 +119,7 @@ class MainActivity : Activity() {
     private var screenStreaming = false
     private val previewFrames = AndroidLatestPreviewFrame<Bitmap> { if (!it.isRecycled) it.recycle() }
     private var previewSession: Long? = null
+    private val displayedPreviewFrame = AndroidDisplayedPreviewFrame<Bitmap>()
     private lateinit var scriptInput: EditText
     private lateinit var scriptNameInput: EditText
     private lateinit var runButton: Button
@@ -608,9 +609,24 @@ class MainActivity : Activity() {
         return bitmap
     }
 
+    private fun recyclePreviewBitmap(bitmap: Bitmap) {
+        if (!bitmap.isRecycled) bitmap.recycle()
+    }
+
+    /** Detach the previous drawable before releasing its backing pixel buffer. */
+    private fun showPreviewBitmap(bitmap: Bitmap) {
+        previewImage.setImageBitmap(bitmap)
+        displayedPreviewFrame.replace(bitmap)?.let(::recyclePreviewBitmap)
+    }
+
+    private fun clearPreviewBitmap() {
+        if (::previewImage.isInitialized) previewImage.setImageDrawable(null)
+        displayedPreviewFrame.clear()?.let(::recyclePreviewBitmap)
+    }
+
     private fun stopPreviewSession(clearImage: Boolean) {
         previewSession?.let { previewFrames.finish(it) }
-        if (clearImage && ::previewImage.isInitialized) previewImage.setImageDrawable(null)
+        if (clearImage) clearPreviewBitmap()
         if (screenStreaming) {
             coordinator.cancelScreenStream()
             if (::streamButton.isInitialized) {
@@ -624,7 +640,7 @@ class MainActivity : Activity() {
         if (previewSession != session) return
         previewSession = null
         screenStreaming = false
-        previewImage.setImageDrawable(null)
+        clearPreviewBitmap()
         streamButton.isEnabled = true
         streamButton.text = "开始实时屏幕预览"
         status.text = message
@@ -876,7 +892,7 @@ class MainActivity : Activity() {
                                         if (!latest.isRecycled) latest.recycle()
                                         return@postUi
                                     }
-                                    previewImage.setImageBitmap(latest)
+                                    showPreviewBitmap(latest)
                                     streamButton.isEnabled = true
                                     streamButton.text = "停止实时屏幕预览"
                                     status.text = "实时预览运行中（3 FPS 上限）"
@@ -2756,7 +2772,7 @@ class MainActivity : Activity() {
         activityDestroyed = true
         previewFrames.close()
         previewSession = null
-        if (::previewImage.isInitialized) previewImage.setImageDrawable(null)
+        clearPreviewBitmap()
         projectValidationEpoch++
         documentImportQueue.shutdown()
         sharing?.close()
