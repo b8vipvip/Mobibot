@@ -196,13 +196,11 @@ class AndroidScreenVisionValidationTest {
 
     @Test
     fun synchronousVisionLeaseIsReleasedAfterFailure() {
-        val lease = AndroidVisionTaskGateOwner.gate.tryAcquire()
-        assertTrue(lease != null)
         assertThrows(IllegalArgumentException::class.java) {
             AndroidScreenVision.findColor(invalidPng, 0, 0, 0, 0, 1)
         }
-        assertTrue(lease!!.close())
-        assertTrue(AndroidVisionTaskGateOwner.gate.tryAcquire()!!.close())
+        val lease = checkNotNull(AndroidVisionTaskGateOwner.gate.tryAcquire())
+        assertTrue(lease.close())
     }
 
 }
