@@ -399,6 +399,7 @@ object RecordingScriptEditor {
 
     private fun parseSteps(source: String): JSONArray {
         require(source.isNotBlank()) { "录制脚本不能为空" }
+        StrictScriptJson.validate(source)
         val document = JSONObject(source)
         require(document.keys().asSequence().toSet() == setOf("version", "name", "steps")) {
             "脚本必须且只能包含 version、name、steps"
@@ -432,5 +433,184 @@ object RecordingScriptEditor {
             require(step.opt("params") is JSONObject) { "第 ${index + 1} 步 params 必须是对象" }
         }
         return steps
+    }
+}
+
+
+
+/**
+ * Strict JSON preflight matching the Python SDK before org.json can normalize
+ * duplicate object keys, non-finite numbers, malformed Unicode, or deep input.
+ */
+private object StrictScriptJson {
+    private const val MAX_BYTES = 16 * 1024 * 1024
+    private const val MAX_DEPTH = 64
+
+    fun validate(source: String) {
+        require(source.length <= MAX_BYTES && source.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) {
+            "脚本 JSON 超过 16 MiB 限制"
+        }
+        Parser(source).parse()
+    }
+
+    private class Parser(private val source: String) {
+        private var index = 0
+
+        fun parse() {
+            skipWhitespace()
+            parseValue(0)
+            skipWhitespace()
+            require(index == source.length) { "脚本 JSON 格式错误" }
+        }
+
+        private fun parseValue(depth: Int) {
+            require(depth <= MAX_DEPTH) { "脚本 JSON 嵌套过深" }
+            skipWhitespace()
+            require(index < source.length) { "脚本 JSON 格式错误" }
+            when (source[index]) {
+                '{' -> parseObject(depth)
+                '[' -> parseArray(depth)
+                '"' -> parseString()
+                't' -> parseLiteral("true")
+                'f' -> parseLiteral("false")
+                'n' -> parseLiteral("null")
+                '-', in '0'..'9' -> parseNumber()
+                else -> throw IllegalArgumentException("脚本 JSON 格式错误")
+            }
+        }
+
+        private fun parseObject(depth: Int) {
+            index++
+            skipWhitespace()
+            if (consume('}')) return
+            val keys = mutableSetOf<String>()
+            while (true) {
+                skipWhitespace()
+                require(index < source.length && source[index] == '"') { "脚本 JSON 对象键必须是字符串" }
+                val key = parseString()
+                require(keys.add(key)) { "脚本 JSON 包含重复字段" }
+                skipWhitespace()
+                require(consume(':')) { "脚本 JSON 格式错误" }
+                parseValue(depth + 1)
+                skipWhitespace()
+                if (consume('}')) return
+                require(consume(',')) { "脚本 JSON 格式错误" }
+            }
+        }
+
+        private fun parseArray(depth: Int) {
+            index++
+            skipWhitespace()
+            if (consume(']')) return
+            while (true) {
+                parseValue(depth + 1)
+                skipWhitespace()
+                if (consume(']')) return
+                require(consume(',')) { "脚本 JSON 格式错误" }
+            }
+        }
+
+        private fun parseString(): String {
+            require(consume('"')) { "脚本 JSON 格式错误" }
+            val result = StringBuilder()
+            while (index < source.length) {
+                val char = source[index++]
+                when {
+                    char == '"' -> {
+                        validateUnicode(result)
+                        return result.toString()
+                    }
+                    char == '\\' -> {
+                        require(index < source.length) { "脚本 JSON 字符串转义不完整" }
+                        when (val escaped = source[index++]) {
+                            '"', '\\', '/' -> result.append(escaped)
+                            'b' -> result.append('\b')
+                            'f' -> result.append('\u000c')
+                            'n' -> result.append('\n')
+                            'r' -> result.append('\r')
+                            't' -> result.append('\t')
+                            'u' -> {
+                                require(index + 4 <= source.length) { "脚本 JSON Unicode 转义不完整" }
+                                val hex = source.substring(index, index + 4)
+                                val code = hex.toIntOrNull(16)
+                                    ?: throw IllegalArgumentException("脚本 JSON Unicode 转义无效")
+                                result.append(code.toChar())
+                                index += 4
+                            }
+                            else -> throw IllegalArgumentException("脚本 JSON 字符串转义无效")
+                        }
+                    }
+                    char.code < 0x20 -> throw IllegalArgumentException("脚本 JSON 字符串包含控制字符")
+                    else -> result.append(char)
+                }
+            }
+            throw IllegalArgumentException("脚本 JSON 字符串未闭合")
+        }
+
+        private fun validateUnicode(value: CharSequence) {
+            var cursor = 0
+            while (cursor < value.length) {
+                val char = value[cursor]
+                if (char.isHighSurrogate()) {
+                    require(cursor + 1 < value.length && value[cursor + 1].isLowSurrogate()) {
+                        "脚本 JSON 必须是有效 UTF-8 文本"
+                    }
+                    cursor += 2
+                } else {
+                    require(!char.isLowSurrogate()) { "脚本 JSON 必须是有效 UTF-8 文本" }
+                    cursor++
+                }
+            }
+        }
+
+        private fun parseNumber() {
+            val start = index
+            if (consume('-')) require(index < source.length) { "脚本 JSON 数字格式错误" }
+            if (consume('0')) {
+                require(index >= source.length || source[index] !in '0'..'9') { "脚本 JSON 数字格式错误" }
+            } else {
+                require(index < source.length && source[index] in '1'..'9') { "脚本 JSON 数字格式错误" }
+                while (index < source.length && source[index] in '0'..'9') index++
+            }
+            var floating = false
+            if (consume('.')) {
+                floating = true
+                require(index < source.length && source[index] in '0'..'9') { "脚本 JSON 数字格式错误" }
+                while (index < source.length && source[index] in '0'..'9') index++
+            }
+            if (index < source.length && (source[index] == 'e' || source[index] == 'E')) {
+                floating = true
+                index++
+                if (index < source.length && (source[index] == '+' || source[index] == '-')) index++
+                require(index < source.length && source[index] in '0'..'9') { "脚本 JSON 数字格式错误" }
+                while (index < source.length && source[index] in '0'..'9') index++
+            }
+            val token = source.substring(start, index)
+            try {
+                val number = BigDecimal(token)
+                if (floating) {
+                    require(number.toDouble().isFinite()) { "脚本 JSON 数字必须有限" }
+                }
+            } catch (_: NumberFormatException) {
+                throw IllegalArgumentException("脚本 JSON 数字格式错误")
+            }
+        }
+
+        private fun parseLiteral(literal: String) {
+            require(source.regionMatches(index, literal, 0, literal.length)) { "脚本 JSON 格式错误" }
+            index += literal.length
+        }
+
+        private fun skipWhitespace() {
+            while (index < source.length && source[index] in charArrayOf(' ', '\t', '\n', '\r')) index++
+        }
+
+        private fun consume(expected: Char): Boolean {
+            if (index < source.length && source[index] == expected) {
+                index++
+                return true
+            }
+            return false
+        }
     }
 }
