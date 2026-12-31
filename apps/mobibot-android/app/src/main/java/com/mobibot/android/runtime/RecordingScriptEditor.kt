@@ -164,7 +164,7 @@ object RecordingScriptEditor {
 
         when (action) {
             "double_tap" -> if (params.has("interval")) {
-                requireFiniteRange(params, "interval", 0.05, 1.0, exclusiveMin = true)
+                requireFiniteRange(params, "interval", 0.05, 1.0)
             }
             "long_press", "swipe", "drag" ->
                 requireFiniteRange(params, "duration", 0.0, Double.MAX_VALUE, exclusiveMin = true)
