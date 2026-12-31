@@ -190,7 +190,7 @@ class RecordingScriptEditorTest {
     @Test
     fun acceptsSdkSupportedImageScalesWhenEditingRecordedImageActions() {
         val imageScript = """
-            {"version":1,"steps":[
+            {"version":1,"name":"测试脚本","steps":[
               {"action":"tap_image","params":{"template":"button.png"}},
               {"action":"wait_image","params":{"template":"button.png"}}
             ]}
@@ -209,7 +209,7 @@ class RecordingScriptEditorTest {
     @Test
     fun acceptsSdkSupportedColorModeWhenEditingRecordedColorActions() {
         val colorScript = """
-            {"version":1,"steps":[
+            {"version":1,"name":"测试脚本","steps":[
               {"action":"tap_color","params":{"rgb":[10,20,30]}},
               {"action":"wait_color","params":{"rgb":[10,20,30]}}
             ]}
@@ -228,7 +228,7 @@ class RecordingScriptEditorTest {
 
     @Test
     fun acceptsSdkSupportedDoubleTapAndOptionalInterval() {
-        val script = """{"version":1,"steps":[
+        val script = """{"version":1,"name":"测试脚本","steps":[
             {"action":"double_tap","params":{"x":10,"y":20}},
             {"action":"double_tap","params":{"x":30,"y":40,"interval":0.2}}
         ]}"""
@@ -245,7 +245,7 @@ class RecordingScriptEditorTest {
 
     @Test
     fun acceptsSdkSupportedDragAction() {
-        val script = """{"version":1,"steps":[
+        val script = """{"version":1,"name":"测试脚本","steps":[
             {"action":"drag","params":{"x1":10,"y1":20,"x2":30,"y2":40,"duration":0.8}}
         ]}"""
         val edited = JSONObject(
@@ -265,7 +265,7 @@ class RecordingScriptEditorTest {
 
     @Test
     fun rejectsInvalidDoubleTapIntervalAndCoordinates() {
-        val script = """{"version":1,"steps":[
+        val script = """{"version":1,"name":"测试脚本","steps":[
             {"action":"double_tap","params":{"x":10,"y":20}}
         ]}"""
         listOf(
@@ -283,7 +283,7 @@ class RecordingScriptEditorTest {
 
     @Test
     fun rejectsInvalidDragCoordinatesAndDuration() {
-        val script = """{"version":1,"steps":[
+        val script = """{"version":1,"name":"测试脚本","steps":[
             {"action":"drag","params":{"x1":10,"y1":20,"x2":30,"y2":40,"duration":0.8}}
         ]}"""
         listOf(
@@ -368,7 +368,7 @@ class RecordingScriptEditorTest {
 
     @Test
     fun refusesDeletingControlMarkerThatWouldLeaveUnclosedBlock() {
-        val source = """{"version":1,"steps":[
+        val source = """{"version":1,"name":"测试脚本","steps":[
             {"action":"repeat","params":{"count":2}},
             {"action":"wait","params":{"seconds":0}},
             {"action":"end_repeat","params":{}}
@@ -380,7 +380,7 @@ class RecordingScriptEditorTest {
 
     @Test
     fun refusesReorderingControlMarkersIntoInvalidNesting() {
-        val source = """{"version":1,"steps":[
+        val source = """{"version":1,"name":"测试脚本","steps":[
             {"action":"repeat","params":{"count":2}},
             {"action":"wait","params":{"seconds":0}},
             {"action":"end_repeat","params":{}}
@@ -392,12 +392,12 @@ class RecordingScriptEditorTest {
 
     @Test
     fun refusesInsertingUnmatchedElseAndDuplicatingRepeatStart() {
-        val empty = """{"version":1,"steps":[]}"""
+        val empty = """{"version":1,"name":"测试脚本","steps":[]}"""
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
             RecordingScriptEditor.insertStep(empty, 0, "else", "{}")
         }
 
-        val repeat = """{"version":1,"steps":[
+        val repeat = """{"version":1,"name":"测试脚本","steps":[
             {"action":"repeat","params":{"count":2}},
             {"action":"wait","params":{"seconds":0}},
             {"action":"end_repeat","params":{}}
@@ -409,7 +409,7 @@ class RecordingScriptEditorTest {
 
     @Test
     fun acceptsProperlyNestedIfAndRepeatControlFlow() {
-        val source = """{"version":1,"steps":[
+        val source = """{"version":1,"name":"测试脚本","steps":[
             {"action":"repeat","params":{"count":2}},
             {"action":"if","params":{"left":1,"operator":"eq","right":1}},
             {"action":"wait","params":{"seconds":0}},
@@ -426,7 +426,7 @@ class RecordingScriptEditorTest {
 
     @Test
     fun malformedControlFlowCanStillBeOpenedAndRepaired() {
-        val malformed = """{"version":1,"steps":[
+        val malformed = """{"version":1,"name":"测试脚本","steps":[
             {"action":"else","params":{}}
         ]}"""
         assertEquals(1, RecordingScriptEditor.describe(malformed).size)
