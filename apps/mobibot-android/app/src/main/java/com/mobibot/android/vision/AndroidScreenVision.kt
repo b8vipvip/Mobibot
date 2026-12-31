@@ -276,6 +276,10 @@ object AndroidScreenVision {
                     region.width, region.height,
                 ) ?: continue
                 val (scaledWidth, scaledHeight) = scaledSize
+                // Bound the two pixel arrays before allocating the scaled template.
+                validateAndroidTemplateWorkingSet(
+                    sourceWidth, sourceHeight, scaledWidth, scaledHeight,
+                )
                 validScaleFound = true
                 val scaledTemplate = if (
                     scaledWidth == originalTemplateWidth &&
