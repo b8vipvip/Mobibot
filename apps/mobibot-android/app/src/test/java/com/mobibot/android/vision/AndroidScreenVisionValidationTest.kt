@@ -1,6 +1,7 @@
 package com.mobibot.android.vision
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -201,6 +202,31 @@ class AndroidScreenVisionValidationTest {
         }
         val lease = checkNotNull(AndroidVisionTaskGateOwner.gate.tryAcquire())
         assertTrue(lease.close())
+    }
+
+
+    @Test
+    fun outstandingVisionLeaseRejectsRequestsBeforeCapturingAnotherFrame() {
+        val lease = checkNotNull(AndroidVisionTaskGateOwner.gate.tryAcquire())
+        var captured = false
+        try {
+            assertThrows(IllegalStateException::class.java) {
+                AndroidScreenVision.findColorCaptured(
+                    { captured = true; invalidPng },
+                    0, 0, 0, 0, 1, -1, -1, -1, -1, "channel",
+                )
+            }
+            assertFalse(captured)
+            assertThrows(IllegalStateException::class.java) {
+                AndroidScreenVision.findImageCaptured(
+                    { captured = true; invalidPng },
+                    invalidPng, 0.9, 1, -1, -1, -1, -1, listOf(1.0),
+                )
+            }
+            assertFalse(captured)
+        } finally {
+            lease.close()
+        }
     }
 
 }
