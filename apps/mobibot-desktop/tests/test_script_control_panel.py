@@ -1134,6 +1134,18 @@ def test_semantic_observations_appear_in_timeline_but_not_replayable_steps() -> 
     assert "com.example.app" in tooltip
     assert "view_bounds" in tooltip and '"left": 10' in tooltip
     assert "content_description" not in tooltip and '"text"' not in tooltip
+    panel._append_event_timeline_row(
+        "text", "desktop_injected", "not_applicable", 0, True,
+        details={
+            "x": 10, "value": "sensitive input",
+            "text": "private text", "content_description": "private label",
+        },
+    )
+    private_tooltip = panel.event_timeline_table.item(1, 1).toolTip()
+    assert '"x": 10' in private_tooltip
+    assert "sensitive input" not in private_tooltip
+    assert "private text" not in private_tooltip
+    assert "private label" not in private_tooltip
     assert panel.step_list.count() == 0
     assert panel._steps == []
 
