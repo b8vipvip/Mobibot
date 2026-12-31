@@ -266,7 +266,8 @@ class PythonCodeEditor(QPlainTextEdit):
                 return
         super().keyPressEvent(event)
 
-
+    @property
+    def breakpoints(self) -> frozenset[int]:
         """返回当前文档中以 1 为起始的断点行号。"""
         return frozenset(self._breakpoints)
 
@@ -497,8 +498,7 @@ class PythonEditorPanel(QWidget):
         self.project_tree.doubleClicked.connect(self._open_project_index)
         splitter.addWidget(self.project_tree)
         splitter.addWidget(self.editor)
-        splitter.setStretchFactor(1, 1)
-        splitter.setCollapsible(1, False)
+        splitter.setStretchFactor(1, 1)        splitter.setCollapsible(1, False)
         self.project_tree.hide()
         layout.addWidget(splitter, 1)
         self.process = None
@@ -997,7 +997,6 @@ class PythonEditorPanel(QWidget):
             return False
         self.status_changed.emit(f"运行日志已导出：{target}")
         return True
-
     @property
     def file_path(self) -> Path | None:
         return self._file_path
