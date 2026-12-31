@@ -180,7 +180,7 @@ class RecordingScriptEditorTest {
         repeat(9_999) {
             steps.put(JSONObject().put("action", "wait").put("params", JSONObject().put("seconds", 0)))
         }
-        val source = JSONObject().put("version", 1).put("steps", steps).toString()
+        val source = JSONObject().put("version", 1).put("name", "测试脚本").put("steps", steps).toString()
 
         val duplicated = JSONObject(RecordingScriptEditor.duplicateStep(source, 0))
             .getJSONArray("steps")
@@ -359,6 +359,7 @@ class RecordingScriptEditorTest {
         cases.forEach { (action, params) ->
             val source = JSONObject()
                 .put("version", 1)
+                .put("name", "测试脚本")
                 .put("steps", org.json.JSONArray().put(
                     JSONObject().put("action", action).put("params", JSONObject("{}")),
                 ))
