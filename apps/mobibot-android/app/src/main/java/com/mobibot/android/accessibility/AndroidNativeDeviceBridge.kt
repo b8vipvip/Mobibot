@@ -143,9 +143,9 @@ class AndroidNativeDeviceBridge {
         region_height: Int,
     ): String {
         requireLocalSerial(serial)
-        val png = MediaProjectionCaptureService.current().capturePng()
-        return AndroidTextRecognition.recognize(
-            png, language, max_results,
+        return AndroidTextRecognition.recognizeCaptured(
+            { MediaProjectionCaptureService.current().capturePng() },
+            language, max_results,
             region_x, region_y, region_width, region_height
         )
     }
@@ -164,9 +164,9 @@ class AndroidNativeDeviceBridge {
         mode: String,
     ): String {
         requireLocalSerial(serial)
-        val png = MediaProjectionCaptureService.current().capturePng()
-        return AndroidScreenVision.findColor(
-            png, red, green, blue, tolerance, max_results,
+        return AndroidScreenVision.findColorCaptured(
+            { MediaProjectionCaptureService.current().capturePng() },
+            red, green, blue, tolerance, max_results,
             region_x, region_y, region_width, region_height, mode
         )
     }
@@ -183,9 +183,9 @@ class AndroidNativeDeviceBridge {
         scales: List<Double>,
     ): String {
         requireLocalSerial(serial)
-        val screenshot = MediaProjectionCaptureService.current().capturePng()
-        return AndroidScreenVision.findImage(
-            screenshot, template_png, threshold, max_results,
+        return AndroidScreenVision.findImageCaptured(
+            { MediaProjectionCaptureService.current().capturePng() },
+            template_png, threshold, max_results,
             region_x, region_y, region_width, region_height, scales
         )
     }
