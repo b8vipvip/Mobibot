@@ -423,4 +423,15 @@ class RecordingScriptEditorTest {
         assertEquals(6, RecordingScriptEditor.describe(deleted).size)
     }
 
+
+    @Test
+    fun malformedControlFlowCanStillBeOpenedAndRepaired() {
+        val malformed = """{"version":1,"steps":[
+            {"action":"else","params":{}}
+        ]}"""
+        assertEquals(1, RecordingScriptEditor.describe(malformed).size)
+        val repaired = RecordingScriptEditor.deleteStep(malformed, 0)
+        assertEquals(0, RecordingScriptEditor.describe(repaired).size)
+    }
+
 }
