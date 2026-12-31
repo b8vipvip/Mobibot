@@ -1189,6 +1189,10 @@ def test_semantic_observation_time_is_carried_into_next_replayable_action() -> N
     clock.advance(200)
     panel.record_action("tap", {"x": 30, "y": 40})
 
+    assert [
+        panel.event_timeline_table.item(row, 4).text()
+        for row in range(panel.event_timeline_table.rowCount())
+    ] == ["0", "100", "200"]
     assert [step.action for step in panel._steps] == ["tap", "wait", "tap"]
     assert panel._steps[1].params == {"seconds": 0.3}
     panel.stop_recording()
@@ -1240,6 +1244,21 @@ def test_phone_pairing_lifecycle(monkeypatch) -> None:
     panel._receive_phone()
     assert link.acks.get_nowait() == 1
     assert panel.event_timeline_table.rowCount() == 1
+    assert panel.event_timeline_table.item(0, 4).text() == "0"
+    second_page = {
+        **page,
+        "next_cursor": 2,
+        "events": [{
+            **page["events"][0],
+            "sequence": 2,
+            "elapsed_realtime_ns": 100_000_099,
+        }],
+    }
+    link.pages.put(("android", second_page))
+    panel._receive_phone()
+    assert link.acks.get_nowait() == 2
+    assert panel.event_timeline_table.rowCount() == 2
+    assert panel.event_timeline_table.item(1, 4).text() == "100"
     assert panel.step_list.count() == 0
     panel.pause_recording()
     assert link.cancel.is_set() and not panel._phone_timer.isActive()
@@ -1248,7 +1267,7 @@ def test_phone_pairing_lifecycle(monkeypatch) -> None:
     panel.phone_button.click()
     second = panel._link
     panel._receive_phone()
-    assert panel.event_timeline_table.rowCount() == 1
+    assert panel.event_timeline_table.rowCount() == 2
     panel.set_device(_ready_phone("new"))
     assert second.cancel.is_set() and panel._link is None
     panel.close()
