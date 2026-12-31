@@ -1189,6 +1189,10 @@ def test_semantic_observation_time_is_carried_into_next_replayable_action() -> N
     clock.advance(200)
     panel.record_action("tap", {"x": 30, "y": 40})
 
+    assert [
+        panel.event_timeline_table.item(row, 4).text()
+        for row in range(panel.event_timeline_table.rowCount())
+    ] == ["0", "100", "200"]
     assert [step.action for step in panel._steps] == ["tap", "wait", "tap"]
     assert panel._steps[1].params == {"seconds": 0.3}
     panel.stop_recording()
