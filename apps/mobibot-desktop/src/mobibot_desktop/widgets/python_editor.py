@@ -215,27 +215,37 @@ class PythonCodeEditor(QPlainTextEdit):
 
     @staticmethod
     def _indent_after_line(prefix: str, *, inside_string: bool = False) -> str:
-        """Preserve indentation and add a level after a complete suite header."""
+        """Preserve indentation for ordinary lines and continue Python suites/expressions."""
         indentation = re.match(r"[ \t]*", prefix).group()
         if inside_string:
             return indentation
         code = prefix[len(indentation):]
         meaningful = []
+        delimiters: list[str] = []
+        pairs = {")": "(", "]": "[", "}": "{"}
         try:
             for token in tokenize.generate_tokens(io.StringIO(code).readline):
+                if token.type == tokenize.OP:
+                    if token.string in {"(", "[", "{"}:
+                        delimiters.append(token.string)
+                    elif token.string in pairs and delimiters and delimiters[-1] == pairs[token.string]:
+                        delimiters.pop()
                 if token.type not in {
                     tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE,
                     tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER,
                 }:
                     meaningful.append(token)
         except (tokenize.TokenError, IndentationError):
-            return indentation
-        # Strings, trailing comments and single-line suites must not be
-        # confused with a colon that opens a Python statement block.
+            # An unfinished bracketed expression is a normal editor state.
+            # Keep the delimiters already yielded by tokenize instead of
+            # discarding them along with the incomplete-statement exception.
+            pass
         headers = {
             "if", "elif", "else", "for", "while", "try", "except", "finally",
             "def", "class", "with", "async", "match", "case",
         }
+        if delimiters:
+            return indentation + ("\t" if indentation and not indentation.strip("\t") else "    ")
         if (
             meaningful and meaningful[0].type == tokenize.NAME
             and meaningful[0].string in headers
@@ -243,7 +253,6 @@ class PythonCodeEditor(QPlainTextEdit):
         ):
             indentation += "\t" if indentation and not indentation.strip("\t") else "    "
         return indentation
-
     def keyPressEvent(self, event) -> None:
         if (
             not self.isReadOnly()
