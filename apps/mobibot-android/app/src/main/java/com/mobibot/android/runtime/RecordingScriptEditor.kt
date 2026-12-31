@@ -104,7 +104,10 @@ object RecordingScriptEditor {
         val steps = document.getJSONArray("steps")
         require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
         require(targetIndex in 0 until steps.length()) { "目标步骤索引超出范围" }
-        if (index == targetIndex) return document.toString(2)
+        if (index == targetIndex) {
+            validateControlFlow(steps)
+            return document.toString(2)
+        }
         val reordered = (0 until steps.length())
             .map { steps.getJSONObject(it) }
             .toMutableList()
@@ -366,7 +369,7 @@ object RecordingScriptEditor {
                 }
                 "else" -> {
                     val frame = stack.lastOrNull()
-                    require(frame?.action == "if") {
+                    require(frame != null && frame.action == "if") {
                         "第 ${index + 1} 步 else 没有匹配的 if，或重复出现"
                     }
                     require(frame.elseIndex == null) {
