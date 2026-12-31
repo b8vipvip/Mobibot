@@ -298,4 +298,65 @@ class RecordingScriptEditorTest {
         }
     }
 
+
+    @Test
+    fun rejectsInvalidExistingActionParametersLikeSdk() {
+        val invalidCases = listOf(
+            "wait" to """{"seconds":-0.1}""",
+            "press" to """{"keycode":""}""",
+            "text" to """{"value":42}""",
+            "tap_image" to """{"template":" "}""",
+            "tap_image" to """{"template":"button.png","threshold":1.1}""",
+            "tap_image" to """{"template":"button.png","scales":[]}""",
+            "wait_image" to """{"template":"button.png","timeout":0}""",
+            "tap_color" to """{"rgb":[0,0,256]}""",
+            "tap_color" to """{"rgb":[0,0,0],"mode":"unsupported"}""",
+            "tap_color" to """{"rgb":[0,0,0],"tolerance":256}""",
+            "tap_text" to """{"target":" "}""",
+            "tap_text" to """{"target":"登录","language":"unsupported"}""",
+            "tap_text" to """{"target":"登录","exact":"true"}""",
+            "wait_text" to """{"target":"登录","interval":0}""",
+            "set_variable" to """{"name":"bad-name","value":1}""",
+            "repeat" to """{"count":10001}""",
+            "if" to """{"left":1,"operator":"execute","right":2}""",
+            "tap_image" to """{"template":"button.png","region":[0,0,0,100]}""",
+        )
+        invalidCases.forEach { (action, params) ->
+            val source = JSONObject()
+                .put("version", 1)
+                .put("steps", org.json.JSONArray().put(
+                    JSONObject().put("action", action).put("params", JSONObject("{}")),
+                ))
+                .toString()
+            org.junit.Assert.assertThrows(
+                "Expected $action to reject $params",
+                IllegalArgumentException::class.java,
+            ) {
+                RecordingScriptEditor.updateStepParams(source, 0, params)
+            }
+        }
+    }
+
+    @Test
+    fun acceptsSdkValidExistingActionParameters() {
+        val cases = listOf(
+            "text" to """{"value":{"$" + "var":"username"}}""",
+            "tap_image" to """{"template":"button.png","threshold":0.9,"scales":[0.8,1.0,1.2],"region":[0,0,100,80]}""",
+            "tap_color" to """{"rgb":[10,20,30],"mode":"euclidean","tolerance":442,"region":[0,0,100,80]}""",
+            "wait_text" to """{"target":"登录","exact":true,"language":"zh-CN","timeout":5,"interval":0.2,"region":[0,0,100,80]}""",
+            "set_variable" to """{"name":"user_name2","value":{"nested":[1,true,"ok"]}}""",
+            "repeat" to """{"count":0}""",
+            "if" to """{"left":1,"operator":"gte","right":0}""",
+        )
+        cases.forEach { (action, params) ->
+            val source = JSONObject()
+                .put("version", 1)
+                .put("steps", org.json.JSONArray().put(
+                    JSONObject().put("action", action).put("params", JSONObject("{}")),
+                ))
+                .toString()
+            RecordingScriptEditor.updateStepParams(source, 0, params)
+        }
+    }
+
 }
