@@ -228,8 +228,10 @@ object RecordingScriptEditor {
             }
             if (params.has("exact")) require(params.opt("exact") is Boolean) { "exact 必须是布尔值" }
             if (params.has("language")) {
+                val language = params.opt("language")
                 require(
-                    params.opt("language") in setOf("zh", "zh-CN", "chi_sim", "chi_sim+eng", "eng"),
+                    language is String &&
+                        language in setOf("zh", "zh-CN", "chi_sim", "chi_sim+eng", "eng"),
                 ) { "Android OCR language 不受支持" }
             }
             if (action == "wait_text") {
@@ -251,7 +253,8 @@ object RecordingScriptEditor {
             "repeat" -> requireIntegerRange(params.opt("count"), "repeat.count", 0, 10000)
             "if" -> {
                 val operators = setOf("eq", "ne", "gt", "gte", "lt", "lte", "contains", "not_contains", "truthy")
-                require(params.opt("operator") in operators) { "if.operator 不受支持" }
+                val operator = params.opt("operator")
+                require(operator is String && operator in operators) { "if.operator 不受支持" }
                 validateJsonValue(params.opt("left"), 0)
                 validateJsonValue(params.opt("right"), 0)
             }
