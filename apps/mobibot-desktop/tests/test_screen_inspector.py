@@ -825,6 +825,83 @@ def test_annotation_mode_does_not_change_region_mode_default() -> None:
     app.processEvents()
 
 
+def test_annotation_text_drag_does_not_emit_region_or_text_request() -> None:
+    from PySide6.QtCore import Qt, QPoint
+    from PySide6.QtGui import QImage
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    view = ScreenImageView()
+    view.resize(420, 320)
+    view.show()
+    image = QImage(120, 80, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    view.set_image(image)
+    app.processEvents()
+    regions = []
+    text_requests = []
+    view.region_selected.connect(lambda *args: regions.append(args))
+    view.annotation_text_requested.connect(lambda *args: text_requests.append(args))
+    point = view._display_rect.center().toPoint()
+    end = point + QPoint(30, 20)
+    view.set_annotation_mode(True)
+    view.set_annotation_tool("text")
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=point)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=end)
+    assert regions == []
+    assert text_requests == []
+    QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=point)
+    assert len(text_requests) == 1
+    view.set_annotation_mode(False)
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=point)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=end)
+    assert len(regions) == 1
+    view.close()
+    app.processEvents()
+
+
+def test_annotation_gesture_is_cancelled_on_tool_or_viewport_change() -> None:
+    from PySide6.QtCore import Qt, QPoint
+    from PySide6.QtGui import QImage
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    view = ScreenImageView()
+    view.resize(420, 320)
+    view.show()
+    image = QImage(120, 80, QImage.Format.Format_RGB32)
+    image.fill(0xFF123456)
+    view.set_image(image)
+    app.processEvents()
+    view.set_annotation_mode(True)
+    point = view._display_rect.center().toPoint()
+    end = point + QPoint(30, 20)
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=point)
+    assert view._press_point is not None
+    view.set_annotation_tool("arrow")
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=end)
+    assert view.annotation_items == ()
+
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=point)
+    assert view._press_point is not None
+    view.resize(600, 480)
+    app.processEvents()
+    assert view._press_point is None
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=end)
+    assert view.annotation_items == ()
+
+    # A fresh gesture in the new viewport still works normally.
+    point = view._display_rect.center().toPoint()
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=point)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=point + QPoint(30, 20))
+    assert len(view.annotation_items) == 1
+    assert view.annotation_items[0].kind == "arrow"
+    view.close()
+    app.processEvents()
+
+
 def test_screenshot_annotations_support_undo_redo_and_new_edit_clears_redo() -> None:
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QApplication
