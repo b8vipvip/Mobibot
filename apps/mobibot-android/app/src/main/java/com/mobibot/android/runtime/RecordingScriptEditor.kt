@@ -520,15 +520,15 @@ private object StrictScriptJson {
                         validateUnicode(result)
                         return result.toString()
                     }
-                    char == '\\\\' -> {
+                    char == '\\' -> {
                         require(index < source.length) { "脚本 JSON 字符串转义不完整" }
                         when (val escaped = source[index++]) {
-                            '"', '\\\\', '/' -> result.append(escaped)
-                            'b' -> result.append('\\b')
-                            'f' -> result.append('\\u000c')
-                            'n' -> result.append('\\n')
-                            'r' -> result.append('\\r')
-                            't' -> result.append('\\t')
+                            '"', '\\', '/' -> result.append(escaped)
+                            'b' -> result.append('\b')
+                            'f' -> result.append('\u000c')
+                            'n' -> result.append('\n')
+                            'r' -> result.append('\r')
+                            't' -> result.append('\t')
                             'u' -> {
                                 require(index + 4 <= source.length) { "脚本 JSON Unicode 转义不完整" }
                                 val hex = source.substring(index, index + 4)
@@ -602,7 +602,7 @@ private object StrictScriptJson {
         }
 
         private fun skipWhitespace() {
-            while (index < source.length && source[index] in charArrayOf(' ', '\\t', '\\n', '\\r')) index++
+            while (index < source.length && source[index] in charArrayOf(' ', '\t', '\n', '\r')) index++
         }
 
         private fun consume(expected: Char): Boolean {
