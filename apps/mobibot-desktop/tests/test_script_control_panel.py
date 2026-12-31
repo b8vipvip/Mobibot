@@ -1125,10 +1125,10 @@ def test_semantic_observations_appear_in_timeline_but_not_replayable_steps() -> 
     assert panel.event_timeline_table.rowCount() == 1
     assert [
         panel.event_timeline_table.item(0, column).text()
-        for column in range(5)
+        for column in range(6)
     ] == [
         "1", "view_clicked", "accessibility_semantic",
-        "estimated_view_bounds", "否",
+        "estimated_view_bounds", "0", "否",
     ]
     assert panel.step_list.count() == 0
     assert panel._steps == []
