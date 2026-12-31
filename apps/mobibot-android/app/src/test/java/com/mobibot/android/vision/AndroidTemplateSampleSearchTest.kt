@@ -95,4 +95,24 @@ class AndroidTemplateSampleSearchTest {
         )
     }
 
+
+    @Test
+    fun combinedTemplateWorkingSetAllowsNormalScreensAndRejectsTwoLargeBuffers() {
+        validateAndroidTemplateWorkingSet(3840, 2160, 1920, 1080)
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            validateAndroidTemplateWorkingSet(4096, 4096, 4096, 4096)
+        }
+        assertTrue(error.message.orEmpty().contains("总量"))
+    }
+
+    @Test
+    fun combinedTemplateWorkingSetUsesLongArithmeticAndRejectsInvalidDimensions() {
+        assertThrows(IllegalArgumentException::class.java) {
+            validateAndroidTemplateWorkingSet(Int.MAX_VALUE, Int.MAX_VALUE, 2, 2)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            validateAndroidTemplateWorkingSet(100, 100, 0, 10)
+        }
+    }
+
 }
