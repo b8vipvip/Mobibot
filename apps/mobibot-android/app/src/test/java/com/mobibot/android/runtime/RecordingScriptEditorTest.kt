@@ -365,4 +365,62 @@ class RecordingScriptEditorTest {
             RecordingScriptEditor.updateStepParams(source, 0, params)
         }
     }
+
+    @Test
+    fun refusesDeletingControlMarkerThatWouldLeaveUnclosedBlock() {
+        val source = """{"version":1,"steps":[
+            {"action":"repeat","params":{"count":2}},
+            {"action":"wait","params":{"seconds":0}},
+            {"action":"end_repeat","params":{}}
+        ]}"""
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            RecordingScriptEditor.deleteStep(source, 2)
+        }
+    }
+
+    @Test
+    fun refusesReorderingControlMarkersIntoInvalidNesting() {
+        val source = """{"version":1,"steps":[
+            {"action":"repeat","params":{"count":2}},
+            {"action":"wait","params":{"seconds":0}},
+            {"action":"end_repeat","params":{}}
+        ]}"""
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            RecordingScriptEditor.moveStep(source, 2, 0)
+        }
+    }
+
+    @Test
+    fun refusesInsertingUnmatchedElseAndDuplicatingRepeatStart() {
+        val empty = """{"version":1,"steps":[]}"""
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            RecordingScriptEditor.insertStep(empty, 0, "else", "{}")
+        }
+
+        val repeat = """{"version":1,"steps":[
+            {"action":"repeat","params":{"count":2}},
+            {"action":"wait","params":{"seconds":0}},
+            {"action":"end_repeat","params":{}}
+        ]}"""
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            RecordingScriptEditor.duplicateStep(repeat, 0)
+        }
+    }
+
+    @Test
+    fun acceptsProperlyNestedIfAndRepeatControlFlow() {
+        val source = """{"version":1,"steps":[
+            {"action":"repeat","params":{"count":2}},
+            {"action":"if","params":{"left":1,"operator":"eq","right":1}},
+            {"action":"wait","params":{"seconds":0}},
+            {"action":"else","params":{}},
+            {"action":"tap","params":{"x":1,"y":2}},
+            {"action":"end_if","params":{}},
+            {"action":"end_repeat","params":{}}
+        ]}"""
+        assertEquals(7, RecordingScriptEditor.describe(source).size)
+        val deleted = RecordingScriptEditor.deleteStep(source, 2)
+        assertEquals(6, RecordingScriptEditor.describe(deleted).size)
+    }
+
 }
