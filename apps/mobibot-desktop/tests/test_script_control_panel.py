@@ -1174,6 +1174,9 @@ def test_semantic_observations_appear_in_timeline_but_not_replayable_steps() -> 
     assert "private nested input" not in nested_tooltip
     assert "do-not-show" not in nested_tooltip
     assert "do-not-show-either" not in nested_tooltip
+    assert "do-not-show-api-key" not in nested_tooltip
+    assert "do-not-show-session" not in nested_tooltip
+    assert "private accessibility label" not in nested_tooltip
     assert panel.step_list.count() == 0
     assert panel._steps == []
 
