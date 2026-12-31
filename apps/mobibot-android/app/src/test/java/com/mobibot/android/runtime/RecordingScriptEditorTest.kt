@@ -473,4 +473,61 @@ class RecordingScriptEditorTest {
         }
     }
 
+
+    @Test
+    fun rejectsDuplicateJsonFieldsIncludingEscapedEquivalentKeys() {
+        val invalid = listOf(
+            """{"version":1,"version":1,"name":"demo","steps":[]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"wait","action":"tap","params":{}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"tap","params":{"x":1,"x":2,"y":3}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"set_variable","params":{"name":"data","value":{"x":1,"\u0078":2}}}]}""",
+        )
+        invalid.forEach { source ->
+            org.junit.Assert.assertThrows(
+                IllegalArgumentException::class.java,
+            ) { RecordingScriptEditor.describe(source) }
+        }
+    }
+
+    @Test
+    fun rejectsNonFiniteJsonNumbersAndMalformedUnicode() {
+        listOf("NaN", "Infinity", "-Infinity", "1e9999").forEach { number ->
+            val source = """{"version":1,"name":"demo","steps":[{"action":"set_variable","params":{"name":"data","value":$number}}]}"""
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                RecordingScriptEditor.describe(source)
+            }
+        }
+        val invalidUnicode = listOf(
+            """{"version":1,"name":"\ud800","steps":[]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"text","params":{"value":"\ud800"}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"set_variable","params":{"name":"data","value":{"\udc00":1}}}]}""",
+        )
+        invalidUnicode.forEach { source ->
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                RecordingScriptEditor.describe(source)
+            }
+        }
+    }
+
+    @Test
+    fun rejectsOverBudgetAndOverNestedScriptJsonBeforeOrgJsonParsing() {
+        val valid = """{"version":1,"name":"demo","steps":[]}"""
+        val oversized = valid + " ".repeat(16 * 1024 * 1024)
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            RecordingScriptEditor.describe(oversized)
+        }
+
+        val nested = "[".repeat(65) + "0" + "]".repeat(65)
+        val deeplyNested = """{"version":1,"name":"demo","steps":[{"action":"set_variable","params":{"name":"data","value":$nested}}]}"""
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            RecordingScriptEditor.describe(deeplyNested)
+        }
+    }
+
+    @Test
+    fun acceptsEscapedDuplicateLookingKeysAndValidUnicodePairs() {
+        val valid = """{"version":1,"name":"\ud83d\ude00","steps":[{"action":"set_variable","params":{"name":"data","value":{"x":1,"y":2}}}]}"""
+        assertEquals(1, RecordingScriptEditor.describe(valid).size)
+    }
+
 }
