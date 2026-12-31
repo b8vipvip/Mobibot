@@ -340,7 +340,8 @@ class RecordingScriptEditorTest {
     @Test
     fun acceptsSdkValidExistingActionParameters() {
         val cases = listOf(
-            "text" to """{"value":{"${'
+            "double_tap" to """{"x":0,"y":0,"interval":0.05}""",
+            "text" to """{"value":{"\u0024var":"username"}}""",
             "tap_image" to """{"template":"button.png","threshold":0.9,"scales":[0.8,1.0,1.2],"region":[0,0,100,80]}""",
             "tap_color" to """{"rgb":[10,20,30],"mode":"euclidean","tolerance":442,"region":[0,0,100,80]}""",
             "wait_text" to """{"target":"登录","exact":true,"language":"zh-CN","timeout":5,"interval":0.2,"region":[0,0,100,80]}""",
