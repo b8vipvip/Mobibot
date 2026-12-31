@@ -130,6 +130,26 @@ object AndroidScreenVision {
         )
     }
 
+    /** Acquire the shared vision gate before the capture service allocates a new frame. */
+    internal fun findColorCaptured(
+        capture: () -> ByteArray,
+        red: Int,
+        green: Int,
+        blue: Int,
+        tolerance: Int,
+        maxResults: Int,
+        regionX: Int,
+        regionY: Int,
+        regionWidth: Int,
+        regionHeight: Int,
+        mode: String,
+    ): String = withAndroidVisionTask {
+        findColorUnlocked(
+            capture(), red, green, blue, tolerance, maxResults,
+            regionX, regionY, regionWidth, regionHeight, mode,
+        )
+    }
+
     private fun findColorUnlocked(
         png: ByteArray,
         red: Int,
@@ -230,6 +250,24 @@ object AndroidScreenVision {
     ): String = withAndroidVisionTask {
         findImageUnlocked(
             screenshotPng, templatePng, threshold, maxResults,
+            regionX, regionY, regionWidth, regionHeight, scales,
+        )
+    }
+
+    /** Acquire the shared vision gate before screen capture and template decoding. */
+    internal fun findImageCaptured(
+        capture: () -> ByteArray,
+        templatePng: ByteArray,
+        threshold: Double,
+        maxResults: Int,
+        regionX: Int,
+        regionY: Int,
+        regionWidth: Int,
+        regionHeight: Int,
+        scales: List<Double>,
+    ): String = withAndroidVisionTask {
+        findImageUnlocked(
+            capture(), templatePng, threshold, maxResults,
             regionX, regionY, regionWidth, regionHeight, scales,
         )
     }
