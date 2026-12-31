@@ -59,6 +59,7 @@ object RecordingScriptEditor {
     }
 
     fun deleteStep(source: String, index: Int): String {
+        parseSteps(source)
         val document = JSONObject(source)
         val steps = document.getJSONArray("steps")
         require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
@@ -68,6 +69,7 @@ object RecordingScriptEditor {
     }
 
     fun updateWaitSeconds(source: String, index: Int, seconds: Double): String {
+        parseSteps(source)
         require(seconds.isFinite() && seconds in 0.0..86400.0) {
             "等待时间必须是 0 到 86400 秒之间的有效数字"
         }
@@ -82,6 +84,7 @@ object RecordingScriptEditor {
     }
 
     fun duplicateStep(source: String, index: Int): String {
+        parseSteps(source)
         val document = JSONObject(source)
         val steps = document.getJSONArray("steps")
         require(steps.length() < 10000) { "单个脚本最多允许 10000 个步骤" }
@@ -100,6 +103,7 @@ object RecordingScriptEditor {
     }
 
     fun moveStep(source: String, index: Int, targetIndex: Int): String {
+        parseSteps(source)
         val document = JSONObject(source)
         val steps = document.getJSONArray("steps")
         require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
@@ -121,6 +125,7 @@ object RecordingScriptEditor {
     }
 
     fun updateStepParams(source: String, index: Int, paramsSource: String): String {
+        parseSteps(source)
         val document = JSONObject(source)
         val steps = document.getJSONArray("steps")
         require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
@@ -131,6 +136,7 @@ object RecordingScriptEditor {
     }
 
     fun insertStep(source: String, index: Int, action: String, paramsSource: String): String {
+        parseSteps(source)
         val document = JSONObject(source)
         val steps = document.getJSONArray("steps")
         require(steps.length() < 10000) { "单个脚本最多允许 10000 个步骤" }
@@ -394,7 +400,35 @@ object RecordingScriptEditor {
     private fun parseSteps(source: String): JSONArray {
         require(source.isNotBlank()) { "录制脚本不能为空" }
         val document = JSONObject(source)
-        require(document.optInt("version", -1) == 1) { "不支持的录制脚本版本" }
-        return document.getJSONArray("steps")
+        require(document.keys().asSequence().toSet() == setOf("version", "name", "steps")) {
+            "脚本必须且只能包含 version、name、steps"
+        }
+        val version = document.opt("version")
+        require(version is Number && version !is Double && version !is Float) {
+            "不支持的录制脚本版本"
+        }
+        val parsedVersion = try {
+            BigDecimal(version.toString()).intValueExact()
+        } catch (_: ArithmeticException) {
+            throw IllegalArgumentException("不支持的录制脚本版本")
+        } catch (_: NumberFormatException) {
+            throw IllegalArgumentException("不支持的录制脚本版本")
+        }
+        require(parsedVersion == 1) { "不支持的录制脚本版本" }
+        val name = document.opt("name")
+        require(name is String && name.isNotBlank()) { "脚本名称不能为空" }
+        val steps = document.opt("steps") as? JSONArray
+            ?: throw IllegalArgumentException("steps 必须是数组")
+        require(steps.length() <= 10000) { "单个脚本最多允许 10000 个步骤" }
+        for (index in 0 until steps.length()) {
+            val step = steps.optJSONObject(index)
+                ?: throw IllegalArgumentException("第 ${index + 1} 步格式错误")
+            require(step.keys().asSequence().toSet() == setOf("action", "params")) {
+                "第 ${index + 1} 步必须且只能包含 action、params"
+            }
+            require(step.opt("action") is String) { "第 ${index + 1} 步 action 必须是字符串" }
+            require(step.opt("params") is JSONObject) { "第 ${index + 1} 步 params 必须是对象" }
+        }
+        return steps
     }
 }
