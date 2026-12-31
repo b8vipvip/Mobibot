@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from copy import deepcopy
 import threading
 import time
@@ -15,7 +16,7 @@ from queue import Empty, Queue
 from mobibot.semantic import SemanticReceiver
 from mobibot.semantic_adb import AdbSemanticSession
 
-from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, QStandardPaths, QThread, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -46,6 +47,7 @@ from PySide6.QtWidgets import (
 
 from mobibot import AdbClient, DeviceInfo, OperationRecorder, Phone, ScreenSize
 from mobibot.project_assets import load_relative_template
+from ..template_library import TemplateLibrary
 from mobibot.recording import RecordingCapacityError
 from mobibot.errors import ScriptCancelledError
 from mobibot.script import (
@@ -1448,8 +1450,11 @@ class ScriptControlPanel(QGroupBox):
             template_input.setObjectName("template")
             browse_button = QPushButton("浏览…", template_row)
             browse_button.setObjectName("browse_template")
+            library_button = QPushButton("从抓抓资源库导入", template_row)
+            library_button.setObjectName("import_library_template")
             template_layout.addWidget(template_input, 1)
             template_layout.addWidget(browse_button)
+            template_layout.addWidget(library_button)
             form.addRow("模板资源路径：", template_row)
             fields["template"] = template_input
 
@@ -1477,7 +1482,78 @@ class ScriptControlPanel(QGroupBox):
                     return
                 template_input.setText(relative_name)
 
+            def import_library_template() -> None:
+                approved = self._step_dialog_scope()
+                if not self._step_dialog_current(approved):
+                    return
+                try:
+                    app_data = QStandardPaths.writableLocation(
+                        QStandardPaths.StandardLocation.AppDataLocation
+                    ) or str(Path.home() / ".mobibot")
+                    library = TemplateLibrary(Path(app_data) / "templates")
+                    assets = library.list()
+                except (OSError, ValueError) as exc:
+                    QMessageBox.warning(dialog, "读取模板资源库失败", str(exc))
+                    return
+                if not assets:
+                    QMessageBox.information(
+                        dialog, "模板资源库为空",
+                        "请先在“抓抓工具”中保存模板图片，再从资源库导入。",
+                    )
+                    return
+                labels = {
+                    f"{asset.name}（{asset.size_bytes // 1024} KB，{asset.sha256[:8]}）": asset
+                    for asset in assets
+                }
+                selected, accepted = QInputDialog.getItem(
+                    dialog, "从抓抓资源库导入模板", "选择模板：",
+                    list(labels), 0, False,
+                )
+                if (not accepted or selected not in labels
+                        or not self._step_dialog_current(approved)):
+                    return
+                asset = labels[selected]
+                try:
+                    payload = library.read(asset.sha256)
+                    root = self._script_directory.resolve(strict=True)
+                    if not root.is_dir():
+                        raise ValueError("当前脚本项目目录无效")
+                    assets_dir = root / "assets"
+                    if assets_dir.is_symlink():
+                        raise ValueError("项目 assets 目录不能是符号链接")
+                    assets_dir.mkdir(exist_ok=True)
+                    resolved_assets = assets_dir.resolve(strict=True)
+                    resolved_assets.relative_to(root)
+                    if not resolved_assets.is_dir():
+                        raise ValueError("项目 assets 路径不是目录")
+                    extension = Path(asset.file_name).suffix.lower()
+                    safe_stem = f"{asset.name[:30]}-{asset.sha256[:8]}"
+                    filename = f"{safe_stem}{extension}"
+                    target = resolved_assets / filename
+                    # Create exclusively: never overwrite a project asset or follow a link.
+                    descriptor = os.open(
+                        target,
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                        | getattr(os, "O_NOFOLLOW", 0),
+                        0o600,
+                    )
+                    try:
+                        with os.fdopen(descriptor, "wb") as stream:
+                            stream.write(payload)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                    except Exception:
+                        target.unlink(missing_ok=True)
+                        raise
+                    relative_name = target.relative_to(root).as_posix()
+                    load_relative_template(root, relative_name)
+                except (OSError, ValueError) as exc:
+                    QMessageBox.warning(dialog, "导入模板失败", str(exc))
+                    return
+                template_input.setText(relative_name)
+
             browse_button.clicked.connect(browse_template)
+            library_button.clicked.connect(import_library_template)
             float_field("threshold", "匹配阈值：", float(defaults.get("threshold", 0.9)), 0.0, 1.0)
             text_field(
                 "scales", "多尺度（逗号分隔，可选）：",
