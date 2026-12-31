@@ -334,3 +334,30 @@ class RecordingScriptEditorTest {
             ) {
                 RecordingScriptEditor.updateStepParams(source, 0, params)
             }
+
+    }
+
+    @Test
+    fun acceptsSdkValidExistingActionParameters() {
+        val variableRef = JSONObject().put("$" + "var", "username").toString()
+        val cases = listOf(
+            "double_tap" to """{"x":0,"y":0,"interval":0.05}""",
+            "text" to JSONObject().put("value", JSONObject(variableRef)).toString(),
+            "tap_image" to """{"template":"button.png","threshold":0.9,"scales":[0.8,1.0,1.2],"region":[0,0,100,80]}""",
+            "tap_color" to """{"rgb":[10,20,30],"mode":"euclidean","tolerance":442,"region":[0,0,100,80]}""",
+            "wait_text" to """{"target":"登录","exact":true,"language":"zh-CN","timeout":5,"interval":0.2,"region":[0,0,100,80]}""",
+            "set_variable" to """{"name":"user_name2","value":{"nested":[1,true,"ok"]}}""",
+            "repeat" to """{"count":0}""",
+            "if" to """{"left":1,"operator":"gte","right":0}""",
+        )
+        cases.forEach { (action, params) ->
+            val source = JSONObject()
+                .put("version", 1)
+                .put("steps", org.json.JSONArray().put(
+                    JSONObject().put("action", action).put("params", JSONObject("{}")),
+                ))
+                .toString()
+            RecordingScriptEditor.updateStepParams(source, 0, params)
+        }
+    }
+}
