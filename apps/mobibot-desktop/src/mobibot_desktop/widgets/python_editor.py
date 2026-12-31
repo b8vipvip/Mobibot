@@ -6,8 +6,10 @@ import codecs
 import os
 import sys
 import inspect
+import io
 import json
 import re
+import tokenize
 from datetime import datetime
 from pathlib import Path
 
@@ -210,6 +212,59 @@ class PythonCodeEditor(QPlainTextEdit):
         self.cursorPositionChanged.connect(self._highlight_current_line)
         self._update_line_number_area_width()
         self._highlight_current_line()
+
+    @staticmethod
+    def _indent_after_line(prefix: str, *, inside_string: bool = False) -> str:
+        """Preserve indentation and add a level after a complete suite header."""
+        indentation = re.match(r"[ \t]*", prefix).group()
+        if inside_string:
+            return indentation
+        code = prefix[len(indentation):]
+        meaningful = []
+        try:
+            for token in tokenize.generate_tokens(io.StringIO(code).readline):
+                if token.type not in {
+                    tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE,
+                    tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER,
+                }:
+                    meaningful.append(token)
+        except (tokenize.TokenError, IndentationError):
+            return indentation
+        # Strings, trailing comments and single-line suites must not be
+        # confused with a colon that opens a Python statement block.
+        headers = {
+            "if", "elif", "else", "for", "while", "try", "except", "finally",
+            "def", "class", "with", "async", "match", "case",
+        }
+        if (
+            meaningful and meaningful[0].type == tokenize.NAME
+            and meaningful[0].string in headers
+            and meaningful[-1].type == tokenize.OP and meaningful[-1].string == ":"
+        ):
+            indentation += "\t" if indentation and not indentation.strip("\t") else "    "
+        return indentation
+
+    def keyPressEvent(self, event) -> None:
+        if (
+            not self.isReadOnly()
+            and event.key() in {Qt.Key.Key_Return, Qt.Key.Key_Enter}
+            and event.modifiers() in {Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier}
+        ):
+            cursor = self.textCursor()
+            if not cursor.hasSelection():
+                previous = cursor.block().previous()
+                inside_string = previous.isValid() and previous.userState() > 0
+                cursor.movePosition(cursor.MoveOperation.StartOfBlock, cursor.MoveMode.KeepAnchor)
+                prefix = cursor.selectedText()
+                cursor = self.textCursor()
+                indentation = self._indent_after_line(prefix, inside_string=inside_string)
+                cursor.beginEditBlock()
+                cursor.insertText("\n" + indentation)
+                cursor.endEditBlock()
+                self.setTextCursor(cursor)
+                event.accept()
+                return
+        super().keyPressEvent(event)
 
     @property
     def breakpoints(self) -> frozenset[int]:
