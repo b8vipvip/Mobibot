@@ -118,9 +118,9 @@ class AndroidTemplateSampleSearchTest {
 
     @Test
     fun combinedWorkingSetUsesSelectedRegionInsteadOfFullScreenshotDimensions() {
-        // A 4096x4096 screenshot may be searched through a 256x256 region.
+        // A 4096x4096 screenshot may be searched through a 1024x1024 region.
         // The matching IntArray is region-sized, so a 1024x1024 template fits.
-        validateAndroidTemplateWorkingSet(256, 256, 1024, 1024)
+        validateAndroidTemplateWorkingSet(1024, 1024, 1024, 1024)
         assertThrows(IllegalArgumentException::class.java) {
             validateAndroidTemplateWorkingSet(4096, 4096, 1024, 1024)
         }
