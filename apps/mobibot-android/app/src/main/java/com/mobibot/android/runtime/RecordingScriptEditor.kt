@@ -63,6 +63,7 @@ object RecordingScriptEditor {
         val steps = document.getJSONArray("steps")
         require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
         steps.remove(index)
+        validateControlFlow(steps)
         return document.toString(2)
     }
 
@@ -93,6 +94,7 @@ object RecordingScriptEditor {
                 updated.put(JSONObject(step.toString()))
             }
         }
+        validateControlFlow(updated)
         document.put("steps", updated)
         return document.toString(2)
     }
@@ -102,7 +104,10 @@ object RecordingScriptEditor {
         val steps = document.getJSONArray("steps")
         require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
         require(targetIndex in 0 until steps.length()) { "目标步骤索引超出范围" }
-        if (index == targetIndex) return document.toString(2)
+        if (index == targetIndex) {
+            validateControlFlow(steps)
+            return document.toString(2)
+        }
         val reordered = (0 until steps.length())
             .map { steps.getJSONObject(it) }
             .toMutableList()
@@ -110,6 +115,7 @@ object RecordingScriptEditor {
         reordered.add(targetIndex, selected)
         val updated = JSONArray()
         reordered.forEach { updated.put(it) }
+        validateControlFlow(updated)
         document.put("steps", updated)
         return document.toString(2)
     }
@@ -137,6 +143,7 @@ object RecordingScriptEditor {
             if (stepIndex == index) updated.put(step)
             if (stepIndex < steps.length()) updated.put(steps.getJSONObject(stepIndex))
         }
+        validateControlFlow(updated)
         document.put("steps", updated)
         return document.toString(2)
     }
@@ -339,6 +346,48 @@ object RecordingScriptEditor {
                 validateJsonValue(value.get(index), depth + 1)
             }
             else -> throw IllegalArgumentException("参数必须是有效 JSON 数据")
+        }
+    }
+
+    private data class ControlFrame(
+        val action: String,
+        val startIndex: Int,
+        val elseIndex: Int? = null,
+    )
+
+    private fun validateControlFlow(steps: JSONArray) {
+        val stack = mutableListOf<ControlFrame>()
+        for (index in 0 until steps.length()) {
+            val action = steps.getJSONObject(index).getString("action")
+            when (action) {
+                "repeat", "if" -> stack.add(ControlFrame(action, index))
+                "end_repeat" -> {
+                    require(stack.lastOrNull()?.action == "repeat") {
+                        "第 ${index + 1} 步 end_repeat 没有匹配的 repeat"
+                    }
+                    stack.removeAt(stack.lastIndex)
+                }
+                "else" -> {
+                    val frame = stack.lastOrNull()
+                    require(frame != null && frame.action == "if") {
+                        "第 ${index + 1} 步 else 没有匹配的 if，或重复出现"
+                    }
+                    require(frame.elseIndex == null) {
+                        "第 ${index + 1} 步 if 不能包含多个 else"
+                    }
+                    stack[stack.lastIndex] = frame.copy(elseIndex = index)
+                }
+                "end_if" -> {
+                    require(stack.lastOrNull()?.action == "if") {
+                        "第 ${index + 1} 步 end_if 没有匹配的 if"
+                    }
+                    stack.removeAt(stack.lastIndex)
+                }
+            }
+        }
+        val unfinished = stack.lastOrNull()
+        require(unfinished == null) {
+            "第 ${(unfinished?.startIndex ?: 0) + 1} 步 ${unfinished?.action} 缺少结束标记"
         }
     }
 
