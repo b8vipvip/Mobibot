@@ -217,7 +217,7 @@ object AndroidScreenVision {
             bitmap.recycle()
         }
     }
-    private fun findImageUnlocked(
+    fun findImage(
         screenshotPng: ByteArray,
         templatePng: ByteArray,
         threshold: Double,
@@ -239,7 +239,7 @@ object AndroidScreenVision {
      * A candidate is accepted when the requested fraction of sampled RGB pixels
      * is within the per-channel tolerance. Returned boxes use screenshot pixels.
      */
-    fun findImage(
+    private fun findImageUnlocked(
         screenshotPng: ByteArray,
         templatePng: ByteArray,
         threshold: Double,
