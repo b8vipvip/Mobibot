@@ -313,8 +313,10 @@ object AndroidScreenVision {
                 ) ?: continue
                 val (scaledWidth, scaledHeight) = scaledSize
                 // Bound the two pixel arrays before allocating the scaled template.
+                // The source IntArray contains only the selected region, not the
+                // full decoded screenshot. Budget the memory actually allocated.
                 validateAndroidTemplateWorkingSet(
-                    sourceWidth, sourceHeight, scaledWidth, scaledHeight,
+                    region.width, region.height, scaledWidth, scaledHeight,
                 )
                 validScaleFound = true
                 val scaledTemplate = if (
