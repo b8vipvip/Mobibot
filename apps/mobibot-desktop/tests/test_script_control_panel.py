@@ -2412,6 +2412,50 @@ def test_add_step_dialog_exposes_ocr_actions_with_valid_defaults(monkeypatch) ->
     app.quit()
 
 @pytest.mark.parametrize(
+    ("action", "initial", "updated"),
+    [
+        ("tap_image", {"template": "assets/a.png", "threshold": 0.8},
+         {"template": "assets/b.png", "threshold": 0.91}),
+        ("wait_image", {"template": "assets/a.png", "threshold": 0.8, "timeout": 5, "interval": 0.5},
+         {"template": "assets/b.png", "threshold": 0.91, "timeout": 12, "interval": 0.2}),
+        ("tap_color", {"rgb": [1, 2, 3], "tolerance": 5},
+         {"rgb": [11, 22, 33], "tolerance": 9, "mode": "euclidean"}),
+        ("wait_color", {"rgb": [1, 2, 3], "tolerance": 5, "timeout": 5, "interval": 0.5},
+         {"rgb": [11, 22, 33], "tolerance": 9, "mode": "euclidean", "timeout": 15, "interval": 0.25}),
+        ("tap_text", {"target": "旧文字", "exact": True, "language": "zh"},
+         {"target": "新文字", "exact": False, "language": "chi_sim+eng"}),
+        ("wait_text", {"target": "旧文字", "exact": True, "language": "zh", "timeout": 5, "interval": 0.5},
+         {"target": "新文字", "exact": False, "language": "chi_sim+eng", "timeout": 15, "interval": 0.25}),
+    ],
+)
+def test_edit_visual_step_uses_typed_form_and_commits_updated_params(
+    monkeypatch, action, initial, updated
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    panel = ScriptControlPanel()
+    assert panel._commit_step_changes([ScriptStep(action, initial)], 0)
+    selected = {}
+    def edit_form(selected_action, defaults):
+        selected["action"] = selected_action
+        selected["defaults"] = defaults
+        return updated, True
+    monkeypatch.setattr(panel, "_visual_step_params_dialog", edit_form)
+    monkeypatch.setattr(
+        QInputDialog, "getMultiLineText",
+        lambda *_args: (_ for _ in ()).throw(AssertionError("visual edit must not use raw JSON")),
+    )
+
+    panel.edit_step()
+
+    assert selected["action"] == action
+    assert selected["defaults"] == initial
+    assert panel.current_script is not None
+    assert panel.current_script.steps[0] == ScriptStep(action, updated)
+    panel.close()
+    app.processEvents()
+
+
+@pytest.mark.parametrize(
     ("action", "configure", "expected"),
     [
         (

@@ -1766,14 +1766,27 @@ class ScriptControlPanel(QGroupBox):
             return
         approved = self._step_dialog_scope()
         step = self._steps[index]
-        raw, accepted = QInputDialog.getMultiLineText(
-            self, f"编辑第 {index + 1} 步", "JSON 参数：",
-            json.dumps(step.params, ensure_ascii=False, indent=2),
-        )
-        if not accepted or not self._step_dialog_current(approved):
-            return
         try:
-            params = parse_editor_object(raw)
+            if step.action in {
+                "tap_image", "wait_image", "tap_color", "wait_color",
+                "tap_text", "wait_text",
+            }:
+                # Keep editing on the same typed form used by Add Step. This
+                # preserves safe project-relative template browsing/import and
+                # avoids forcing routine visual edits through raw JSON.
+                params, accepted = self._visual_step_params_dialog(
+                    step.action, deepcopy(step.params),
+                )
+                if not accepted or params is None or not self._step_dialog_current(approved):
+                    return
+            else:
+                raw, accepted = QInputDialog.getMultiLineText(
+                    self, f"编辑第 {index + 1} 步", "JSON 参数：",
+                    json.dumps(step.params, ensure_ascii=False, indent=2),
+                )
+                if not accepted or not self._step_dialog_current(approved):
+                    return
+                params = parse_editor_object(raw)
             updated = ScriptStep(step.action, params)
         except (json.JSONDecodeError, TypeError, ValueError) as exc:
             self.status_changed.emit(f"步骤参数无效：{exc}")
