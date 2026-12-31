@@ -91,11 +91,8 @@ class PythonSyntaxHighlighter(QSyntaxHighlighter):
             (re.compile(r"\b(?:" + "|".join(builtins.split()) + r")\b"), builtin_format)
         )
 
-        string_format = QTextCharFormat()
-        string_format.setForeground(QColor("#CE9178"))
-        self._rules.append(
-            (re.compile(r"""(?:[rRuUbBfF]{0,2})(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""), string_format)
-        )
+        self._string_format = QTextCharFormat()
+        self._string_format.setForeground(QColor("#CE9178"))
 
         number_format = QTextCharFormat()
         number_format.setForeground(QColor("#B5CEA8"))
@@ -103,14 +100,72 @@ class PythonSyntaxHighlighter(QSyntaxHighlighter):
             (re.compile(r"\b(?:0[xX][0-9A-Fa-f]+|\d+(?:\.\d+)?)\b"), number_format)
         )
 
-        comment_format = QTextCharFormat()
-        comment_format.setForeground(QColor("#6A9955"))
-        self._rules.append((re.compile(r"#.*$"), comment_format))
+        self._comment_format = QTextCharFormat()
+        self._comment_format.setForeground(QColor("#6A9955"))
+
+    # Match a quote (optionally preceded by a Python string prefix) or a
+    # comment marker, in source order. A marker inside a string is skipped.
+    _literal_start = re.compile(
+        r"(?:(?<!\w)(?i:br|rb|fr|rf|r|u|b|f))?"
+        r"(?P<quote>\"\"\"|'''|\"|')|(?P<comment>#)"
+    )
+    _multiline_quotes = ("", "'''", '"""')
+
+    @staticmethod
+    def _string_end(text: str, start: int, quote: str) -> int | None:
+        """Return the exclusive end of an unescaped closing delimiter."""
+        index = start
+        while index < len(text):
+            if text[index] == "\\":
+                index += 2
+            elif text.startswith(quote, index):
+                return index + len(quote)
+            else:
+                index += 1
+        return None
 
     def highlightBlock(self, text: str) -> None:
+        # Python indexes Unicode code points, whereas Qt formats UTF-16
+        # offsets. Emoji and other supplementary characters take two units.
+        offsets = [0]
+        for character in text:
+            offsets.append(offsets[-1] + (2 if ord(character) > 0xFFFF else 1))
+
+        def apply(start: int, end: int, text_format: QTextCharFormat) -> None:
+            self.setFormat(offsets[start], offsets[end] - offsets[start], text_format)
+
         for pattern, text_format in self._rules:
             for match in pattern.finditer(text):
-                self.setFormat(match.start(), match.end() - match.start(), text_format)
+                apply(match.start(), match.end(), text_format)
+
+        previous = self.previousBlockState()
+        self.setCurrentBlockState(0)
+        index = 0
+        if 0 < previous < len(self._multiline_quotes):
+            quote = self._multiline_quotes[previous]
+            end = self._string_end(text, 0, quote)
+            if end is None:
+                apply(0, len(text), self._string_format)
+                self.setCurrentBlockState(previous)
+                return
+            apply(0, end, self._string_format)
+            index = end
+
+        # Strings and comments override keyword/number matches. Processing
+        # the next lexical marker in sequence also handles trailing comments.
+        while match := self._literal_start.search(text, index):
+            if match.group("comment"):
+                apply(match.start(), len(text), self._comment_format)
+                return
+            quote = match.group("quote")
+            end = self._string_end(text, match.end(), quote)
+            if end is None:
+                apply(match.start(), len(text), self._string_format)
+                if len(quote) == 3:
+                    self.setCurrentBlockState(self._multiline_quotes.index(quote))
+                return
+            apply(match.start(), end, self._string_format)
+            index = end
 
 
 class _LineNumberArea(QWidget):

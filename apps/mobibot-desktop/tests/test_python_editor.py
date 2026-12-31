@@ -120,6 +120,64 @@ def test_python_editor_has_line_number_area_and_highlighter() -> None:
     app.processEvents()
 
 
+def test_python_highlighter_respects_strings_comments_and_multiline_state() -> None:
+    app = _app()
+    editor = PythonCodeEditor()
+    highlighter = PythonSyntaxHighlighter(editor.document())
+    source = "\n".join((
+        'value = "id#123"  # note 456',
+        "doc = r'''first",
+        "if 123 # still string",
+        "last''' + str(42)",
+        'emoji = "😀"; print(42) # comment',
+        'escaped = "a\\"#123" # outside',
+        'data = """first',
+        'second""" + True',
+        '',
+        'return_value = None',
+    ))
+    editor.setPlainText(source)
+    highlighter.rehighlight()
+    app.processEvents()
+
+    def color(line: int, token: str) -> str:
+        block = editor.document().findBlockByNumber(line)
+        index = block.text().index(token)
+        position = len(block.text()[:index].encode("utf-16-le")) // 2
+        for run in block.layout().formats():
+            if run.start <= position < run.start + run.length:
+                return run.format.foreground().color().name()
+        return ""
+
+    assert color(0, "#123") == "#ce9178"
+    assert color(0, "123") == "#ce9178"
+    assert color(0, "# note") == "#6a9955"
+    assert color(0, "456") == "#6a9955"
+    assert color(1, "r'''") == "#ce9178"
+    assert color(2, "if") == "#ce9178"
+    assert color(2, "# still") == "#ce9178"
+    assert color(3, "last") == "#ce9178"
+    assert color(3, "str") == "#dcdcaa"
+    assert color(3, "42") == "#b5cea8"
+    assert color(4, "😀") == "#ce9178"
+    assert color(4, "print") == "#dcdcaa"
+    assert color(4, "42") == "#b5cea8"
+    assert color(4, "# comment") == "#6a9955"
+    assert color(5, "#123") == "#ce9178"
+    assert color(5, "# outside") == "#6a9955"
+    assert color(7, "second") == "#ce9178"
+    assert color(7, "True") == "#c586c0"
+    assert color(9, "None") == "#c586c0"
+
+    # Editing an opening delimiter must invalidate downstream block state.
+    editor.setPlainText(source.replace("r'''first", "'first'"))
+    highlighter.rehighlight()
+    assert color(2, "if") == "#c586c0"
+    assert color(2, "# still") == "#6a9955"
+    editor.close()
+    app.processEvents()
+
+
 def test_editor_failed_save_preserves_existing_script(tmp_path: Path, monkeypatch) -> None:
     from PySide6.QtCore import QSaveFile
 

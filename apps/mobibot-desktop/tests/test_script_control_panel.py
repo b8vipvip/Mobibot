@@ -1259,6 +1259,8 @@ def test_phone_pairing_lifecycle(monkeypatch) -> None:
 
     app = QApplication.instance() or QApplication([])
     panel = ScriptControlPanel()
+    now = 1_000_000_000
+    panel._operation_recorder = OperationRecorder(clock_ns=lambda: now)
     panel.set_device(_ready_phone("phone"))
     panel.start_recording()
     monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("0" * 16, True))
@@ -1288,10 +1290,12 @@ def test_phone_pairing_lifecycle(monkeypatch) -> None:
     panel._receive_phone()
     assert panel.event_timeline_table.rowCount() == 0
     panel.set_action_pending(False)
+    now += 25_000_000
     panel._receive_phone()
     assert link.acks.get_nowait() == 1
     assert panel.event_timeline_table.rowCount() == 1
-    assert panel.event_timeline_table.item(0, 4).text() == "0"
+    # The first observation is anchored to the desktop receipt clock.
+    assert panel.event_timeline_table.item(0, 4).text() == "25"
     second_page = {
         **page,
         "next_cursor": 2,
@@ -1302,6 +1306,8 @@ def test_phone_pairing_lifecycle(monkeypatch) -> None:
         }],
     }
     link.pages.put(("android", second_page))
+    # Subsequent elapsed values use Android source deltas, not host polling.
+    now += 10_000_000
     panel._receive_phone()
     assert link.acks.get_nowait() == 2
     assert panel.event_timeline_table.rowCount() == 2
