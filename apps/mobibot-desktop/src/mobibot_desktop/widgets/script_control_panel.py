@@ -73,13 +73,17 @@ def _safe_recording_detail_value(value: object) -> object:
             sensitive = (
                 normalized in {
                     "value", "text", "contentdescription", "inputtext",
-                    "enteredtext", "textinput", "displaytext", "clipboard", "password", "passwd",
+                    "enteredtext", "textinput", "displaytext", "clipboard",
+                    "password", "passwd", "apikey", "accesskey", "clientsecret",
+                    "cookie", "setcookie", "sessionid", "auth", "hint",
+                    "label", "accessibilitylabel", "accessibilitytext",
                 }
                 or any(
                     marker in normalized
                     for marker in (
                         "password", "passwd", "secret", "token",
                         "authorization", "credential", "clipboard",
+                        "apikey", "accesskey", "cookie", "session",
                     )
                 )
                 or normalized.endswith(("inputvalue", "enteredvalue"))
