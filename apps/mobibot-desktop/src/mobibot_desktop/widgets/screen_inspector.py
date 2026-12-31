@@ -300,8 +300,12 @@ class ScreenImageView(QLabel):
     def set_annotation_tool(self, tool: str) -> None:
         if tool not in {"rectangle", "arrow", "text"}:
             raise ValueError("不支持的截图标注工具")
-        self._annotation_tool = tool
-        self.update()
+        if tool != self._annotation_tool:
+            # A pending drag belongs to the tool active at press time.
+            self._press_point = None
+            self._current_point = None
+            self._annotation_tool = tool
+            self.update()
 
     @property
     def can_undo_annotation(self) -> bool:
@@ -524,7 +528,14 @@ class ScreenImageView(QLabel):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        before = self._display_rect
         self._render_image()
+        if self._display_rect != before:
+            # Viewport coordinates captured before resizing no longer refer
+            # to the same image pixels. Cancel an unfinished gesture.
+            self._press_point = None
+            self._current_point = None
+            self.update()
 
     def _read_pixel(self, point: QPointF) -> None:
         mapped = self.map_to_image(
@@ -585,9 +596,11 @@ class ScreenImageView(QLabel):
                     )
                     if first is not None and last is not None and first != last:
                         self.add_gesture_arrow(first, last)
-                else:
+                elif not self._annotation_mode:
                     self._selected_region = region
                     self.region_selected.emit(*region)
+                # Text annotations are click-only. A drag in text mode must
+                # not silently fall through into the ordinary region picker.
                 self.update()
                 event.accept()
                 return
@@ -605,7 +618,10 @@ class ScreenImageView(QLabel):
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
         region = self._selected_region
-        if region is None and self._press_point is not None and self._current_point is not None:
+        if (
+            region is None and self._press_point is not None and self._current_point is not None
+            and not (self._annotation_mode and self._annotation_tool == "text")
+        ):
             region = self.map_region_to_image(
                 self._image.width(),
                 self._image.height(),
