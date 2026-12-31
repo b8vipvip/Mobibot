@@ -1246,7 +1246,7 @@ class ScriptControlPanel(QGroupBox):
             "是" if replayable else "否",
         )
         detail_text = ""
-        if isinstance(details, dict):
+        if hasattr(details, "items"):
             # Keep useful diagnostic facts available on hover without exposing
             # explicitly recorded text input or accessibility text content.
             safe_details = {
