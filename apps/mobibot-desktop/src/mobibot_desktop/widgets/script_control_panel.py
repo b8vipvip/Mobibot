@@ -63,6 +63,35 @@ from ..file_io import FileIdentity, file_identity, read_utf8_snapshot, write_utf
 from ..structured_editor_json import parse_editor_object
 
 
+def _safe_recording_detail_value(value: object) -> object:
+    """Recursively remove user-entered and credential-like fields from hover details."""
+    if hasattr(value, "items"):
+        safe: dict[str, object] = {}
+        for raw_key, raw_value in value.items():
+            key = str(raw_key)
+            normalized = "".join(char for char in key.casefold() if char.isalnum())
+            sensitive = (
+                normalized in {
+                    "value", "text", "contentdescription", "inputtext",
+                    "enteredtext", "clipboard", "password", "passwd",
+                }
+                or any(
+                    marker in normalized
+                    for marker in (
+                        "password", "passwd", "secret", "token",
+                        "authorization", "credential", "clipboard",
+                    )
+                )
+                or normalized.endswith(("inputvalue", "enteredvalue"))
+            )
+            if not sensitive:
+                safe[key] = _safe_recording_detail_value(raw_value)
+        return safe
+    if isinstance(value, (list, tuple)):
+        return [_safe_recording_detail_value(item) for item in value]
+    return value
+
+
 class _ReorderableStepList(QListWidget):
     """支持拖放排序，并将新的步骤索引顺序交给脚本面板校验。"""
 
@@ -1249,10 +1278,7 @@ class ScriptControlPanel(QGroupBox):
         if hasattr(details, "items"):
             # Keep useful diagnostic facts available on hover without exposing
             # explicitly recorded text input or accessibility text content.
-            safe_details = {
-                key: value for key, value in details.items()
-                if key not in {"value", "text", "content_description"}
-            }
+            safe_details = _safe_recording_detail_value(details)
             if safe_details:
                 detail_text = "事件详情：" + json.dumps(
                     safe_details, ensure_ascii=False,
