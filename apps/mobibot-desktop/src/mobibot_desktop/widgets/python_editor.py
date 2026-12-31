@@ -998,6 +998,7 @@ class PythonEditorPanel(QWidget):
             return False
         self.status_changed.emit(f"运行日志已导出：{target}")
         return True
+
     @property
     def file_path(self) -> Path | None:
         return self._file_path
