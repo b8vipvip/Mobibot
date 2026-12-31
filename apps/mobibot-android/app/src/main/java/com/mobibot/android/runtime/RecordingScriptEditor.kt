@@ -395,6 +395,6 @@ object RecordingScriptEditor {
         require(source.isNotBlank()) { "录制脚本不能为空" }
         val document = JSONObject(source)
         require(document.optInt("version", -1) == 1) { "不支持的录制脚本版本" }
-        return document.getJSONArray("steps").also(::validateControlFlow)
+        return document.getJSONArray("steps")
     }
 }
