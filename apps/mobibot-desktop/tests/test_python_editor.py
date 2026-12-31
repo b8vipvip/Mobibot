@@ -51,6 +51,36 @@ def test_breakpoint_toggle_clear_and_line_gutter_click() -> None:
     app.processEvents()
 
 
+def test_python_editor_auto_indents_new_lines_without_misreading_literals() -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    app = _app()
+    editor = PythonCodeEditor()
+    highlighter = PythonSyntaxHighlighter(editor.document())
+    for source, indentation in (
+        ("if True:  # comment", "    "),
+        ("    for item in items:", "        "),
+        ("    print('colon:')", "    "),
+        ("    value = 42 # comment:", "    "),
+        ("if True: pass", ""),
+        ("\tif True:", "\t\t"),
+        ("doc = '''text\nif False:", ""),
+        ("if True:\n    ", "    "),
+    ):
+        editor.setPlainText(source)
+        highlighter.rehighlight()
+        cursor = editor.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        editor.setTextCursor(cursor)
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        assert editor.toPlainText() == source + "\n" + indentation, source
+        editor.undo()
+        assert editor.toPlainText() == source
+    editor.close()
+    app.processEvents()
+
+
 def test_editor_can_set_and_insert_python_code() -> None:
     app = _app()
     panel = PythonEditorPanel()
