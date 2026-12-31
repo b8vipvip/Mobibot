@@ -1251,7 +1251,7 @@ def test_phone_pairing_lifecycle(monkeypatch) -> None:
         "events": [{
             **page["events"][0],
             "sequence": 2,
-            "elapsed_realtime_ns": 199,
+            "elapsed_realtime_ns": 100_000_099,
         }],
     }
     link.pages.put(("android", second_page))
