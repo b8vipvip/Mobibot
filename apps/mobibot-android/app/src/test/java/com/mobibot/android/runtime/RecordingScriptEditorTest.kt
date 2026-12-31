@@ -167,7 +167,7 @@ class RecordingScriptEditorTest {
         repeat(10_000) {
             steps.put(JSONObject().put("action", "wait").put("params", JSONObject().put("seconds", 0)))
         }
-        val fullScript = JSONObject().put("version", 1).put("steps", steps).toString()
+        val fullScript = JSONObject().put("version", 1).put("name", "测试脚本").put("steps", steps).toString()
 
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
             RecordingScriptEditor.duplicateStep(fullScript, 0)
@@ -327,6 +327,7 @@ class RecordingScriptEditorTest {
         invalidCases.forEach { (action, params) ->
             val source = JSONObject()
                 .put("version", 1)
+                .put("name", "测试脚本")
                 .put("steps", org.json.JSONArray().put(
                     JSONObject().put("action", action).put("params", JSONObject("{}")),
                 ))
