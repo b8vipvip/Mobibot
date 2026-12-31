@@ -267,9 +267,11 @@ object RecordingScriptEditor {
     }
 
     private fun requireIntegerRange(value: Any?, label: String, minimum: Int, maximum: Int) {
-        require(value is Number) { "$label 必须是整数" }
+        require(value is Number && value !is Double && value !is Float) { "$label 必须是整数" }
         val integer = try {
-            BigDecimal(value.toString()).longValueExact()
+            val decimal = BigDecimal(value.toString())
+            require(decimal.scale() <= 0) { "$label 必须是整数" }
+            decimal.longValueExact()
         } catch (_: ArithmeticException) {
             throw IllegalArgumentException("$label 必须是整数")
         } catch (_: NumberFormatException) {
