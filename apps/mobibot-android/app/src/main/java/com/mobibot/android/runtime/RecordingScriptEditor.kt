@@ -340,7 +340,13 @@ object RecordingScriptEditor {
             null -> throw IllegalArgumentException("JSON 参数不能为空")
             JSONObject.NULL -> Unit
             is String, is Boolean -> Unit
-            is Number -> requireFiniteRangeValue(value, "JSON 数字", -Double.MAX_VALUE, Double.MAX_VALUE)
+            is Number -> {
+                // Python json.loads keeps integer tokens as arbitrary-precision ints.
+                // Floating-point tokens are bounded by the strict JSON preflight.
+                if (value is Double || value is Float) {
+                    require(value.toDouble().isFinite()) { "JSON 数字必须有限" }
+                }
+            }
             is JSONObject -> {
                 val iterator = value.keys()
                 while (iterator.hasNext()) {
