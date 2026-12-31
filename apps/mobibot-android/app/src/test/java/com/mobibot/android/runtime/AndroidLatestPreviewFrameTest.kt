@@ -1,5 +1,10 @@
 package com.mobibot.android.runtime
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -61,4 +66,52 @@ class AndroidLatestPreviewFrameTest {
         assertThrows(IllegalStateException::class.java) { mailbox.begin() }
     }
 
+    @Test
+    fun concurrentOffersAndCloseDisposeEveryFrameExactlyOnce() {
+        val disposed = ConcurrentHashMap.newKeySet<Int>()
+        val duplicateDisposals = AtomicInteger()
+        val mailbox = AndroidLatestPreviewFrame<Int> {
+            if (!disposed.add(it)) duplicateDisposals.incrementAndGet()
+        }
+        val session = mailbox.begin()
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(5)
+        try {
+            val producers = (0 until 4).map { producer ->
+                executor.submit {
+                    start.await()
+                    repeat(1_000) { frame ->
+                        mailbox.offer(session, producer * 1_000 + frame)
+                    }
+                }
+            }
+            val closer = executor.submit {
+                start.await()
+                mailbox.close()
+            }
+            start.countDown()
+            producers.forEach { it.get(10, TimeUnit.SECONDS) }
+            closer.get(10, TimeUnit.SECONDS)
+            mailbox.close()
+            assertEquals(4_000, disposed.size)
+            assertEquals(0, duplicateDisposals.get())
+            assertFalse(mailbox.isActive(session))
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun disposalFailureDoesNotBreakReplacementOrTerminalClose() {
+        val mailbox = AndroidLatestPreviewFrame<Int> {
+            if (it == 1 || it == 3) error("simulated bitmap recycle failure")
+        }
+        val session = mailbox.begin()
+        assertTrue(mailbox.offer(session, 1))
+        assertFalse(mailbox.offer(session, 2))
+        assertEquals(2, mailbox.take(session))
+        assertTrue(mailbox.offer(session, 3))
+        mailbox.close()
+        assertThrows(IllegalStateException::class.java) { mailbox.begin() }
+    }
 }
