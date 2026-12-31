@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class AndroidTextRecognitionTaskTest {
@@ -65,4 +66,33 @@ class AndroidTextRecognitionTaskTest {
 
         assertTrue(released.get())
     }
+
+    @Test
+    fun outstandingVisionLeaseRejectsOcrBeforeScreenCapture() {
+        val lease = checkNotNull(AndroidVisionTaskGateOwner.gate.tryAcquire())
+        var captured = false
+        try {
+            assertThrows(IllegalStateException::class.java) {
+                AndroidTextRecognition.recognizeCaptured(
+                    { captured = true; byteArrayOf(1, 2, 3) }, "zh", 10,
+                )
+            }
+            assertFalse(captured)
+        } finally {
+            lease.close()
+        }
+    }
+
+
+    @Test
+    fun captureFailureReleasesOcrVisionLease() {
+        val failure = IllegalStateException("capture failed")
+        val actual = assertThrows(IllegalStateException::class.java) {
+            AndroidTextRecognition.recognizeCaptured({ throw failure }, "zh", 10)
+        }
+        assertTrue(actual === failure)
+        val next = checkNotNull(AndroidVisionTaskGateOwner.gate.tryAcquire())
+        assertTrue(next.close())
+    }
+
 }

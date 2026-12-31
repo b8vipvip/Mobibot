@@ -74,18 +74,52 @@ object AndroidTextRecognition {
         regionWidth: Int = -1,
         regionHeight: Int = -1,
     ): String {
+        validateRequest(language, maxResults)
+        val lease = acquireVisionLease()
+        return recognizeWithLease(png, language, maxResults, regionX, regionY, regionWidth, regionHeight, lease)
+    }
+
+    /** Acquire the native vision lease before capturing, so a stale OCR task blocks new screenshots too. */
+    internal fun recognizeCaptured(
+        capture: () -> ByteArray,
+        language: String,
+        maxResults: Int,
+        regionX: Int = -1,
+        regionY: Int = -1,
+        regionWidth: Int = -1,
+        regionHeight: Int = -1,
+    ): String {
+        validateRequest(language, maxResults)
+        val lease = acquireVisionLease()
+        val png = try {
+            capture()
+        } catch (error: Throwable) {
+            lease.close()
+            throw error
+        }
+        return recognizeWithLease(png, language, maxResults, regionX, regionY, regionWidth, regionHeight, lease)
+    }
+
+    private fun validateRequest(language: String, maxResults: Int) {
         require(language in setOf("zh", "zh-CN", "chi_sim", "chi_sim+eng", "eng")) {
             "Android 内置 OCR 当前支持中文和拉丁文字，language 请使用 zh 或 eng"
         }
         require(maxResults in 1..500) { "OCR 最大结果数必须在 1 到 500 之间" }
-        require(
-            png.size >= 24 && png.copyOfRange(0, 8).contentEquals(
-                byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),
-            ),
-        ) { "OCR 输入必须是有效 PNG 图片" }
+    }
 
-        val lease = gate.tryAcquire()
-            ?: throw IllegalStateException("上一次原生视觉任务尚未结束，请稍后再试")
+    private fun acquireVisionLease(): AndroidVisionTaskGate.Lease =
+        gate.tryAcquire() ?: throw IllegalStateException("上一次原生视觉任务尚未结束，请稍后再试")
+
+    private fun recognizeWithLease(
+        png: ByteArray,
+        language: String,
+        maxResults: Int,
+        regionX: Int,
+        regionY: Int,
+        regionWidth: Int,
+        regionHeight: Int,
+        lease: AndroidVisionTaskGate.Lease,
+    ): String {
         var original: android.graphics.Bitmap? = null
         var cropped: android.graphics.Bitmap? = null
         var processing: com.google.android.gms.tasks.Task<*>? = null
@@ -101,6 +135,11 @@ object AndroidTextRecognition {
             }
         }
         try {
+            require(
+                png.size >= 24 && png.copyOfRange(0, 8).contentEquals(
+                    byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),
+                ),
+            ) { "OCR 输入必须是有效 PNG 图片" }
             val bitmap = decodeVisionBitmap(png, "OCR 输入图片").also { original = it }
             // The completion listener may recycle the image before await()
             // returns; retain dimensions before native ownership transfers.
