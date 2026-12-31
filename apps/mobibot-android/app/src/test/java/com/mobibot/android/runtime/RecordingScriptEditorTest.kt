@@ -262,4 +262,40 @@ class RecordingScriptEditorTest {
         assertEquals(1.0, params.getDouble("duration"), 0.0001)
     }
 
+
+    @Test
+    fun rejectsInvalidDoubleTapIntervalAndCoordinates() {
+        val script = """{"version":1,"steps":[
+            {"action":"double_tap","params":{"x":10,"y":20}}
+        ]}"""
+        listOf(
+            """{"x":10,"y":20,"interval":0.01}""",
+            """{"x":10,"y":20,"interval":1.1}""",
+            """{"x":10.5,"y":20}""",
+            """{"x":true,"y":20}""",
+            """{"x":-1,"y":20}""",
+        ).forEach { params ->
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                RecordingScriptEditor.updateStepParams(script, 0, params)
+            }
+        }
+    }
+
+    @Test
+    fun rejectsInvalidDragCoordinatesAndDuration() {
+        val script = """{"version":1,"steps":[
+            {"action":"drag","params":{"x1":10,"y1":20,"x2":30,"y2":40,"duration":0.8}}
+        ]}"""
+        listOf(
+            """{"x1":10,"y1":20,"x2":30.5,"y2":40,"duration":0.8}""",
+            """{"x1":10,"y1":20,"x2":30,"y2":40,"duration":0}""",
+            """{"x1":10,"y1":20,"x2":30,"y2":40,"duration":-1}""",
+            """{"x1":10,"y1":20,"x2":30,"y2":40,"duration":true}""",
+        ).forEach { params ->
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                RecordingScriptEditor.updateStepParams(script, 0, params)
+            }
+        }
+    }
+
 }
