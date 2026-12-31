@@ -1,5 +1,6 @@
 package com.mobibot.android.runtime
 
+import java.math.BigDecimal
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -166,11 +167,15 @@ object RecordingScriptEditor {
 
     private fun requireCoordinate(params: JSONObject, key: String) {
         val value = params.opt(key)
-        require(value is Number && value !is Double && value !is Float) {
-            "$key 必须是非负整数"
+        require(value is Number) { "$key 必须是非负整数" }
+        val integer = try {
+            BigDecimal(value.toString()).longValueExact()
+        } catch (_: ArithmeticException) {
+            throw IllegalArgumentException("$key 必须是非负整数")
+        } catch (_: NumberFormatException) {
+            throw IllegalArgumentException("$key 必须是非负整数")
         }
-        val number = value.toLong()
-        require(number in 0..Int.MAX_VALUE.toLong()) { "$key 必须是非负整数" }
+        require(integer in 0..Int.MAX_VALUE.toLong()) { "$key 必须是非负整数" }
     }
 
     private fun requireFiniteRange(
@@ -182,12 +187,15 @@ object RecordingScriptEditor {
     ) {
         val value = params.opt(key)
         require(value is Number) { "$key 必须是有限数字" }
-        val number = value.toDouble()
-        require(
-            number.isFinite() &&
-                (if (exclusiveMin) number > minimum else number >= minimum) &&
-                number <= maximum,
-        ) { "$key 超出允许范围" }
+        val number = try {
+            BigDecimal(value.toString())
+        } catch (_: NumberFormatException) {
+            throw IllegalArgumentException("$key 必须是有限数字")
+        }
+        val min = BigDecimal.valueOf(minimum)
+        val max = BigDecimal.valueOf(maximum)
+        val aboveMinimum = if (exclusiveMin) number > min else number >= min
+        require(aboveMinimum && number <= max) { "$key 超出允许范围" }
     }
 
     private fun parseSteps(source: String): JSONArray {
