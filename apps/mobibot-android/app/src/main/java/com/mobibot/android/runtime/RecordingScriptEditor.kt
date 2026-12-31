@@ -150,7 +150,44 @@ object RecordingScriptEditor {
         require(missing.isEmpty()) { "$action 缺少必要参数：${missing.joinToString()}" }
         val unknown = keys - allowed
         require(unknown.isEmpty()) { "$action 包含未知参数：${unknown.joinToString()}" }
+        when (action) {
+            "double_tap" -> {
+                requireCoordinate(params, "x")
+                requireCoordinate(params, "y")
+                if (params.has("interval")) requireFiniteRange(params, "interval", 0.05, 1.0)
+            }
+            "drag" -> {
+                listOf("x1", "y1", "x2", "y2").forEach { requireCoordinate(params, it) }
+                requireFiniteRange(params, "duration", 0.0, Double.MAX_VALUE, exclusiveMin = true)
+            }
+        }
         return params
+    }
+
+    private fun requireCoordinate(params: JSONObject, key: String) {
+        val value = params.opt(key)
+        require(value is Number && value !is Double && value !is Float) {
+            "$key 必须是非负整数"
+        }
+        val number = value.toLong()
+        require(number in 0..Int.MAX_VALUE.toLong()) { "$key 必须是非负整数" }
+    }
+
+    private fun requireFiniteRange(
+        params: JSONObject,
+        key: String,
+        minimum: Double,
+        maximum: Double,
+        exclusiveMin: Boolean = false,
+    ) {
+        val value = params.opt(key)
+        require(value is Number) { "$key 必须是有限数字" }
+        val number = value.toDouble()
+        require(
+            number.isFinite() &&
+                (if (exclusiveMin) number > minimum else number >= minimum) &&
+                number <= maximum,
+        ) { "$key 超出允许范围" }
     }
 
     private fun parseSteps(source: String): JSONArray {
