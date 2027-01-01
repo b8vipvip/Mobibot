@@ -44,6 +44,9 @@ def test_find_image_accepts_screen_frame_and_region_offset() -> None:
     assert matches
     assert matches[0].x == 12
     assert matches[0].y == 9
+    import hashlib
+
+    assert matches[0].frame_sha256 == hashlib.sha256(source).hexdigest()
 
 
 def test_find_image_returns_no_match_when_template_is_different() -> None:

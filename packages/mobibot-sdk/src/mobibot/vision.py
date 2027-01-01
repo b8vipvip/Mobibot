@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
@@ -97,6 +98,8 @@ def find_color(
     ):
         raise ValueError("最大结果数必须是 1 到 5000 之间的整数")
 
+    payload = image.png if isinstance(image, ScreenFrame) else image
+    frame_sha256 = hashlib.sha256(payload).hexdigest() if isinstance(image, ScreenFrame) else None
     pixels = _load_rgb(image)
     image_width, image_height = pixels.size
     if region is None:
@@ -133,7 +136,7 @@ def find_color(
                 )
                 matched = distance_squared <= tolerance * tolerance
             if matched:
-                matches.append(ColorMatch(x=x, y=y, rgb=actual))
+                matches.append(ColorMatch(x=x, y=y, rgb=actual, frame_sha256=frame_sha256))
                 if len(matches) >= max_results:
                     return matches
     return matches
@@ -238,6 +241,7 @@ def find_image(
     normalized_scales = tuple(dict.fromkeys(float(scale) for scale in scales))
 
     payload = image.png if isinstance(image, ScreenFrame) else image
+    frame_sha256 = hashlib.sha256(payload).hexdigest() if isinstance(image, ScreenFrame) else None
     cv2, source = _decode_bgr(
         payload, label="截图", validated_png=isinstance(image, ScreenFrame),
     )
@@ -308,6 +312,7 @@ def find_image(
                     width=scaled_width,
                     height=scaled_height,
                     score=float(max_score),
+                    frame_sha256=frame_sha256,
                 )
             )
             x1 = max(0, match_x - suppress_x)
