@@ -573,4 +573,36 @@ class RecordingScriptEditorTest {
         }
     }
 
+
+    @Test
+    fun rejectsDuplicateFieldsInEditedActionParametersBeforeOrgJsonNormalization() {
+        val duplicateParams = listOf(
+            """{"x":40,"x":50,"y":60}""",
+            """{"x":40,"\\u0078":50,"y":60}""",
+        )
+        duplicateParams.forEach { params ->
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                RecordingScriptEditor.updateStepParams(source, 1, params)
+            }
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                RecordingScriptEditor.insertStep(source, 1, "tap", params)
+            }
+        }
+    }
+
+    @Test
+    fun rejectsMalformedAndNonFiniteEditedActionParameterJson() {
+        val invalidParams = listOf(
+            """{"x":40,"y":NaN}""",
+            """{"x":40,"y":1e9999}""",
+            """{"x":40,"y":"\\ud800"}""",
+            """{"x":40,"y":60} trailing""",
+        )
+        invalidParams.forEach { params ->
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                RecordingScriptEditor.updateStepParams(source, 1, params)
+            }
+        }
+    }
+
 }
