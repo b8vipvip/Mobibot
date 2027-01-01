@@ -652,4 +652,12 @@ class RecordingScriptEditorTest {
         assertEquals(6, RecordingScriptEditor.describe(valid).size)
     }
 
+
+    @Test
+    fun acceptsLargeIntegerTokensWithoutFloatingPointCoercion() {
+        val integer = "9".repeat(4_000)
+        val script = """{"version":1,"name":"demo","steps":[{"action":"set_variable","params":{"name":"large","value":$integer}}]}"""
+        assertEquals(1, RecordingScriptEditor.describe(script).size)
+    }
+
 }

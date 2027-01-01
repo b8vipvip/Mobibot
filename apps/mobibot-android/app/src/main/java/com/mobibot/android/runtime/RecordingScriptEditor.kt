@@ -607,14 +607,12 @@ private object StrictScriptJson {
                 require(index < source.length && source[index] in '0'..'9') { "脚本 JSON 数字格式错误" }
                 while (index < source.length && source[index] in '0'..'9') index++
             }
-            val token = source.substring(start, index)
-            try {
-                val number = BigDecimal(token)
-                if (floating) {
-                    require(number.toDouble().isFinite()) { "脚本 JSON 数字必须有限" }
-                }
-            } catch (_: NumberFormatException) {
-                throw IllegalArgumentException("脚本 JSON 数字格式错误")
+            if (floating) {
+                // Python's json.loads converts decimal/exponent tokens with float(),
+                // while integer tokens retain arbitrary precision. Avoid constructing
+                // a second giant BigDecimal for every integer during preflight.
+                val number = source.substring(start, index).toDoubleOrNull()
+                require(number != null && number.isFinite()) { "脚本 JSON 数字必须有限" }
             }
         }
 
