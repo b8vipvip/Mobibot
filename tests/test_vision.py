@@ -48,7 +48,7 @@ def test_find_color_accepts_screen_frame() -> None:
     import hashlib
 
     assert find_color(frame, (0, 255, 0)) == [
-        ColorMatch(3, 2, (0, 255, 0), hashlib.sha256(payload).hexdigest())
+        ColorMatch(3, 2, (0, 255, 0), hashlib.sha256(payload).hexdigest(), 1, 1.0)
     ]
 
 

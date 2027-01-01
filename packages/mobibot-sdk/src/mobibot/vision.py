@@ -28,6 +28,8 @@ class ColorMatch:
     y: int
     rgb: tuple[int, int, int]
     frame_sha256: str | None = None
+    frame_sequence: int | None = None
+    captured_at: float | None = None
 
 
 def _load_rgb(image: bytes | ScreenFrame) -> Any:
@@ -136,7 +138,16 @@ def find_color(
                 )
                 matched = distance_squared <= tolerance * tolerance
             if matched:
-                matches.append(ColorMatch(x=x, y=y, rgb=actual, frame_sha256=frame_sha256))
+                matches.append(
+                    ColorMatch(
+                        x=x,
+                        y=y,
+                        rgb=actual,
+                        frame_sha256=frame_sha256,
+                        frame_sequence=image.sequence if isinstance(image, ScreenFrame) else None,
+                        captured_at=image.captured_at if isinstance(image, ScreenFrame) else None,
+                    )
+                )
                 if len(matches) >= max_results:
                     return matches
     return matches
@@ -152,6 +163,8 @@ class ImageMatch:
     height: int
     score: float
     frame_sha256: str | None = None
+    frame_sequence: int | None = None
+    captured_at: float | None = None
 
 
 def _decode_bgr(
@@ -313,6 +326,8 @@ def find_image(
                     height=scaled_height,
                     score=float(max_score),
                     frame_sha256=frame_sha256,
+                    frame_sequence=image.sequence if isinstance(image, ScreenFrame) else None,
+                    captured_at=image.captured_at if isinstance(image, ScreenFrame) else None,
                 )
             )
             x1 = max(0, match_x - suppress_x)
