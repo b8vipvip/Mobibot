@@ -573,4 +573,34 @@ class RecordingScriptEditorTest {
         }
     }
 
+
+    @Test
+    fun rejectsFullScriptsWhoseStepsDoNotMatchSdkActionSchema() {
+        val invalidScripts = listOf(
+            """{"version":1,"name":"demo","steps":[{"action":"unknown_action","params":{}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"tap","params":{"x":1}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"wait","params":{"seconds":-1}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"repeat","params":{"count":1.5}},{"action":"end_repeat","params":{}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"text","params":{"value":42}}]}""",
+        )
+        invalidScripts.forEach { script ->
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                RecordingScriptEditor.describe(script)
+            }
+        }
+    }
+
+    @Test
+    fun acceptsValidFullScriptStepSchemaAcrossActionFamilies() {
+        val valid = """{"version":1,"name":"demo","steps":[
+            {"action":"tap","params":{"x":1,"y":2}},
+            {"action":"wait","params":{"seconds":0}},
+            {"action":"set_variable","params":{"name":"n","value":123456789012345678901234567890}},
+            {"action":"if","params":{"left":1,"operator":"eq","right":1}},
+            {"action":"else","params":{}},
+            {"action":"end_if","params":{}}
+        ]}"""
+        assertEquals(6, RecordingScriptEditor.describe(valid).size)
+    }
+
 }
