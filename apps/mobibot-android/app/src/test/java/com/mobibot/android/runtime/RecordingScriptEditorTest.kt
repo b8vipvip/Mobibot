@@ -355,8 +355,6 @@ class RecordingScriptEditorTest {
         }
     }
 
-    }
-
     @Test
     fun acceptsSdkValidExistingActionParameters() {
         val variableRef = JSONObject().put("$" + "var", "username").toString()
