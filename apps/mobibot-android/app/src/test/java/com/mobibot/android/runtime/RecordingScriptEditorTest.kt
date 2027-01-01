@@ -324,23 +324,35 @@ class RecordingScriptEditorTest {
             "tap_image" to """{"template":"button.png","region":[0,0,0,100]}""",
             "tap_image" to """{"template":"button.png","region":[0,0,1.0,100]}""",
         )
+        val baselineParams = mapOf(
+            "wait" to """{"seconds":0}""",
+            "press" to """{"keycode":"BACK"}""",
+            "text" to """{"value":"ok"}""",
+            "tap_image" to """{"template":"button.png"}""",
+            "wait_image" to """{"template":"button.png"}""",
+            "tap_color" to """{"rgb":[0,0,0]}""",
+            "tap_text" to """{"target":"登录"}""",
+            "wait_text" to """{"target":"登录"}""",
+            "set_variable" to """{"name":"value","value":0}""",
+            "repeat" to """{"count":1}""",
+            "if" to """{"left":1,"operator":"eq","right":1}""",
+        )
         invalidCases.forEach { (action, params) ->
-            val source = JSONObject()
-                .put("version", 1)
-                .put("name", "测试脚本")
-                .put("steps", org.json.JSONArray().put(
-                    JSONObject().put("action", action).put("params", JSONObject("{}")),
-                ))
-                .toString()
+            val steps = org.json.JSONArray().put(
+                JSONObject().put("action", action).put("params", JSONObject(baselineParams.getValue(action))),
+            )
+            when (action) {
+                "repeat" -> steps.put(JSONObject().put("action", "end_repeat").put("params", JSONObject()))
+                "if" -> steps.put(JSONObject().put("action", "end_if").put("params", JSONObject()))
+            }
+            val source = JSONObject().put("version", 1).put("name", "测试脚本").put("steps", steps).toString()
             org.junit.Assert.assertThrows(
                 "Expected $action to reject $params",
                 IllegalArgumentException::class.java,
             ) {
                 RecordingScriptEditor.updateStepParams(source, 0, params)
             }
-
-    }
-
+        }
     }
 
     @Test
@@ -357,12 +369,17 @@ class RecordingScriptEditorTest {
             "if" to """{"left":1,"operator":"gte","right":0}""",
         )
         cases.forEach { (action, params) ->
+            val steps = org.json.JSONArray().put(
+                JSONObject().put("action", action).put("params", JSONObject(params)),
+            )
+            when (action) {
+                "repeat" -> steps.put(JSONObject().put("action", "end_repeat").put("params", JSONObject()))
+                "if" -> steps.put(JSONObject().put("action", "end_if").put("params", JSONObject()))
+            }
             val source = JSONObject()
                 .put("version", 1)
                 .put("name", "测试脚本")
-                .put("steps", org.json.JSONArray().put(
-                    JSONObject().put("action", action).put("params", JSONObject("{}")),
-                ))
+                .put("steps", steps)
                 .toString()
             RecordingScriptEditor.updateStepParams(source, 0, params)
         }
@@ -603,6 +620,36 @@ class RecordingScriptEditorTest {
                 RecordingScriptEditor.updateStepParams(source, 1, params)
             }
         }
+    }
+
+
+    @Test
+    fun rejectsFullScriptsWhoseStepsDoNotMatchSdkActionSchema() {
+        val invalidScripts = listOf(
+            """{"version":1,"name":"demo","steps":[{"action":"unknown_action","params":{}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"tap","params":{"x":1}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"wait","params":{"seconds":-1}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"repeat","params":{"count":1.5}},{"action":"end_repeat","params":{}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"text","params":{"value":42}}]}""",
+        )
+        invalidScripts.forEach { script ->
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                RecordingScriptEditor.describe(script)
+            }
+        }
+    }
+
+    @Test
+    fun acceptsValidFullScriptStepSchemaAcrossActionFamilies() {
+        val valid = """{"version":1,"name":"demo","steps":[
+            {"action":"tap","params":{"x":1,"y":2}},
+            {"action":"wait","params":{"seconds":0}},
+            {"action":"set_variable","params":{"name":"n","value":123456789012345678901234567890}},
+            {"action":"if","params":{"left":1,"operator":"eq","right":1}},
+            {"action":"else","params":{}},
+            {"action":"end_if","params":{}}
+        ]}"""
+        assertEquals(6, RecordingScriptEditor.describe(valid).size)
     }
 
 }
