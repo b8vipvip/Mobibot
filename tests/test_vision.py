@@ -133,4 +133,7 @@ def test_raw_color_png_rejects_trailing_data_and_preserves_valid_screen_frame():
     import hashlib
 
     matches = find_color(frame, (255, 0, 0))
-    assert matches and all(match.frame_sha256 == hashlib.sha256(png).hexdigest() for match in matches)
+    assert matches
+    assert all(
+        match.frame_sha256 == hashlib.sha256(png).hexdigest() for match in matches
+    )

@@ -39,7 +39,6 @@ def _load_rgb(image: bytes | ScreenFrame) -> Any:
         ) from exc
 
     payload = image.png if isinstance(image, ScreenFrame) else image
-    frame_sha256 = hashlib.sha256(payload).hexdigest() if isinstance(image, ScreenFrame) else None
     if not isinstance(payload, bytes) or not payload.startswith(b"\x89PNG\r\n\x1a\n"):
         raise ValueError("输入必须是有效 PNG 图片数据或 ScreenFrame")
     try:
@@ -99,6 +98,8 @@ def find_color(
     ):
         raise ValueError("最大结果数必须是 1 到 5000 之间的整数")
 
+    payload = image.png if isinstance(image, ScreenFrame) else image
+    frame_sha256 = hashlib.sha256(payload).hexdigest() if isinstance(image, ScreenFrame) else None
     pixels = _load_rgb(image)
     image_width, image_height = pixels.size
     if region is None:
