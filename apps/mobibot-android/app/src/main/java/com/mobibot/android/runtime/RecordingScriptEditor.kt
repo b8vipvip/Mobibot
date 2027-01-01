@@ -155,6 +155,7 @@ object RecordingScriptEditor {
     }
 
     private fun validateActionParams(action: String, paramsSource: String): JSONObject {
+        StrictScriptJson.validate(paramsSource)
         val params = JSONObject(paramsSource)
         val required = REQUIRED_PARAMS[action]
             ?: throw IllegalArgumentException("暂不支持此动作：$action")
