@@ -357,12 +357,17 @@ class RecordingScriptEditorTest {
             "if" to """{"left":1,"operator":"gte","right":0}""",
         )
         cases.forEach { (action, params) ->
+            val steps = org.json.JSONArray().put(
+                JSONObject().put("action", action).put("params", JSONObject(params)),
+            )
+            when (action) {
+                "repeat" -> steps.put(JSONObject().put("action", "end_repeat").put("params", JSONObject()))
+                "if" -> steps.put(JSONObject().put("action", "end_if").put("params", JSONObject()))
+            }
             val source = JSONObject()
                 .put("version", 1)
                 .put("name", "测试脚本")
-                .put("steps", org.json.JSONArray().put(
-                    JSONObject().put("action", action).put("params", JSONObject("{}")),
-                ))
+                .put("steps", steps)
                 .toString()
             RecordingScriptEditor.updateStepParams(source, 0, params)
         }
