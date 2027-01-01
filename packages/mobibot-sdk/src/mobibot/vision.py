@@ -326,6 +326,8 @@ def find_image(
                     height=scaled_height,
                     score=float(max_score),
                     frame_sha256=frame_sha256,
+                    frame_sequence=image.sequence if isinstance(image, ScreenFrame) else None,
+                    captured_at=image.captured_at if isinstance(image, ScreenFrame) else None,
                 )
             )
             x1 = max(0, match_x - suppress_x)
