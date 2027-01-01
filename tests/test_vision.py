@@ -45,7 +45,11 @@ def test_find_color_respects_search_region_and_result_limit() -> None:
 def test_find_color_accepts_screen_frame() -> None:
     payload = _png()
     frame = ScreenFrame(1, 1.0, 4, 3, payload)
-    assert find_color(frame, (0, 255, 0)) == [ColorMatch(3, 2, (0, 255, 0))]
+    import hashlib
+
+    assert find_color(frame, (0, 255, 0)) == [
+        ColorMatch(3, 2, (0, 255, 0), hashlib.sha256(payload).hexdigest())
+    ]
 
 
 @pytest.mark.parametrize(
@@ -126,4 +130,7 @@ def test_raw_color_png_rejects_trailing_data_and_preserves_valid_screen_frame():
     with pytest.raises(ValueError, match="PNG"):
         find_color(png + b"trailing", (255, 0, 0))
     frame = ScreenFrame(1, 0.0, 4, 3, png)
-    assert find_color(frame, (255, 0, 0))
+    import hashlib
+
+    matches = find_color(frame, (255, 0, 0))
+    assert matches and all(match.frame_sha256 == hashlib.sha256(png).hexdigest() for match in matches)

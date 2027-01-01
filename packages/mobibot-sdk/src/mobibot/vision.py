@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from io import BytesIO
 from typing import Any
 
@@ -38,6 +39,7 @@ def _load_rgb(image: bytes | ScreenFrame) -> Any:
         ) from exc
 
     payload = image.png if isinstance(image, ScreenFrame) else image
+    frame_sha256 = hashlib.sha256(payload).hexdigest() if isinstance(image, ScreenFrame) else None
     if not isinstance(payload, bytes) or not payload.startswith(b"\x89PNG\r\n\x1a\n"):
         raise ValueError("输入必须是有效 PNG 图片数据或 ScreenFrame")
     try:
@@ -133,7 +135,7 @@ def find_color(
                 )
                 matched = distance_squared <= tolerance * tolerance
             if matched:
-                matches.append(ColorMatch(x=x, y=y, rgb=actual))
+                matches.append(ColorMatch(x=x, y=y, rgb=actual, frame_sha256=frame_sha256))
                 if len(matches) >= max_results:
                     return matches
     return matches
@@ -238,6 +240,7 @@ def find_image(
     normalized_scales = tuple(dict.fromkeys(float(scale) for scale in scales))
 
     payload = image.png if isinstance(image, ScreenFrame) else image
+    frame_sha256 = hashlib.sha256(payload).hexdigest() if isinstance(image, ScreenFrame) else None
     cv2, source = _decode_bgr(
         payload, label="截图", validated_png=isinstance(image, ScreenFrame),
     )
@@ -308,6 +311,7 @@ def find_image(
                     width=scaled_width,
                     height=scaled_height,
                     score=float(max_score),
+                    frame_sha256=frame_sha256,
                 )
             )
             x1 = max(0, match_x - suppress_x)
