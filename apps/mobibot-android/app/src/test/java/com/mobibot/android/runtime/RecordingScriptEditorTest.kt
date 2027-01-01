@@ -605,4 +605,64 @@ class RecordingScriptEditorTest {
         }
     }
 
+
+    @Test
+    fun rejectsFullScriptsWhoseStepsDoNotMatchSdkActionSchema() {
+        val invalidScripts = listOf(
+            """{"version":1,"name":"demo","steps":[{"action":"unknown_action","params":{}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"tap","params":{"x":1}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"wait","params":{"seconds":-1}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"repeat","params":{"count":1.5}},{"action":"end_repeat","params":{}}]}""",
+            """{"version":1,"name":"demo","steps":[{"action":"text","params":{"value":42}}]}""",
+        )
+        invalidScripts.forEach { script ->
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                RecordingScriptEditor.describe(script)
+            }
+        }
+    }
+
+    @Test
+    fun acceptsValidFullScriptStepSchemaAcrossActionFamilies() {
+        val valid = """{"version":1,"name":"demo","steps":[
+            {"action":"tap","params":{"x":1,"y":2}},
+            {"action":"wait","params":{"seconds":0}},
+            {"action":"set_variable","params":{"name":"n","value":123456789012345678901234567890}},
+            {"action":"if","params":{"left":1,"operator":"eq","right":1}},
+            {"action":"else","params":{}},
+            {"action":"end_if","params":{}}
+        ]}"""
+        assertEquals(6, RecordingScriptEditor.describe(valid).size)
+    }
+
+    @Test
+    fun acceptsSdkValidExistingActionParameters() {
+        val variableRef = JSONObject().put("$" + "var", "username").toString()
+        val cases = listOf(
+            "double_tap" to """{"x":0,"y":0,"interval":0.05}""",
+            "text" to JSONObject().put("value", JSONObject(variableRef)).toString(),
+            "tap_image" to """{"template":"button.png","threshold":0.9,"scales":[0.8,1.0,1.2],"region":[0,0,100,80]}""",
+            "tap_color" to """{"rgb":[10,20,30],"mode":"euclidean","tolerance":442,"region":[0,0,100,80]}""",
+            "wait_text" to """{"target":"登录","exact":true,"language":"zh-CN","timeout":5,"interval":0.2,"region":[0,0,100,80]}""",
+            "set_variable" to """{"name":"user_name2","value":{"nested":[1,true,"ok"]}}""",
+            "repeat" to """{"count":0}""",
+            "if" to """{"left":1,"operator":"gte","right":0}""",
+        )
+        cases.forEach { (action, params) ->
+            val steps = org.json.JSONArray().put(
+                JSONObject().put("action", action).put("params", JSONObject(params)),
+            )
+            when (action) {
+                "repeat" -> steps.put(JSONObject().put("action", "end_repeat").put("params", JSONObject()))
+                "if" -> steps.put(JSONObject().put("action", "end_if").put("params", JSONObject()))
+            }
+            val source = JSONObject()
+                .put("version", 1)
+                .put("name", "测试脚本")
+                .put("steps", steps)
+                .toString()
+            RecordingScriptEditor.updateStepParams(source, 0, params)
+        }
+    }
+
 }
