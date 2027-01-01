@@ -442,8 +442,17 @@ object RecordingScriptEditor {
             require(step.keys().asSequence().toSet() == setOf("action", "params")) {
                 "第 ${index + 1} 步必须且只能包含 action、params"
             }
-            require(step.opt("action") is String) { "第 ${index + 1} 步 action 必须是字符串" }
-            require(step.opt("params") is JSONObject) { "第 ${index + 1} 步 params 必须是对象" }
+            val action = step.opt("action")
+            require(action is String) { "第 ${index + 1} 步 action 必须是字符串" }
+            val params = step.opt("params") as? JSONObject
+                ?: throw IllegalArgumentException("第 ${index + 1} 步 params 必须是对象")
+            try {
+                // Match AutomationScript.from_json: validate every step's action
+                // schema and parameter values, not only the envelope shape.
+                validateActionParams(action, params.toString())
+            } catch (error: IllegalArgumentException) {
+                throw IllegalArgumentException("第 ${index + 1} 步参数错误：${error.message}", error)
+            }
         }
         return steps
     }
