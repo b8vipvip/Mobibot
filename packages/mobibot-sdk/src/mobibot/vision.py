@@ -146,7 +146,8 @@ def find_color(
                         frame_sha256=frame_sha256,
                         frame_sequence=image.sequence if isinstance(image, ScreenFrame) else None,
                         captured_at=image.captured_at if isinstance(image, ScreenFrame) else None,
-                    )                )
+                    )
+                )
                 if len(matches) >= max_results:
                     return matches
     return matches
