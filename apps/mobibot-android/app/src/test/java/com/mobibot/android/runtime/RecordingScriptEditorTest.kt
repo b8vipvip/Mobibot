@@ -541,4 +541,36 @@ class RecordingScriptEditorTest {
         assertEquals(2, RecordingScriptEditor.describe(conditionScript).size)
     }
 
+
+    @Test
+    fun rejectsEditedScriptWhenPrettySerializedOutputExceedsSdkByteBudget() {
+        val maxBytes = 16 * 1024 * 1024
+        fun script(value: String): String {
+            val steps = org.json.JSONArray()
+                .put(
+                    JSONObject()
+                        .put("action", "set_variable")
+                        .put("params", JSONObject().put("name", "data").put("value", value)),
+                )
+                .put(
+                    JSONObject()
+                        .put("action", "wait")
+                        .put("params", JSONObject().put("seconds", 0)),
+                )
+            return JSONObject()
+                .put("version", 1)
+                .put("name", "demo")
+                .put("steps", steps)
+                .toString()
+        }
+        val empty = script("")
+        val valueLength = maxBytes - 1 - empty.toByteArray(Charsets.UTF_8).size
+        val input = script("x".repeat(valueLength))
+        assertTrue(input.toByteArray(Charsets.UTF_8).size < maxBytes)
+
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            RecordingScriptEditor.updateWaitSeconds(input, 1, 0.5)
+        }
+    }
+
 }

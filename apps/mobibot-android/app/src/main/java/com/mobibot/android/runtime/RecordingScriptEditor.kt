@@ -65,7 +65,7 @@ object RecordingScriptEditor {
         require(index in 0 until steps.length()) { "录制步骤索引超出范围" }
         steps.remove(index)
         validateControlFlow(steps)
-        return document.toString(2)
+        return serializeDocument(document)
     }
 
     fun updateWaitSeconds(source: String, index: Int, seconds: Double): String {
@@ -80,7 +80,7 @@ object RecordingScriptEditor {
         require(step.getString("action") == "wait") { "只能调整 wait 步骤的等待时间" }
         val params = step.getJSONObject("params")
         params.put("seconds", seconds)
-        return document.toString(2)
+        return serializeDocument(document)
     }
 
     fun duplicateStep(source: String, index: Int): String {
@@ -99,7 +99,7 @@ object RecordingScriptEditor {
         }
         validateControlFlow(updated)
         document.put("steps", updated)
-        return document.toString(2)
+        return serializeDocument(document)
     }
 
     fun moveStep(source: String, index: Int, targetIndex: Int): String {
@@ -110,7 +110,7 @@ object RecordingScriptEditor {
         require(targetIndex in 0 until steps.length()) { "目标步骤索引超出范围" }
         if (index == targetIndex) {
             validateControlFlow(steps)
-            return document.toString(2)
+            return serializeDocument(document)
         }
         val reordered = (0 until steps.length())
             .map { steps.getJSONObject(it) }
@@ -121,7 +121,7 @@ object RecordingScriptEditor {
         reordered.forEach { updated.put(it) }
         validateControlFlow(updated)
         document.put("steps", updated)
-        return document.toString(2)
+        return serializeDocument(document)
     }
 
     fun updateStepParams(source: String, index: Int, paramsSource: String): String {
@@ -132,7 +132,7 @@ object RecordingScriptEditor {
         val step = steps.getJSONObject(index)
         val action = step.getString("action")
         step.put("params", validateActionParams(action, paramsSource))
-        return document.toString(2)
+        return serializeDocument(document)
     }
 
     fun insertStep(source: String, index: Int, action: String, paramsSource: String): String {
@@ -151,7 +151,7 @@ object RecordingScriptEditor {
         }
         validateControlFlow(updated)
         document.put("steps", updated)
-        return document.toString(2)
+        return serializeDocument(document)
     }
 
     private fun validateActionParams(action: String, paramsSource: String): JSONObject {
@@ -401,6 +401,12 @@ object RecordingScriptEditor {
         require(unfinished == null) {
             "第 ${(unfinished?.startIndex ?: 0) + 1} 步 ${unfinished?.action} 缺少结束标记"
         }
+    }
+
+    private fun serializeDocument(document: JSONObject): String {
+        val encoded = document.toString(2)
+        StrictScriptJson.validate(encoded)
+        return encoded
     }
 
     private fun parseSteps(source: String): JSONArray {
