@@ -888,6 +888,54 @@ def test_native_visual_json_must_be_unambiguous_and_bounded(operation, ambiguity
         invoke()
 
 
+def test_android_native_ocr_preserves_monotonic_capture_timestamp():
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = json.dumps({
+        "status": "recognized", "language": "zh", "width": 1080, "height": 2400,
+        "count": 1, "image_sha256": "a" * 64, "captured_at": 123.456,
+        "items": [{"text": "登录", "x": 12, "y": 34, "width": 10, "height": 12}],
+    })
+    matches = AndroidRuntimeBackend(bridge).recognize_text()
+    assert matches == [
+        TextMatch("登录", 12, 34, 10, 12, None, "a" * 64, None, 123.456)
+    ]
+
+
+def test_android_native_ocr_legacy_response_keeps_capture_timestamp_optional():
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = json.dumps({
+        "status": "recognized", "language": "zh", "width": 1080, "height": 2400,
+        "count": 1, "image_sha256": "a" * 64,
+        "items": [{"text": "登录", "x": 12, "y": 34, "width": 10, "height": 12}],
+    })
+    match = AndroidRuntimeBackend(bridge).recognize_text()[0]
+    assert match.captured_at is None
+    assert match.frame_sequence is None
+
+
+@pytest.mark.parametrize("captured_at", [True, -1, "123.4"])
+def test_android_native_ocr_rejects_invalid_capture_timestamp(captured_at):
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = json.dumps({
+        "status": "recognized", "language": "zh", "width": 1080, "height": 2400,
+        "count": 1, "image_sha256": "a" * 64, "captured_at": captured_at,
+        "items": [{"text": "登录", "x": 12, "y": 34, "width": 10, "height": 12}],
+    })
+    with pytest.raises(ValueError, match="采集时间戳"):
+        AndroidRuntimeBackend(bridge).recognize_text()
+
+
+def test_android_native_ocr_rejects_nonfinite_capture_timestamp_json():
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = (
+        '{"status":"recognized","language":"zh","width":1080,"height":2400,'
+        '"count":1,"image_sha256":"' + "a" * 64 + '","captured_at":1e999,'
+        '"items":[{"text":"登录","x":12,"y":34,"width":10,"height":12}]}'
+    )
+    with pytest.raises(ValueError, match="无效 JSON"):
+        AndroidRuntimeBackend(bridge).recognize_text()
+
+
 def test_native_ocr_rejects_invalid_unicode_before_returning_text():
     bridge = ready_bridge()
     bridge.recognize_text.return_value = json.dumps({
