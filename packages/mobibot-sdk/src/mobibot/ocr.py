@@ -26,6 +26,8 @@ class TextMatch:
     height: int
     confidence: float | None
     frame_sha256: str | None = None
+    frame_sequence: int | None = None
+    captured_at: float | None = None
 
 
 def find_text(
@@ -211,6 +213,8 @@ def find_text(
                 height=height,
                 confidence=confidence,
                 frame_sha256=frame_sha256,
+                frame_sequence=frame.sequence if frame is not None else None,
+                captured_at=frame.captured_at if frame is not None else None,
             )
         )
         if len(results) >= max_results:

@@ -87,7 +87,7 @@ def test_find_text_accepts_screen_frame_and_limits_results(monkeypatch) -> None:
     png = _png()
     frame = ScreenFrame(1, 1.0, 120, 80, png)
     assert find_text(frame, max_results=1) == [
-        TextMatch("A", 1, 2, 4, 5, 90.0, hashlib.sha256(png).hexdigest())
+        TextMatch("A", 1, 2, 4, 5, 90.0, hashlib.sha256(png).hexdigest(), 1, 1.0)
     ]
 
 
@@ -195,6 +195,7 @@ def test_all_matches_include_the_same_source_frame_sha256(monkeypatch) -> None:
     expected_hash = hashlib.sha256(png).hexdigest()
     assert len(matches) == 2
     assert {match.frame_sha256 for match in matches} == {expected_hash}
+    assert all(match.frame_sequence is None and match.captured_at is None for match in matches)
 
 
 def test_partial_language_installation_cannot_silently_fall_back(monkeypatch):
