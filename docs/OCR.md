@@ -76,8 +76,8 @@ if match is not None:
 ```
 
 `find_text` 可传入原始屏幕像素区域 `(x, y, width, height)`。Android ML Kit 桥接目前
-不提供逐行置信度，原生 TextMatch.confidence 为 None；原生 OCR 会返回 Android `elapsedRealtimeNanos`
-换算的单调时钟秒数 `captured_at`，可与同一设备运行时的采集时间线关联，但不会伪造帧序号
+不提供逐行置信度，原生 TextMatch.confidence 为 None；原生 OCR 会返回 Android `uptimeMillis`
+换算的单调时钟秒数 `captured_at`（毫秒精度，排除深度睡眠），与 Android 运行时的 uptime 时间线一致；不会伪造帧序号
 （`frame_sequence` 为 None）。旧版桥接未提供时间戳时兼容返回 None。Android 原生后端只接受
 `min_confidence=0`，不会伪造置信度。tap_text 只在唯一匹配时点击，并在点击前重新截图
 核对 SHA-256；画面变化、缺失指纹、重复目标或截图尺寸变化均会阻止点击。

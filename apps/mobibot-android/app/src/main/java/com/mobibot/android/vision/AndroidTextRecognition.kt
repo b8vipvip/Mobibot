@@ -78,7 +78,7 @@ object AndroidTextRecognition {
     ): String {
         validateRequest(language, maxResults)
         val lease = acquireVisionLease()
-        val capturedAt = SystemClock.elapsedRealtimeNanos() / 1_000_000_000.0
+        val capturedAt = SystemClock.uptimeMillis() / 1_000.0
         return recognizeWithLease(png, language, maxResults, regionX, regionY, regionWidth, regionHeight, lease, capturedAt)
     }
 
@@ -100,7 +100,7 @@ object AndroidTextRecognition {
             lease.close()
             throw error
         }
-        val capturedAt = SystemClock.elapsedRealtimeNanos() / 1_000_000_000.0
+        val capturedAt = SystemClock.uptimeMillis() / 1_000.0
         return recognizeWithLease(png, language, maxResults, regionX, regionY, regionWidth, regionHeight, lease, capturedAt)
     }
 
