@@ -913,7 +913,7 @@ def test_android_native_ocr_legacy_response_keeps_capture_timestamp_optional():
     assert match.frame_sequence is None
 
 
-@pytest.mark.parametrize("captured_at", [True, -1, float("inf"), "123.4"])
+@pytest.mark.parametrize("captured_at", [True, -1, "123.4"])
 def test_android_native_ocr_rejects_invalid_capture_timestamp(captured_at):
     bridge = ready_bridge()
     bridge.recognize_text.return_value = json.dumps({
@@ -922,6 +922,17 @@ def test_android_native_ocr_rejects_invalid_capture_timestamp(captured_at):
         "items": [{"text": "登录", "x": 12, "y": 34, "width": 10, "height": 12}],
     })
     with pytest.raises(ValueError, match="采集时间戳"):
+        AndroidRuntimeBackend(bridge).recognize_text()
+
+
+def test_android_native_ocr_rejects_nonfinite_capture_timestamp_json():
+    bridge = ready_bridge()
+    bridge.recognize_text.return_value = (
+        '{"status":"recognized","language":"zh","width":1080,"height":2400,'
+        '"count":1,"image_sha256":"' + "a" * 64 + '","captured_at":1e999,'
+        '"items":[{"text":"登录","x":12,"y":34,"width":10,"height":12}]}'
+    )
+    with pytest.raises(ValueError, match="无效 JSON"):
         AndroidRuntimeBackend(bridge).recognize_text()
 
 
