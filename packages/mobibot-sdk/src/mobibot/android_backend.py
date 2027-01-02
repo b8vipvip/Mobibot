@@ -448,6 +448,14 @@ class AndroidRuntimeBackend:
             or (payload["truncated"] and payload["count"] != max_results)
         ):
             raise ValueError("Android OCR 原生截断标记无效")
+        captured_at = payload.get("captured_at")
+        if captured_at is not None and (
+            isinstance(captured_at, bool)
+            or not isinstance(captured_at, (int, float))
+            or not math.isfinite(captured_at)
+            or captured_at < 0
+        ):
+            raise ValueError("Android OCR 采集时间戳无效")
         fingerprint = payload.get("image_sha256")
         if (
             not isinstance(fingerprint, str)
@@ -495,7 +503,15 @@ class AndroidRuntimeBackend:
             # ML Kit bridge currently provides no per-line confidence.
             output.append(
                 TextMatch(
-                    item["text"], x, y, box_width, box_height, None, fingerprint
+                    text=item["text"],
+                    x=x,
+                    y=y,
+                    width=box_width,
+                    height=box_height,
+                    confidence=None,
+                    frame_sha256=fingerprint,
+                    frame_sequence=None,
+                    captured_at=float(captured_at) if captured_at is not None else None,
                 )
             )
             if len(output) >= max_results:

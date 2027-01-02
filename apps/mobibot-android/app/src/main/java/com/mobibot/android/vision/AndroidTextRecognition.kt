@@ -1,5 +1,7 @@
 package com.mobibot.android.vision
 
+import android.os.SystemClock
+
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -76,7 +78,8 @@ object AndroidTextRecognition {
     ): String {
         validateRequest(language, maxResults)
         val lease = acquireVisionLease()
-        return recognizeWithLease(png, language, maxResults, regionX, regionY, regionWidth, regionHeight, lease)
+        val capturedAt = SystemClock.elapsedRealtimeNanos() / 1_000_000_000.0
+        return recognizeWithLease(png, language, maxResults, regionX, regionY, regionWidth, regionHeight, lease, capturedAt)
     }
 
     /** Acquire the native vision lease before capturing, so a stale OCR task blocks new screenshots too. */
@@ -97,7 +100,8 @@ object AndroidTextRecognition {
             lease.close()
             throw error
         }
-        return recognizeWithLease(png, language, maxResults, regionX, regionY, regionWidth, regionHeight, lease)
+        val capturedAt = SystemClock.elapsedRealtimeNanos() / 1_000_000_000.0
+        return recognizeWithLease(png, language, maxResults, regionX, regionY, regionWidth, regionHeight, lease, capturedAt)
     }
 
     private fun validateRequest(language: String, maxResults: Int) {
@@ -119,6 +123,7 @@ object AndroidTextRecognition {
         regionWidth: Int,
         regionHeight: Int,
         lease: AndroidVisionTaskGate.Lease,
+        capturedAt: Double,
     ): String {
         var original: android.graphics.Bitmap? = null
         var cropped: android.graphics.Bitmap? = null
@@ -198,6 +203,7 @@ object AndroidTextRecognition {
                 .put("height", imageHeight)
                 .put("count", count)
                 .put("truncated", truncated)
+                .put("captured_at", capturedAt)
                 .put(
                     "image_sha256",
                     MessageDigest.getInstance("SHA-256")
